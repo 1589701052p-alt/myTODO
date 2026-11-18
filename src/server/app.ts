@@ -10,6 +10,7 @@ import {
   ValidationError,
 } from './command-service'
 import { RevisionConflict, type Store } from './store'
+import { exportJson, exportMarkdown } from './export'
 import { UndoConflict } from './undo'
 
 export interface CreateAppOptions {
@@ -28,6 +29,18 @@ export function createApp({ store, service, webRoot }: CreateAppOptions): Fastif
 
   app.get('/api/health', () => ({ status: 'ok' }))
   app.get('/api/snapshot', () => store.read())
+  app.get('/api/export/json', (_request, reply) => {
+    return reply
+      .type('application/json; charset=utf-8')
+      .header('content-disposition', 'attachment; filename="workbench.json"')
+      .send(exportJson(store.read()))
+  })
+  app.get('/api/export/markdown', (_request, reply) => {
+    return reply
+      .type('text/markdown; charset=utf-8')
+      .header('content-disposition', 'attachment; filename="workbench.md"')
+      .send(exportMarkdown(store.read()))
+  })
   app.get('/api/changesets', () => store.listChangeSets())
   app.post('/api/commands', (request) => {
     const result = service.execute(HUMAN_ACTOR, request.body as CommandEnvelope)

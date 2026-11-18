@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { TaskCreateButton } from './components/TaskCreateButton'
+import { TaskEditor } from './components/TaskEditor'
 import { useWorkbench } from './useWorkbench'
 
 const views = [
@@ -13,8 +15,10 @@ type ViewId = (typeof views)[number]['id']
 
 export default function App() {
   const [activeViewId, setActiveViewId] = useState<ViewId>('map')
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
   const workbench = useWorkbench()
   const activeView = views.find((view) => view.id === activeViewId) ?? views[0]
+  const editingTask = workbench.snapshot?.tasks.find((task) => task.id === editingTaskId) ?? null
 
   return (
     <div className="app-shell">
@@ -47,9 +51,12 @@ export default function App() {
               <p className="view-kicker">工作视图</p>
               <h2>{activeView.label}</h2>
             </div>
-            <button type="button" className="refresh-button" onClick={() => void workbench.refresh()}>
-              立即同步
-            </button>
+            <div className="view-actions">
+              <TaskCreateButton submitCommand={workbench.submitCommand} submitting={workbench.submitting} />
+              <button type="button" className="refresh-button" onClick={() => void workbench.refresh()}>
+                立即同步
+              </button>
+            </div>
           </div>
 
           {workbench.error && (
@@ -69,7 +76,38 @@ export default function App() {
                 当前快照版本：{workbench.snapshot?.revision ?? '无'}，共 {workbench.snapshot?.tasks.length ?? 0} 项任务
               </p>
             )}
+            {workbench.snapshot && workbench.snapshot.tasks.length > 0 && (
+              <ul className="task-list" aria-label="任务列表">
+                {workbench.snapshot.tasks.map((task) => {
+                  const title = task.title || '未命名任务'
+                  return (
+                    <li key={task.id}>
+                      <span>{title}</span>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        aria-label={`编辑任务：${title}`}
+                        onClick={() => setEditingTaskId(task.id)}
+                      >
+                        编辑
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </section>
+
+          {editingTask && (
+            <TaskEditor
+              key={editingTask.id}
+              task={editingTask}
+              submitCommand={workbench.submitCommand}
+              submitting={workbench.submitting}
+              onSaved={() => setEditingTaskId(null)}
+              onCancel={() => setEditingTaskId(null)}
+            />
+          )}
         </main>
       </div>
     </div>

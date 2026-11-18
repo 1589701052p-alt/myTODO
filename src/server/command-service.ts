@@ -291,7 +291,7 @@ export class CommandService {
         outcome: '',
         nextAction: '',
         templateId: templateId ?? 'simple',
-        stageId: 'work',
+        stageId: getWorkflow(templateId ?? 'simple').stages[0].id,
         lifecycle: 'active',
         criteria: [],
         checklist: [],

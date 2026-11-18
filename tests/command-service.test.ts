@@ -57,6 +57,19 @@ describe('CommandService task commands', () => {
     })
   })
 
+  it('starts a development task at the clarify stage', () => {
+    const harness = createCommandHarness()
+
+    harness.execute([
+      { type: 'task.create', input: { title: 'Ship development workflow', templateId: 'development' } },
+    ])
+
+    expect(harness.store.read().tasks[0]).toMatchObject({
+      templateId: 'development',
+      stageId: 'clarify',
+    })
+  })
+
   it('updates editable outcome, dates, estimates, and next action', () => {
     const task = makeTask()
     const harness = createCommandHarness([task])

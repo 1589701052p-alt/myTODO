@@ -17,7 +17,9 @@ body {
 }
 
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
 }
 
@@ -79,6 +81,8 @@ button {
 
 .nav-button,
 .refresh-button,
+.primary-button,
+.secondary-button,
 .error-banner button {
   border: 1px solid transparent;
   border-radius: 8px;
@@ -163,6 +167,222 @@ button {
   margin-top: 48px;
   color: #71809b;
   font-size: 14px;
+}
+
+.view-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.primary-button,
+.secondary-button {
+  padding: 9px 14px;
+  font-weight: 600;
+}
+
+.primary-button {
+  color: #ffffff;
+  background: #24599a;
+  border-color: #24599a;
+}
+
+.primary-button:hover {
+  background: #183d78;
+}
+
+.secondary-button {
+  color: #183d78;
+  background: #ffffff;
+  border-color: #c7d2e5;
+}
+
+.secondary-button:hover {
+  background: #edf3fb;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.task-list {
+  display: grid;
+  gap: 8px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #e0e5ee;
+  border-radius: 8px;
+}
+
+.task-editor {
+  display: grid;
+  gap: 24px;
+  margin-top: 24px;
+  padding: 24px;
+  background: #ffffff;
+  border: 1px solid #dce3ee;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(23 32 51 / 5%);
+}
+
+.task-editor form,
+.stage-report {
+  display: grid;
+  gap: 20px;
+}
+
+.task-editor h3,
+.task-editor h4,
+.task-editor p {
+  margin: 0;
+}
+
+.editor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.editor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.task-editor label {
+  display: grid;
+  gap: 6px;
+  color: #44506a;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.task-editor input:not([type="checkbox"]),
+.task-editor select,
+.task-editor textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  color: #172033;
+  background: #ffffff;
+  border: 1px solid #bcc8da;
+  border-radius: 6px;
+}
+
+.task-editor textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+
+.task-editor input:focus,
+.task-editor select:focus,
+.task-editor textarea:focus,
+.task-editor button:focus-visible {
+  outline: 3px solid #a9c8ee;
+  outline-offset: 2px;
+}
+
+.editor-wide {
+  grid-column: 1 / -1;
+}
+
+.task-editor fieldset {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 16px;
+  border: 1px solid #dce3ee;
+  border-radius: 8px;
+}
+
+.task-editor legend {
+  padding: 0 6px;
+  color: #33425e;
+  font-weight: 700;
+}
+
+.task-editor .checkbox-label {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  gap: 8px;
+  min-height: 40px;
+}
+
+.task-editor input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+.editor-list-row {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.editor-grow {
+  flex: 1 1 280px;
+}
+
+.ai-boundary {
+  padding: 12px 16px;
+  background: #f4f6fa;
+  border-radius: 8px;
+}
+
+.ai-boundary p {
+  margin: 4px 0 0 26px;
+  color: #71809b;
+  font-size: 13px;
+}
+
+.stage-report,
+.completion-panel {
+  padding-top: 20px;
+  border-top: 1px solid #e0e5ee;
+}
+
+.completion-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.field-error {
+  color: #8b261f;
+}
+
+@media (max-width: 720px) {
+  .editor-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .editor-wide {
+    grid-column: auto;
+  }
+
+  .view-heading,
+  .view-actions {
+    align-items: flex-start;
+  }
+
+  .view-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
 }
 
 @media (max-width: 720px) {

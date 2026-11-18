@@ -374,8 +374,8 @@ describe('CommandService task commands', () => {
         { type: 'task.update', taskId: 'first', patch: { outcome: 'After' } },
         {
           type: 'task.update',
-          taskId: 'second',
-          patch: { plannedStart: '2026-02-30' },
+          taskId: 'missing',
+          patch: { outcome: 'Should not persist' },
         },
       ]),
     ).toThrow(ValidationError)

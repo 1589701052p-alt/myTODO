@@ -1,0 +1,35 @@
+import type { Task } from '../src/shared/model'
+
+export function makeTask(overrides: Partial<Task> = {}): Task {
+  return {
+    id: 'task-1',
+    parentId: null,
+    originTaskId: null,
+    order: 0,
+    title: '',
+    description: '',
+    outcome: '',
+    nextAction: '',
+    templateId: 'simple',
+    stageId: 'work',
+    lifecycle: 'active',
+    criteria: [],
+    checklist: [],
+    priority: 'normal',
+    plannedStart: null,
+    plannedEnd: null,
+    hardDue: null,
+    softDue: null,
+    estimateMinutes: null,
+    remainingMinutes: null,
+    progressMode: 'human-report',
+    allowAiStageAdvance: false,
+    waitingFor: null,
+    blockedPeople: [],
+    externalRefs: [],
+    revision: 0,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  }
+}

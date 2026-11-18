@@ -1,0 +1,290 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { FastifyInstance } from 'fastify'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createApp } from '../src/server/app'
+import { PermissionDenied } from '../src/server/command-service'
+import { HUMAN_ACTOR, type Actor, type Task } from '../src/shared/model'
+import { makeTask } from './factories'
+import { createCommandHarness } from './harness'
+
+const apps: FastifyInstance[] = []
+const temporaryDirectories: string[] = []
+
+function createApi(tasks: Task[] = [], webRoot?: string) {
+  const harness = createCommandHarness(tasks)
+  const app = createApp({ store: harness.store, service: harness.service, webRoot })
+  apps.push(app)
+  return { app, ...harness }
+}
+
+function makeTemporaryDirectory(): string {
+  const dataDirectory = join(process.cwd(), 'data')
+  mkdirSync(dataDirectory, { recursive: true })
+  const directory = mkdtempSync(join(dataDirectory, 'api-test-'))
+  temporaryDirectories.push(directory)
+  return directory
+}
+
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await Promise.all(apps.splice(0).map((app) => app.close()))
+  for (const directory of temporaryDirectories.splice(0)) {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+describe('local workbench API', () => {
+  it('reports health without exposing local configuration', async () => {
+    const { app } = createApi()
+
+    const response = await app.inject({ method: 'GET', url: '/api/health' })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({ status: 'ok' })
+  })
+
+  it('returns the current workspace snapshot', async () => {
+    const task = makeTask({ title: 'Snapshot task' })
+    const { app, store } = createApi([task])
+
+    const response = await app.inject({ method: 'GET', url: '/api/snapshot' })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({ revision: 0, tasks: [task], dependencies: [], progressEntries: [] })
+    expect(response.json()).toEqual(store.read())
+  })
+
+  it('returns immutable changeset history through the read route', async () => {
+    const { app, service, store } = createApi()
+    const aiActor: Actor = { type: 'ai', id: 'assistant', sessionId: 'session-1' }
+    service.execute(aiActor, {
+      expectedRevision: 0,
+      operations: [{ type: 'task.create', input: { id: 'ai-task', title: 'AI draft' } }],
+    })
+
+    const response = await app.inject({ method: 'GET', url: '/api/changesets' })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual(store.listChangeSets())
+    expect(response.json()[0]).toMatchObject({ actor: aiActor, workspaceRevision: 1 })
+  })
+
+  it('executes browser commands as the local owner and returns a fresh snapshot', async () => {
+    const { app, store } = createApi()
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      payload: {
+        expectedRevision: 0,
+        reason: 'Create from browser',
+        operations: [
+          { type: 'task.create', input: { id: 'browser-task', title: 'Browser task' } },
+        ],
+      },
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({
+      result: { revision: 1, changeSetId: 'change-set-1', changedTaskIds: ['browser-task'] },
+      snapshot: {
+        revision: 1,
+        tasks: [expect.objectContaining({ id: 'browser-task', title: 'Browser task', revision: 1 })],
+        dependencies: [],
+        progressEntries: [],
+      },
+    })
+    expect(response.json().snapshot).toEqual(store.read())
+    expect(store.getChangeSet('change-set-1')).toMatchObject({
+      actor: HUMAN_ACTOR,
+      reason: 'Create from browser',
+    })
+  })
+
+  it.each([
+    HUMAN_ACTOR,
+    { type: 'ai', id: 'attacker', sessionId: 'forged-session' },
+    null,
+  ])('rejects any supplied actor field without writing: %j', async (actor) => {
+    const { app, store } = createApi()
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      payload: {
+        expectedRevision: 0,
+        actor,
+        operations: [{ type: 'task.create', input: { title: 'Must not persist' } }],
+      },
+    })
+
+    expect(response.statusCode).toBe(400)
+    expect(store.read()).toEqual({ revision: 0, tasks: [], dependencies: [], progressEntries: [] })
+    expect(store.listChangeSets()).toEqual([])
+    expect(store.commitCount).toBe(0)
+  })
+
+  it('maps validation failures to 400 and persists no earlier operation in the batch', async () => {
+    const first = makeTask({ id: 'first', title: 'Before' })
+    const { app, store } = createApi([first])
+    const before = store.read()
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      payload: {
+        expectedRevision: 0,
+        operations: [
+          { type: 'task.update', taskId: 'first', patch: { title: 'Must roll back' } },
+          { type: 'task.update', taskId: 'missing', patch: { title: 'Invalid' } },
+        ],
+      },
+    })
+
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toEqual({ error: 'Task not found: missing' })
+    expect(store.read()).toEqual(before)
+    expect(store.listChangeSets()).toEqual([])
+    expect(store.commitCount).toBe(0)
+  })
+
+  it('maps malformed JSON to 400 without writing', async () => {
+    const { app, store } = createApi()
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      headers: { 'content-type': 'application/json' },
+      payload: '{"expectedRevision":',
+    })
+
+    expect(response.statusCode).toBe(400)
+    expect(store.read()).toEqual({ revision: 0, tasks: [], dependencies: [], progressEntries: [] })
+    expect(store.commitCount).toBe(0)
+  })
+
+  it('maps permission failures to 403 without writing', async () => {
+    const task = makeTask()
+    const { app, service, store } = createApi([task])
+    vi.spyOn(service, 'execute').mockImplementationOnce(() => {
+      throw new PermissionDenied('Denied for transport test')
+    })
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      payload: {
+        expectedRevision: 0,
+        operations: [{ type: 'task.update', taskId: task.id, patch: { title: 'Forbidden' } }],
+      },
+    })
+
+    expect(response.statusCode).toBe(403)
+    expect(response.json()).toEqual({ error: 'Denied for transport test' })
+    expect(store.read().tasks).toEqual([task])
+    expect(store.commitCount).toBe(0)
+  })
+
+  it('maps stale multi-operation commands to 409 and persists nothing', async () => {
+    const first = makeTask({ id: 'first', title: 'First before' })
+    const second = makeTask({ id: 'second', title: 'Second before' })
+    const { app, store } = createApi([first, second])
+    const before = store.read()
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      payload: {
+        expectedRevision: 7,
+        operations: [
+          { type: 'task.update', taskId: 'first', patch: { title: 'First after' } },
+          { type: 'task.update', taskId: 'second', patch: { title: 'Second after' } },
+        ],
+      },
+    })
+
+    expect(response.statusCode).toBe(409)
+    expect(response.json()).toEqual({
+      error: 'Expected workspace revision 7, found 0',
+      expectedRevision: 7,
+      actualRevision: 0,
+    })
+    expect(store.read()).toEqual(before)
+    expect(store.listChangeSets()).toEqual([])
+    expect(store.commitCount).toBe(0)
+  })
+
+  it('maps undo conflicts to 409 and preserves current state and history', async () => {
+    const { app, service, store } = createApi()
+    const created = service.execute(
+      { type: 'ai', id: 'assistant' },
+      {
+        expectedRevision: 0,
+        operations: [
+          { type: 'task.create', input: { id: 'undo-target', title: 'Original' } },
+        ],
+      },
+    )
+    service.execute(HUMAN_ACTOR, {
+      expectedRevision: 1,
+      operations: [
+        { type: 'task.update', taskId: 'undo-target', patch: { title: 'Later edit' } },
+      ],
+    })
+    const before = store.read()
+    const history = store.listChangeSets()
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      payload: {
+        expectedRevision: 2,
+        operations: [{ type: 'changeset.undo', changeSetId: created.changeSetId }],
+      },
+    })
+
+    expect(response.statusCode).toBe(409)
+    expect(response.json().error).toContain('Cannot undo changeset change-set-1')
+    expect(store.read()).toEqual(before)
+    expect(store.listChangeSets()).toEqual(history)
+    expect(store.commitCount).toBe(2)
+  })
+
+  it('serves the configured web root without letting static files shadow the API', async () => {
+    const directory = makeTemporaryDirectory()
+    const webRoot = join(directory, 'web')
+    mkdirSync(join(webRoot, 'api'), { recursive: true })
+    writeFileSync(join(webRoot, 'index.html'), '<h1>Local workbench</h1>')
+    writeFileSync(join(webRoot, 'api', 'health'), 'forged health response')
+    writeFileSync(join(webRoot, 'api', 'private.txt'), 'must not be public')
+    const { app } = createApi([], webRoot)
+
+    const index = await app.inject({ method: 'GET', url: '/' })
+    const health = await app.inject({ method: 'GET', url: '/api/health' })
+    const unknownApi = await app.inject({ method: 'GET', url: '/api/private.txt' })
+    const encodedApi = await app.inject({ method: 'GET', url: '/%61pi/private.txt' })
+
+    expect(index.statusCode).toBe(200)
+    expect(index.body).toBe('<h1>Local workbench</h1>')
+    expect(health.statusCode).toBe(200)
+    expect(health.json()).toEqual({ status: 'ok' })
+    expect(unknownApi.statusCode).toBe(404)
+    expect(unknownApi.body).not.toContain('must not be public')
+    expect(encodedApi.statusCode).toBe(404)
+    expect(encodedApi.body).not.toContain('must not be public')
+  })
+
+  it('does not serve files outside the configured static root', async () => {
+    const directory = makeTemporaryDirectory()
+    const webRoot = join(directory, 'web')
+    mkdirSync(webRoot, { recursive: true })
+    writeFileSync(join(directory, 'outside.txt'), 'outside secret')
+    const { app } = createApi([], webRoot)
+
+    const response = await app.inject({ method: 'GET', url: '/%2e%2e/outside.txt' })
+
+    expect(response.statusCode).not.toBe(200)
+    expect(response.body).not.toContain('outside secret')
+  })
+})

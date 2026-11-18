@@ -9,7 +9,13 @@ import {
   type Operation,
   type TaskPatch,
 } from '../shared/commands'
-import { HUMAN_ACTOR, type Actor, type ProgressEntry, type Task } from '../shared/model'
+import {
+  HUMAN_ACTOR,
+  type Actor,
+  type Dependency,
+  type ProgressEntry,
+  type Task,
+} from '../shared/model'
 import { getStageRank, getWorkflow } from '../shared/workflows'
 import type { Store } from './store'
 
@@ -27,7 +33,8 @@ export class PermissionDenied extends Error {
   }
 }
 
-export type CommandIdKind = 'change-set' | 'task' | 'criterion' | 'checklist-item' | 'progress-entry'
+export type CommandIdKind =
+  | 'change-set' | 'task' | 'criterion' | 'checklist-item' | 'dependency' | 'progress-entry'
 
 export interface CommandServiceOptions {
   createId?: (kind: CommandIdKind) => string
@@ -62,6 +69,27 @@ function requiredCriteriaSatisfied(task: Task): boolean {
   return task.criteria.every((criterion) => !criterion.required || criterion.satisfied)
 }
 
+function assertAcyclicDependencies(dependencies: Dependency[]): void {
+  const successors = new Map<string, string[]>()
+  for (const dependency of dependencies) {
+    const taskSuccessors = successors.get(dependency.predecessorId) ?? []
+    taskSuccessors.push(dependency.successorId)
+    successors.set(dependency.predecessorId, taskSuccessors)
+  }
+
+  const visiting = new Set<string>()
+  const visited = new Set<string>()
+  const visit = (taskId: string): void => {
+    if (visiting.has(taskId)) throw new ValidationError('Dependencies cannot contain a cycle')
+    if (visited.has(taskId)) return
+    visiting.add(taskId)
+    for (const successorId of successors.get(taskId) ?? []) visit(successorId)
+    visiting.delete(taskId)
+    visited.add(taskId)
+  }
+  for (const taskId of successors.keys()) visit(taskId)
+}
+
 function assertValidPlannedRange(task: Task): void {
   if (task.plannedStart !== null && task.plannedEnd !== null
     && task.plannedStart > task.plannedEnd) {
@@ -94,6 +122,7 @@ export class CommandService {
     const revision = snapshot.revision + 1
     const timestamp = this.now()
     const taskChanges = new Map<string, EntityChange>()
+    const dependencyChanges = new Map<string, EntityChange>()
     const progressChanges = new Map<string, EntityChange>()
 
     const requireTask = (taskId: string): Task => {
@@ -113,6 +142,20 @@ export class CommandService {
         entityId: task.id,
         before,
         after: clone(task),
+      })
+    }
+
+    const recordDependency = (
+      dependencyId: string,
+      before: Dependency | null,
+      after: Dependency | null,
+    ): void => {
+      const previousChange = dependencyChanges.get(dependencyId)
+      dependencyChanges.set(dependencyId, {
+        entityType: 'dependency',
+        entityId: dependencyId,
+        before: previousChange ? previousChange.before : clone(before),
+        after: clone(after),
       })
     }
 
@@ -420,6 +463,42 @@ export class CommandService {
           })
           break
         }
+        case 'dependency.add': {
+          requireTask(operation.predecessorId)
+          requireTask(operation.successorId)
+          if (operation.predecessorId === operation.successorId) {
+            throw new ValidationError('A task cannot depend on itself')
+          }
+          if (draft.dependencies.some((dependency) =>
+            dependency.predecessorId === operation.predecessorId
+            && dependency.successorId === operation.successorId)) {
+            throw new ValidationError('Dependency already exists')
+          }
+          const dependency: Dependency = {
+            id: this.createId('dependency'),
+            predecessorId: operation.predecessorId,
+            successorId: operation.successorId,
+            kind: 'finish-to-start',
+            source: operation.source,
+            revision,
+          }
+          if (draft.dependencies.some((candidate) => candidate.id === dependency.id)) {
+            throw new ValidationError(`Dependency already exists: ${dependency.id}`)
+          }
+          draft.dependencies.push(dependency)
+          assertAcyclicDependencies(draft.dependencies)
+          recordDependency(dependency.id, null, dependency)
+          break
+        }
+        case 'dependency.remove': {
+          const index = draft.dependencies.findIndex(
+            (dependency) => dependency.id === operation.dependencyId,
+          )
+          if (index < 0) throw new ValidationError(`Dependency not found: ${operation.dependencyId}`)
+          const [dependency] = draft.dependencies.splice(index, 1)
+          recordDependency(dependency.id, dependency, null)
+          break
+        }
         default:
           throw new ValidationError(`Unsupported operation: ${operation.type}`)
       }
@@ -433,6 +512,7 @@ export class CommandService {
       operations: clone(parsed.operations),
       changes: [
         ...Array.from(taskChanges.values(), (change) => clone(change)),
+        ...Array.from(dependencyChanges.values(), (change) => clone(change)),
         ...Array.from(progressChanges.values(), (change) => clone(change)),
       ],
       createdAt: timestamp,

@@ -1,7 +1,14 @@
 import { CommandService } from '../src/server/command-service'
 import { RevisionConflict, type Store } from '../src/server/store'
 import type { ChangeSet, CommandEnvelope, Operation } from '../src/shared/commands'
-import { HUMAN_ACTOR, type Actor, type ProgressEntry, type Task, type WorkspaceSnapshot } from '../src/shared/model'
+import {
+  HUMAN_ACTOR,
+  type Actor,
+  type Dependency,
+  type ProgressEntry,
+  type Task,
+  type WorkspaceSnapshot,
+} from '../src/shared/model'
 
 export const COMMAND_NOW = '2026-02-01T10:00:00.000Z'
 
@@ -46,6 +53,15 @@ export class MemoryStore implements Store {
           const task = clone(change.after) as Task
           if (index >= 0) next.tasks[index] = task
           else next.tasks.push(task)
+        }
+      } else if (change.entityType === 'dependency') {
+        const index = next.dependencies.findIndex((dependency) => dependency.id === change.entityId)
+        if (change.after === null) {
+          if (index >= 0) next.dependencies.splice(index, 1)
+        } else {
+          const dependency = clone(change.after) as Dependency
+          if (index >= 0) next.dependencies[index] = dependency
+          else next.dependencies.push(dependency)
         }
       } else if (change.entityType === 'progress-entry') {
         const index = next.progressEntries.findIndex((entry) => entry.id === change.entityId)

@@ -123,6 +123,40 @@ describe('task creation', () => {
   })
 })
 
+describe('waiting validation', () => {
+  it('requires waiting person and start with Chinese field-specific messages before one atomic save', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    render(<TaskEditor task={null} submitCommand={submitCommand} />)
+
+    await user.type(screen.getByLabelText('任务标题'), '等待检视')
+    await user.type(screen.getByLabelText('等待说明'), '等待反馈')
+    expect(screen.getByLabelText('等待对象')).toBeRequired()
+    expect(screen.getByLabelText('等待开始')).toBeRequired()
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('等待对象不能为空')
+    expect(submitCommand).not.toHaveBeenCalled()
+
+    await user.type(screen.getByLabelText('等待对象'), '检视人甲')
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('等待开始日期无效')
+    expect(submitCommand).not.toHaveBeenCalled()
+
+    await user.type(screen.getByLabelText('等待开始'), '2026-11-18')
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+    expect(submittedOperations(submitCommand)).toEqual([{
+      type: 'task.create',
+      input: expect.objectContaining({
+        title: '等待检视',
+        waitingFor: {
+          person: '检视人甲', since: '2026-11-18', nextFollowUp: null, note: '等待反馈',
+        },
+      }),
+    }])
+  })
+})
+
 describe('task editing', () => {
   it('edits fields and adds/marks criteria and checklist items in one atomic batch without mutating the task', async () => {
     const task = makeTask({
@@ -295,6 +329,53 @@ describe('human workflow controls', () => {
       entry: {
         kind: 'human-report',
         summary: '开发及编译完成',
+        observedStageId: 'self-review',
+      },
+    }])
+  })
+
+  it('uses the refreshed stage for an untouched report target', async () => {
+    const openingTask = makeTask({ templateId: 'development', stageId: 'build' })
+    const refreshedTask: Task = { ...openingTask, stageId: 'review', revision: 1 }
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { rerender } = render(<TaskEditor task={openingTask} submitCommand={submitCommand} />)
+
+    rerender(<TaskEditor task={refreshedTask} submitCommand={submitCommand} />)
+    await user.type(screen.getByLabelText('汇报说明'), '同步其他窗口的新阶段')
+    await user.click(screen.getByRole('button', { name: '提交人工汇报' }))
+
+    expect(submittedOperations(submitCommand)).toEqual([{
+      type: 'progress.add',
+      taskId: 'task-1',
+      moveToStage: true,
+      entry: {
+        kind: 'human-report',
+        summary: '同步其他窗口的新阶段',
+        observedStageId: 'review',
+      },
+    }])
+  })
+
+  it('preserves a deliberately selected report target across snapshot refreshes', async () => {
+    const openingTask = makeTask({ templateId: 'development', stageId: 'build' })
+    const refreshedTask: Task = { ...openingTask, stageId: 'review', revision: 1 }
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { rerender } = render(<TaskEditor task={openingTask} submitCommand={submitCommand} />)
+
+    await user.selectOptions(screen.getByLabelText('汇报所达阶段'), 'self-review')
+    rerender(<TaskEditor task={refreshedTask} submitCommand={submitCommand} />)
+    await user.type(screen.getByLabelText('汇报说明'), '保留用户选择的阶段')
+    await user.click(screen.getByRole('button', { name: '提交人工汇报' }))
+
+    expect(submittedOperations(submitCommand)).toEqual([{
+      type: 'progress.add',
+      taskId: 'task-1',
+      moveToStage: true,
+      entry: {
+        kind: 'human-report',
+        summary: '保留用户选择的阶段',
         observedStageId: 'self-review',
       },
     }])

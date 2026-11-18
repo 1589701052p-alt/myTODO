@@ -57,6 +57,49 @@ describe('CommandService task commands', () => {
     })
   })
 
+  it('assigns root tasks consecutive next-sibling orders in the current draft', () => {
+    const harness = createCommandHarness([
+      makeTask({ id: 'existing-root', order: 4 }),
+      makeTask({ id: 'unrelated-child', parentId: 'existing-root', order: 20 }),
+    ])
+
+    harness.execute([
+      { type: 'task.create', input: { title: 'Next root' } },
+      { type: 'task.create', input: { title: 'Following root' } },
+    ])
+
+    expect(harness.store.read().tasks.filter((task) => task.parentId === null).map((task) => ({
+      id: task.id, order: task.order,
+    }))).toEqual([
+      { id: 'existing-root', order: 4 },
+      { id: 'task-1', order: 5 },
+      { id: 'task-2', order: 6 },
+    ])
+  })
+
+  it('assigns nested tasks consecutive next-sibling orders in the current draft', () => {
+    const harness = createCommandHarness([
+      makeTask({ id: 'parent' }),
+      makeTask({ id: 'child-low', parentId: 'parent', order: 2 }),
+      makeTask({ id: 'child-high', parentId: 'parent', order: 9 }),
+      makeTask({ id: 'other-root', order: 30 }),
+    ])
+
+    harness.execute([
+      { type: 'task.create', input: { title: 'Next child', parentId: 'parent' } },
+      { type: 'task.create', input: { title: 'Following child', parentId: 'parent' } },
+    ])
+
+    expect(harness.store.read().tasks.filter((task) => task.parentId === 'parent').map((task) => ({
+      id: task.id, order: task.order,
+    }))).toEqual([
+      { id: 'child-low', order: 2 },
+      { id: 'child-high', order: 9 },
+      { id: 'task-1', order: 10 },
+      { id: 'task-2', order: 11 },
+    ])
+  })
+
   it('starts a development task at the clarify stage', () => {
     const harness = createCommandHarness()
 

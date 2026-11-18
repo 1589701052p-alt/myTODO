@@ -30,30 +30,47 @@ export class SQLiteStore implements Store {
       mkdirSync(dirname(resolve(path)), { recursive: true })
     }
     this.db = new DatabaseSync(path)
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS meta (
-        key TEXT PRIMARY KEY,
-        value INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS tasks (
-        id TEXT PRIMARY KEY,
-        json TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS dependencies (
-        id TEXT PRIMARY KEY,
-        json TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS progress_entries (
-        id TEXT PRIMARY KEY,
-        json TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS changesets (
-        id TEXT PRIMARY KEY,
-        json TEXT NOT NULL
-      );
-      INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', 1);
-      INSERT OR IGNORE INTO meta (key, value) VALUES ('workspace_revision', 0);
-    `)
+    try {
+      const existingTables = this.db.prepare(`
+        SELECT name FROM sqlite_master
+        WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+      `).all() as unknown as { name: string }[]
+      if (existingTables.length > 0) {
+        const versionRow = existingTables.some((table) => table.name === 'meta')
+          ? this.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as unknown as MetaRow | undefined
+          : undefined
+        if (versionRow?.value !== 1) {
+          throw new Error(`Unsupported SQLite schema_version ${versionRow?.value ?? 'missing'}; expected 1`)
+        }
+      }
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS meta (
+          key TEXT PRIMARY KEY,
+          value INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS tasks (
+          id TEXT PRIMARY KEY,
+          json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS dependencies (
+          id TEXT PRIMARY KEY,
+          json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS progress_entries (
+          id TEXT PRIMARY KEY,
+          json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS changesets (
+          id TEXT PRIMARY KEY,
+          json TEXT NOT NULL
+        );
+        INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', 1);
+        INSERT OR IGNORE INTO meta (key, value) VALUES ('workspace_revision', 0);
+      `)
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
   }
 
   read(): WorkspaceSnapshot {

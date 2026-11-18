@@ -148,10 +148,11 @@ function BoardCard({
   const heading = showWorkflowStage
     ? `${title}（${workflow.label} · ${stage?.label ?? task.stageId}）`
     : title
+  const inactive = task.lifecycle === 'done' || task.lifecycle === 'archived'
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: task.id,
     data: { taskId: task.id, templateId: task.templateId },
-    disabled: submitting,
+    disabled: submitting || inactive,
   })
   const style: CSSProperties = {
     transform: transform
@@ -175,7 +176,7 @@ function BoardCard({
           type="button"
           className="drag-handle"
           aria-label={`拖动任务：${title}`}
-          disabled={submitting}
+          disabled={submitting || inactive}
           {...listeners}
           {...attributes}
         >
@@ -200,7 +201,7 @@ function BoardCard({
           <select
             aria-label={`调整阶段：${title}`}
             value={task.stageId}
-            disabled={submitting}
+            disabled={submitting || inactive}
             onChange={(event) => onStageChange(task.id, task.templateId, event.target.value)}
           >
             {workflow.stages.map((stage) => (
@@ -303,7 +304,8 @@ export function BoardView({
     if (submitting) return
     const task = snapshot.tasks.find((candidate) => candidate.id === taskId)
     const stage = getWorkflow(templateId).stages.find((candidate) => candidate.id === stageId)
-    if (!task || task.templateId !== templateId || !stage || task.stageId === stageId) return
+    if (!task || task.templateId !== templateId || !stage || task.stageId === stageId
+      || task.lifecycle === 'done' || task.lifecycle === 'archived') return
     void submitCommand([{
       type: 'task.stage.change',
       taskId,

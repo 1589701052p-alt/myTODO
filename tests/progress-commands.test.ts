@@ -313,6 +313,28 @@ describe('CommandService truthful progress and owner completion', () => {
     expect(harness.store.listChangeSets()).toEqual([])
   })
 
+  it.each(['done', 'archived'] as const)('rejects stage changes for %s tasks without writing', (lifecycle) => {
+    const task = makeTask({ lifecycle, stageId: 'acceptance' })
+    const harness = createCommandHarness([task])
+    const operations: Operation[] = [
+      {
+        type: 'task.stage.change', taskId: task.id, stageId: 'work',
+        source: 'human-report', summary: 'Attempt to reopen through a stage change',
+      },
+      {
+        type: 'progress.add', taskId: task.id, moveToStage: true,
+        entry: { kind: 'human-report', summary: 'Attempt to reopen through a report', observedStageId: 'work' },
+      },
+    ]
+
+    for (const operation of operations) {
+      expect(() => harness.execute([operation])).toThrow(ValidationError)
+    }
+    expect(harness.store.read().tasks).toEqual([task])
+    expect(harness.store.listChangeSets()).toEqual([])
+    expect(harness.store.commitCount).toBe(0)
+  })
+
   it('owner accepts or overrides', () => {
     const outsideAcceptance = makeTask({
       criteria: [{ id: 'criterion-1', text: 'Done', required: true, satisfied: true }],

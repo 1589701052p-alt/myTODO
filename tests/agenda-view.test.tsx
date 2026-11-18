@@ -69,9 +69,9 @@ describe('AgendaView', () => {
 
   it('persists the WIP preference and warns without hiding or reordering ready work', () => {
     const input = snapshot([
-      makeTask({ id: 'c', title: '第三项', order: 3 }),
-      makeTask({ id: 'a', title: '第一项', order: 1 }),
-      makeTask({ id: 'b', title: '第二项', order: 2 }),
+      makeTask({ id: 'c', title: '第三项', order: 3, nextAction: '执行第三项' }),
+      makeTask({ id: 'a', title: '第一项', order: 1, nextAction: '执行第一项' }),
+      makeTask({ id: 'b', title: '第二项', order: 2, nextAction: '执行第二项' }),
     ])
     const view = render(<AgendaView snapshot={input} />)
     const readySection = () => screen.getByRole('region', { name: '可推进工作' })

@@ -44,6 +44,78 @@ describe('local workbench API', () => {
     expect(response.json()).toEqual({ status: 'ok' })
   })
 
+  it.each([
+    '/api/health',
+    '/api/snapshot',
+    '/api/changesets',
+    '/api/export/json',
+    '/api/export/markdown',
+  ])('rejects a hostile Host without serving %s', async (url) => {
+    const { app } = createApi([makeTask({ title: 'Owner-only data' })])
+
+    const response = await app.inject({
+      method: 'GET', url, headers: { host: 'owner-data.attacker.example' },
+    })
+
+    expect(response.statusCode).toBe(403)
+    expect(response.body).not.toContain('Owner-only data')
+  })
+
+  it('rejects a hostile Origin on local API reads', async () => {
+    const { app } = createApi([makeTask({ title: 'Owner-only data' })])
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/snapshot',
+      headers: { host: '127.0.0.1:3210', origin: 'http://owner-data.attacker.example' },
+    })
+
+    expect(response.statusCode).toBe(403)
+    expect(response.body).not.toContain('Owner-only data')
+  })
+
+  it.each([
+    { header: 'host', value: 'commands.attacker.example' },
+    { header: 'origin', value: 'http://commands.attacker.example' },
+  ])('rejects a hostile $header command without writing', async ({ header, value }) => {
+    const { app, store } = createApi()
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      headers: { host: '127.0.0.1:3210', [header]: value },
+      payload: {
+        expectedRevision: 0,
+        operations: [{ type: 'task.create', input: { id: 'hostile', title: 'Must not persist' } }],
+      },
+    })
+
+    expect(response.statusCode).toBe(403)
+    expect(store.read()).toEqual({ revision: 0, tasks: [], dependencies: [], progressEntries: [] })
+    expect(store.commitCount).toBe(0)
+  })
+
+  it.each([
+    { name: 'production', host: '127.0.0.1:3210', origin: 'http://127.0.0.1:3210' },
+    { name: 'Vite proxy', host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173' },
+    { name: 'localhost Vite proxy', host: 'localhost:5173', origin: 'http://localhost:5173' },
+  ])('allows documented $name browser access', async ({ host, origin }) => {
+    const { app } = createApi()
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      headers: { host, origin },
+      payload: {
+        expectedRevision: 0,
+        operations: [{ type: 'task.create', input: { id: 'allowed', title: 'Allowed local command' } }],
+      },
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json().result.changedTaskIds).toEqual(['allowed'])
+  })
+
   it('returns the current workspace snapshot', async () => {
     const task = makeTask({ title: 'Snapshot task' })
     const { app, store } = createApi([task])
@@ -146,6 +218,35 @@ describe('local workbench API', () => {
     expect(response.json()).toEqual({ error: 'Task not found: missing' })
     expect(store.read()).toEqual(before)
     expect(store.listChangeSets()).toEqual([])
+    expect(store.commitCount).toBe(0)
+  })
+
+  it.each([
+    {
+      field: 'person',
+      waitingFor: { person: '', since: '2026-11-18', nextFollowUp: null, note: '等待反馈' },
+      message: '等待对象不能为空',
+    },
+    {
+      field: 'since',
+      waitingFor: { person: '检视人甲', since: '', nextFollowUp: null, note: '等待反馈' },
+      message: '等待开始日期无效',
+    },
+  ])('returns an actionable Chinese validation message for waiting $field', async ({ waitingFor, message }) => {
+    const { app, store } = createApi()
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      payload: {
+        expectedRevision: 0,
+        operations: [{ type: 'task.create', input: { title: '等待任务', waitingFor } }],
+      },
+    })
+
+    expect(response.statusCode).toBe(400)
+    expect(response.json().error).toContain(message)
+    expect(store.read()).toEqual({ revision: 0, tasks: [], dependencies: [], progressEntries: [] })
     expect(store.commitCount).toBe(0)
   })
 

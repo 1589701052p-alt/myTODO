@@ -23,10 +23,10 @@ describe('buildAgenda eligibility', () => {
         person: 'Parent reviewer', since: '2026-11-01', nextFollowUp: null, note: '',
       },
     })
-    const child = makeTask({ id: 'child', parentId: 'parent', title: '叶子任务' })
-    const predecessor = makeTask({ id: 'predecessor', title: '前置任务' })
+    const child = makeTask({ id: 'child', parentId: 'parent', title: '叶子任务', nextAction: '执行子任务' })
+    const predecessor = makeTask({ id: 'predecessor', title: '前置任务', nextAction: '完成前置' })
     const blocked = makeTask({ id: 'blocked', title: '受阻任务' })
-    const suggested = makeTask({ id: 'suggested', title: '建议依赖不阻塞' })
+    const suggested = makeTask({ id: 'suggested', title: '建议依赖不阻塞', nextAction: '执行建议支线' })
     const waiting = makeTask({
       id: 'waiting', title: '等待任务', waitingFor: {
         person: 'Reviewer', since: '2026-11-01', nextFollowUp: null, note: '',
@@ -58,17 +58,46 @@ describe('buildAgenda eligibility', () => {
 })
 
 describe('buildAgenda ordering and explanations', () => {
+  it('does not count a converging successor while another confirmed predecessor is unfinished', () => {
+    const first = makeTask({ id: 'a', title: 'A', nextAction: '完成 A' })
+    const unrelated = makeTask({ id: 'b', title: 'B', nextAction: '完成 B' })
+    const converging = makeTask({ id: 'c', title: 'C', nextAction: '完成 C' })
+
+    const agenda = buildAgenda(snapshot([first, unrelated, converging], [
+      dependency('a-c', 'a', 'c'),
+      dependency('b-c', 'b', 'c'),
+    ]))
+
+    expect(agenda.ready.map((item) => item.task.id)).toEqual(['a', 'b'])
+    expect(agenda.blocked.map((item) => item.task.id)).toEqual(['c'])
+    expect(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
+      .not.toContain('完成后可解锁 1 项工作')
+    expect(agenda.ready.find((item) => item.task.id === 'b')?.reasons)
+      .not.toContain('完成后可解锁 1 项工作')
+  })
+
+  it('keeps blank next actions out of ready and surfaces them for clarification', () => {
+    const blank = makeTask({ id: 'blank', title: '待澄清', nextAction: '  \n' })
+    const actionable = makeTask({ id: 'actionable', title: '可执行', nextAction: '编写测试' })
+
+    const agenda = buildAgenda(snapshot([blank, actionable]))
+
+    expect(agenda.ready.map((item) => item.task.id)).toEqual(['actionable'])
+    expect(agenda.blocked.map((item) => item.task.id)).toEqual(['blank'])
+    expect(agenda.blocked[0]?.reasons).toContain('缺少下一行动，请先补充具体行动')
+  })
+
   it('sorts by priority, hard deadline, transitive unlock count, then sibling order', () => {
     const tasks = [
-      makeTask({ id: 'low', priority: 'low', hardDue: '2026-11-01', order: 0 }),
-      makeTask({ id: 'normal-no-unlock', order: 0 }),
-      makeTask({ id: 'normal-unlock-1', order: 1 }),
-      makeTask({ id: 'normal-unlock-2', order: 2 }),
-      makeTask({ id: 'normal-date', hardDue: '2026-11-19', order: 3 }),
-      makeTask({ id: 'high-no-date', priority: 'high', order: 0 }),
-      makeTask({ id: 'high-later', priority: 'high', hardDue: '2026-11-21', order: 0 }),
-      makeTask({ id: 'high-early', priority: 'high', hardDue: '2026-11-20', order: 9 }),
-      makeTask({ id: 'urgent', priority: 'urgent', order: 9 }),
+      makeTask({ id: 'low', priority: 'low', hardDue: '2026-11-01', order: 0, nextAction: '执行低优先级' }),
+      makeTask({ id: 'normal-no-unlock', order: 0, nextAction: '执行普通任务' }),
+      makeTask({ id: 'normal-unlock-1', order: 1, nextAction: '解锁一项' }),
+      makeTask({ id: 'normal-unlock-2', order: 2, nextAction: '解锁两项' }),
+      makeTask({ id: 'normal-date', hardDue: '2026-11-19', order: 3, nextAction: '执行 dated 任务' }),
+      makeTask({ id: 'high-no-date', priority: 'high', order: 0, nextAction: '执行高优先级' }),
+      makeTask({ id: 'high-later', priority: 'high', hardDue: '2026-11-21', order: 0, nextAction: '执行 later 任务' }),
+      makeTask({ id: 'high-early', priority: 'high', hardDue: '2026-11-20', order: 9, nextAction: '执行 early 任务' }),
+      makeTask({ id: 'urgent', priority: 'urgent', order: 9, nextAction: '执行紧急任务' }),
       makeTask({ id: 'unlock-2-child' }),
       makeTask({ id: 'unlock-2-grandchild' }),
       makeTask({ id: 'unlock-1-child' }),
@@ -93,7 +122,7 @@ describe('buildAgenda ordering and explanations', () => {
   })
 
   it('deduplicates transitive confirmed successors and emits deadline and unlock reasons', () => {
-    const first = makeTask({ id: 'first', hardDue: '2026-11-20' })
+    const first = makeTask({ id: 'first', hardDue: '2026-11-20', nextAction: '完成首个任务' })
     const middle = makeTask({ id: 'middle' })
     const last = makeTask({ id: 'last' })
     const done = makeTask({ id: 'done', lifecycle: 'done' })
@@ -117,9 +146,9 @@ describe('buildAgenda ordering and explanations', () => {
   })
 
   it('does not count work beyond an already completed dependency link', () => {
-    const first = makeTask({ id: 'first' })
+    const first = makeTask({ id: 'first', nextAction: '完成首个任务' })
     const done = makeTask({ id: 'done', lifecycle: 'done' })
-    const alreadyReady = makeTask({ id: 'already-ready' })
+    const alreadyReady = makeTask({ id: 'already-ready', nextAction: '执行已就绪任务' })
     const agenda = buildAgenda(snapshot([first, done, alreadyReady], [
       dependency('first-done', 'first', 'done'),
       dependency('done-ready', 'done', 'already-ready'),

@@ -236,12 +236,15 @@ export class CommandService {
         throw new ValidationError(`Invalid workflow stage: ${stageId}`)
       }
 
+      const movesStage = targetRank !== currentRank
+      if (movesStage && (task.lifecycle === 'done' || task.lifecycle === 'archived')) {
+        throw new ValidationError('已完成或已归档的任务不能变更阶段')
+      }
       if (input.kind === 'external-evidence' && targetRank < currentRank) {
         recordProgress(task, { ...input, observedStageId: stageId }, true)
         return
       }
 
-      const movesStage = targetRank !== currentRank
       if (movesStage && targetStage.requiresOwnerCompletion
         && !requiredCriteriaSatisfied(task) && !isLocalOwner(actor)) {
         throw new PermissionDenied('Acceptance requires satisfied required criteria or the local owner')
@@ -285,7 +288,12 @@ export class CommandService {
         id,
         parentId: parentId ?? null,
         originTaskId: originTaskId ?? null,
-        order: 0,
+        order: draft.tasks.reduce(
+          (nextOrder, sibling) => sibling.parentId === (parentId ?? null)
+            ? Math.max(nextOrder, sibling.order + 1)
+            : nextOrder,
+          0,
+        ),
         title: editableInput.title,
         description: '',
         outcome: '',

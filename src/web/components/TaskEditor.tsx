@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import type { Operation, TaskCreateInput, TaskPatch } from '../../shared/commands'
 import type {
   ChecklistItem,
@@ -69,9 +69,13 @@ function nullableMinutes(value: string): number | null {
   return value === '' ? null : Number(value)
 }
 
-function buildFields(draft: EditorDraft): TaskCreateInput {
-  const hasWaiting = draft.waitingPerson !== '' || draft.waitingSince !== ''
+function hasWaitingInput(draft: EditorDraft): boolean {
+  return draft.waitingPerson !== '' || draft.waitingSince !== ''
     || draft.waitingNextFollowUp !== '' || draft.waitingNote !== ''
+}
+
+function buildFields(draft: EditorDraft): TaskCreateInput {
+  const hasWaiting = hasWaitingInput(draft)
 
   return {
     title: draft.title,
@@ -121,11 +125,17 @@ export function TaskEditor({
   const [checklist, setChecklist] = useState<ChecklistDraft[]>(() =>
     task?.checklist.map((item) => ({ ...item })) ?? [])
   const [reportStage, setReportStage] = useState(task?.stageId ?? '')
+  const [reportStageTouched, setReportStageTouched] = useState(false)
   const [reportSummary, setReportSummary] = useState('')
   const [moveToStage, setMoveToStage] = useState(true)
   const [overrideReason, setOverrideReason] = useState('')
   const [completionError, setCompletionError] = useState('')
+  const [saveError, setSaveError] = useState('')
   const aiDescriptionId = useId()
+
+  useEffect(() => {
+    if (!reportStageTouched) setReportStage(task?.stageId ?? '')
+  }, [task?.stageId, reportStageTouched])
 
   const updateDraft = <Key extends keyof EditorDraft>(key: Key, value: EditorDraft[Key]) => {
     setDraft((current) => ({ ...current, [key]: value }))
@@ -133,6 +143,15 @@ export function TaskEditor({
 
   const save = async (event: FormEvent) => {
     event.preventDefault()
+    setSaveError('')
+    if (hasWaitingInput(draft) && !draft.waitingPerson.trim()) {
+      setSaveError('等待对象不能为空，请填写等待对象或清空所有等待字段。')
+      return
+    }
+    if (hasWaitingInput(draft) && !draft.waitingSince) {
+      setSaveError('等待开始日期无效，请填写有效的 YYYY-MM-DD 日期。')
+      return
+    }
     const fields = buildFields(draft)
     const operations: Operation[] = []
 
@@ -225,6 +244,8 @@ export function TaskEditor({
   }
 
   const workflow = getWorkflow(draft.templateId)
+  const hasWaiting = hasWaitingInput(draft)
+  const waitingIncomplete = hasWaiting && (!draft.waitingPerson.trim() || !draft.waitingSince)
 
   return (
     <section className="task-editor" aria-label={task ? `编辑任务：${task.title}` : '新建任务编辑器'}>
@@ -233,7 +254,7 @@ export function TaskEditor({
         {onCancel && <button type="button" className="secondary-button" onClick={onCancel}>取消编辑</button>}
       </div>
 
-      <form onSubmit={(event) => { void save(event) }}>
+      <form noValidate={waitingIncomplete} onSubmit={(event) => { void save(event) }}>
         <div className="editor-grid">
           <label>
             任务标题
@@ -332,11 +353,21 @@ export function TaskEditor({
           <div className="editor-grid">
             <label>
               等待对象
-              <input type="text" value={draft.waitingPerson} onChange={(event) => updateDraft('waitingPerson', event.target.value)} />
+              <input
+                type="text"
+                required={hasWaiting}
+                value={draft.waitingPerson}
+                onChange={(event) => updateDraft('waitingPerson', event.target.value)}
+              />
             </label>
             <label>
               等待开始
-              <input type="date" value={draft.waitingSince} onChange={(event) => updateDraft('waitingSince', event.target.value)} />
+              <input
+                type="date"
+                required={hasWaiting}
+                value={draft.waitingSince}
+                onChange={(event) => updateDraft('waitingSince', event.target.value)}
+              />
             </label>
             <label>
               下次跟进
@@ -436,6 +467,7 @@ export function TaskEditor({
           </>
         )}
 
+        {saveError && <p className="field-error" role="alert">{saveError}</p>}
         <button type="submit" className="primary-button" disabled={submitting}>保存修改</button>
       </form>
 
@@ -445,7 +477,13 @@ export function TaskEditor({
           <div className="editor-grid">
             <label>
               汇报所达阶段
-              <select value={reportStage} onChange={(event) => setReportStage(event.target.value)}>
+              <select
+                value={reportStage}
+                onChange={(event) => {
+                  setReportStageTouched(true)
+                  setReportStage(event.target.value)
+                }}
+              >
                 {workflow.stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}
               </select>
             </label>

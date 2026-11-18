@@ -74,14 +74,16 @@ describe('DMF to KMS/SDF parallel-work migration acceptance', () => {
         type: 'task.create',
         input: {
           id: 'mr-sdf-launch', parentId: 'process-start', title: 'MR：SDF 启动入口',
-          templateId: 'development', plannedStart: '2026-11-09', plannedEnd: '2026-11-13',
+          templateId: 'development', nextAction: '核对 SDF 启动入口映射',
+          plannedStart: '2026-11-09', plannedEnd: '2026-11-13',
         },
       },
       {
         type: 'task.create',
         input: {
           id: 'mr-sdf-adapter', parentId: 'process-start', title: 'MR：SDF 接口适配',
-          templateId: 'development', plannedStart: '2026-11-09', plannedEnd: '2026-11-13',
+          templateId: 'development', nextAction: '核对 SDF 接口映射',
+          plannedStart: '2026-11-09', plannedEnd: '2026-11-13',
         },
       },
     ])
@@ -291,7 +293,7 @@ describe('DMF to KMS/SDF parallel-work migration acceptance', () => {
     expect(requireTask(completedSnapshot, 'process-start').lifecycle).toBe('active')
     const readyAfterMerge = buildAgenda(completedSnapshot)
     expect(readyAfterMerge.ready.map((item) => item.task.id)).toEqual([
-      'mr-sdf-adapter', 'mr-sdf-launch',
+      'mr-sdf-launch', 'mr-sdf-adapter',
     ])
     expect(readyAfterMerge.waiting.map((item) => item.task.id)).toEqual(['vm-debug'])
     expect(readyAfterMerge.blocked).toEqual([])

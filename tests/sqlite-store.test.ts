@@ -1,3 +1,6 @@
+import { mkdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { SQLiteStore, RevisionConflict } from '../src/server/sqlite-store'
 import type { ChangeSet, EntityChange } from '../src/shared/commands'
@@ -61,6 +64,27 @@ function initialEntities(): EntityChange[] {
 }
 
 describe('SQLiteStore', () => {
+  it('rejects an unsupported schema_version before initializing or migrating the database', () => {
+    const dataDirectory = join(process.cwd(), 'data')
+    mkdirSync(dataDirectory, { recursive: true })
+    const path = join(dataDirectory, `sqlite-schema-${process.pid}.db`)
+    const database = new DatabaseSync(path)
+    database.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+      INSERT INTO meta (key, value) VALUES ('schema_version', 2);
+    `)
+    database.close()
+
+    expect(() => new SQLiteStore(path)).toThrow('Unsupported SQLite schema_version 2; expected 1')
+
+    const verify = new DatabaseSync(path)
+    const tables = verify.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      .all().map((row) => (row as { name: string }).name)
+    verify.close()
+    expect(tables).toEqual(['meta'])
+    rmSync(path, { force: true })
+  })
+
   it('reads committed task, dependency, and progress entities back', () => {
     const store = new SQLiteStore(':memory:')
     const changeSet = makeChangeSet('changeset-1', 1, initialEntities())

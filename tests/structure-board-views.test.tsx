@@ -276,6 +276,24 @@ describe('draggable board view', () => {
     expect(screen.getByLabelText('调整阶段：MR 42')).toHaveValue('implement')
   })
 
+  it.each(['done', 'archived'] as const)('disables stage controls and drops for %s tasks', async (lifecycle) => {
+    const current = task({ id: lifecycle, title: `${lifecycle}任务`, lifecycle, stageId: 'acceptance' })
+    const submitCommand = successfulSubmit()
+    render(<BoardView snapshot={snapshot([current])} submitCommand={submitCommand} />)
+
+    expect(screen.getByLabelText(`调整阶段：${lifecycle}任务`)).toBeDisabled()
+    expect(screen.getByRole('button', { name: `拖动任务：${lifecycle}任务` })).toBeDisabled()
+    await act(async () => {
+      dragHarness.onDragEnd?.({
+        active: { id: lifecycle, data: { current: { taskId: lifecycle, templateId: 'simple' } } },
+        over: { id: 'simple:work', data: { current: { templateId: 'simple', stageId: 'work' } } },
+      } as unknown as DragEndEvent)
+    })
+
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(screen.getByLabelText(`调整阶段：${lifecycle}任务`)).toHaveValue('acceptance')
+  })
+
   it('ignores a drop into another workflow stage', async () => {
     const current = task({
       id: 'development', title: '开发任务', templateId: 'development', stageId: 'clarify',

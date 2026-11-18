@@ -97,7 +97,7 @@ export const taskPatchSchema = z.object({
   progressMode: z.enum(['human-report', 'ai-verify', 'hybrid']).optional(),
   allowAiStageAdvance: z.boolean().optional(),
   waitingFor: z.object({
-    person: z.string(),
+    person: z.string().min(1).refine((value) => value.trim().length > 0, 'Waiting person is required'),
     since: isoCalendarDateSchema,
     nextFollowUp: nullableDateSchema,
     note: z.string(),

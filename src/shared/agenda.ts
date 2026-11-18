@@ -61,11 +61,15 @@ export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {
   }
 
   const successorIdsByPredecessor = new Map<string, Set<string>>()
+  const predecessorIdsBySuccessor = new Map<string, Set<string>>()
   for (const dependency of snapshot.dependencies) {
     if (dependency.kind !== 'finish-to-start' || dependency.source !== 'human-report') continue
     const successors = successorIdsByPredecessor.get(dependency.predecessorId) ?? new Set<string>()
     successors.add(dependency.successorId)
     successorIdsByPredecessor.set(dependency.predecessorId, successors)
+    const predecessors = predecessorIdsBySuccessor.get(dependency.successorId) ?? new Set<string>()
+    predecessors.add(dependency.predecessorId)
+    predecessorIdsBySuccessor.set(dependency.successorId, predecessors)
   }
 
   const unlockCounts = new Map<string, number>()
@@ -76,9 +80,16 @@ export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {
     while (pending.length > 0) {
       const successorId = pending.pop()
       if (successorId === undefined || visited.has(successorId)) continue
-      visited.add(successorId)
       const successor = tasksById.get(successorId)
-      if (!unfinished(successor)) continue
+      if (!unfinished(successor)) {
+        visited.add(successorId)
+        continue
+      }
+      const predecessors = predecessorIdsBySuccessor.get(successorId) ?? new Set<string>()
+      const willBeUnblocked = Array.from(predecessors).every((predecessorId) =>
+        visited.has(predecessorId) || tasksById.get(predecessorId)?.lifecycle === 'done')
+      if (!willBeUnblocked) continue
+      visited.add(successorId)
       count += 1
       pending.push(...successorIdsByPredecessor.get(successorId) ?? [])
     }
@@ -105,8 +116,13 @@ export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {
     if (unlockCount > 0) reasons.push(`完成后可解锁 ${unlockCount} 项工作`)
     if (task.blockedPeople.length > 0) reasons.push(`阻塞人员：${task.blockedPeople.join('、')}`)
     reasons.push(...availability.reasons)
+    const missingNextAction = !task.nextAction.trim()
+    if (missingNextAction) reasons.push('缺少下一行动，请先补充具体行动')
+    const section = availability.status === 'ready' && missingNextAction
+      ? 'blocked'
+      : availability.status
 
-    sections[availability.status].push({
+    sections[section].push({
       task,
       reasons: Array.from(new Set(reasons)),
       unlockCount,

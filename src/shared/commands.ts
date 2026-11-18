@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import type {
   Actor,
   Dependency,
@@ -57,3 +58,125 @@ export interface ChangeSet {
   id: string; workspaceRevision: number; actor: Actor; reason?: string
   operations: Operation[]; changes: EntityChange[]; createdAt: string; undoOf?: string
 }
+
+const entityIdSchema = z.string().min(1)
+const progressKindSchema = z.enum(['human-report', 'ai-note', 'external-evidence'])
+const externalRefSchema = z.object({
+  kind: z.enum(['repository', 'merge-request', 'ci', 'other']),
+  label: z.string(),
+  url: z.string().optional(),
+  externalId: z.string().optional(),
+}).strict()
+
+export const isoCalendarDateSchema = z.string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected an ISO calendar date (YYYY-MM-DD)')
+  .refine((value) => {
+    const [year, month, day] = value.split('-').map(Number)
+    const date = new Date(`${value}T00:00:00.000Z`)
+    return !Number.isNaN(date.getTime())
+      && date.getUTCFullYear() === year
+      && date.getUTCMonth() + 1 === month
+      && date.getUTCDate() === day
+  }, 'Expected a real ISO calendar date')
+
+const nullableDateSchema = isoCalendarDateSchema.nullable()
+const nullableMinutesSchema = z.number().int().nonnegative().nullable()
+
+export const taskPatchSchema = z.object({
+  title: z.string().optional(),
+  description: z.string().optional(),
+  outcome: z.string().optional(),
+  nextAction: z.string().optional(),
+  priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+  plannedStart: nullableDateSchema.optional(),
+  plannedEnd: nullableDateSchema.optional(),
+  hardDue: nullableDateSchema.optional(),
+  softDue: nullableDateSchema.optional(),
+  estimateMinutes: nullableMinutesSchema.optional(),
+  remainingMinutes: nullableMinutesSchema.optional(),
+  progressMode: z.enum(['human-report', 'ai-verify', 'hybrid']).optional(),
+  allowAiStageAdvance: z.boolean().optional(),
+  waitingFor: z.object({
+    person: z.string(),
+    since: isoCalendarDateSchema,
+    nextFollowUp: nullableDateSchema,
+    note: z.string(),
+  }).strict().nullable().optional(),
+  blockedPeople: z.array(z.string()).optional(),
+  externalRefs: z.array(externalRefSchema).optional(),
+}).strict()
+
+export const taskCreateInputSchema = taskPatchSchema.extend({
+  id: entityIdSchema.optional(),
+  title: z.string(),
+  templateId: z.enum(['development', 'simple']).optional(),
+  parentId: entityIdSchema.nullable().optional(),
+  originTaskId: entityIdSchema.nullable().optional(),
+}).strict()
+
+export const operationSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('task.create'), input: taskCreateInputSchema }).strict(),
+  z.object({
+    type: z.literal('task.update'), taskId: entityIdSchema, patch: taskPatchSchema,
+  }).strict(),
+  z.object({
+    type: z.literal('task.move'), taskId: entityIdSchema,
+    parentId: entityIdSchema.nullable(), order: z.number().int().nonnegative(),
+  }).strict(),
+  z.object({ type: z.literal('task.archive'), taskId: entityIdSchema }).strict(),
+  z.object({
+    type: z.literal('task.stage.change'), taskId: entityIdSchema, stageId: entityIdSchema,
+    source: progressKindSchema, summary: z.string(),
+  }).strict(),
+  z.object({
+    type: z.literal('task.complete'), taskId: entityIdSchema,
+    overrideReason: z.string().optional(),
+  }).strict(),
+  z.object({
+    type: z.literal('criterion.upsert'), taskId: entityIdSchema,
+    criterion: z.object({
+      id: entityIdSchema.optional(), text: z.string(), required: z.boolean(),
+    }).strict(),
+  }).strict(),
+  z.object({
+    type: z.literal('criterion.remove'), taskId: entityIdSchema, criterionId: entityIdSchema,
+  }).strict(),
+  z.object({
+    type: z.literal('criterion.mark'), taskId: entityIdSchema, criterionId: entityIdSchema,
+    satisfied: z.boolean(), source: progressKindSchema,
+  }).strict(),
+  z.object({
+    type: z.literal('checklist.upsert'), taskId: entityIdSchema,
+    item: z.object({
+      id: entityIdSchema.optional(), text: z.string(), done: z.boolean(),
+    }).strict(),
+  }).strict(),
+  z.object({
+    type: z.literal('checklist.remove'), taskId: entityIdSchema, itemId: entityIdSchema,
+  }).strict(),
+  z.object({
+    type: z.literal('dependency.add'), predecessorId: entityIdSchema,
+    successorId: entityIdSchema, source: z.enum(['human-report', 'ai-suggested']),
+  }).strict(),
+  z.object({
+    type: z.literal('dependency.remove'), dependencyId: entityIdSchema,
+  }).strict(),
+  z.object({
+    type: z.literal('progress.add'), taskId: entityIdSchema,
+    moveToStage: z.boolean().optional(),
+    entry: z.object({
+      kind: progressKindSchema,
+      summary: z.string(),
+      observedStageId: entityIdSchema.optional(),
+      externalRef: externalRefSchema.optional(),
+      observedAt: z.string().optional(),
+    }).strict(),
+  }).strict(),
+  z.object({ type: z.literal('changeset.undo'), changeSetId: entityIdSchema }).strict(),
+])
+
+export const commandEnvelopeSchema = z.object({
+  expectedRevision: z.number().int().nonnegative(),
+  reason: z.string().optional(),
+  operations: z.array(operationSchema).min(1),
+}).strict()

@@ -1,0 +1,81 @@
+# Local Workbench
+
+A local, single-owner task workbench for hierarchical goals, development workflows, execution lists, dependencies, explicit-date Gantt projections, change history, undo, and exports.
+
+## Requirements
+
+- **Node.js 24 or newer** (the app uses Node's built-in `node:sqlite` module).
+- npm (included with Node.js).
+
+## Install and run for development
+
+From the project root:
+
+```sh
+npm install
+npm run dev
+```
+
+Open **http://127.0.0.1:5173**. The development command starts both the API server on `127.0.0.1:3210` and the Vite web server on port 5173; Vite proxies `/api` requests to the API server.
+
+## Verify and run the production build
+
+```sh
+npm run check
+npm start
+```
+
+`npm run check` runs TypeScript typechecking, the complete test suite, and the production web build. `npm start` serves the API and the built workbench at **http://127.0.0.1:3210**. Run `npm run build` again after source changes if you use `npm start` without `npm run check`.
+
+Useful smoke endpoints after `npm start`:
+
+- `GET http://127.0.0.1:3210/api/health` returns `{"status":"ok"}`.
+- `GET http://127.0.0.1:3210/` serves the built workbench.
+
+The migration acceptance scenario can also be run on its own:
+
+```sh
+npm test -- tests/migration-scenario.test.ts
+```
+
+## Database location and backup
+
+By default, data is stored in **`data/workbench.db`**, relative to the directory from which the server is started. Set **`WORKBENCH_DB_PATH`** to use another SQLite file. Parent directories are created automatically.
+
+PowerShell example:
+
+```powershell
+$env:WORKBENCH_DB_PATH = "C:\workbench-data\my-workbench.db"
+npm run dev
+```
+
+POSIX shell example:
+
+```sh
+WORKBENCH_DB_PATH=/path/to/my-workbench.db npm run dev
+```
+
+To back up, **stop the app and both development servers first**, then copy the SQLite database file to a safe location. Restore it by copying the backup back to the configured path while the app is still stopped. Do not copy the live database as the backup procedure.
+
+## Exports
+
+Use **导出 JSON** or **导出 Markdown** in the workbench header, or download directly from:
+
+- `GET /api/export/json` (`workbench.json`): versioned JSON (`schemaVersion: 1`) containing the current tasks, dependencies, and progress entries with stable IDs.
+- `GET /api/export/markdown` (`workbench.md`): a Markdown task hierarchy with stable task IDs, stages, lifecycle states, explicit planned dates, dependencies, criteria, and checklists.
+
+Exports reflect the current snapshot; they do not include the changeset history.
+
+## Current AI and connector boundaries
+
+This foundation has **no natural-language AI assistant/adapter, MCP server, repository/CI connector, or external verification job**. External references and evidence are records entered through commands; the app does not fetch or independently verify them. There is no team collaboration service and no automatic scheduler. Gantt dates come only from explicit task dates.
+
+The domain model can attribute command batches to an AI actor for future integrations. AI notes do not advance stages, AI-suggested dependencies do not block readiness, AI cannot complete tasks, and only the local owner can change AI progress policy or undo human changes. The current browser HTTP API always acts as the local owner; it is not an authenticated multi-user or AI integration endpoint. Any future connector must use `CommandService` rather than bypassing domain validation.
+
+## Tests
+
+```sh
+npm test
+```
+
+The suite includes an end-to-end DMF → KMS/SDF migration scenario using the real in-memory SQLite store, command service, readiness and Gantt projections, JSON/Markdown exports, and owner-safe undo of an AI batch.

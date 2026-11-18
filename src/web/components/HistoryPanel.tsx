@@ -6,6 +6,7 @@ import { getChangeSets } from '../api'
 export interface HistoryPanelProps {
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
   submitting?: boolean
+  workspaceRevision: number
 }
 
 type Entity = NonNullable<EntityChange['before']>
@@ -169,9 +170,8 @@ function entityName(change: EntityChange, taskTitles: ReadonlyMap<string, string
 }
 
 function changedFields(before: Entity | null, after: Entity | null): string[] {
-  if (!before || !after) return []
-  const beforeRecord = before as unknown as Record<string, unknown>
-  const afterRecord = after as unknown as Record<string, unknown>
+  const beforeRecord = (before ?? {}) as unknown as Record<string, unknown>
+  const afterRecord = (after ?? {}) as unknown as Record<string, unknown>
   return Array.from(new Set([...Object.keys(beforeRecord), ...Object.keys(afterRecord)]))
     .filter((field) => !['id', 'revision', 'createdAt', 'updatedAt'].includes(field))
     .filter((field) => JSON.stringify(beforeRecord[field]) !== JSON.stringify(afterRecord[field]))
@@ -193,58 +193,61 @@ function EntityChangeSummary({
       <h4>{entityName(change, taskTitles)}</h4>
       {!before || !after ? (
         <p>{before ? '此变更删除了该记录。' : '此变更创建了该记录。'}</p>
-      ) : (
-        <dl className="history-diff-list">
-          {fields.map((field) => (
-            <div className="history-diff-row" key={field}>
-              <dt>{fieldLabels[field] ?? '其他信息'}</dt>
-              <dd>
-                <span>修改前：{formatValue(field, before[field], taskTitles)}</span>
-                <span>修改后：{formatValue(field, after[field], taskTitles)}</span>
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      ) : null}
+      <dl className="history-diff-list">
+        {fields.map((field) => (
+          <div className="history-diff-row" key={field}>
+            <dt>{fieldLabels[field] ?? '其他信息'}</dt>
+            <dd>
+              <span>修改前：{formatValue(field, before?.[field], taskTitles)}</span>
+              <span>修改后：{formatValue(field, after?.[field], taskTitles)}</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
     </section>
   )
 }
 
-export function HistoryPanel({ submitCommand, submitting = false }: HistoryPanelProps) {
+export function HistoryPanel({ submitCommand, submitting = false, workspaceRevision }: HistoryPanelProps) {
   const [changeSets, setChangeSets] = useState<ChangeSet[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [undoingId, setUndoingId] = useState<string | null>(null)
   const mountedRef = useRef(false)
+  const loadSequenceRef = useRef(0)
 
   const loadHistory = useCallback(async () => {
+    const sequence = ++loadSequenceRef.current
     setLoading(true)
     try {
       const next = await getChangeSets()
-      if (!mountedRef.current) return
+      if (!mountedRef.current || sequence !== loadSequenceRef.current) return
       setChangeSets(next)
       setError(null)
     } catch (loadError) {
-      if (!mountedRef.current) return
+      if (!mountedRef.current || sequence !== loadSequenceRef.current) return
       setError(loadError instanceof Error && loadError.message
         ? loadError.message
         : '无法加载修改历史，请稍后重试')
     } finally {
-      if (mountedRef.current) setLoading(false)
+      if (mountedRef.current && sequence === loadSequenceRef.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
     mountedRef.current = true
     void loadHistory()
-    return () => { mountedRef.current = false }
-  }, [loadHistory])
+    return () => {
+      mountedRef.current = false
+      loadSequenceRef.current += 1
+    }
+  }, [loadHistory, workspaceRevision])
 
   const undo = async (changeSetId: string) => {
     setUndoingId(changeSetId)
     try {
-      const succeeded = await submitCommand([{ type: 'changeset.undo', changeSetId }])
-      if (succeeded) await loadHistory()
+      await submitCommand([{ type: 'changeset.undo', changeSetId }])
     } finally {
       if (mountedRef.current) setUndoingId(null)
     }

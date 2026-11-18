@@ -91,6 +91,7 @@ export default function App() {
             <HistoryPanel
               submitCommand={workbench.submitCommand}
               submitting={workbench.submitting}
+              workspaceRevision={workbench.snapshot.revision}
             />
           ) : (
             <section className="view-placeholder" aria-label={`${activeView.label}内容`}>

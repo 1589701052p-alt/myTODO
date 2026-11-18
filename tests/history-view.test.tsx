@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChangeSet } from '../src/shared/commands'
-import { HUMAN_ACTOR, type WorkspaceSnapshot } from '../src/shared/model'
+import { HUMAN_ACTOR, type Dependency, type WorkspaceSnapshot } from '../src/shared/model'
 import App from '../src/web/App'
 import {
   ApiError,
@@ -94,6 +94,15 @@ const undoChangeSet: ChangeSet = {
   undoOf: 'change-human',
 }
 
+const createdDependency: Dependency = {
+  id: 'dependency-1',
+  predecessorId: 'task-1',
+  successorId: 'task-2',
+  kind: 'finish-to-start',
+  source: 'human-report',
+  revision: 3,
+}
+
 function makeSnapshot(revision = 1): WorkspaceSnapshot {
   return {
     revision,
@@ -107,6 +116,18 @@ function entryWithReason(reason: string): HTMLElement {
   const entry = screen.getByText(`原因：${reason}`).closest('li')
   if (!entry) throw new Error(`History entry not found for ${reason}`)
   return entry
+}
+
+function entitySection(entry: HTMLElement, heading: string): HTMLElement {
+  const section = within(entry).getByRole('heading', { name: heading }).closest('section')
+  if (!section) throw new Error(`Entity section not found for ${heading}`)
+  return section
+}
+
+function fieldRow(section: HTMLElement, label: string): HTMLElement {
+  const row = within(section).getByText(label, { selector: 'dt' }).closest('.history-diff-row')
+  if (!(row instanceof HTMLElement)) throw new Error(`History field row not found for ${label}`)
+  return row
 }
 
 beforeEach(() => {
@@ -123,7 +144,7 @@ afterEach(() => {
 describe('change history', () => {
   it('renders each atomic changeset once with readable actors, reasons, timestamps, and field diffs', async () => {
     getChangeSetsMock.mockResolvedValue([humanChangeSet, aiChangeSet])
-    render(<HistoryPanel submitCommand={vi.fn()} />)
+    render(<HistoryPanel submitCommand={vi.fn()} workspaceRevision={1} />)
 
     expect(await screen.findByText('原因：整理迁移批次')).toBeInTheDocument()
     const entries = screen.getAllByRole('listitem')
@@ -147,9 +168,109 @@ describe('change history', () => {
     expect(screen.queryByRole('button', { name: /删除/ })).not.toBeInTheDocument()
   })
 
+  it('renders field-level rows for dependency and progress creation', async () => {
+    const creationChangeSet: ChangeSet = {
+      id: 'change-create-related',
+      workspaceRevision: 3,
+      actor: HUMAN_ACTOR,
+      reason: '创建依赖与进展',
+      operations: [
+        {
+          type: 'dependency.add',
+          predecessorId: 'task-1',
+          successorId: 'task-2',
+          source: 'human-report',
+        },
+        {
+          type: 'progress.add',
+          taskId: 'task-1',
+          entry: { kind: 'ai-note', summary: '完成历史字段审查' },
+        },
+      ],
+      changes: [
+        {
+          entityType: 'dependency',
+          entityId: createdDependency.id,
+          before: null,
+          after: createdDependency,
+        },
+        {
+          entityType: 'progress-entry',
+          entityId: 'progress-1',
+          before: null,
+          after: {
+            id: 'progress-1',
+            taskId: 'task-1',
+            kind: 'ai-note',
+            summary: '完成历史字段审查',
+            observedStageId: null,
+            externalRef: null,
+            observedAt: '2026-02-01T12:00:00.000Z',
+            createdAt: '2026-02-01T12:00:00.000Z',
+            conflict: false,
+            revision: 3,
+          },
+        },
+      ],
+      createdAt: '2026-02-01T12:00:00.000Z',
+    }
+    getChangeSetsMock.mockResolvedValue([aiChangeSet, creationChangeSet])
+    render(<HistoryPanel submitCommand={vi.fn()} workspaceRevision={1} />)
+
+    const entry = await waitFor(() => entryWithReason('创建依赖与进展'))
+    const dependency = entitySection(entry, '任务依赖')
+    const predecessor = fieldRow(dependency, '前置任务')
+    expect(within(predecessor).getByText('修改前：无')).toBeInTheDocument()
+    expect(within(predecessor).getByText('修改后：AI 标题')).toBeInTheDocument()
+    const successor = fieldRow(dependency, '后续任务')
+    expect(within(successor).getByText('修改前：无')).toBeInTheDocument()
+    expect(within(successor).getByText('修改后：接口整理')).toBeInTheDocument()
+    const dependencyKind = fieldRow(dependency, '类型')
+    expect(within(dependencyKind).getByText('修改后：完成后开始')).toBeInTheDocument()
+
+    const progress = entitySection(entry, '进展记录（AI 标题）')
+    const progressKind = fieldRow(progress, '类型')
+    expect(within(progressKind).getByText('修改前：无')).toBeInTheDocument()
+    expect(within(progressKind).getByText('修改后：AI 记录')).toBeInTheDocument()
+    const summary = fieldRow(progress, '进展摘要')
+    expect(within(summary).getByText('修改前：无')).toBeInTheDocument()
+    expect(within(summary).getByText('修改后：完成历史字段审查')).toBeInTheDocument()
+  })
+
+  it('renders field-level rows for dependency deletion', async () => {
+    const deletionChangeSet: ChangeSet = {
+      id: 'change-delete-dependency',
+      workspaceRevision: 4,
+      actor: HUMAN_ACTOR,
+      reason: '删除依赖',
+      operations: [{ type: 'dependency.remove', dependencyId: createdDependency.id }],
+      changes: [{
+        entityType: 'dependency',
+        entityId: createdDependency.id,
+        before: { ...createdDependency, revision: 4 },
+        after: null,
+      }],
+      createdAt: '2026-02-01T13:00:00.000Z',
+    }
+    getChangeSetsMock.mockResolvedValue([aiChangeSet, deletionChangeSet])
+    render(<HistoryPanel submitCommand={vi.fn()} workspaceRevision={1} />)
+
+    const entry = await waitFor(() => entryWithReason('删除依赖'))
+    const dependency = entitySection(entry, '任务依赖')
+    const predecessor = fieldRow(dependency, '前置任务')
+    expect(within(predecessor).getByText('修改前：AI 标题')).toBeInTheDocument()
+    expect(within(predecessor).getByText('修改后：无')).toBeInTheDocument()
+    const successor = fieldRow(dependency, '后续任务')
+    expect(within(successor).getByText('修改前：接口整理')).toBeInTheDocument()
+    expect(within(successor).getByText('修改后：无')).toBeInTheDocument()
+    const kind = fieldRow(dependency, '类型')
+    expect(within(kind).getByText('修改前：完成后开始')).toBeInTheDocument()
+    expect(within(kind).getByText('修改后：无')).toBeInTheDocument()
+  })
+
   it('labels an original changeset as undone through a later undoOf reference', async () => {
     getChangeSetsMock.mockResolvedValue([humanChangeSet, undoChangeSet])
-    render(<HistoryPanel submitCommand={vi.fn()} />)
+    render(<HistoryPanel submitCommand={vi.fn()} workspaceRevision={1} />)
 
     const originalEntry = await waitFor(() => entryWithReason('修正任务标题'))
     expect(within(originalEntry).getByText('已撤销')).toBeInTheDocument()
@@ -187,6 +308,27 @@ describe('change history', () => {
     expect(await screen.findByText('当前快照版本：2，共 1 项任务')).toBeInTheDocument()
     expect(await within(entryWithReason('修正任务标题')).findByText('已撤销')).toBeInTheDocument()
     expect(getSnapshotMock).toHaveBeenCalledTimes(2)
+    expect(getChangeSetsMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes open history when a focus sync advances the shared snapshot revision', async () => {
+    getSnapshotMock
+      .mockResolvedValueOnce(makeSnapshot(1))
+      .mockResolvedValueOnce(makeSnapshot(2))
+    getChangeSetsMock
+      .mockResolvedValueOnce([humanChangeSet])
+      .mockResolvedValue([humanChangeSet, aiChangeSet])
+    const user = userEvent.setup()
+    render(<App />)
+
+    expect(await screen.findByText('当前快照版本：1，共 1 项任务')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '修改历史' }))
+    expect(await screen.findByText('原因：修正任务标题')).toBeInTheDocument()
+
+    fireEvent.focus(window)
+
+    expect(await screen.findByText('当前快照版本：2，共 1 项任务')).toBeInTheDocument()
+    expect(await screen.findByText('原因：整理迁移批次')).toBeInTheDocument()
     expect(getChangeSetsMock).toHaveBeenCalledTimes(2)
   })
 

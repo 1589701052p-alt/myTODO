@@ -365,6 +365,291 @@ button:disabled {
   color: #8b261f;
 }
 
+.view-panel,
+.board-view {
+  padding: 24px;
+  background: #ffffff;
+  border: 1px solid #e0e5ee;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(23 32 51 / 5%);
+}
+
+.view-description {
+  margin: 0 0 20px;
+  color: #71809b;
+  font-size: 14px;
+}
+
+.task-map-tree,
+.task-map-children {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-map-children {
+  margin: 12px 0 0 28px;
+  padding-left: 18px;
+  border-left: 2px solid #c3d4ee;
+}
+
+.map-node {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  background: #f8fafc;
+  border: 1px solid #dce3ee;
+  border-radius: 8px;
+}
+
+.map-node p,
+.board-card p,
+.child-rollup p {
+  margin: 0;
+}
+
+.map-node p,
+.board-card {
+  font-size: 14px;
+}
+
+.task-card-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.task-card-heading strong,
+.task-card-heading h5 {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.task-card-heading .secondary-button {
+  padding: 5px 9px;
+}
+
+.availability-badge,
+.map-badges li {
+  display: inline-block;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.availability-badge {
+  color: #33425e;
+  background: #e8edf6;
+}
+
+.availability-badge.waiting {
+  color: #75500b;
+  background: #fff3cf;
+}
+
+.availability-badge.blocked {
+  color: #8b261f;
+  background: #fff0ed;
+}
+
+.map-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.map-badges li {
+  color: #75500b;
+  background: #fff3cf;
+}
+
+.board-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.board-filters label {
+  display: grid;
+  gap: 6px;
+  min-width: min(240px, 100%);
+  color: #44506a;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.board-filters select,
+.board-card-actions select {
+  min-width: 0;
+  padding: 8px 10px;
+  color: #172033;
+  background: #ffffff;
+  border: 1px solid #bcc8da;
+  border-radius: 6px;
+}
+
+.board-workflow + .board-workflow {
+  margin-top: 28px;
+}
+
+.board-workflow > h3 {
+  margin: 0 0 12px;
+}
+
+.board-stages {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(250px, 1fr);
+  gap: 12px;
+  overflow-x: auto;
+  padding: 2px 2px 12px;
+}
+
+.board-column {
+  min-width: 0;
+  padding: 12px;
+  background: #f4f6fa;
+  border: 1px solid #dce3ee;
+  border-radius: 10px;
+}
+
+.board-column.drag-over {
+  background: #edf3fb;
+  border-color: #739dd2;
+}
+
+.board-column > h4 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+
+.board-column-cards {
+  display: grid;
+  gap: 12px;
+}
+
+.empty-column {
+  margin: 0;
+  color: #71809b;
+  font-size: 13px;
+  text-align: center;
+}
+
+.board-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  background: #ffffff;
+  border: 1px solid #d4deeb;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgb(23 32 51 / 5%);
+  touch-action: auto;
+}
+
+.board-card.dragging {
+  z-index: 10;
+  opacity: 0.85;
+  box-shadow: 0 12px 28px rgb(23 32 51 / 18%);
+}
+
+.drag-handle {
+  padding: 4px 8px;
+  color: #44506a;
+  background: #edf3fb;
+  border: 1px solid #c3d4ee;
+  border-radius: 6px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.board-task-status {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  color: #44506a;
+  background: #f8fafc;
+  border-radius: 6px;
+}
+
+.child-rollup {
+  padding-top: 4px;
+  border-top: 1px solid #e0e5ee;
+}
+
+.child-rollup h5 {
+  margin: 8px 0;
+  font-size: 13px;
+}
+
+.child-rollup ul,
+.board-checklist ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.child-rollup .child-rollup {
+  margin-top: 8px;
+}
+
+.board-checklist summary {
+  color: #33425e;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.board-checklist ul {
+  margin-top: 8px;
+}
+
+.board-card-actions {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.board-card-actions label {
+  flex: 1 1 auto;
+}
+
+.board-card-actions select {
+  width: 100%;
+}
+
+.board-filters select:focus-visible,
+.board-card-actions select:focus-visible,
+.drag-handle:focus-visible,
+.board-checklist summary:focus-visible {
+  outline: 3px solid #a9c8ee;
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 @media (max-width: 720px) {
   .editor-grid {
     grid-template-columns: 1fr;

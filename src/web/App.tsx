@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { TaskCreateButton } from './components/TaskCreateButton'
 import { TaskEditor } from './components/TaskEditor'
 import { useWorkbench } from './useWorkbench'
+import { BoardView } from './views/BoardView'
+import { TaskMapView } from './views/TaskMapView'
 
 const views = [
   { id: 'map', label: '任务地图', placeholder: '目标树与任务关系将在这里展示。' },
@@ -67,36 +69,46 @@ export default function App() {
           )}
           {workbench.submitting && <p role="status">正在保存修改…</p>}
 
-          <section className="view-placeholder" aria-label={`${activeView.label}内容`}>
-            <p>{activeView.placeholder}</p>
-            {workbench.loading && !workbench.snapshot ? (
-              <p role="status">正在加载工作台数据…</p>
-            ) : (
-              <p className="snapshot-summary">
-                当前快照版本：{workbench.snapshot?.revision ?? '无'}，共 {workbench.snapshot?.tasks.length ?? 0} 项任务
-              </p>
-            )}
-            {workbench.snapshot && workbench.snapshot.tasks.length > 0 && (
-              <ul className="task-list" aria-label="任务列表">
-                {workbench.snapshot.tasks.map((task) => {
-                  const title = task.title || '未命名任务'
-                  return (
-                    <li key={task.id}>
-                      <span>{title}</span>
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        aria-label={`编辑任务：${title}`}
-                        onClick={() => setEditingTaskId(task.id)}
-                      >
-                        编辑
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </section>
+          {workbench.snapshot && activeViewId === 'map' ? (
+            <TaskMapView snapshot={workbench.snapshot} onEditTask={setEditingTaskId} />
+          ) : workbench.snapshot && activeViewId === 'board' ? (
+            <BoardView
+              snapshot={workbench.snapshot}
+              submitCommand={workbench.submitCommand}
+              submitting={workbench.submitting}
+              onEditTask={setEditingTaskId}
+            />
+          ) : (
+            <section className="view-placeholder" aria-label={`${activeView.label}内容`}>
+              <p>{activeView.placeholder}</p>
+              {workbench.loading && !workbench.snapshot && (
+                <p role="status">正在加载工作台数据…</p>
+              )}
+              {workbench.snapshot && workbench.snapshot.tasks.length > 0 && (
+                <ul className="task-list" aria-label="任务列表">
+                  {workbench.snapshot.tasks.map((task) => {
+                    const title = task.title || '未命名任务'
+                    return (
+                      <li key={task.id}>
+                        <span>{title}</span>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          aria-label={`编辑任务：${title}`}
+                          onClick={() => setEditingTaskId(task.id)}
+                        >
+                          编辑
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
+          <p className="snapshot-summary">
+            当前快照版本：{workbench.snapshot?.revision ?? '无'}，共 {workbench.snapshot?.tasks.length ?? 0} 项任务
+          </p>
 
           {editingTask && (
             <TaskEditor

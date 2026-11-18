@@ -9,7 +9,8 @@ import {
   type Operation,
   type TaskPatch,
 } from '../shared/commands'
-import type { Actor, Task } from '../shared/model'
+import { HUMAN_ACTOR, type Actor, type ProgressEntry, type Task } from '../shared/model'
+import { getStageRank, getWorkflow } from '../shared/workflows'
 import type { Store } from './store'
 
 export class ValidationError extends Error {
@@ -26,7 +27,7 @@ export class PermissionDenied extends Error {
   }
 }
 
-export type CommandIdKind = 'change-set' | 'task' | 'criterion' | 'checklist-item'
+export type CommandIdKind = 'change-set' | 'task' | 'criterion' | 'checklist-item' | 'progress-entry'
 
 export interface CommandServiceOptions {
   createId?: (kind: CommandIdKind) => string
@@ -43,14 +44,22 @@ function definedPatch(patch: TaskPatch): TaskPatch {
   ) as TaskPatch
 }
 
+function isLocalOwner(actor: Actor): boolean {
+  return actor.type === 'human' && actor.id === HUMAN_ACTOR.id
+}
+
 function setsProgressPolicy(patch: TaskPatch): boolean {
   return patch.progressMode !== undefined || patch.allowAiStageAdvance !== undefined
 }
 
 function assertProgressPolicyAllowed(actor: Actor, patch: TaskPatch): void {
-  if (setsProgressPolicy(patch) && (actor.type !== 'human' || actor.id !== 'local-owner')) {
+  if (setsProgressPolicy(patch) && !isLocalOwner(actor)) {
     throw new PermissionDenied()
   }
+}
+
+function requiredCriteriaSatisfied(task: Task): boolean {
+  return task.criteria.every((criterion) => !criterion.required || criterion.satisfied)
 }
 
 function assertValidPlannedRange(task: Task): void {
@@ -85,6 +94,7 @@ export class CommandService {
     const revision = snapshot.revision + 1
     const timestamp = this.now()
     const taskChanges = new Map<string, EntityChange>()
+    const progressChanges = new Map<string, EntityChange>()
 
     const requireTask = (taskId: string): Task => {
       const task = draft.tasks.find((candidate) => candidate.id === taskId)
@@ -104,6 +114,74 @@ export class CommandService {
         before,
         after: clone(task),
       })
+    }
+
+    const recordProgress = (
+      task: Task,
+      input: Extract<Operation, { type: 'progress.add' }>['entry'],
+      conflict = false,
+    ): void => {
+      const entry: ProgressEntry = {
+        id: this.createId('progress-entry'),
+        taskId: task.id,
+        kind: input.kind,
+        summary: input.summary,
+        observedStageId: input.observedStageId ?? null,
+        externalRef: input.externalRef ? clone(input.externalRef) : null,
+        observedAt: input.observedAt ?? timestamp,
+        createdAt: timestamp,
+        conflict,
+        revision,
+      }
+      if (draft.progressEntries.some((candidate) => candidate.id === entry.id)) {
+        throw new ValidationError(`Progress entry already exists: ${entry.id}`)
+      }
+      draft.progressEntries.push(entry)
+      progressChanges.set(entry.id, {
+        entityType: 'progress-entry',
+        entityId: entry.id,
+        before: null,
+        after: clone(entry),
+      })
+    }
+
+    const changeStage = (
+      task: Task,
+      stageId: string,
+      input: Extract<Operation, { type: 'progress.add' }>['entry'],
+    ): void => {
+      const currentRank = getStageRank(task.templateId, task.stageId)
+      const targetRank = getStageRank(task.templateId, stageId)
+      const targetStage = getWorkflow(task.templateId).stages[targetRank]
+      if (currentRank < 0 || !targetStage) {
+        throw new ValidationError(`Invalid workflow stage: ${stageId}`)
+      }
+
+      if (input.kind === 'external-evidence' && targetRank < currentRank) {
+        recordProgress(task, { ...input, observedStageId: stageId }, true)
+        return
+      }
+
+      const movesStage = targetRank !== currentRank
+      if (movesStage && targetStage.requiresOwnerCompletion
+        && !requiredCriteriaSatisfied(task) && !isLocalOwner(actor)) {
+        throw new PermissionDenied('Acceptance requires satisfied required criteria or the local owner')
+      }
+      if (movesStage && actor.type === 'ai') {
+        if (input.kind === 'ai-note') {
+          throw new PermissionDenied('An AI note cannot change task stage')
+        }
+        if (input.kind === 'external-evidence'
+          && ((task.progressMode !== 'ai-verify' && task.progressMode !== 'hybrid')
+            || !task.allowAiStageAdvance)) {
+          throw new PermissionDenied('AI external stage advance is not enabled for this task')
+        }
+      }
+
+      recordProgress(task, { ...input, observedStageId: stageId })
+      if (movesStage) {
+        recordTask(task, (draftTask) => { draftTask.stageId = stageId })
+      }
     }
 
     const createTask = (input: Extract<Operation, { type: 'task.create' }>['input']): void => {
@@ -207,6 +285,78 @@ export class CommandService {
           recordTask(task, (draftTask) => { draftTask.lifecycle = 'archived' })
           break
         }
+        case 'task.stage.change': {
+          const task = requireTask(operation.taskId)
+          changeStage(task, operation.stageId, {
+            kind: operation.source,
+            summary: operation.summary,
+          })
+          break
+        }
+        case 'progress.add': {
+          const task = requireTask(operation.taskId)
+          if (operation.entry.observedStageId
+            && getStageRank(task.templateId, operation.entry.observedStageId) < 0) {
+            throw new ValidationError(`Invalid workflow stage: ${operation.entry.observedStageId}`)
+          }
+          if (operation.moveToStage) {
+            if (!operation.entry.observedStageId) {
+              throw new ValidationError('observedStageId is required when moveToStage is true')
+            }
+            changeStage(task, operation.entry.observedStageId, operation.entry)
+          } else {
+            recordProgress(task, operation.entry)
+          }
+          break
+        }
+        case 'task.complete': {
+          if (!isLocalOwner(actor)) {
+            throw new PermissionDenied('Only the local owner may complete a task')
+          }
+          const task = requireTask(operation.taskId)
+          const currentStage = getWorkflow(task.templateId).stages.find(
+            (stage) => stage.id === task.stageId,
+          )
+          if (!currentStage?.requiresOwnerCompletion) {
+            throw new ValidationError('Task must be in acceptance before completion')
+          }
+          const overrideReason = operation.overrideReason?.trim()
+          const needsOverride = !requiredCriteriaSatisfied(task)
+          if (needsOverride && !overrideReason) {
+            throw new ValidationError('A non-empty overrideReason is required for unsatisfied criteria')
+          }
+          recordTask(task, (draftTask) => { draftTask.lifecycle = 'done' })
+          recordProgress(task, {
+            kind: 'human-report',
+            summary: needsOverride
+              ? `Owner completion override: ${overrideReason}`
+              : 'Owner confirmed completion',
+            observedStageId: task.stageId,
+          })
+          break
+        }
+        case 'criterion.mark': {
+          if (actor.type === 'ai' && operation.source !== 'human-report') {
+            throw new PermissionDenied('AI may only transcribe an owner criterion report')
+          }
+          const task = requireTask(operation.taskId)
+          const criterion = task.criteria.find(
+            (candidate) => candidate.id === operation.criterionId,
+          )
+          if (!criterion) throw new ValidationError(`Criterion not found: ${operation.criterionId}`)
+          recordTask(task, () => {
+            criterion.satisfied = operation.satisfied
+            criterion.source = operation.source
+            if (operation.satisfied) criterion.satisfiedAt = timestamp
+            else delete criterion.satisfiedAt
+          })
+          recordProgress(task, {
+            kind: operation.source,
+            summary: `Criterion "${criterion.text}" marked ${operation.satisfied ? 'satisfied' : 'unsatisfied'}`,
+            observedStageId: task.stageId,
+          })
+          break
+        }
         case 'criterion.upsert': {
           const task = requireTask(operation.taskId)
           recordTask(task, (draftTask) => {
@@ -277,7 +427,10 @@ export class CommandService {
       actor: clone(actor),
       reason: parsed.reason,
       operations: clone(parsed.operations),
-      changes: Array.from(taskChanges.values(), (change) => clone(change)),
+      changes: [
+        ...Array.from(taskChanges.values(), (change) => clone(change)),
+        ...Array.from(progressChanges.values(), (change) => clone(change)),
+      ],
       createdAt: timestamp,
     }
     this.store.commit(parsed.expectedRevision, changeSet)

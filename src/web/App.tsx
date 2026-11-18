@@ -3,6 +3,7 @@ import { TaskCreateButton } from './components/TaskCreateButton'
 import { TaskEditor } from './components/TaskEditor'
 import { useWorkbench } from './useWorkbench'
 import { BoardView } from './views/BoardView'
+import { AgendaView } from './views/AgendaView'
 import { TaskMapView } from './views/TaskMapView'
 
 const views = [
@@ -78,6 +79,8 @@ export default function App() {
               submitting={workbench.submitting}
               onEditTask={setEditingTaskId}
             />
+          ) : workbench.snapshot && activeViewId === 'agenda' ? (
+            <AgendaView snapshot={workbench.snapshot} onEditTask={setEditingTaskId} />
           ) : (
             <section className="view-placeholder" aria-label={`${activeView.label}内容`}>
               <p>{activeView.placeholder}</p>

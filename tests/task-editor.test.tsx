@@ -210,6 +210,40 @@ describe('task editing', () => {
     expect(task).toEqual(original)
   })
 
+  it('emits only local changes after refreshed props change untouched fields and items', async () => {
+    const openingTask = makeTask({
+      title: '原始任务',
+      outcome: '原始结果',
+      nextAction: '原始行动',
+      criteria: [{ id: 'criterion-1', text: '原始条件', required: true, satisfied: false }],
+      checklist: [{ id: 'item-1', text: '原始清单项', done: false }],
+    })
+    const refreshedTask = makeTask({
+      title: '原始任务',
+      outcome: '其他窗口的结果',
+      nextAction: '原始行动',
+      criteria: [{ id: 'criterion-1', text: '其他窗口的条件', required: false, satisfied: true }],
+      checklist: [{ id: 'item-1', text: '其他窗口的清单项', done: true }],
+      revision: 1,
+    })
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { rerender } = render(<TaskEditor task={openingTask} submitCommand={submitCommand} />)
+
+    const nextAction = screen.getByLabelText('下一行动')
+    await user.clear(nextAction)
+    await user.type(nextAction, '本地修改的行动')
+    rerender(<TaskEditor task={refreshedTask} submitCommand={submitCommand} />)
+    expect(screen.getByLabelText('期望结果')).toHaveValue('原始结果')
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+
+    expect(submittedOperations(submitCommand)).toEqual([{
+      type: 'task.update',
+      taskId: 'task-1',
+      patch: { nextAction: '本地修改的行动' },
+    }])
+  })
+
   it('converts cleared native date and number inputs to null', async () => {
     const task = makeTask({
       title: '原始任务',
@@ -302,6 +336,67 @@ describe('human workflow controls', () => {
 })
 
 describe('editor and shell error preservation', () => {
+  it('does not emit concurrently edited fields or items when retrying after a revision conflict', async () => {
+    const originalTask = makeTask({
+      title: '原始任务',
+      outcome: '原始结果',
+      nextAction: '原始行动',
+      criteria: [{ id: 'criterion-1', text: '原始条件', required: true, satisfied: false }],
+      checklist: [{ id: 'item-1', text: '原始清单项', done: false }],
+    })
+    const refreshedTask = makeTask({
+      title: '原始任务',
+      outcome: '其他窗口的结果',
+      nextAction: '原始行动',
+      criteria: [{ id: 'criterion-1', text: '其他窗口的条件', required: false, satisfied: true }],
+      checklist: [{ id: 'item-1', text: '其他窗口的清单项', done: true }],
+    })
+    const savedSnapshot = makeSnapshot(makeTask({
+      title: '原始任务',
+      outcome: '其他窗口的结果',
+      nextAction: '本地修改的行动',
+      criteria: [{ id: 'criterion-1', text: '其他窗口的条件', required: false, satisfied: true }],
+      checklist: [{ id: 'item-1', text: '其他窗口的清单项', done: true }],
+    }), 4)
+    getSnapshotMock
+      .mockResolvedValueOnce(makeSnapshot(originalTask, 2))
+      .mockResolvedValueOnce(makeSnapshot(refreshedTask, 3))
+      .mockResolvedValueOnce(savedSnapshot)
+    executeCommandMock
+      .mockRejectedValueOnce(new RevisionConflictError(2, 3))
+      .mockResolvedValueOnce({
+        result: { revision: 4, changeSetId: 'change-set-1', changedTaskIds: ['task-1'] },
+        snapshot: savedSnapshot,
+      })
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: '编辑任务：原始任务' }))
+    const nextAction = screen.getByLabelText('下一行动')
+    await user.clear(nextAction)
+    await user.type(nextAction, '本地修改的行动')
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('数据已被其他窗口更新，请重试')
+    expect(await screen.findByText('当前快照版本：3，共 1 项任务')).toBeInTheDocument()
+    expect(executeCommandMock).toHaveBeenCalledTimes(1)
+    expect(executeCommandMock.mock.calls[0][0].operations).toEqual([{
+      type: 'task.update', taskId: 'task-1', patch: { nextAction: '本地修改的行动' },
+    }])
+
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+    expect(executeCommandMock.mock.calls[1][0]).toEqual({
+      expectedRevision: 3,
+      reason: '编辑任务',
+      operations: [{
+        type: 'task.update', taskId: 'task-1', patch: { nextAction: '本地修改的行动' },
+      }],
+    })
+    expect(await screen.findByText('当前快照版本：4，共 1 项任务')).toBeInTheDocument()
+  })
+
   it.each([
     {
       name: 'revision conflict',

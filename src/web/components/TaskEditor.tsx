@@ -114,6 +114,7 @@ export function TaskEditor({
   onSaved,
   onCancel,
 }: TaskEditorProps) {
+  const [openingTask] = useState<Task | null>(() => structuredClone(task))
   const [draft, setDraft] = useState<EditorDraft>(() => makeDraft(task))
   const [criteria, setCriteria] = useState<CriterionDraft[]>(() =>
     task?.criteria.map(({ id, text, required, satisfied }) => ({ id, text, required, satisfied })) ?? [])
@@ -135,25 +136,25 @@ export function TaskEditor({
     const fields = buildFields(draft)
     const operations: Operation[] = []
 
-    if (!task) {
+    if (!openingTask) {
       operations.push({ type: 'task.create', input: fields })
     } else {
       const patch: TaskPatch = {}
       for (const key of editableKeys) {
-        if (JSON.stringify(fields[key]) !== JSON.stringify(task[key])) {
+        if (JSON.stringify(fields[key]) !== JSON.stringify(openingTask[key])) {
           Object.assign(patch, { [key]: fields[key] })
         }
       }
       if (Object.keys(patch).length > 0) {
-        operations.push({ type: 'task.update', taskId: task.id, patch })
+        operations.push({ type: 'task.update', taskId: openingTask.id, patch })
       }
 
       for (const criterion of criteria) {
-        const original = task.criteria.find((candidate) => candidate.id === criterion.id)
+        const original = openingTask.criteria.find((candidate) => candidate.id === criterion.id)
         if (!original || original.text !== criterion.text || original.required !== criterion.required) {
           operations.push({
             type: 'criterion.upsert',
-            taskId: task.id,
+            taskId: openingTask.id,
             criterion: {
               id: criterion.id,
               text: criterion.text,
@@ -167,7 +168,7 @@ export function TaskEditor({
         if (satisfactionChanged) {
           operations.push({
             type: 'criterion.mark',
-            taskId: task.id,
+            taskId: openingTask.id,
             criterionId: criterion.id,
             satisfied: criterion.satisfied,
             source: 'human-report',
@@ -176,11 +177,11 @@ export function TaskEditor({
       }
 
       for (const item of checklist) {
-        const original = task.checklist.find((candidate) => candidate.id === item.id)
+        const original = openingTask.checklist.find((candidate) => candidate.id === item.id)
         if (!original || original.text !== item.text || original.done !== item.done) {
           operations.push({
             type: 'checklist.upsert',
-            taskId: task.id,
+            taskId: openingTask.id,
             item: { id: item.id, text: item.text, done: item.done },
           })
         }

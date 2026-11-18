@@ -18,6 +18,7 @@ import {
 } from '../shared/model'
 import { getStageRank, getWorkflow } from '../shared/workflows'
 import type { Store } from './store'
+import { buildUndoPlan } from './undo'
 
 export class ValidationError extends Error {
   constructor(message: string, readonly issues: unknown[] = []) {
@@ -117,10 +118,45 @@ export class CommandService {
       throw error
     }
 
+    const undoOperation = parsed.operations.length === 1
+      && parsed.operations[0].type === 'changeset.undo'
+      ? parsed.operations[0]
+      : undefined
+    if (!undoOperation && parsed.operations.some((operation) =>
+      operation.type === 'changeset.undo')) {
+      throw new ValidationError('changeset.undo must be the sole operation in its envelope')
+    }
+
     const snapshot = this.store.read()
     const draft = clone(snapshot)
     const revision = snapshot.revision + 1
     const timestamp = this.now()
+
+    if (undoOperation) {
+      const original = this.store.getChangeSet(undoOperation.changeSetId)
+      if (!original) throw new ValidationError(`Changeset not found: ${undoOperation.changeSetId}`)
+      if (original.actor.type === 'human' && !isLocalOwner(actor)) {
+        throw new PermissionDenied('Only the local owner may undo human changes')
+      }
+      const undo = buildUndoPlan(snapshot, original, revision, timestamp)
+      const changeSet: ChangeSet = {
+        id: this.createId('change-set'),
+        workspaceRevision: revision,
+        actor: clone(actor),
+        reason: parsed.reason,
+        operations: clone(parsed.operations),
+        changes: undo.changes,
+        createdAt: timestamp,
+        undoOf: original.id,
+      }
+      this.store.commit(parsed.expectedRevision, changeSet)
+      return {
+        revision,
+        changeSetId: changeSet.id,
+        changedTaskIds: undo.changedTaskIds,
+      }
+    }
+
     const taskChanges = new Map<string, EntityChange>()
     const dependencyChanges = new Map<string, EntityChange>()
     const progressChanges = new Map<string, EntityChange>()

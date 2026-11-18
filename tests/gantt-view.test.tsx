@@ -93,6 +93,27 @@ describe('GanttView', () => {
     expect(screen.queryByRole('region', { name: '排期冲突' })).not.toBeInTheDocument()
   })
 
+  it('lists tied and disconnected critical tasks without implying one sequential path', () => {
+    render(<GanttView snapshot={snapshot([
+      makeTask({ id: 'root', title: '根任务', plannedStart: '2026-11-01', plannedEnd: '2026-11-02' }),
+      makeTask({ id: 'left', title: '左分支', plannedStart: '2026-11-03', plannedEnd: '2026-11-05' }),
+      makeTask({ id: 'right', title: '右分支', plannedStart: '2026-11-03', plannedEnd: '2026-11-05' }),
+      makeTask({ id: 'finish', title: '收尾任务', plannedStart: '2026-11-06', plannedEnd: '2026-11-09' }),
+      makeTask({ id: 'independent', title: '独立任务', plannedStart: '2026-11-01', plannedEnd: '2026-11-09' }),
+    ], [
+      dependency('root-left', 'root', 'left'),
+      dependency('root-right', 'root', 'right'),
+      dependency('left-finish', 'left', 'finish'),
+      dependency('right-finish', 'right', 'finish'),
+    ])} />)
+
+    const criticalTasks = screen.getByRole('list', { name: '关键路径任务' })
+    expect(within(criticalTasks).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      '根任务', '独立任务', '左分支', '右分支', '收尾任务',
+    ])
+    expect(criticalTasks).not.toHaveTextContent('→')
+  })
+
   it('is integrated into application navigation and opens the existing date editor', async () => {
     getSnapshotMock.mockResolvedValue(snapshot([
       makeTask({ id: 'integrated', title: '集成排期', plannedStart: '2026-11-18', plannedEnd: '2026-11-18' }),

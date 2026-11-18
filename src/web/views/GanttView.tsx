@@ -155,9 +155,15 @@ export function GanttView({ snapshot, onEditTask }: GanttViewProps) {
       <p className="view-description">
         仅使用明确的 YYYY-MM-DD 计划日期，按 UTC 日历日计算包含首尾日的时长；预估工作量不会生成或改写日期。
       </p>
-      <p className="gantt-critical-summary">
-        关键路径：{criticalTitles.length > 0 ? criticalTitles.join(' → ') : '暂无可计算的已排期无环路径'}
-      </p>
+      <div className="gantt-critical-summary">
+        关键路径任务：{criticalTitles.length > 0 ? (
+          <ul aria-label="关键路径任务">
+            {criticalTitles.map((title, index) => (
+              <li key={projection.criticalPathTaskIds[index]}>{title}</li>
+            ))}
+          </ul>
+        ) : '暂无可计算的已排期无环路径'}
+      </div>
 
       <section className="gantt-section" aria-label="已排期">
         <h3>已排期（{projection.rows.length}）</h3>

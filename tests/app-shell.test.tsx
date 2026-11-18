@@ -74,6 +74,7 @@ function WorkbenchProbe() {
         <input value={draft} onChange={(event) => setDraft(event.target.value)} />
       </label>
       <button type="button" onClick={submit}>提交测试命令</button>
+      <button type="button" onClick={() => { void workbench.refresh() }}>手动刷新</button>
       <span>{result}</span>
     </div>
   )
@@ -167,6 +168,33 @@ describe('shared workbench synchronization', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid command envelope')
     expect(draft).toHaveValue('保留这段内容')
     expect(getSnapshotMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a newer command error through an older deferred manual refresh until an explicit retry', async () => {
+    const pendingRefresh = deferred<WorkspaceSnapshot>()
+    getSnapshotMock
+      .mockResolvedValueOnce(makeSnapshot())
+      .mockReturnValueOnce(pendingRefresh.promise)
+      .mockResolvedValueOnce(makeSnapshot(2, '重试后的任务'))
+    executeCommandMock.mockRejectedValue(new ApiError('Invalid command envelope', 400))
+    const user = userEvent.setup()
+    render(<WorkbenchProbe />)
+
+    expect(await screen.findByText('当前任务：原始任务')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '手动刷新' }))
+    expect(getSnapshotMock).toHaveBeenCalledTimes(2)
+    await user.click(screen.getByRole('button', { name: '提交测试命令' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid command envelope')
+
+    await act(async () => {
+      pendingRefresh.resolve(makeSnapshot(1, '延迟刷新的任务'))
+      await pendingRefresh.promise
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('Invalid command envelope')
+
+    await user.click(screen.getByRole('button', { name: '手动刷新' }))
+    expect(await screen.findByText('当前任务：重试后的任务')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('refreshes every three seconds and stops polling after unmount', async () => {

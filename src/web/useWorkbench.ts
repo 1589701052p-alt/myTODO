@@ -34,11 +34,13 @@ export function useWorkbench(): Workbench {
   const snapshotRef = useRef<WorkspaceSnapshot | null>(null)
   const readSequenceRef = useRef(0)
   const errorKindRef = useRef<ErrorKind | null>(null)
+  const errorGenerationRef = useRef(0)
   const submittingRef = useRef(false)
 
   const showError = useCallback((kind: ErrorKind, message: string) => {
     if (!mountedRef.current) return
     errorKindRef.current = kind
+    errorGenerationRef.current += 1
     setError(message)
   }, [])
 
@@ -58,15 +60,18 @@ export function useWorkbench(): Workbench {
 
   const refreshSnapshot = useCallback(async (preserveCommandError: boolean) => {
     const sequence = ++readSequenceRef.current
+    const errorGeneration = errorGenerationRef.current
     if (!snapshotRef.current) setLoading(true)
 
     try {
       const next = await getSnapshot()
       if (!mountedRef.current || sequence !== readSequenceRef.current) return
       acceptSnapshot(next)
+      if (errorGeneration !== errorGenerationRef.current) return
       if (!preserveCommandError || errorKindRef.current !== 'command') clearError()
     } catch (readError) {
       if (!mountedRef.current || sequence !== readSequenceRef.current) return
+      if (errorGeneration !== errorGenerationRef.current) return
       if (preserveCommandError && errorKindRef.current === 'command') return
       showError('read', messageFor(readError, '无法加载工作台数据，请稍后重试'))
     } finally {

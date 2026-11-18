@@ -1,0 +1,320 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ChangeSet, EntityChange, Operation } from '../../shared/commands'
+import { WORKFLOWS } from '../../shared/workflows'
+import { getChangeSets } from '../api'
+
+export interface HistoryPanelProps {
+  submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
+  submitting?: boolean
+}
+
+type Entity = NonNullable<EntityChange['before']>
+
+const fieldLabels: Record<string, string> = {
+  parentId: '上级任务',
+  originTaskId: '来源任务',
+  order: '排序位置',
+  title: '标题',
+  description: '描述',
+  outcome: '预期成果',
+  nextAction: '下一步行动',
+  templateId: '工作流',
+  stageId: '阶段',
+  lifecycle: '生命周期',
+  criteria: '完成标准',
+  checklist: '检查清单',
+  priority: '优先级',
+  plannedStart: '计划开始',
+  plannedEnd: '计划结束',
+  hardDue: '硬截止',
+  softDue: '软提醒',
+  estimateMinutes: '预计时长（分钟）',
+  remainingMinutes: '剩余时长（分钟）',
+  progressMode: '进度确认方式',
+  allowAiStageAdvance: '允许 AI 推进阶段',
+  waitingFor: '等待事项',
+  blockedPeople: '阻塞人员',
+  externalRefs: '外部关联',
+  predecessorId: '前置任务',
+  successorId: '后续任务',
+  kind: '类型',
+  source: '来源',
+  taskId: '所属任务',
+  summary: '进展摘要',
+  observedStageId: '观察到的阶段',
+  externalRef: '外部证据',
+  observedAt: '观察时间',
+  conflict: '存在冲突',
+}
+
+const valueLabels: Record<string, string> = {
+  development: '开发流程',
+  simple: '简单流程',
+  inbox: '收集箱',
+  active: '进行中',
+  done: '已完成',
+  archived: '已归档',
+  low: '低',
+  normal: '普通',
+  high: '高',
+  urgent: '紧急',
+  'human-report': '人工报告',
+  'ai-verify': 'AI 验证',
+  hybrid: '人工与 AI 混合',
+  'ai-note': 'AI 记录',
+  'external-evidence': '外部证据',
+  'ai-suggested': 'AI 建议',
+  'finish-to-start': '完成后开始',
+}
+
+const stageLabels = new Map(
+  Object.values(WORKFLOWS).flatMap((workflow) =>
+    workflow.stages.map((stage) => [stage.id, stage.label] as const)),
+)
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function actorLabel(changeSet: ChangeSet): string {
+  return `${changeSet.actor.type === 'ai' ? 'AI' : '人工'}（${changeSet.actor.id}）`
+}
+
+function formatTimestamp(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(date)
+}
+
+function buildTaskTitles(changeSets: ChangeSet[]): Map<string, string> {
+  const titles = new Map<string, string>()
+  for (const changeSet of changeSets) {
+    for (const change of changeSet.changes) {
+      if (change.entityType !== 'task') continue
+      const task = (change.after ?? change.before) as Entity
+      if (isRecord(task) && typeof task.title === 'string') {
+        titles.set(change.entityId, task.title || '未命名任务')
+      }
+    }
+  }
+  return titles
+}
+
+function formatObject(value: Record<string, unknown>): string {
+  if (typeof value.text === 'string') {
+    const details = [
+      value.required === true ? '必选' : null,
+      value.satisfied === true ? '已完成' : value.satisfied === false ? '未完成' : null,
+      value.done === true ? '已完成' : value.done === false ? '未完成' : null,
+    ].filter((detail): detail is string => detail !== null)
+    return `${value.text}${details.length > 0 ? `（${details.join('，')}）` : ''}`
+  }
+  if (typeof value.label === 'string') {
+    return `${value.label}${typeof value.url === 'string' && value.url ? `（${value.url}）` : ''}`
+  }
+  if (typeof value.person === 'string') {
+    const details = [
+      typeof value.since === 'string' ? `自 ${value.since}` : null,
+      typeof value.note === 'string' && value.note ? value.note : null,
+    ].filter((detail): detail is string => detail !== null)
+    return `${value.person}${details.length > 0 ? `（${details.join('；')}）` : ''}`
+  }
+  return '已更新'
+}
+
+function formatValue(
+  field: string,
+  value: unknown,
+  taskTitles: ReadonlyMap<string, string>,
+): string {
+  if (value === null || value === undefined) return '无'
+  if (typeof value === 'string') {
+    if (!value) return '（空）'
+    if (['parentId', 'originTaskId', 'predecessorId', 'successorId', 'taskId'].includes(field)) {
+      return taskTitles.get(value) ?? '相关任务信息不可用'
+    }
+    if (field === 'stageId' || field === 'observedStageId') {
+      return stageLabels.get(value) ?? value
+    }
+    return valueLabels[value] ?? value
+  }
+  if (typeof value === 'boolean') return value ? '是' : '否'
+  if (typeof value === 'number') return field === 'order' ? String(value + 1) : String(value)
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '无'
+    return value.map((item) => formatValue(field, item, taskTitles)).join('；')
+  }
+  if (isRecord(value)) return formatObject(value)
+  return String(value)
+}
+
+function entityName(change: EntityChange, taskTitles: ReadonlyMap<string, string>): string {
+  const entity = change.after ?? change.before
+  if (change.entityType === 'task') {
+    const title = isRecord(entity) && typeof entity.title === 'string' ? entity.title : ''
+    return `任务${title ? `「${title}」` : ''}`
+  }
+  if (change.entityType === 'dependency') return '任务依赖'
+  const taskId = isRecord(entity) && typeof entity.taskId === 'string' ? entity.taskId : null
+  const taskTitle = taskId ? taskTitles.get(taskId) : undefined
+  return `进展记录${taskTitle ? `（${taskTitle}）` : ''}`
+}
+
+function changedFields(before: Entity | null, after: Entity | null): string[] {
+  if (!before || !after) return []
+  const beforeRecord = before as unknown as Record<string, unknown>
+  const afterRecord = after as unknown as Record<string, unknown>
+  return Array.from(new Set([...Object.keys(beforeRecord), ...Object.keys(afterRecord)]))
+    .filter((field) => !['id', 'revision', 'createdAt', 'updatedAt'].includes(field))
+    .filter((field) => JSON.stringify(beforeRecord[field]) !== JSON.stringify(afterRecord[field]))
+}
+
+function EntityChangeSummary({
+  change,
+  taskTitles,
+}: {
+  change: EntityChange
+  taskTitles: ReadonlyMap<string, string>
+}) {
+  const before = change.before as unknown as Record<string, unknown> | null
+  const after = change.after as unknown as Record<string, unknown> | null
+  const fields = changedFields(change.before, change.after)
+
+  return (
+    <section className="history-entity-change">
+      <h4>{entityName(change, taskTitles)}</h4>
+      {!before || !after ? (
+        <p>{before ? '此变更删除了该记录。' : '此变更创建了该记录。'}</p>
+      ) : (
+        <dl className="history-diff-list">
+          {fields.map((field) => (
+            <div className="history-diff-row" key={field}>
+              <dt>{fieldLabels[field] ?? '其他信息'}</dt>
+              <dd>
+                <span>修改前：{formatValue(field, before[field], taskTitles)}</span>
+                <span>修改后：{formatValue(field, after[field], taskTitles)}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  )
+}
+
+export function HistoryPanel({ submitCommand, submitting = false }: HistoryPanelProps) {
+  const [changeSets, setChangeSets] = useState<ChangeSet[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [undoingId, setUndoingId] = useState<string | null>(null)
+  const mountedRef = useRef(false)
+
+  const loadHistory = useCallback(async () => {
+    setLoading(true)
+    try {
+      const next = await getChangeSets()
+      if (!mountedRef.current) return
+      setChangeSets(next)
+      setError(null)
+    } catch (loadError) {
+      if (!mountedRef.current) return
+      setError(loadError instanceof Error && loadError.message
+        ? loadError.message
+        : '无法加载修改历史，请稍后重试')
+    } finally {
+      if (mountedRef.current) setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    void loadHistory()
+    return () => { mountedRef.current = false }
+  }, [loadHistory])
+
+  const undo = async (changeSetId: string) => {
+    setUndoingId(changeSetId)
+    try {
+      const succeeded = await submitCommand([{ type: 'changeset.undo', changeSetId }])
+      if (succeeded) await loadHistory()
+    } finally {
+      if (mountedRef.current) setUndoingId(null)
+    }
+  }
+
+  const undoneIds = new Set(
+    changeSets.map((changeSet) => changeSet.undoOf)
+      .filter((id): id is string => typeof id === 'string'),
+  )
+  const taskTitles = buildTaskTitles(changeSets)
+  const orderedChangeSets = [...changeSets]
+    .sort((left, right) => right.workspaceRevision - left.workspaceRevision)
+
+  return (
+    <section className="history-panel" aria-label="修改历史内容">
+      <p className="view-description">
+        每次原子提交显示为一条变更记录；历史仅供查看和撤销，不可删除。
+      </p>
+      {loading && <p role="status">正在加载修改历史…</p>}
+      {error && (
+        <div className="error-banner" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={() => void loadHistory()}>重试</button>
+        </div>
+      )}
+      {!loading && !error && changeSets.length === 0 && <p>暂无修改历史。</p>}
+      <ol className="history-list" aria-label="变更记录">
+        {orderedChangeSets.map((changeSet) => {
+          const undone = undoneIds.has(changeSet.id)
+          const undoing = undoingId === changeSet.id
+          return (
+            <li key={changeSet.id}>
+              <article className="history-entry">
+                <div className="history-entry-heading">
+                  <div>
+                    <h3>{actorLabel(changeSet)}</h3>
+                    <p>原因：{changeSet.reason || '未填写'}</p>
+                  </div>
+                  <div className="history-entry-state">
+                    <time dateTime={changeSet.createdAt}>{formatTimestamp(changeSet.createdAt)}</time>
+                    {undone && <span className="history-undone-badge">已撤销</span>}
+                  </div>
+                </div>
+                {changeSet.operations.length > 1 && (
+                  <p className="history-batch-note">原子批次，共 {changeSet.operations.length} 项操作</p>
+                )}
+                <div className="history-changes">
+                  {changeSet.changes.map((change, index) => (
+                    <EntityChangeSummary
+                      key={`${change.entityType}-${change.entityId}-${index}`}
+                      change={change}
+                      taskTitles={taskTitles}
+                    />
+                  ))}
+                </div>
+                {!undone && (
+                  <button
+                    type="button"
+                    className="secondary-button history-undo-button"
+                    disabled={submitting || undoingId !== null}
+                    onClick={() => void undo(changeSet.id)}
+                  >
+                    {undoing ? '正在撤销…' : '撤销此变更'}
+                  </button>
+                )}
+              </article>
+            </li>
+          )
+        })}
+      </ol>
+    </section>
+  )
+}

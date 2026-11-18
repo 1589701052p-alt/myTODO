@@ -1,4 +1,4 @@
-import type { CommandEnvelope, CommandResult } from '../shared/commands'
+import type { ChangeSet, CommandEnvelope, CommandResult } from '../shared/commands'
 import type { WorkspaceSnapshot } from '../shared/model'
 
 export interface CommandResponse {
@@ -12,6 +12,8 @@ export class ApiError extends Error {
     this.name = 'ApiError'
   }
 }
+
+export const UNDO_CONFLICT_MESSAGE = '该变更之后同一任务又被修改，请先检查冲突'
 
 export class RevisionConflictError extends ApiError {
   constructor(
@@ -57,6 +59,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function getSnapshot(): Promise<WorkspaceSnapshot> {
   return request<WorkspaceSnapshot>('/api/snapshot')
+}
+
+export function getChangeSets(): Promise<ChangeSet[]> {
+  return request<ChangeSet[]>('/api/changesets')
 }
 
 export function executeCommand(envelope: CommandEnvelope): Promise<CommandResponse> {

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Operation } from '../shared/commands'
 import type { WorkspaceSnapshot } from '../shared/model'
 import {
+  ApiError,
   RevisionConflictError,
+  UNDO_CONFLICT_MESSAGE,
   executeCommand,
   getSnapshot,
 } from './api'
@@ -125,6 +127,8 @@ export function useWorkbench(): Workbench {
       if (commandError instanceof RevisionConflictError) {
         showError('command', REVISION_CONFLICT_MESSAGE)
         await refreshSnapshot(true)
+      } else if (commandError instanceof ApiError && commandError.status === 409) {
+        showError('command', UNDO_CONFLICT_MESSAGE)
       } else {
         showError('command', messageFor(commandError, '命令提交失败，请稍后重试'))
       }

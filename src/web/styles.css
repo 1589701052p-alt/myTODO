@@ -875,6 +875,152 @@ button:disabled {
   outline-offset: 2px;
 }
 
+.export-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.export-button {
+  display: inline-block;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.history-panel {
+  padding: 24px;
+  background: #ffffff;
+  border: 1px solid #e0e5ee;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(23 32 51 / 5%);
+}
+
+.history-list,
+.history-changes {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-entry {
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+  background: #f8fafc;
+  border: 1px solid #dce3ee;
+  border-radius: 10px;
+}
+
+.history-entry-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.history-entry h3,
+.history-entry h4,
+.history-entry p {
+  margin: 0;
+}
+
+.history-entry-heading p,
+.history-batch-note {
+  margin-top: 6px !important;
+  color: #44506a;
+  font-size: 14px;
+}
+
+.history-entry-state {
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  flex: none;
+  gap: 6px;
+  color: #71809b;
+  font-size: 13px;
+}
+
+.history-undone-badge {
+  padding: 3px 8px;
+  color: #44506a;
+  background: #e8edf6;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.history-entity-change {
+  padding: 14px 16px;
+  background: #ffffff;
+  border: 1px solid #e0e5ee;
+  border-radius: 8px;
+}
+
+.history-entity-change h4 {
+  margin-bottom: 12px;
+  color: #33425e;
+  font-size: 14px;
+}
+
+.history-entity-change > p {
+  color: #44506a;
+  font-size: 14px;
+}
+
+.history-diff-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.history-diff-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 160px) minmax(0, 1fr);
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #edf0f5;
+}
+
+.history-diff-row dt {
+  color: #44506a;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.history-diff-row dd {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.history-diff-row dd span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.history-diff-row dd span:first-child {
+  color: #75500b;
+}
+
+.history-diff-row dd span:last-child {
+  color: #183d78;
+}
+
+.history-undo-button {
+  justify-self: start;
+}
+
+.export-button:focus-visible,
+.history-undo-button:focus-visible {
+  outline: 3px solid #a9c8ee;
+  outline-offset: 2px;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

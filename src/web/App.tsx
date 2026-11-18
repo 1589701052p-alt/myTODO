@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { TaskCreateButton } from './components/TaskCreateButton'
 import { TaskEditor } from './components/TaskEditor'
+import { ExportButtons } from './components/ExportButtons'
+import { HistoryPanel } from './components/HistoryPanel'
 import { useWorkbench } from './useWorkbench'
 import { BoardView } from './views/BoardView'
 import { AgendaView } from './views/AgendaView'
@@ -57,6 +59,7 @@ export default function App() {
             </div>
             <div className="view-actions">
               <TaskCreateButton submitCommand={workbench.submitCommand} submitting={workbench.submitting} />
+              <ExportButtons />
               <button type="button" className="refresh-button" onClick={() => void workbench.refresh()}>
                 立即同步
               </button>
@@ -84,6 +87,11 @@ export default function App() {
             <AgendaView snapshot={workbench.snapshot} onEditTask={setEditingTaskId} />
           ) : workbench.snapshot && activeViewId === 'gantt' ? (
             <GanttView snapshot={workbench.snapshot} onEditTask={setEditingTaskId} />
+          ) : workbench.snapshot && activeViewId === 'history' ? (
+            <HistoryPanel
+              submitCommand={workbench.submitCommand}
+              submitting={workbench.submitting}
+            />
           ) : (
             <section className="view-placeholder" aria-label={`${activeView.label}内容`}>
               <p>{activeView.placeholder}</p>

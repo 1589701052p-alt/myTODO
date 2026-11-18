@@ -1,0 +1,190 @@
+:root {
+  color: #172033;
+  background: #f4f6fa;
+  font-family: Inter, "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.app-shell {
+  min-height: 100vh;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 24px 32px;
+  color: #f8fafc;
+  background: #172033;
+}
+
+.app-header h1,
+.view-heading h2 {
+  margin: 0;
+}
+
+.app-eyebrow,
+.view-kicker {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.app-eyebrow {
+  color: #9eb5dc;
+}
+
+.sync-note {
+  margin: 0;
+  color: #c7d2e5;
+  font-size: 14px;
+}
+
+.app-body {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: 28px;
+  width: min(1440px, 100%);
+  margin: 0 auto;
+  padding: 28px 32px;
+}
+
+.app-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nav-button,
+.refresh-button,
+.error-banner button {
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+.nav-button {
+  padding: 12px 16px;
+  color: #44506a;
+  background: transparent;
+  text-align: left;
+}
+
+.nav-button:hover {
+  background: #e8edf6;
+}
+
+.nav-button.active {
+  color: #183d78;
+  background: #dfe9f8;
+  border-color: #c3d4ee;
+  font-weight: 700;
+}
+
+.app-main {
+  min-width: 0;
+}
+
+.view-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.view-kicker {
+  color: #71809b;
+}
+
+.refresh-button {
+  padding: 9px 14px;
+  color: #183d78;
+  background: #ffffff;
+  border-color: #c7d2e5;
+}
+
+.refresh-button:hover {
+  background: #edf3fb;
+}
+
+.error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  color: #8b261f;
+  background: #fff0ed;
+  border: 1px solid #f1c1ba;
+  border-radius: 8px;
+}
+
+.error-banner button {
+  flex: none;
+  padding: 5px 10px;
+  color: inherit;
+  background: #ffffff;
+  border-color: #e6aaa2;
+}
+
+.view-placeholder {
+  min-height: 280px;
+  padding: 28px;
+  background: #ffffff;
+  border: 1px solid #e0e5ee;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(23 32 51 / 5%);
+}
+
+.snapshot-summary {
+  margin-top: 48px;
+  color: #71809b;
+  font-size: 14px;
+}
+
+@media (max-width: 720px) {
+  .app-header {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 20px;
+  }
+
+  .app-body {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    padding: 20px;
+  }
+
+  .app-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+
+  .nav-button {
+    flex: none;
+  }
+}

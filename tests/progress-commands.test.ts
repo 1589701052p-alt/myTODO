@@ -206,6 +206,50 @@ describe('CommandService truthful progress and owner completion', () => {
     expect(harness.store.getChangeSet(result.changeSetId)?.changes).toHaveLength(1)
   })
 
+  it.each([
+    { label: 'omitted', moveToStage: undefined },
+    { label: 'false', moveToStage: false },
+  ])('classifies backward external evidence as conflicting when moveToStage is $label', ({ moveToStage }) => {
+    const task = makeTask({
+      templateId: 'development',
+      stageId: 'self-review',
+      progressMode: 'ai-verify',
+      allowAiStageAdvance: true,
+    })
+    const harness = createCommandHarness([task])
+    const externalRef = { kind: 'ci' as const, label: 'CI run 42', externalId: '42' }
+
+    const result = harness.execute([{
+      type: 'progress.add',
+      taskId: task.id,
+      ...(moveToStage === undefined ? {} : { moveToStage }),
+      entry: {
+        kind: 'external-evidence',
+        summary: 'Evidence only covers the build stage',
+        observedStageId: 'build',
+        externalRef,
+        observedAt: '2026-02-01T09:00:00.000Z',
+      },
+    }], AI_ACTOR)
+
+    expect(harness.store.read().tasks).toEqual([task])
+    expect(recordedEntries(harness, result.changeSetId)[0]?.conflict).toBe(true)
+    expect(harness.store.read().progressEntries).toEqual([{
+      id: 'progress-entry-1',
+      taskId: task.id,
+      kind: 'external-evidence',
+      summary: 'Evidence only covers the build stage',
+      observedStageId: 'build',
+      externalRef,
+      observedAt: '2026-02-01T09:00:00.000Z',
+      createdAt: COMMAND_NOW,
+      conflict: true,
+      revision: 1,
+    }])
+    expect(result.changedTaskIds).toEqual([])
+    expect(harness.store.getChangeSet(result.changeSetId)?.changes).toHaveLength(1)
+  })
+
   it('AI cannot complete', () => {
     for (const id of ['assistant', 'another-ai']) {
       const task = makeTask({

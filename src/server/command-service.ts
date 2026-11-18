@@ -305,7 +305,11 @@ export class CommandService {
             }
             changeStage(task, operation.entry.observedStageId, operation.entry)
           } else {
-            recordProgress(task, operation.entry)
+            const isBackwardExternalEvidence = operation.entry.kind === 'external-evidence'
+              && operation.entry.observedStageId !== undefined
+              && getStageRank(task.templateId, operation.entry.observedStageId)
+                < getStageRank(task.templateId, task.stageId)
+            recordProgress(task, operation.entry, isBackwardExternalEvidence)
           }
           break
         }

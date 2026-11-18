@@ -103,27 +103,27 @@ function ChecklistDetails({ task }: { task: Task }) {
   )
 }
 
-function ChildRollup({ node, snapshot }: { node: TaskMapNode; snapshot: WorkspaceSnapshot }) {
+function ChildRollup({
+  node, snapshot, submitting, onStageChange, onEditTask,
+}: BoardCardProps) {
   if (node.children.length === 0) return null
 
   return (
     <section className="child-rollup" aria-label={`子任务汇总：${displayTitle(node.task.title)}`}>
       <h5>子任务汇总：{node.children.length} 项</h5>
       <ul>
-        {node.children.map((child) => {
-          const stage = getWorkflow(child.task.templateId).stages.find(
-            (candidate) => candidate.id === child.task.stageId,
-          )
-          return (
-            <li key={child.task.id} data-rollup-task-id={child.task.id}>
-              <p>
-                {displayTitle(child.task.title)}（{getWorkflow(child.task.templateId).label} · {stage?.label ?? child.task.stageId}）
-              </p>
-              <ChecklistDetails task={child.task} />
-              <ChildRollup node={child} snapshot={snapshot} />
-            </li>
-          )
-        })}
+        {node.children.map((child) => (
+          <li key={child.task.id} data-rollup-task-id={child.task.id}>
+            <BoardCard
+              node={child}
+              snapshot={snapshot}
+              submitting={submitting}
+              onStageChange={onStageChange}
+              onEditTask={onEditTask}
+              showWorkflowStage
+            />
+          </li>
+        ))}
       </ul>
     </section>
   )
@@ -135,12 +135,19 @@ interface BoardCardProps {
   submitting: boolean
   onStageChange: StageChange
   onEditTask?: (taskId: string) => void
+  showWorkflowStage?: boolean
 }
 
-function BoardCard({ node, snapshot, submitting, onStageChange, onEditTask }: BoardCardProps) {
+function BoardCard({
+  node, snapshot, submitting, onStageChange, onEditTask, showWorkflowStage = false,
+}: BoardCardProps) {
   const { task } = node
   const title = displayTitle(task.title)
   const workflow = getWorkflow(task.templateId)
+  const stage = workflow.stages.find((candidate) => candidate.id === task.stageId)
+  const heading = showWorkflowStage
+    ? `${title}（${workflow.label} · ${stage?.label ?? task.stageId}）`
+    : title
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: task.id,
     data: { taskId: task.id, templateId: task.templateId },
@@ -163,7 +170,7 @@ function BoardCard({ node, snapshot, submitting, onStageChange, onEditTask }: Bo
       data-task-id={task.id}
     >
       <div className="task-card-heading">
-        <h5>{title}</h5>
+        <h5>{heading}</h5>
         <button
           type="button"
           className="drag-handle"
@@ -178,7 +185,13 @@ function BoardCard({ node, snapshot, submitting, onStageChange, onEditTask }: Bo
       <p>{task.nextAction.trim() ? `下一行动：${task.nextAction}` : '下一行动：尚未填写'}</p>
       <TaskStatus task={task} snapshot={snapshot} />
       <p>必需完成条件：{satisfied}/{required.length} 项已满足</p>
-      <ChildRollup node={node} snapshot={snapshot} />
+      <ChildRollup
+        node={node}
+        snapshot={snapshot}
+        submitting={submitting}
+        onStageChange={onStageChange}
+        onEditTask={onEditTask}
+      />
       <ChecklistDetails task={task} />
 
       <div className="board-card-actions">

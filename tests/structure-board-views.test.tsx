@@ -119,8 +119,10 @@ describe('draggable board view', () => {
 
     const parentCard = screen.getByRole('article', { name: '任务卡片：发布工作台' })
     expect(within(parentCard).getByText('子任务汇总：1 项')).toBeInTheDocument()
-    expect(within(parentCard).getByText(/MR 42/)).toHaveTextContent('实现')
-    expect(screen.queryByRole('article', { name: '任务卡片：MR 42' })).not.toBeInTheDocument()
+    expect(within(parentCard).getByRole('heading', { name: 'MR 42（开发流程 · 实现）' })).toBeInTheDocument()
+    const childCard = within(parentCard).getByRole('article', { name: '任务卡片：MR 42' })
+    expect(within(childCard).getByLabelText('调整阶段：MR 42')).toHaveValue('implement')
+    expect(screen.getAllByRole('article', { name: '任务卡片：MR 42' })).toHaveLength(1)
     const checklist = within(parentCard).getByText('执行清单（0/1 项完成）').closest('details')
     expect(checklist).not.toHaveAttribute('open')
   })
@@ -134,7 +136,7 @@ describe('draggable board view', () => {
 
     await user.selectOptions(screen.getByLabelText('按目标筛选'), 'first')
     expect(screen.getByRole('article', { name: '任务卡片：第一目标' })).toBeInTheDocument()
-    expect(screen.getByText(/第一子任务/)).toBeInTheDocument()
+    expect(screen.getByRole('article', { name: '任务卡片：第一子任务' })).toBeInTheDocument()
     expect(screen.queryByRole('article', { name: '任务卡片：第二目标' })).not.toBeInTheDocument()
 
     await user.selectOptions(screen.getByLabelText('按工作流筛选'), 'development')
@@ -143,28 +145,32 @@ describe('draggable board view', () => {
     expect(screen.getByRole('article', { name: '任务卡片：第二目标' })).toBeInTheDocument()
   })
 
-  it('shows blockers, elapsed waiting time, and evidence freshness without percentages', () => {
+  it('shows descendant blockers, elapsed waiting time, and evidence freshness without percentages', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-11-18T12:00:00.000Z'))
+    const root = task({
+      id: 'root', title: '发布工作台', templateId: 'development', stageId: 'clarify',
+    })
     const predecessor = task({ id: 'predecessor', title: '前置任务' })
     const blocked = task({
-      id: 'blocked', title: '被阻塞任务',
+      id: 'mr-42', parentId: 'root', title: 'MR 42', templateId: 'development', stageId: 'implement',
       waitingFor: { person: '检视人甲', since: '2026-11-08', nextFollowUp: null, note: '' },
       blockedPeople: ['发布负责人'],
     })
     const evidence: ProgressEntry = {
-      id: 'evidence', taskId: 'blocked', kind: 'external-evidence', summary: 'CI 结果',
-      observedStageId: 'work', externalRef: { kind: 'ci', label: 'CI' },
+      id: 'evidence', taskId: 'mr-42', kind: 'external-evidence', summary: 'CI 结果',
+      observedStageId: 'implement', externalRef: { kind: 'ci', label: 'CI' },
       observedAt: '2026-11-08T09:00:00.000Z', createdAt: '2026-11-08T09:00:00.000Z',
       conflict: true, revision: 1,
     }
     render(<BoardView snapshot={snapshot(
-      [predecessor, blocked],
-      [dependency('confirmed', 'predecessor', 'blocked', 'human-report')],
+      [root, predecessor, blocked],
+      [dependency('confirmed', 'predecessor', 'mr-42', 'human-report')],
       [evidence],
     )} submitCommand={successfulSubmit()} />)
 
-    const card = screen.getByRole('article', { name: '任务卡片：被阻塞任务' })
+    const parentCard = screen.getByRole('article', { name: '任务卡片：发布工作台' })
+    const card = within(parentCard).getByRole('article', { name: '任务卡片：MR 42' })
     expect(within(card).getByText('阻塞依赖：前置任务')).toBeInTheDocument()
     expect(within(card).getByText('阻塞人员：发布负责人')).toBeInTheDocument()
     expect(within(card).getByText('等待对象：检视人甲')).toBeInTheDocument()
@@ -214,6 +220,60 @@ describe('draggable board view', () => {
     }], '看板调整任务阶段')
     expect(screen.getByRole('region', { name: '开发流程：明确目标与拆分' })).toContainElement(card)
     expect(screen.getByRole('region', { name: '开发流程：编译或基础验证' })).not.toContainElement(card)
+  })
+
+  it('uses the shared stage command for a descendant menu without locally moving the child card', async () => {
+    const root = task({
+      id: 'root', title: '发布工作台', templateId: 'development', stageId: 'clarify',
+    })
+    const current = task({
+      id: 'mr-42', parentId: 'root', title: 'MR 42', templateId: 'development', stageId: 'implement',
+    })
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    render(<BoardView snapshot={snapshot([root, current])} submitCommand={submitCommand} />)
+
+    const parentCard = screen.getByRole('article', { name: '任务卡片：发布工作台' })
+    const card = within(parentCard).getByRole('article', { name: '任务卡片：MR 42' })
+    await user.selectOptions(screen.getByLabelText('调整阶段：MR 42'), 'review')
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.stage.change', taskId: 'mr-42', stageId: 'review',
+      source: 'human-report', summary: '看板移动至他人检视',
+    }], '看板调整任务阶段')
+    expect(screen.getByRole('region', { name: '开发流程：明确目标与拆分' })).toContainElement(card)
+    expect(screen.getByRole('region', { name: '开发流程：他人检视' })).not.toContainElement(card)
+    expect(screen.getByLabelText('调整阶段：MR 42')).toHaveValue('implement')
+  })
+
+  it('uses the shared stage command for a descendant drag without locally moving the child card', async () => {
+    const root = task({
+      id: 'root', title: '发布工作台', templateId: 'development', stageId: 'clarify',
+    })
+    const current = task({
+      id: 'mr-42', parentId: 'root', title: 'MR 42', templateId: 'development', stageId: 'implement',
+    })
+    const submitCommand = successfulSubmit()
+    render(<BoardView snapshot={snapshot([root, current])} submitCommand={submitCommand} />)
+    expect(dragHarness.onDragEnd).toBeTypeOf('function')
+
+    const parentCard = screen.getByRole('article', { name: '任务卡片：发布工作台' })
+    const card = within(parentCard).getByRole('article', { name: '任务卡片：MR 42' })
+    expect(within(card).getByRole('button', { name: '拖动任务：MR 42' })).toBeInTheDocument()
+    await act(async () => {
+      dragHarness.onDragEnd?.({
+        active: { id: 'mr-42', data: { current: { taskId: 'mr-42', templateId: 'development' } } },
+        over: { id: 'development:build', data: { current: { templateId: 'development', stageId: 'build' } } },
+      } as unknown as DragEndEvent)
+    })
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.stage.change', taskId: 'mr-42', stageId: 'build',
+      source: 'human-report', summary: '看板移动至编译或基础验证',
+    }], '看板调整任务阶段')
+    expect(screen.getByRole('region', { name: '开发流程：明确目标与拆分' })).toContainElement(card)
+    expect(screen.getByRole('region', { name: '开发流程：编译或基础验证' })).not.toContainElement(card)
+    expect(screen.getByLabelText('调整阶段：MR 42')).toHaveValue('implement')
   })
 
   it('ignores a drop into another workflow stage', async () => {

@@ -5,6 +5,7 @@ import { useWorkbench } from './useWorkbench'
 import { BoardView } from './views/BoardView'
 import { AgendaView } from './views/AgendaView'
 import { TaskMapView } from './views/TaskMapView'
+import { GanttView } from './views/GanttView'
 
 const views = [
   { id: 'map', label: '任务地图', placeholder: '目标树与任务关系将在这里展示。' },
@@ -81,6 +82,8 @@ export default function App() {
             />
           ) : workbench.snapshot && activeViewId === 'agenda' ? (
             <AgendaView snapshot={workbench.snapshot} onEditTask={setEditingTaskId} />
+          ) : workbench.snapshot && activeViewId === 'gantt' ? (
+            <GanttView snapshot={workbench.snapshot} onEditTask={setEditingTaskId} />
           ) : (
             <section className="view-placeholder" aria-label={`${activeView.label}内容`}>
               <p>{activeView.placeholder}</p>

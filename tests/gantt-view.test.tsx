@@ -1,0 +1,114 @@
+// @vitest-environment jsdom
+
+import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import App from '../src/web/App'
+import { executeCommand, getSnapshot } from '../src/web/api'
+import { GanttView } from '../src/web/views/GanttView'
+import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
+import { makeTask } from './factories'
+
+vi.mock('../src/web/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/web/api')>()
+  return { ...actual, getSnapshot: vi.fn(), executeCommand: vi.fn() }
+})
+
+const getSnapshotMock = vi.mocked(getSnapshot)
+const executeCommandMock = vi.mocked(executeCommand)
+
+function snapshot(tasks: Task[], dependencies: Dependency[] = []): WorkspaceSnapshot {
+  return { revision: 0, tasks, dependencies, progressEntries: [] }
+}
+
+function dependency(
+  id: string,
+  predecessorId: string,
+  successorId: string,
+  source: Dependency['source'] = 'human-report',
+): Dependency {
+  return { id, predecessorId, successorId, kind: 'finish-to-start', source, revision: 0 }
+}
+
+beforeEach(() => {
+  getSnapshotMock.mockReset()
+  executeCommandMock.mockReset()
+})
+
+afterEach(cleanup)
+
+describe('GanttView', () => {
+  it('renders inclusive read-only SVG bars, unscheduled reasons, and visible conflict explanations', () => {
+    render(<GanttView snapshot={snapshot([
+      makeTask({
+        id: 'scheduled', title: '按期任务', plannedStart: '2026-11-18', plannedEnd: '2026-11-19', estimateMinutes: 120,
+      }),
+      makeTask({
+        id: 'overrun', title: '超期任务', plannedStart: '2026-11-20', plannedEnd: '2026-11-22', hardDue: '2026-11-21',
+      }),
+      makeTask({ id: 'missing', title: '缺日期任务', estimateMinutes: 600 }),
+      makeTask({ id: 'invalid', title: '坏日期任务', plannedStart: '2026-02-30', plannedEnd: '2026-03-01' }),
+      makeTask({ id: 'reversed', title: '反向日期任务', plannedStart: '2026-05-10', plannedEnd: '2026-05-01' }),
+    ])} />)
+
+    expect(screen.getByRole('img', { name: '甘特时间轴' })).toBeInTheDocument()
+    const scheduled = screen.getByRole('article', { name: '已排期任务：按期任务' })
+    expect(scheduled).toHaveTextContent('2026-11-18 → 2026-11-19（2 天）')
+    expect(scheduled).toHaveTextContent('预估：120 分钟')
+    expect(screen.getByRole('img', { name: '甘特时间轴' }).querySelector('[data-task-id="scheduled"]'))
+      .toHaveAttribute('aria-label', expect.stringContaining('2 天'))
+
+    const unscheduled = screen.getByRole('region', { name: '未排期' })
+    expect(within(unscheduled).getByRole('article', { name: '未排期任务：缺日期任务' }))
+      .toHaveTextContent('缺少计划开始日期')
+    expect(within(unscheduled).getByRole('article', { name: '未排期任务：缺日期任务' }))
+      .toHaveTextContent('缺少计划结束日期')
+    expect(within(unscheduled).getByRole('article', { name: '未排期任务：坏日期任务' }))
+      .toHaveTextContent('计划开始日期无效：2026-02-30')
+    expect(within(unscheduled).getByRole('article', { name: '未排期任务：反向日期任务' }))
+      .toHaveTextContent('计划开始日期晚于计划结束日期')
+
+    const conflicts = screen.getByRole('region', { name: '排期冲突' })
+    expect(within(conflicts).getByText(/计划结束 2026-11-22 晚于硬截止 2026-11-21/)).toBeInTheDocument()
+    expect(within(conflicts).getByText(/2026-02-30/)).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument()
+  })
+
+  it('draws suggested dependencies as distinct non-blocking dashed links', () => {
+    render(<GanttView snapshot={snapshot([
+      makeTask({ id: 'first', title: '前置', plannedStart: '2026-11-18', plannedEnd: '2026-11-18' }),
+      makeTask({ id: 'confirmed', title: '确认后续', plannedStart: '2026-11-19', plannedEnd: '2026-11-19' }),
+      makeTask({ id: 'suggested', title: '建议后续', plannedStart: '2026-11-18', plannedEnd: '2026-11-18' }),
+    ], [
+      dependency('confirmed-link', 'first', 'confirmed'),
+      dependency('suggested-link', 'first', 'suggested', 'ai-suggested'),
+    ])} />)
+
+    const timeline = screen.getByRole('img', { name: '甘特时间轴' })
+    expect(timeline.querySelector('[data-dependency-id="confirmed-link"]')).toHaveClass('gantt-dependency', 'confirmed')
+    expect(timeline.querySelector('[data-dependency-id="suggested-link"]')).toHaveClass('gantt-dependency', 'suggested')
+    expect(timeline.querySelector('[data-dependency-id="suggested-link"]')).toHaveAttribute('stroke-dasharray')
+    expect(screen.getByText('虚线：AI 建议依赖（不阻塞）')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '排期冲突' })).not.toBeInTheDocument()
+  })
+
+  it('is integrated into application navigation and opens the existing date editor', async () => {
+    getSnapshotMock.mockResolvedValue(snapshot([
+      makeTask({ id: 'integrated', title: '集成排期', plannedStart: '2026-11-18', plannedEnd: '2026-11-18' }),
+    ]))
+    const user = userEvent.setup()
+    render(<App />)
+
+    expect(await screen.findByText('当前快照版本：0，共 1 项任务')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '甘特图' }))
+    const scheduled = screen.getByRole('article', { name: '已排期任务：集成排期' })
+    expect(scheduled).toHaveTextContent('2026-11-18 → 2026-11-18（1 天）')
+    expect(screen.queryByText('已有排期和依赖冲突将在这里展示。')).not.toBeInTheDocument()
+
+    await user.click(within(scheduled).getByRole('button', { name: '编辑任务：集成排期' }))
+    const editor = screen.getByRole('region', { name: '编辑任务：集成排期' })
+    expect(within(editor).getByLabelText('计划开始')).toHaveValue('2026-11-18')
+    expect(within(editor).getByLabelText('计划结束')).toHaveValue('2026-11-18')
+  })
+})

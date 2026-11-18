@@ -724,6 +724,157 @@ button:disabled {
   outline-offset: 2px;
 }
 
+.gantt-critical-summary {
+  margin: 0 0 20px;
+  padding: 12px 16px;
+  color: #183d78;
+  background: #edf3fb;
+  border: 1px solid #c3d4ee;
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.gantt-section + .gantt-section {
+  margin-top: 28px;
+}
+
+.gantt-section > h3 {
+  margin: 0 0 12px;
+}
+
+.gantt-row-list {
+  display: grid;
+  gap: 10px;
+}
+
+.gantt-task-row {
+  padding: 14px 16px;
+  background: #f8fafc;
+  border: 1px solid #dce3ee;
+  border-radius: 8px;
+}
+
+.gantt-task-row h4,
+.gantt-task-row p,
+.gantt-conflict p {
+  margin: 0;
+}
+
+.gantt-task-row p {
+  margin-top: 6px;
+  color: #44506a;
+  font-size: 13px;
+}
+
+.gantt-critical-badge {
+  padding: 3px 7px;
+  color: #75500b;
+  background: #fff3cf;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.gantt-timeline-scroll {
+  margin-top: 20px;
+  overflow-x: auto;
+  padding: 4px 0 12px;
+}
+
+.gantt-timeline {
+  display: block;
+  max-width: none;
+  background: #ffffff;
+}
+
+.gantt-axis-tick line {
+  stroke: #e0e5ee;
+  stroke-width: 1;
+}
+
+.gantt-axis-tick text {
+  fill: #71809b;
+  font-size: 10px;
+}
+
+.gantt-svg-task-label {
+  fill: #33425e;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.gantt-bar {
+  fill: #739dd2;
+}
+
+.gantt-bar.critical {
+  fill: #d99a22;
+  stroke: #9b650d;
+  stroke-width: 2;
+}
+
+.gantt-dependency {
+  stroke: #52637e;
+  stroke-width: 2;
+}
+
+.gantt-dependency.suggested {
+  stroke: #8a68ad;
+  stroke-width: 2;
+}
+
+.gantt-dependency.conflict {
+  stroke: #b53b31;
+  stroke-width: 3;
+}
+
+.gantt-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  color: #44506a;
+  font-size: 13px;
+}
+
+.gantt-unscheduled {
+  padding-top: 20px;
+  border-top: 1px solid #e0e5ee;
+}
+
+.gantt-reasons {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 0;
+  padding-left: 20px;
+  color: #75500b;
+  font-size: 13px;
+}
+
+.gantt-conflicts {
+  padding: 16px;
+  background: #fff8f6;
+  border: 1px solid #f1c1ba;
+  border-radius: 10px;
+}
+
+.gantt-conflict {
+  padding: 12px 14px;
+  color: #8b261f;
+  background: #ffffff;
+  border-left: 4px solid #d36a5e;
+  border-radius: 6px;
+}
+
+.gantt-conflict p {
+  margin-top: 5px;
+  font-size: 13px;
+}
+
+.gantt-task-row button:focus-visible {
+  outline: 3px solid #a9c8ee;
+  outline-offset: 2px;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

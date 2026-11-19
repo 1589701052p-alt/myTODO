@@ -97,6 +97,7 @@ export function GoalTreeNode({
   const expanded = children.length > 0 && expandedIds.has(task.id)
   const selected = selectedTaskId === task.id
   const filteredOut = eligibleTaskIds ? !eligibleTaskIds.has(task.id) : false
+  const compactFilteredContext = filteredOut && expanded && hasChildren
   const orphan = task.parentId !== null && !snapshot.tasks.some((candidate) => candidate.id === task.parentId)
   const availability = getAvailability(snapshot, task.id)
   const blockers = formatBlockingDependencyTitles(snapshot, task.id)
@@ -129,7 +130,14 @@ export function GoalTreeNode({
             </button>
           )}
           <div className="map-title-group">
-            <span className="map-node-kind">{hasChildren ? '目标' : '任务'}</span>
+            {compactFilteredContext ? (
+              <div className="map-context-compact" role="note" aria-label={`筛选上下文：${title}`}>
+                <span className="map-stage-badge">{formatTaskStage(task)}</span>
+                <span className={`availability-badge ${availability.status}`}>
+                  {formatAvailabilityStatus(availability.status)}
+                </span>
+              </div>
+            ) : <span className="map-node-kind">{hasChildren ? '目标' : '任务'}</span>}
             <strong title={title}>{title}</strong>
           </div>
           {onOpenTask && (
@@ -145,7 +153,7 @@ export function GoalTreeNode({
           )}
         </div>
 
-        {filteredOut && (
+        {filteredOut && !compactFilteredContext && (
           <p className="map-context-label">
             {hasChildren ? '当前筛选外的目标上下文；汇总基于完整层级。' : '当前筛选外的导航目标。'}
           </p>
@@ -156,7 +164,7 @@ export function GoalTreeNode({
         )}
 
         {hasChildren ? (
-          (!expanded || filteredOut) && <GoalSummary task={task} snapshot={snapshot} now={now} onOpenTask={onOpenTask} />
+          !expanded && <GoalSummary task={task} snapshot={snapshot} now={now} onOpenTask={onOpenTask} />
         ) : (
           <div className="map-leaf-details">
             <div className="map-leaf-status">
@@ -178,7 +186,7 @@ export function GoalTreeNode({
           </div>
         )}
 
-        {node.badges.length > 0 && (
+        {node.badges.length > 0 && !compactFilteredContext && (
           <ul className="map-badges" aria-label={`待补全字段：${title}`}>
             {node.badges.map((badge) => <li key={badge}>{badgeLabels[badge]}</li>)}
           </ul>

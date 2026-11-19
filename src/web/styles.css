@@ -490,6 +490,13 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+.map-context-compact {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .map-hierarchy-warning {
   padding: 6px 8px;
   color: #75500b;

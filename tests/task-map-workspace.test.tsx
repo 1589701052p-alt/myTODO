@@ -162,6 +162,38 @@ describe('collapsible goal map', () => {
     expect(screen.queryByRole('listitem', { name: '任务：接口组' })).not.toBeInTheDocument()
   })
 
+  it('keeps a selected current goal collapsed across remount and reveals a later selected path', () => {
+    const { input } = nestedFixture()
+    const first = render(<TaskMapView snapshot={input} selectedTaskId="deep" />)
+
+    fireEvent.click(toggle('接口组', true))
+    fireEvent.click(toggle('第一目标', true))
+    expect(screen.getByRole('button', { name: /目标：第一目标/ })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('listitem', { name: '任务：深层 MR' })).not.toBeInTheDocument()
+    first.unmount()
+
+    const remounted = render(<TaskMapView snapshot={input} selectedTaskId="deep" />)
+    expect(screen.getByRole('button', { name: /目标：第一目标/ })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('listitem', { name: '任务：深层 MR' })).not.toBeInTheDocument()
+
+    remounted.rerender(<TaskMapView snapshot={input} selectedTaskId="second-child" />)
+    expect(toggle('第二目标', true)).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('listitem', { name: '任务：第二子任务' })).toBeVisible()
+    expect(screen.getByRole('button', { name: /目标：第一目标/ })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('keeps the default current goal collapsed across remount when there is no selection', () => {
+    const { input } = nestedFixture()
+    const first = render(<TaskMapView snapshot={input} />)
+    fireEvent.click(toggle('第一目标', true))
+    expect(screen.getByRole('button', { name: /目标：第一目标/ })).toHaveAttribute('aria-expanded', 'false')
+    first.unmount()
+
+    render(<TaskMapView snapshot={input} />)
+    expect(screen.getByRole('button', { name: /目标：第一目标/ })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('listitem', { name: '任务：接口组' })).not.toBeInTheDocument()
+  })
+
   it('persists keyboard-driven expansion across remounts without changing the URL', async () => {
     const { input } = nestedFixture()
     const user = userEvent.setup()
@@ -255,10 +287,14 @@ describe('collapsible goal map', () => {
     expect(screen.queryByRole('listitem', { name: '任务：订单接口' })).not.toBeInTheDocument()
     expect(screen.queryByRole('listitem', { name: '任务：无关目标' })).not.toBeInTheDocument()
     expect(screen.getByRole('listitem', { name: '任务：支付交付目标' })).toHaveAttribute('data-filtered-context', 'true')
-    expect(screen.getByRole('region', { name: '目标汇总：支付交付目标' })).toHaveTextContent('总计 3 项')
+    expect(screen.getByRole('note', { name: '筛选上下文：支付交付目标' })).toBeVisible()
+    expect(screen.getByRole('note', { name: '筛选上下文：支付接口组' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: '目标汇总：支付交付目标' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '目标汇总：支付接口组' })).not.toBeInTheDocument()
 
     fireEvent.click(toggle('支付接口组', true))
     expect(toggle('支付接口组', false)).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('region', { name: '目标汇总：支付接口组' })).toHaveTextContent('总计 2 项')
     expect(screen.queryByRole('listitem', { name: '任务：支付接口' })).not.toBeInTheDocument()
     view.unmount()
 
@@ -314,13 +350,45 @@ describe('goal map workspace integration', () => {
     expect(toggle('支付接口组', true)).toHaveAttribute('aria-expanded', 'true')
     expect(screen.queryByRole('listitem', { name: '任务：订单接口' })).not.toBeInTheDocument()
     expect(screen.queryByRole('listitem', { name: '任务：无关目标' })).not.toBeInTheDocument()
-    expect(screen.getByRole('region', { name: '目标汇总：支付交付目标' })).toHaveTextContent('总计 3 项')
+    expect(screen.getByRole('note', { name: '筛选上下文：支付交付目标' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: '目标汇总：支付交付目标' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '目标汇总：支付接口组' })).not.toBeInTheDocument()
 
     await user.clear(screen.getByLabelText('搜索任务'))
     await user.type(screen.getByLabelText('搜索任务'), 'REPO-ORDER-77')
     expect(await screen.findByRole('listitem', { name: '任务：订单接口' })).toBeVisible()
     expect(screen.queryByRole('listitem', { name: '任务：支付接口' })).not.toBeInTheDocument()
     expect(toggle('支付接口组', true)).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('reveals shared collapsed ancestors after accepted selection changes between siblings', async () => {
+    const goal = task({ id: 'shared-goal', title: '共享目标', order: 0 })
+    const branch = task({ id: 'shared-branch', parentId: goal.id, title: '共享分支', order: 0 })
+    const siblingA = task({ id: 'sibling-a', parentId: branch.id, title: '兄弟甲', order: 0 })
+    const siblingB = task({ id: 'sibling-b', parentId: branch.id, title: '兄弟乙', order: 1 })
+    const trigger = task({ id: 'sibling-trigger', title: '外部导航入口', order: 1 })
+    const input = snapshot(
+      [goal, branch, siblingA, siblingB, trigger],
+      [dependency('sibling-navigation', siblingB.id, trigger.id)],
+    )
+    getSnapshotMock.mockResolvedValue(input)
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    window.history.replaceState(null, '', '/?view=map&selected=sibling-a')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByRole('listitem', { name: '任务：兄弟甲' })
+
+    await user.click(toggle('共享分支', true))
+    await user.click(toggle('共享目标', true))
+    expect(screen.getByRole('button', { name: /目标：共享目标/ })).toHaveAttribute('aria-expanded', 'false')
+    await user.click(screen.getByRole('button', { name: '打开已确认依赖：兄弟乙' }))
+
+    expect(await screen.findByRole('complementary', { name: '任务检查器：兄弟乙' })).toBeInTheDocument()
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'sibling-b' })
+    expect(screen.getByRole('button', { name: /目标：共享目标/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(toggle('共享分支', true)).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('listitem', { name: '任务：兄弟乙' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '查看任务：兄弟乙' })).toHaveAttribute('aria-current', 'true')
   })
 
   it('jumps to titled dependencies, opens the real target path, and preserves expansion and selection across views', async () => {

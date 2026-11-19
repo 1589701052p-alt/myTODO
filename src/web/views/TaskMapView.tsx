@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { WorkspaceSnapshot } from '../../shared/model'
 import { getTaskMap, type TaskMapNode } from '../../shared/task-map'
 import { GoalTreeNode } from '../components/GoalTreeNode'
@@ -62,12 +62,20 @@ function findCycleTaskIds(snapshot: WorkspaceSnapshot): Set<string> {
 
 interface ExpansionPreference {
   expandedTaskIds: string[] | null
+  collapsedTaskIds: string[]
+  navigationKey: string | null
   revealKey: string
   collapsedRevealTaskIds: string[]
 }
 
 function loadExpansionPreference(): ExpansionPreference {
-  const fallback: ExpansionPreference = { expandedTaskIds: null, revealKey: '', collapsedRevealTaskIds: [] }
+  const fallback: ExpansionPreference = {
+    expandedTaskIds: null,
+    collapsedTaskIds: [],
+    navigationKey: null,
+    revealKey: '',
+    collapsedRevealTaskIds: [],
+  }
   if (typeof window === 'undefined') return fallback
   try {
     const raw = window.localStorage.getItem(GOAL_MAP_EXPANSION_STORAGE_KEY)
@@ -75,12 +83,18 @@ function loadExpansionPreference(): ExpansionPreference {
     const value = JSON.parse(raw) as {
       version?: unknown
       expandedTaskIds?: unknown
+      collapsedTaskIds?: unknown
+      navigationKey?: unknown
       revealCollapse?: { key?: unknown; collapsedTaskIds?: unknown } | null
     }
     if (value.version !== 1 || !Array.isArray(value.expandedTaskIds)) return fallback
     const revealCollapse = value.revealCollapse
     return {
       expandedTaskIds: value.expandedTaskIds.filter((id): id is string => typeof id === 'string'),
+      collapsedTaskIds: Array.isArray(value.collapsedTaskIds)
+        ? value.collapsedTaskIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      navigationKey: typeof value.navigationKey === 'string' ? value.navigationKey : null,
       revealKey: typeof revealCollapse?.key === 'string' ? revealCollapse.key : '',
       collapsedRevealTaskIds: Array.isArray(revealCollapse?.collapsedTaskIds)
         ? revealCollapse.collapsedTaskIds.filter((id): id is string => typeof id === 'string')
@@ -93,6 +107,8 @@ function loadExpansionPreference(): ExpansionPreference {
 
 function saveExpandedIds(
   expandedIds: ReadonlySet<string>,
+  collapsedIds: ReadonlySet<string>,
+  navigationKey: string,
   revealCollapse: { key: string; ids: ReadonlySet<string> },
 ) {
   if (typeof window === 'undefined') return
@@ -100,6 +116,8 @@ function saveExpandedIds(
     window.localStorage.setItem(GOAL_MAP_EXPANSION_STORAGE_KEY, JSON.stringify({
       version: 1,
       expandedTaskIds: [...expandedIds].sort(),
+      collapsedTaskIds: [...collapsedIds].sort(),
+      navigationKey,
       revealCollapse: revealCollapse.key ? {
         key: revealCollapse.key,
         collapsedTaskIds: [...revealCollapse.ids].sort(),
@@ -133,15 +151,28 @@ export function TaskMapView({
     ...(activeGoalId ? [activeGoalId] : []),
     ...selectedAncestors,
   ]), [activeGoalId, selectedAncestors.join('\u0000')])
-  const navigationKey = [...navigationIds].join('\u0000')
+  const navigationKey = JSON.stringify([selectedTaskId ?? null, [...navigationIds]])
 
   const [initialPreference] = useState(loadExpansionPreference)
-  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => {
+  const [initialExpansion] = useState(() => {
     const stored = initialPreference.expandedTaskIds
-    return stored
-      ? new Set(stored.filter((id) => tree.allIds.has(id)))
-      : navigationIds
+    const expanded = new Set(stored?.filter((id) => tree.allIds.has(id)) ?? [])
+    const collapsed = new Set(initialPreference.collapsedTaskIds.filter((id) => tree.allIds.has(id)))
+    const shouldReveal = stored === null || (
+      initialPreference.navigationKey !== null && initialPreference.navigationKey !== navigationKey
+    )
+    if (shouldReveal) {
+      for (const id of navigationIds) {
+        expanded.add(id)
+        collapsed.delete(id)
+      }
+    }
+    for (const id of collapsed) expanded.delete(id)
+    return { expanded, collapsed }
   })
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(initialExpansion.expanded)
+  const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(initialExpansion.collapsed)
+  const [navigationRevealKey, setNavigationRevealKey] = useState(navigationKey)
   const [revealCollapse, setRevealCollapse] = useState<{
     key: string
     ids: ReadonlySet<string>
@@ -149,16 +180,30 @@ export function TaskMapView({
     key: initialPreference.revealKey,
     ids: new Set(initialPreference.collapsedRevealTaskIds),
   }))
+  const previousNavigationKey = useRef(navigationKey)
 
   useEffect(() => {
+    if (previousNavigationKey.current === navigationKey) return
+    previousNavigationKey.current = navigationKey
     setExpandedIds((current) => {
       const next = new Set(current)
       for (const id of navigationIds) next.add(id)
       return next.size === current.size ? current : next
     })
+    setCollapsedIds((current) => {
+      const next = new Set(current)
+      for (const id of navigationIds) next.delete(id)
+      return next.size === current.size ? current : next
+    })
+    setNavigationRevealKey(navigationKey)
   }, [navigationKey])
 
-  useEffect(() => saveExpandedIds(expandedIds, revealCollapse), [expandedIds, revealCollapse])
+  useEffect(() => saveExpandedIds(expandedIds, collapsedIds, navigationRevealKey, revealCollapse), [
+    expandedIds,
+    collapsedIds,
+    navigationRevealKey,
+    revealCollapse,
+  ])
 
   const revealedIds = useMemo(() => {
     const revealed = new Set<string>()
@@ -209,13 +254,20 @@ export function TaskMapView({
       })
       return
     }
+    const shouldExpand = !expandedIds.has(taskId)
     setExpandedIds((current) => {
       const next = new Set(current)
-      if (next.has(taskId)) next.delete(taskId)
+      if (shouldExpand) next.add(taskId)
+      else next.delete(taskId)
+      return next
+    })
+    setCollapsedIds((current) => {
+      const next = new Set(current)
+      if (shouldExpand) next.delete(taskId)
       else next.add(taskId)
       return next
     })
-  }, [revealedIds, revealKey])
+  }, [expandedIds, revealedIds, revealKey])
 
   const renderedRoots = roots.filter((node) => visibleNodeIds.has(node.task.id))
   const now = new Date()

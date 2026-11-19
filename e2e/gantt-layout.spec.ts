@@ -58,6 +58,13 @@ async function measureGantt(page: Page) {
     }))
     const listRows = [...document.querySelectorAll<HTMLElement>('.gantt-task-list-row')]
     const timelineRows = [...document.querySelectorAll<HTMLElement>('.gantt-timeline-row')]
+    const taskFacts = listRows.map((row) => {
+      const opener = row.querySelector<HTMLElement>('.gantt-task-open')
+      const title = row.querySelector('.gantt-task-title')?.textContent?.trim() ?? ''
+      const dateText = row.querySelector('.gantt-task-dates')?.textContent?.trim() ?? ''
+      const accessibleName = opener?.getAttribute('aria-label') ?? ''
+      return { taskId: row.dataset.taskId ?? '', title, dateText, accessibleName }
+    })
     const timelineById = new Map(timelineRows.map((row) => [row.dataset.timelineTaskId, row]))
     const rowDeltas = listRows.flatMap((row) => {
       const timeline = timelineById.get(row.dataset.taskId)
@@ -72,6 +79,9 @@ async function measureGantt(page: Page) {
         height: control.getBoundingClientRect().height,
       }))
     const scroller = document.querySelector<HTMLElement>('.gantt-planning-scroll')
+    const taskListElement = document.querySelector<HTMLElement>('.gantt-task-list')
+    const timelineTaskIds = timelineRows.map((row) => row.dataset.timelineTaskId ?? '')
+    const barTaskIds = bars.map((bar) => bar.taskId ?? '')
     return {
       viewport: { width: window.innerWidth, height: window.innerHeight },
       rootWidth: document.documentElement.scrollWidth,
@@ -80,6 +90,15 @@ async function measureGantt(page: Page) {
       timelineRowCount: timelineRows.length,
       listTaskIds: listRows.map((row) => row.dataset.taskId ?? ''),
       duplicateListTaskIds: listRows.map((row) => row.dataset.taskId ?? '').filter((id, index, all) => all.indexOf(id) !== index),
+      timelineTaskIds,
+      duplicateTimelineTaskIds: timelineTaskIds.filter((id, index, all) => all.indexOf(id) !== index),
+      duplicateBarTaskIds: barTaskIds.filter((id, index, all) => all.indexOf(id) !== index),
+      incompleteTaskFacts: taskFacts.filter((fact) => !fact.accessibleName.includes(fact.title)
+        || !fact.dateText || !fact.accessibleName.includes(fact.dateText)),
+      invalidRowHeights: [...listRows, ...timelineRows].flatMap((row) => {
+        const height = row.getBoundingClientRect().height
+        return height === 64 ? [] : [{ taskId: row.dataset.taskId ?? row.dataset.timelineTaskId ?? '', height }]
+      }),
       legacyCardCount: document.querySelectorAll('.gantt-task-row, .gantt-row-list').length,
       scheduledBarCount: document.querySelectorAll('.gantt-bar[data-bar-task-id]').length,
       bars,
@@ -91,7 +110,10 @@ async function measureGantt(page: Page) {
       maxRowAlignmentDelta: rowDeltas.length ? Math.max(...rowDeltas) : null,
       taskHeader: rect(document.querySelector('.gantt-task-header')),
       timelineHeader: rect(document.querySelector('.gantt-timeline-header')),
-      taskList: rect(document.querySelector('.gantt-task-list')),
+      taskList: rect(taskListElement),
+      timelineViewportWidth: scroller && taskListElement
+        ? scroller.clientWidth - taskListElement.getBoundingClientRect().width
+        : null,
       scroller: scroller ? {
         ...rect(scroller),
         clientWidth: scroller.clientWidth,
@@ -194,39 +216,80 @@ test('keeps headers fixed and rows synchronized while scrolling and reuses Inspe
   expect(pageErrors).toEqual([])
 })
 
-test('keeps the mobile timeline internally reachable with 44px controls and no root overflow', async ({ page }, testInfo) => {
-  const pageErrors: string[] = []
-  page.on('pageerror', (error) => pageErrors.push(error.message))
-  await openGantt(page, 390, 844)
-  const before = await measureGantt(page)
-  const reachedScrollLeft = await page.locator('.gantt-planning-scroll').evaluate((scroller) => {
-    scroller.scrollLeft = 600
-    return scroller.scrollLeft
-  })
-  const after = await measureGantt(page)
-  const measurements = { before, after, reachedScrollLeft }
-  await attach(testInfo, 'mobile-gantt-measurements', measurements)
-  await page.screenshot({ path: resolve(evidenceDirectory, 'task-9-gantt-mobile-390x844.png'), fullPage: true })
+for (const width of [390, 320] as const) {
+  for (const scenario of [
+    { zoom: 'day', button: '按日显示', expectedTick: '2026-11-01' },
+    { zoom: 'week', button: '按周显示', expectedTick: '2026-10-26' },
+    { zoom: 'month', button: '按月显示', expectedTick: '2026-11-01' },
+  ] as const) {
+    test(`keeps the ${scenario.zoom} timeline usable and navigable at ${width}x844`, async ({ page }, testInfo) => {
+      const pageErrors: string[] = []
+      page.on('pageerror', (error) => pageErrors.push(error.message))
+      await openGantt(page, width, 844)
+      if (scenario.zoom !== 'day') await page.getByRole('button', { name: scenario.button }).click()
+      await expect(page.getByRole('button', { name: scenario.button })).toHaveAttribute('aria-pressed', 'true')
 
-  expect(before.listRowCount).toBe(19)
-  expect(before.tickOverlaps).toEqual([])
-  expect(before.undersizedControls).toEqual([])
-  expect(before.scroller?.scrollWidth ?? 0).toBeGreaterThan(before.scroller?.clientWidth ?? Number.MAX_SAFE_INTEGER)
-  expect(reachedScrollLeft).toBeGreaterThan(0)
-  expect(after.taskList?.x).toBeCloseTo(before.taskList!.x, 1)
-  expect(after.taskHeader?.x).toBeCloseTo(before.taskHeader!.x, 1)
-  expect(after.maxRowAlignmentDelta).toBe(0)
-  expect(after.rootWidth).toBeLessThanOrEqual(390)
-  expect(after.bodyWidth).toBeLessThanOrEqual(390)
-  for (const button of ['按周显示', '按月显示']) {
-    await page.getByRole('button', { name: button }).click()
-    const zoomed = await measureGantt(page)
-    await attach(testInfo, `mobile-${button}-measurements`, zoomed)
-    expect(zoomed.undersizedControls).toEqual([])
-    expect(zoomed.tickOverlaps).toEqual([])
-    expect(zoomed.rootWidth).toBeLessThanOrEqual(390)
-    expect(zoomed.bodyWidth).toBeLessThanOrEqual(390)
+      const before = await measureGantt(page)
+      const evidencePrefix = process.env.GANTT_EVIDENCE_PREFIX ?? 'task-9-r1'
+      await attach(testInfo, `${evidencePrefix}-${scenario.zoom}-mobile-${width}x844-measurements`, before)
+      await page.screenshot({
+        path: resolve(evidenceDirectory, `${evidencePrefix}-gantt-${scenario.zoom}-mobile-${width}x844.png`),
+        fullPage: true,
+      })
+
+      expect(before.listRowCount).toBe(19)
+      expect(before.timelineRowCount).toBe(19)
+      expect(before.duplicateListTaskIds).toEqual([])
+      expect(before.duplicateTimelineTaskIds).toEqual([])
+      expect(before.duplicateBarTaskIds).toEqual([])
+      expect(before.listTaskIds).toEqual(before.timelineTaskIds)
+      expect(before.legacyCardCount).toBe(0)
+      expect(before.scheduledBarCount).toBe(16)
+      expect(before.nonFocusableBars).toEqual([])
+      expect(before.unscheduledTimelineRows).toEqual(['gantt-missing', 'gantt-start-only', 'gantt-invalid'])
+      expect(before.incompleteTaskFacts).toEqual([])
+      expect(before.invalidRowHeights).toEqual([])
+      expect(before.tickOverlaps).toEqual([])
+      expect(before.tickTexts).toContain(scenario.expectedTick)
+      expect(before.maxRowAlignmentDelta).toBe(0)
+      expect(before.undersizedControls).toEqual([])
+      expect(before.rootWidth).toBe(width)
+      expect(before.bodyWidth).toBe(width)
+      expect(before.scroller?.scrollWidth ?? 0).toBeGreaterThan(before.scroller?.clientWidth ?? Number.MAX_SAFE_INTEGER)
+      // The sticky task presentation must leave a genuinely readable timeline, not a sliver.
+      expect.soft(before.timelineViewportWidth ?? 0).toBeGreaterThanOrEqual(width === 390 ? 144 : 112)
+
+      const reached = await page.locator('.gantt-planning-scroll').evaluate((scroller) => {
+        scroller.scrollLeft = scroller.scrollWidth
+        scroller.scrollTop = 240
+        return {
+          scrollLeft: scroller.scrollLeft,
+          scrollTop: scroller.scrollTop,
+        }
+      })
+      const after = await measureGantt(page)
+      await attach(testInfo, `${evidencePrefix}-${scenario.zoom}-mobile-${width}x844-scrolled`, { reached, after })
+      expect(reached.scrollLeft).toBeGreaterThan(0)
+      expect(after.scroller?.scrollLeft).toBe(reached.scrollLeft)
+      expect(reached.scrollTop).toBe(240)
+      expect(after.taskList?.x).toBeCloseTo(before.taskList!.x, 1)
+      expect(after.taskHeader?.x).toBeCloseTo(before.taskHeader!.x, 1)
+      expect(after.taskHeader?.y).toBeCloseTo(before.taskHeader!.y, 1)
+      expect(after.timelineHeader?.y).toBeCloseTo(before.timelineHeader!.y, 1)
+      expect(after.maxRowAlignmentDelta).toBe(0)
+      expect(after.invalidRowHeights).toEqual([])
+      expect(after.rootWidth).toBe(width)
+      expect(after.bodyWidth).toBe(width)
+
+      const successorBar = page.getByRole('button', { name: /^打开任务条：集成后续 MR/ })
+      await successorBar.focus()
+      await successorBar.press('Enter')
+      await expect(page.getByRole('complementary', { name: '任务检查器：集成后续 MR' })).toBeVisible()
+      await expect(page.getByLabel('计划开始', { exact: true })).toHaveValue('2026-11-03')
+      await page.getByRole('button', { name: '关闭任务检查器' }).press('Enter')
+      await expect(successorBar).toBeFocused()
+      await expectNoSeriousAxeViolations(page)
+      expect(pageErrors).toEqual([])
+    })
   }
-  await expectNoSeriousAxeViolations(page)
-  expect(pageErrors).toEqual([])
-})
+}

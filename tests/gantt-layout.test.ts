@@ -97,6 +97,50 @@ describe('computeGanttLayout explicit UTC calendar layout', () => {
     expect(layout?.bars[1]?.width).toBe(zoom === 'day' ? 1224 : zoom === 'week' ? 408 : 136)
   })
 
+  it('preserves year 0001 across December and January month boundaries', () => {
+    // Catches Date.UTC remapping year 1 to 1901 and producing a modern axis with negative bars.
+    const layout = computeGanttLayout([
+      row('year-0001', '0001-12-15', '0002-01-10', 27),
+    ], 'month')
+
+    expect(layout).toMatchObject({
+      zoom: 'month', pixelsPerDay: 8, startDate: '0001-12-01', endDateExclusive: '0002-02-01',
+      spanDays: 62, width: 496,
+    })
+    expect(layout?.ticks.map((tick) => ({
+      date: tick.date, label: tick.label, x: tick.x, width: tick.width,
+      labelLeft: tick.labelLeft, labelWidth: tick.labelWidth,
+    }))).toEqual([
+      { date: '0001-12-01', label: '0001-12-01', x: 0, width: 248, labelLeft: 4, labelWidth: 240 },
+      { date: '0002-01-01', label: '0002-01-01', x: 248, width: 248, labelLeft: 252, labelWidth: 240 },
+    ])
+    expect(layout?.bars).toEqual([
+      { taskId: 'year-0001', x: 112, width: 216 },
+    ])
+  })
+
+  it('preserves year 0099 across December and year-0100 month boundaries', () => {
+    // Catches Date.UTC remapping year 99 to 1999 while the following year remains 100.
+    const layout = computeGanttLayout([
+      row('year-0099', '0099-12-15', '0100-01-10', 27),
+    ], 'month')
+
+    expect(layout).toMatchObject({
+      zoom: 'month', pixelsPerDay: 8, startDate: '0099-12-01', endDateExclusive: '0100-02-01',
+      spanDays: 62, width: 496,
+    })
+    expect(layout?.ticks.map((tick) => ({
+      date: tick.date, label: tick.label, x: tick.x, width: tick.width,
+      labelLeft: tick.labelLeft, labelWidth: tick.labelWidth,
+    }))).toEqual([
+      { date: '0099-12-01', label: '0099-12-01', x: 0, width: 248, labelLeft: 4, labelWidth: 240 },
+      { date: '0100-01-01', label: '0100-01-01', x: 248, width: 248, labelLeft: 252, labelWidth: 240 },
+    ])
+    expect(layout?.bars).toEqual([
+      { taskId: 'year-0099', x: 112, width: 216 },
+    ])
+  })
+
   it('returns no axis or bars for empty, missing, malformed, or reversed schedule inputs', () => {
     // Catches NaN coordinates, default durations, and silent date coercion outside buildGantt.
     expect(computeGanttLayout([], 'day')).toBeNull()

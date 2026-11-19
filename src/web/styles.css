@@ -2174,7 +2174,12 @@ button:disabled {
   }
 
   .gantt-planning-grid {
-    --gantt-task-column: 248px;
+    --gantt-task-column: clamp(128px, 40vw, 248px);
+  }
+
+  .gantt-task-header {
+    overflow: hidden;
+    white-space: nowrap;
   }
 
   .gantt-planning-scroll {

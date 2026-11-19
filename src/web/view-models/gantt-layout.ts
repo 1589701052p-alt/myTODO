@@ -67,14 +67,20 @@ function mondayAtOrBefore(day: number): number {
   return day - daysSinceMonday
 }
 
+function utcMonthStart(year: number, month: number): number {
+  const date = new Date(0)
+  date.setUTCFullYear(year, month, 1)
+  return date.getTime() / DAY_MILLISECONDS
+}
+
 function monthStart(day: number): number {
   const date = new Date(day * DAY_MILLISECONDS)
-  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / DAY_MILLISECONDS
+  return utcMonthStart(date.getUTCFullYear(), date.getUTCMonth())
 }
 
 function nextMonthStart(day: number): number {
   const date = new Date(day * DAY_MILLISECONDS)
-  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1) / DAY_MILLISECONDS
+  return utcMonthStart(date.getUTCFullYear(), date.getUTCMonth() + 1)
 }
 
 function tick(day: number, x: number, width: number): GanttTickLayout {

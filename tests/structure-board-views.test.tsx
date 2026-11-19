@@ -99,13 +99,13 @@ describe('task map view', () => {
 })
 
 describe('draggable board view', () => {
-  it('uses distinct workflow stage columns, parent rollups, and folded checklist detail', () => {
+  it('uses distinct workflow stage columns, compact parent rollups, and folded checklist detail', () => {
     const root = task({
       id: 'root', title: '发布工作台', templateId: 'development', stageId: 'clarify',
-      checklist: [{ id: 'check', text: '核对发布说明', done: false }],
     })
     const child = task({
       id: 'child', parentId: 'root', title: 'MR 42', templateId: 'development', stageId: 'implement',
+      checklist: [{ id: 'check', text: '核对发布说明', done: false }],
     })
     const simple = task({ id: 'simple', title: '整理记录', templateId: 'simple', stageId: 'work' })
     render(<BoardView snapshot={snapshot([root, child, simple])} submitCommand={successfulSubmit()} />)
@@ -117,13 +117,16 @@ describe('draggable board view', () => {
     expect(within(simpleBoard).getByRole('region', { name: '简单流程：执行' })).toBeInTheDocument()
     expect(within(simpleBoard).getByRole('region', { name: '简单流程：待验收' })).toBeInTheDocument()
 
-    const parentCard = screen.getByRole('article', { name: '任务卡片：发布工作台' })
-    expect(within(parentCard).getByText('子任务汇总：1 项')).toBeInTheDocument()
-    expect(within(parentCard).getByRole('heading', { name: 'MR 42（开发流程 · 实现）' })).toBeInTheDocument()
-    const childCard = within(parentCard).getByRole('article', { name: '任务卡片：MR 42' })
+    const parentRollup = screen.getByRole('region', { name: '目标汇总：发布工作台' })
+    expect(parentRollup).toHaveTextContent('总计 1 项')
+    expect(parentRollup).toHaveTextContent('实现：1')
+    expect(screen.queryByRole('article', { name: '任务卡片：发布工作台' })).not.toBeInTheDocument()
+    const childCard = screen.getByRole('article', { name: '任务卡片：MR 42' })
+    expect(screen.getByRole('region', { name: '开发流程：实现' })).toContainElement(childCard)
+    expect(within(childCard).getByRole('heading', { name: 'MR 42' })).toBeInTheDocument()
     expect(within(childCard).getByLabelText('调整阶段：MR 42')).toHaveValue('implement')
     expect(screen.getAllByRole('article', { name: '任务卡片：MR 42' })).toHaveLength(1)
-    const checklist = within(parentCard).getByText('执行清单（0/1 项完成）').closest('details')
+    const checklist = within(childCard).getByText('执行清单（0/1 项完成）').closest('details')
     expect(checklist).not.toHaveAttribute('open')
   })
 
@@ -135,12 +138,12 @@ describe('draggable board view', () => {
     render(<BoardView snapshot={snapshot([first, firstChild, second])} submitCommand={successfulSubmit()} />)
 
     await user.selectOptions(screen.getByLabelText('按目标筛选'), 'first')
-    expect(screen.getByRole('article', { name: '任务卡片：第一目标' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '目标汇总：第一目标' })).toBeInTheDocument()
     expect(screen.getByRole('article', { name: '任务卡片：第一子任务' })).toBeInTheDocument()
     expect(screen.queryByRole('article', { name: '任务卡片：第二目标' })).not.toBeInTheDocument()
 
     await user.selectOptions(screen.getByLabelText('按工作流筛选'), 'development')
-    expect(screen.queryByRole('article', { name: '任务卡片：第一目标' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '目标汇总：第一目标' })).not.toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('按目标筛选'), 'all')
     expect(screen.getByRole('article', { name: '任务卡片：第二目标' })).toBeInTheDocument()
   })
@@ -169,14 +172,13 @@ describe('draggable board view', () => {
       [evidence],
     )} submitCommand={successfulSubmit()} />)
 
-    const parentCard = screen.getByRole('article', { name: '任务卡片：发布工作台' })
-    const card = within(parentCard).getByRole('article', { name: '任务卡片：MR 42' })
+    const card = screen.getByRole('article', { name: '任务卡片：MR 42' })
+    expect(screen.getByRole('region', { name: '开发流程：实现' })).toContainElement(card)
     expect(within(card).getByText('阻塞依赖：前置任务')).toBeInTheDocument()
     expect(within(card).getByText('阻塞人员：发布负责人')).toBeInTheDocument()
-    expect(within(card).getByText('等待对象：检视人甲')).toBeInTheDocument()
-    expect(within(card).getByText('等待时长：10 天（自 2026-11-08）')).toBeInTheDocument()
-    expect(within(card).getByText('最近外部证据：2026-11-08（10 天前）')).toBeInTheDocument()
-    expect(within(card).getByText('证据存在冲突')).toBeInTheDocument()
+    expect(within(card).getAllByText(/等待对象：检视人甲；等待时长：10 天（自 2026-11-08）/)[0]).toBeVisible()
+    expect(within(card).getByText('最近证据：CI · 10 天前')).toBeInTheDocument()
+    expect(within(card).getByText('证据存在冲突，需人工核对')).toBeInTheDocument()
     expect(card).not.toHaveTextContent('%')
   })
 
@@ -233,15 +235,15 @@ describe('draggable board view', () => {
     const user = userEvent.setup()
     render(<BoardView snapshot={snapshot([root, current])} submitCommand={submitCommand} />)
 
-    const parentCard = screen.getByRole('article', { name: '任务卡片：发布工作台' })
-    const card = within(parentCard).getByRole('article', { name: '任务卡片：MR 42' })
+    const card = screen.getByRole('article', { name: '任务卡片：MR 42' })
+    expect(screen.getByRole('region', { name: '目标汇总：发布工作台' })).toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('调整阶段：MR 42'), 'review')
 
     expect(submitCommand).toHaveBeenCalledWith([{
       type: 'task.stage.change', taskId: 'mr-42', stageId: 'review',
       source: 'human-report', summary: '看板移动至他人检视',
     }], '看板调整任务阶段')
-    expect(screen.getByRole('region', { name: '开发流程：明确目标与拆分' })).toContainElement(card)
+    expect(screen.getByRole('region', { name: '开发流程：实现' })).toContainElement(card)
     expect(screen.getByRole('region', { name: '开发流程：他人检视' })).not.toContainElement(card)
     expect(screen.getByLabelText('调整阶段：MR 42')).toHaveValue('implement')
   })
@@ -257,8 +259,8 @@ describe('draggable board view', () => {
     render(<BoardView snapshot={snapshot([root, current])} submitCommand={submitCommand} />)
     expect(dragHarness.onDragEnd).toBeTypeOf('function')
 
-    const parentCard = screen.getByRole('article', { name: '任务卡片：发布工作台' })
-    const card = within(parentCard).getByRole('article', { name: '任务卡片：MR 42' })
+    const card = screen.getByRole('article', { name: '任务卡片：MR 42' })
+    expect(screen.getByRole('region', { name: '目标汇总：发布工作台' })).toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '拖动任务：MR 42' })).toBeInTheDocument()
     await act(async () => {
       dragHarness.onDragEnd?.({
@@ -271,7 +273,7 @@ describe('draggable board view', () => {
       type: 'task.stage.change', taskId: 'mr-42', stageId: 'build',
       source: 'human-report', summary: '看板移动至编译或基础验证',
     }], '看板调整任务阶段')
-    expect(screen.getByRole('region', { name: '开发流程：明确目标与拆分' })).toContainElement(card)
+    expect(screen.getByRole('region', { name: '开发流程：实现' })).toContainElement(card)
     expect(screen.getByRole('region', { name: '开发流程：编译或基础验证' })).not.toContainElement(card)
     expect(screen.getByLabelText('调整阶段：MR 42')).toHaveValue('implement')
   })

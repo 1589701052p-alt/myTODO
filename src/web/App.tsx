@@ -162,9 +162,11 @@ function WorkspaceApp() {
       case 'board':
         return (
           <BoardView
-            snapshot={visibleSnapshot}
+            snapshot={workbench.snapshot}
+            visibleTaskIds={visibleTaskIds}
             submitCommand={workbench.submitCommand}
             submitting={workbench.submitting}
+            selectedTaskId={state.selectedTask ?? undefined}
             onEditTask={openTask}
           />
         )

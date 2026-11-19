@@ -28,6 +28,7 @@ export interface ExecutionRowData {
 
 export interface TaskRowProps {
   data: ExecutionRowData
+  onToggleFocus: (taskId: string, focused: boolean) => void
 }
 
 function isEditableTarget(target: EventTarget): boolean {
@@ -36,12 +37,11 @@ function isEditableTarget(target: EventTarget): boolean {
   return target.closest('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]') !== null
 }
 
-export function TaskRow({ data }: TaskRowProps) {
+export function TaskRow({ data, onToggleFocus }: TaskRowProps) {
   const {
     state,
     preferences,
     selectTask,
-    setTaskFocused,
     toggleCompareTask,
   } = useWorkspace()
   const { task } = data.item
@@ -68,7 +68,7 @@ export function TaskRow({ data }: TaskRowProps) {
       onKeyDown={handleKeyDown}
     >
       <div className="execution-row-toggles" aria-label={`工作现场操作：${data.title}`}>
-        <FocusToggle title={data.title} focused={focused} onToggle={() => setTaskFocused(task.id, !focused)} />
+        <FocusToggle title={data.title} focused={focused} onToggle={() => onToggleFocus(task.id, !focused)} />
         <button
           type="button"
           className="compare-toggle"

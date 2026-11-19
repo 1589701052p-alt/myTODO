@@ -1834,7 +1834,7 @@ button:disabled {
   }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 1280px) {
   .agenda-view {
     padding: 10px;
   }

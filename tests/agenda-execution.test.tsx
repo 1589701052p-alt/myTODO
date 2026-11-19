@@ -135,6 +135,22 @@ describe('dense execution workspace', () => {
     expect(screen.getByLabelText('WIP 上限')).toHaveValue(1)
   })
 
+  it('restores keyboard focus to the equivalent toggle after its row regroups', async () => {
+    const user = userEvent.setup()
+    const task = makeTask({ id: 'keyboard-focus', title: '键盘聚焦任务', nextAction: '验证焦点恢复' })
+    renderAgenda(snapshot([task]))
+    const originalToggle = screen.getByRole('button', { name: '加入聚焦：键盘聚焦任务' })
+    originalToggle.focus()
+    expect(originalToggle).toHaveFocus()
+
+    await user.keyboard('{Enter}')
+
+    const movedToggle = within(screen.getByRole('region', { name: '当前聚焦工作' }))
+      .getByRole('button', { name: '取消聚焦：键盘聚焦任务' })
+    expect(movedToggle).toHaveFocus()
+    expect(movedToggle).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('opens the exact existing action for progress, evidence, waiting, details and dependencies', async () => {
     const user = userEvent.setup()
     const predecessor = makeTask({ id: 'predecessor', title: '前置开发', nextAction: '完成开发' })

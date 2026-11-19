@@ -65,6 +65,8 @@ function WorkspaceApp() {
     return { ...workbench.snapshot, tasks: visibleTasks }
   }, [workbench.snapshot, visibleTasks])
 
+  const visibleTaskIds = useMemo(() => new Set(visibleTasks.map((task) => task.id)), [visibleTasks])
+
   const openTask = useCallback((taskId: string) => {
     selectTask(taskId, { inspector: true, action: 'details' })
   }, [selectTask])
@@ -110,7 +112,7 @@ function WorkspaceApp() {
           />
         )
       case 'execution':
-        return <AgendaView snapshot={visibleSnapshot} />
+        return <AgendaView snapshot={workbench.snapshot} visibleTaskIds={visibleTaskIds} />
     }
   }
 

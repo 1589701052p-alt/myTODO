@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { buildAgenda } from '../../shared/agenda'
 import { getAvailability } from '../../shared/availability'
 import type { Task, WorkspaceSnapshot } from '../../shared/model'
@@ -21,6 +21,7 @@ import { useWorkspace } from '../workspace/WorkspaceContext'
 
 export interface AgendaViewProps {
   snapshot: WorkspaceSnapshot
+  visibleTaskIds?: ReadonlySet<string>
 }
 
 const WIP_LIMIT_STORAGE_KEY = 'local-workbench.agenda.wip-limit'
@@ -161,14 +162,15 @@ interface ExecutionSectionProps {
   title: string
   regionLabel: string
   rows: ExecutionRowData[]
+  onToggleFocus: (taskId: string, focused: boolean) => void
   collapsible?: boolean
 }
 
-function ExecutionSection({ title, regionLabel, rows, collapsible = false }: ExecutionSectionProps) {
+function ExecutionSection({ title, regionLabel, rows, onToggleFocus, collapsible = false }: ExecutionSectionProps) {
   if (rows.length === 0) return null
   const list = (
     <div className="execution-list">
-      {rows.map((row) => <TaskRow key={row.item.task.id} data={row} />)}
+      {rows.map((row) => <TaskRow key={row.item.task.id} data={row} onToggleFocus={onToggleFocus} />)}
     </div>
   )
   return (
@@ -185,8 +187,10 @@ function ExecutionSection({ title, regionLabel, rows, collapsible = false }: Exe
   )
 }
 
-export function AgendaView({ snapshot }: AgendaViewProps) {
-  const { preferences } = useWorkspace()
+export function AgendaView({ snapshot, visibleTaskIds }: AgendaViewProps) {
+  const { preferences, setTaskFocused } = useWorkspace()
+  const viewRef = useRef<HTMLElement>(null)
+  const pendingFocusTaskId = useRef<string | null>(null)
   const [wipLimit, setWipLimit] = useState(readWipLimit)
   const agenda = useMemo(() => buildAgenda(snapshot), [snapshot])
   const rows = useMemo(() => {
@@ -194,7 +198,28 @@ export function AgendaView({ snapshot }: AgendaViewProps) {
     return [...agenda.ready, ...agenda.waiting, ...agenda.blocked]
       .map((item) => buildRow(snapshot, item, now))
   }, [snapshot, agenda])
-  const sections = useMemo(() => groupRows(rows, preferences.focusTaskIds), [rows, preferences.focusTaskIds])
+  const visibleRows = useMemo(() => visibleTaskIds
+    ? rows.filter((row) => visibleTaskIds.has(row.item.task.id))
+    : rows, [rows, visibleTaskIds])
+  const sections = useMemo(() => groupRows(visibleRows, preferences.focusTaskIds), [visibleRows, preferences.focusTaskIds])
+
+  const toggleFocus = (taskId: string, focused: boolean) => {
+    pendingFocusTaskId.current = taskId
+    setTaskFocused(taskId, focused)
+  }
+
+  useLayoutEffect(() => {
+    const taskId = pendingFocusTaskId.current
+    if (!taskId) return
+    pendingFocusTaskId.current = null
+    const row = Array.from(viewRef.current?.querySelectorAll<HTMLElement>('.execution-row') ?? [])
+      .find((candidate) => candidate.dataset.taskId === taskId)
+    if (!row) return
+    row.querySelector<HTMLElement>('.focus-toggle')?.focus({ preventScroll: true })
+    if (typeof row.scrollIntoView === 'function') {
+      row.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  }, [preferences.focusTaskIds])
 
   const changeWipLimit = (event: ChangeEvent<HTMLInputElement>) => {
     const nextLimit = event.currentTarget.valueAsNumber
@@ -207,9 +232,9 @@ export function AgendaView({ snapshot }: AgendaViewProps) {
     }
   }
 
-  const rowCount = rows.length
+  const rowCount = visibleRows.length
   return (
-    <section className="view-panel agenda-view" aria-label="执行清单内容">
+    <section ref={viewRef} className="view-panel agenda-view" aria-label="执行清单内容">
       <p className="view-description">先处理聚焦与干预，再推进就绪行动。聚焦行或按行内 x 键可加入比较；等待与未来工作默认收起。</p>
       <div className="agenda-controls">
         <strong>当前聚焦 {sections.focus.length} 项</strong>
@@ -239,12 +264,12 @@ export function AgendaView({ snapshot }: AgendaViewProps) {
         </div>
       )}
       <div className="agenda-sections">
-        <ExecutionSection title="当前聚焦" regionLabel="当前聚焦工作" rows={sections.focus} />
-        <ExecutionSection title="需要干预" regionLabel="需要干预的工作" rows={sections.intervention} />
-        <ExecutionSection title="需要澄清" regionLabel="需要澄清的工作" rows={sections.clarification} />
-        <ExecutionSection title="可推进" regionLabel="可推进工作" rows={sections.ready} />
-        <ExecutionSection title="等待与受阻" regionLabel="等待与受阻工作" rows={sections.waitingBlocked} collapsible />
-        <ExecutionSection title="未来工作" regionLabel="未来工作" rows={sections.future} collapsible />
+        <ExecutionSection title="当前聚焦" regionLabel="当前聚焦工作" rows={sections.focus} onToggleFocus={toggleFocus} />
+        <ExecutionSection title="需要干预" regionLabel="需要干预的工作" rows={sections.intervention} onToggleFocus={toggleFocus} />
+        <ExecutionSection title="需要澄清" regionLabel="需要澄清的工作" rows={sections.clarification} onToggleFocus={toggleFocus} />
+        <ExecutionSection title="可推进" regionLabel="可推进工作" rows={sections.ready} onToggleFocus={toggleFocus} />
+        <ExecutionSection title="等待与受阻" regionLabel="等待与受阻工作" rows={sections.waitingBlocked} onToggleFocus={toggleFocus} collapsible />
+        <ExecutionSection title="未来工作" regionLabel="未来工作" rows={sections.future} onToggleFocus={toggleFocus} collapsible />
       </div>
       {rowCount === 0 && <p className="agenda-empty">当前范围内没有可执行的叶子任务。</p>}
     </section>

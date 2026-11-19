@@ -6,8 +6,10 @@ async function openPopulatedWorkspace(page: Page, width: number, height: number)
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(populatedExecutionSnapshot) })
   })
   await page.setViewportSize({ width, height })
+  await page.clock.install({ time: new Date('2026-11-19T12:00:00.000Z') })
   await page.goto('/')
   await expect(page.getByText('当前快照版本：42，共 19 项任务')).toBeVisible()
+  await expect(page.locator('.execution-evidence-cell').first()).toHaveText('CI #800 · 0 天前')
 }
 
 async function measureLayout(page: Page) {
@@ -108,5 +110,64 @@ test('keeps populated mobile execution actions reachable with 44px targets and n
     expect(bounds!.x).toBeGreaterThanOrEqual(0)
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390)
   }
+  expect(pageErrors).toEqual([])
+})
+
+for (const width of [801, 1024, 1201]) {
+  test(`keeps intermediate ${width}px execution actions reachable without root overflow`, async ({ page }, testInfo) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+    await openPopulatedWorkspace(page, width, 900)
+
+    const measurements = await measureLayout(page)
+    await attachMeasurements(testInfo, `intermediate-${width}-measurements`, measurements)
+    await page.screenshot({ path: testInfo.outputPath(`execution-intermediate-${width}x900.png`) })
+
+    expect.soft(measurements.rootWidth).toBeLessThanOrEqual(width)
+    expect.soft(measurements.bodyWidth).toBeLessThanOrEqual(width)
+    const details = page.locator('.execution-row').first().getByRole('button', { name: /查看详情：/ })
+    await details.scrollIntoViewIfNeeded()
+    await expect(details).toBeVisible()
+    const bounds = await details.boundingBox()
+    expect(bounds).not.toBeNull()
+    expect(bounds!.x).toBeGreaterThanOrEqual(0)
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width)
+    expect(pageErrors).toEqual([])
+  })
+}
+
+test('restores focus and intentional row visibility after keyboard focus regrouping', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openPopulatedWorkspace(page, 1440, 900)
+  const taskId = 'layout-task-18'
+  const title = '接口 18：实现批量查询'
+  const originalToggle = page.getByRole('button', { name: `加入聚焦：${title}` })
+  await originalToggle.scrollIntoViewIfNeeded()
+  await originalToggle.focus()
+  await page.keyboard.press('Enter')
+
+  const movedRow = page.locator(`.execution-row[data-task-id="${taskId}"]`)
+  const movedToggle = movedRow.getByRole('button', { name: `取消聚焦：${title}` })
+  const focusState = await page.evaluate((id) => {
+    const active = document.activeElement
+    const row = document.querySelector<HTMLElement>(`.execution-row[data-task-id="${id}"]`)
+    const bounds = row?.getBoundingClientRect()
+    return {
+      activeElement: active?.tagName ?? null,
+      activeToggleLabel: active?.getAttribute('aria-label') ?? null,
+      rowBounds: bounds ? { top: bounds.top, bottom: bounds.bottom, left: bounds.left, right: bounds.right } : null,
+      rowFullyVisible: bounds
+        ? bounds.top >= 0 && bounds.bottom <= window.innerHeight && bounds.left >= 0 && bounds.right <= window.innerWidth
+        : false,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+    }
+  }, taskId)
+  await attachMeasurements(testInfo, 'focus-restoration-measurements', focusState)
+  await page.screenshot({ path: testInfo.outputPath('execution-focus-restoration-1440x900.png') })
+
+  await expect(movedToggle).toBeFocused()
+  expect(focusState.activeToggleLabel).toBe(`取消聚焦：${title}`)
+  expect(focusState.rowFullyVisible).toBe(true)
   expect(pageErrors).toEqual([])
 })

@@ -30,17 +30,19 @@ beforeEach(() => {
   getSnapshotMock.mockReset()
   executeCommandMock.mockReset()
   window.localStorage.clear()
+  window.history.replaceState(null, '', '/')
 })
 
 afterEach(() => {
   cleanup()
   window.localStorage.clear()
+  window.history.replaceState(null, '', '/')
 })
 
 describe('AgendaView', () => {
   it('shows ready, waiting, and blocked leaves in explained execution sections', () => {
     const ready = makeTask({
-      id: 'ready', title: '现在推进', nextAction: '编写验收用例', hardDue: '2026-11-20',
+      id: 'ready', title: '现在推进', nextAction: '编写验收用例', hardDue: '2999-12-31',
     })
     const waiting = makeTask({
       id: 'waiting', title: '等待检视', nextAction: '处理检视意见', waitingFor: {
@@ -60,7 +62,7 @@ describe('AgendaView', () => {
     expect(within(readySection).getByRole('heading', { name: '可推进（1）' })).toBeInTheDocument()
     expect(within(readySection).getByRole('article', { name: '执行项：现在推进' }))
       .toHaveTextContent('下一行动：编写验收用例')
-    expect(within(readySection).getByText('硬截止：2026-11-20')).toBeInTheDocument()
+    expect(within(readySection).getByText('硬截止：2999-12-31')).toBeInTheDocument()
     expect(within(readySection).getByText('完成后可解锁 1 项工作')).toBeInTheDocument()
     fireEvent.click(within(waitingSection).getByText('等待与受阻（1）'))
     expect(within(waitingSection).getByRole('article', { name: '执行项：等待检视' }))
@@ -117,5 +119,68 @@ describe('AgendaView', () => {
 
     await user.click(within(readySection).getByRole('button', { name: '查看详情：集成任务' }))
     expect(screen.getByRole('region', { name: '编辑任务：集成任务' })).toBeInTheDocument()
+  })
+
+  it('resolves a filtered-out parent goal from the full snapshot', async () => {
+    const goal = makeTask({ id: 'goal', title: '筛选外的真实目标' })
+    const child = makeTask({
+      id: 'child', parentId: 'goal', title: '仅子任务可见', nextAction: '推进子任务',
+    })
+    getSnapshotMock.mockResolvedValue(snapshot([goal, child]))
+    window.history.replaceState(null, '', '/?q=仅子任务可见')
+    render(<App />)
+
+    const row = await screen.findByRole('article', { name: '执行项：仅子任务可见' })
+    expect(row).toHaveTextContent('目标：筛选外的真实目标')
+    expect(row).not.toHaveTextContent('目标：未知任务')
+  })
+
+  it('keeps a filtered-out incomplete predecessor jump working', async () => {
+    const predecessor = makeTask({ id: 'predecessor', title: '筛选外前置', nextAction: '完成前置' })
+    const successor = makeTask({ id: 'successor', title: '仅后续可见', nextAction: '开始后续' })
+    getSnapshotMock.mockResolvedValue(snapshot(
+      [predecessor, successor],
+      [dependency('filtered-predecessor', 'predecessor', 'successor')],
+    ))
+    window.history.replaceState(null, '', '/?q=仅后续可见')
+    const user = userEvent.setup()
+    render(<App />)
+
+    const row = await screen.findByRole('article', { name: '执行项：仅后续可见' })
+    const jump = within(row).getByRole('button', { name: '前置任务：筛选外前置' })
+    await user.click(jump)
+    expect(await screen.findByRole('region', { name: '编辑任务：筛选外前置' })).toBeInTheDocument()
+  })
+
+  it('uses a filtered-out done predecessor to keep its successor ready', async () => {
+    const predecessor = makeTask({ id: 'done-predecessor', title: '已完成前置', lifecycle: 'done' })
+    const successor = makeTask({ id: 'ready-successor', title: '仅就绪后续可见', nextAction: '推进后续' })
+    getSnapshotMock.mockResolvedValue(snapshot(
+      [predecessor, successor],
+      [dependency('done-predecessor-dependency', 'done-predecessor', 'ready-successor')],
+    ))
+    window.history.replaceState(null, '', '/?q=仅就绪后续可见')
+    render(<App />)
+
+    const row = await screen.findByRole('article', { name: '执行项：仅就绪后续可见' })
+    expect(row).toHaveTextContent('可推进')
+    expect(row).not.toHaveTextContent('已阻塞')
+    expect(within(screen.getByRole('region', { name: '可推进工作' })).getByRole('article', {
+      name: '执行项：仅就绪后续可见',
+    })).toBe(row)
+  })
+
+  it('retains real titles for compared tasks excluded by the current filter', async () => {
+    const compared = makeTask({ id: 'compared', title: '筛选外已比较任务', nextAction: '已比较行动' })
+    const visible = makeTask({ id: 'visible', title: '筛选内可见任务', nextAction: '可见行动' })
+    getSnapshotMock.mockResolvedValue(snapshot([compared, visible]))
+    window.history.replaceState(null, '', '/?q=筛选内可见任务&compare=compared&compare=visible')
+    render(<App />)
+
+    await screen.findByRole('article', { name: '执行项：筛选内可见任务' })
+    const comparison = screen.getByRole('list', { name: '待比较任务' })
+    expect(comparison).toHaveTextContent('筛选外已比较任务')
+    expect(comparison).toHaveTextContent('筛选内可见任务')
+    expect(comparison).not.toHaveTextContent('未知任务')
   })
 })

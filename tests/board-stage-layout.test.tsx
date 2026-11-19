@@ -319,6 +319,36 @@ describe('stage-correct board leaves and compact parent rollups', () => {
   })
 })
 
+describe('board goal ancestry integrity', () => {
+  it('labels an orphan as detached without naming itself while preserving independent-task labeling', () => {
+    const independent = task({ id: 'independent', title: '独立工作', templateId: 'development', stageId: 'implement' })
+    const orphan = task({ id: 'orphan', parentId: 'missing-parent', title: '脱离工作', templateId: 'development', stageId: 'acceptance' })
+    render(<BoardView snapshot={snapshot([independent, orphan])} submitCommand={successfulSubmit()} />)
+
+    const independentGoal = screen.getByRole('article', { name: '任务卡片：独立工作' }).querySelector('.board-card-goal')
+    const orphanGoal = screen.getByRole('article', { name: '任务卡片：脱离工作' }).querySelector('.board-card-goal')
+    expect(independentGoal).toHaveTextContent('目标：独立任务')
+    expect(orphanGoal).toHaveTextContent('目标：父任务缺失（已脱离目标）')
+    expect(orphanGoal).not.toHaveTextContent('脱离工作')
+  })
+
+  it.each([2, 3])('labels a %i-node ancestor cycle without naming the leaf or an arbitrary ancestor', (cycleSize) => {
+    const leaf = task({ id: 'leaf', parentId: 'ancestor-1', title: '循环子任务', stageId: 'acceptance' })
+    const ancestors = Array.from({ length: cycleSize }, (_, index) => task({
+      id: `ancestor-${index + 1}`,
+      parentId: index === cycleSize - 1 ? 'ancestor-1' : `ancestor-${index + 2}`,
+      title: `循环祖先 ${index + 1}`,
+      stageId: 'implement',
+    }))
+    render(<BoardView snapshot={snapshot([leaf, ...ancestors])} submitCommand={successfulSubmit()} />)
+
+    const goal = screen.getByRole('article', { name: '任务卡片：循环子任务' }).querySelector('.board-card-goal')
+    expect(goal).toHaveTextContent('目标：祖先关系循环（无法确定目标）')
+    expect(goal).not.toHaveTextContent('循环子任务')
+    for (const ancestor of ancestors) expect(goal).not.toHaveTextContent(ancestor.title)
+  })
+})
+
 describe('board command and inactive-control contracts', () => {
   it('uses the child ID and same task.stage.change command for menu and drag without optimistic moves', async () => {
     const parent = task({ id: 'goal', title: '目标', templateId: 'development', stageId: 'implement' })

@@ -22,17 +22,26 @@ async function openBoard(page: Page, width: number, height: number) {
   await page.evaluate(() => window.scrollTo(0, 180))
 }
 
+async function showDecisiveChild(page: Page) {
+  const child = page.locator('.board-card[data-task-id="layout-task-1"]')
+  await child.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'center' }))
+  await expect(child).toBeVisible()
+}
+
 async function measureBoard(page: Page) {
   return page.evaluate(() => {
     const cards = [...document.querySelectorAll<HTMLElement>('.board-card[data-task-id]')]
     const cardIds = cards.map((card) => card.dataset.taskId ?? '')
     const duplicateIds = cardIds.filter((id, index) => cardIds.indexOf(id) !== index)
-    const controls = [...document.querySelectorAll<HTMLElement>('.board-view button, .board-view select, .board-view summary')]
+    const controls = [...document.querySelectorAll<HTMLElement>(
+      '.board-view button, .board-view select, .board-view summary, .board-view input, .board-empty-toggle',
+    )]
       .filter((control) => control.getClientRects().length > 0)
       .map((control) => {
         const bounds = control.getBoundingClientRect()
+        const labelText = control instanceof HTMLInputElement ? control.labels?.[0]?.textContent?.trim() : null
         return {
-          name: control.getAttribute('aria-label') ?? control.textContent?.trim() ?? control.tagName,
+          name: control.getAttribute('aria-label') || labelText || control.textContent?.trim() || control.tagName,
           width: bounds.width,
           height: bounds.height,
         }
@@ -66,6 +75,7 @@ async function measureBoard(page: Page) {
       childInAcceptance: Boolean(child && acceptance?.contains(child)),
       childInImplement: Boolean(child && implement?.contains(child)),
       childInViewport: intersectsViewport(child),
+      acceptanceInViewport: intersectsViewport(acceptance),
       parentRollupInViewport: intersectsViewport(parentRollup),
       parentLeafCards: document.querySelectorAll('.board-card[data-task-id="layout-goal"]').length,
       parentRollups: document.querySelectorAll('.parent-rollup[data-rollup-task-id="layout-goal"]').length,
@@ -83,6 +93,25 @@ async function measureBoard(page: Page) {
   })
 }
 
+async function measureEmptyStageTarget(page: Page) {
+  const label = page.locator('.board-empty-toggle')
+  await label.scrollIntoViewIfNeeded()
+  return label.evaluate((element) => {
+    const labelElement = element as HTMLLabelElement
+    const input = labelElement.querySelector<HTMLInputElement>('input[type="checkbox"]')
+    const rect = (element: HTMLElement | null) => {
+      if (!element) return null
+      const bounds = element.getBoundingClientRect()
+      return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
+    }
+    return {
+      label: rect(labelElement),
+      input: rect(input),
+      associated: labelElement.control === input,
+    }
+  })
+}
+
 async function attach(testInfo: TestInfo, name: string, value: unknown) {
   console.log(`${name}:`, JSON.stringify(value))
   await testInfo.attach(name, { body: JSON.stringify(value, null, 2), contentType: 'application/json' })
@@ -90,12 +119,13 @@ async function attach(testInfo: TestInfo, name: string, value: unknown) {
 
 for (const scenario of [
   { name: 'desktop', width: 1440, height: 900, screenshot: 'task-7-board-desktop-1440x900.png' },
-  { name: 'mobile', width: 390, height: 844, screenshot: 'task-7-board-mobile-390x844.png' },
+  { name: 'mobile', width: 390, height: 844, screenshot: 'task-7-round-1-board-mobile-stage-leaf-390x844.png' },
 ] as const) {
   test(`keeps truthful stage semantics and reachable actions in the ${scenario.name} board`, async ({ page }, testInfo) => {
     const pageErrors: string[] = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
     await openBoard(page, scenario.width, scenario.height)
+    if (scenario.name === 'mobile') await showDecisiveChild(page)
 
     const measurements = await measureBoard(page)
     await attach(testInfo, `${scenario.name}-board-measurements`, measurements)
@@ -109,10 +139,9 @@ for (const scenario of [
     expect.soft(measurements.parentLeafCards).toBe(0)
     expect.soft(measurements.parentRollups).toBe(1)
     expect.soft(measurements.nestedBoardCards).toBe(0)
-    if (scenario.name === 'desktop') {
-      expect.soft(measurements.childInViewport).toBe(true)
-      expect.soft(measurements.parentRollupInViewport).toBe(true)
-    }
+    expect.soft(measurements.childInViewport).toBe(true)
+    expect.soft(measurements.acceptanceInViewport).toBe(true)
+    if (scenario.name === 'desktop') expect.soft(measurements.parentRollupInViewport).toBe(true)
     expect.soft(measurements.acceptanceLeafCount).not.toBeNull()
     expect.soft(measurements.implementLeafCount).not.toBeNull()
     expect.soft(measurements.rootWidth).toBeLessThanOrEqual(scenario.width)
@@ -122,3 +151,97 @@ for (const scenario of [
     expect(pageErrors).toEqual([])
   })
 }
+
+test('keeps the mobile empty-stage label and checkbox at least 44px and reverses hiding through real clicks', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openBoard(page, 390, 844)
+
+  const target = await measureEmptyStageTarget(page)
+  await attach(testInfo, 'mobile-empty-stage-target', target)
+  const toggleLabel = page.locator('.board-empty-toggle')
+  const checkbox = page.getByRole('checkbox', { name: '隐藏空阶段' })
+  const emptyStage = page.getByRole('region', { name: '开发流程：明确目标与拆分', exact: true })
+  const populatedStage = page.getByRole('region', { name: '开发流程：待验收', exact: true })
+  await expect(emptyStage).toHaveCount(1)
+  await page.screenshot({ path: resolve(evidenceDirectory, 'task-7-round-1-mobile-empty-stage-390x844.png') })
+
+  await toggleLabel.click()
+  await expect(checkbox).toBeChecked()
+  await expect(emptyStage).toHaveCount(0)
+  await expect(populatedStage).toHaveCount(1)
+  await page.screenshot({ path: resolve(evidenceDirectory, 'task-7-round-1-mobile-empty-stage-hidden-390x844.png') })
+
+  await checkbox.click()
+  await expect(checkbox).not.toBeChecked()
+  await expect(emptyStage).toHaveCount(1)
+  await expect(populatedStage).toHaveCount(1)
+
+  expect.soft(target.associated).toBe(true)
+  expect.soft(target.label?.width ?? 0).toBeGreaterThanOrEqual(44)
+  expect.soft(target.label?.height ?? 0).toBeGreaterThanOrEqual(44)
+  expect.soft(target.input?.width ?? 0).toBeGreaterThanOrEqual(44)
+  expect.soft(target.input?.height ?? 0).toBeGreaterThanOrEqual(44)
+  expect(pageErrors).toEqual([])
+})
+
+test('submits the exact stage command from a keyboard-operated mobile stage menu through a routed response', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  let commandPayload: unknown = null
+  let commandCount = 0
+  const responseSnapshot = structuredClone(populatedBoardSnapshot)
+  responseSnapshot.revision = 43
+  const changedTask = responseSnapshot.tasks.find((task) => task.id === 'layout-task-1')
+  if (!changedTask) throw new Error('Missing decisive board fixture task')
+  changedTask.stageId = 'verify'
+  await page.route('**/api/commands', async (route) => {
+    commandCount += 1
+    commandPayload = route.request().postDataJSON()
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        result: { revision: 43, changeSetId: 'e2e-board-stage-menu', changedTaskIds: ['layout-task-1'] },
+        snapshot: responseSnapshot,
+      }),
+    })
+  })
+  await openBoard(page, 390, 844)
+  await showDecisiveChild(page)
+
+  const card = page.locator('.board-card[data-task-id="layout-task-1"]')
+  const stageMenu = card.getByRole('combobox', { name: '调整阶段：验收子任务：所有者确认真实接口结果', exact: true })
+  await stageMenu.scrollIntoViewIfNeeded()
+  await stageMenu.focus()
+  await expect(stageMenu).toBeFocused()
+  const menuBounds = await stageMenu.boundingBox()
+  await page.screenshot({ path: resolve(evidenceDirectory, 'task-7-round-1-mobile-stage-menu-390x844.png') })
+
+  const commandRequest = page.waitForRequest('**/api/commands')
+  await page.keyboard.press('ArrowUp')
+  await commandRequest
+  await expect(page.getByText('当前快照版本：43，共 19 项任务')).toBeVisible()
+  await expect(page.locator('.board-card[data-task-id="layout-task-1"]')).toHaveCount(1)
+  const updatedMenu = page.locator('.board-card[data-task-id="layout-task-1"]')
+    .getByRole('combobox', { name: '调整阶段：验收子任务：所有者确认真实接口结果', exact: true })
+  await updatedMenu.scrollIntoViewIfNeeded()
+  await updatedMenu.focus()
+  await page.screenshot({ path: resolve(evidenceDirectory, 'task-7-round-1-mobile-stage-menu-command-390x844.png') })
+  await attach(testInfo, 'mobile-stage-menu-command', { payload: commandPayload, commandCount, menuBounds })
+
+  expect(commandPayload).toEqual({
+    expectedRevision: 42,
+    reason: '看板调整任务阶段',
+    operations: [{
+      type: 'task.stage.change',
+      taskId: 'layout-task-1',
+      stageId: 'verify',
+      source: 'human-report',
+      summary: '看板移动至合入后验证',
+    }],
+  })
+  expect(commandCount).toBe(1)
+  expect(menuBounds?.width ?? 0).toBeGreaterThanOrEqual(44)
+  expect(menuBounds?.height ?? 0).toBeGreaterThanOrEqual(44)
+  expect(pageErrors).toEqual([])
+})

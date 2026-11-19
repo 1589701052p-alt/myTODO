@@ -33,10 +33,11 @@ function goalLabel(snapshot: WorkspaceSnapshot, task: Task): string {
   if (!task.parentId) return '目标：独立任务'
   const visited = new Set<string>([task.id])
   let current = task
-  while (current.parentId && !visited.has(current.parentId)) {
-    visited.add(current.parentId)
+  while (current.parentId) {
+    if (visited.has(current.parentId)) return '目标：祖先关系循环（无法确定目标）'
     const parent = snapshot.tasks.find((candidate) => candidate.id === current.parentId)
-    if (!parent) break
+    if (!parent) return '目标：父任务缺失（已脱离目标）'
+    visited.add(parent.id)
     current = parent
   }
   return `目标：${formatTaskReference(snapshot, current.id)}`

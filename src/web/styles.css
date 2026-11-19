@@ -2512,6 +2512,7 @@ button:disabled {
   .inspector-section-heading button,
   .inspector-relation-link,
   .completion-panel button,
+  .section-editor fieldset > .secondary-button,
   .inspector-section a[href] {
     min-width: 44px;
     min-height: 44px;

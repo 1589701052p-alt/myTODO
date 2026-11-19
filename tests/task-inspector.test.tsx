@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation } from '../src/shared/commands'
@@ -8,6 +8,7 @@ import type { ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model
 import App from '../src/web/App'
 import { executeCommand, getSnapshot } from '../src/web/api'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
+import { useInspectorSubmission } from '../src/web/components/inspector/useInspectorSubmission'
 import type { WorkspaceAction } from '../src/web/workspace/types'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import { makeTask } from './factories'
@@ -680,6 +681,23 @@ describe('round-one submission and navigation regressions', () => {
   })
 })
 
+describe('submission hook instance lifetime', () => {
+  it('returns false for a late command resolution after the submitting instance unmounts', async () => {
+    const submission = deferred<boolean>()
+    const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
+      .mockReturnValue(submission.promise)
+    const { result, unmount } = renderHook(() => useInspectorSubmission(submitCommand, false))
+    let save!: Promise<boolean>
+    act(() => { save = result.current.submit([], '测试提交') })
+    expect(result.current.pending).toBe(true)
+
+    unmount()
+    await act(async () => { submission.resolve(true); await save })
+
+    await expect(save).resolves.toBe(false)
+  })
+})
+
 describe('late completion identity at the application boundary', () => {
   it('keeps a confirmed-closed inspector closed when its details save resolves late', async () => {
     const task = makeTask({ id: 'task-a', title: '任务 A', nextAction: '行动 A' })
@@ -704,6 +722,40 @@ describe('late completion identity at the application boundary', () => {
     await act(async () => { submission.resolve(commandResponse(saved, [task.id])); await submission.promise })
     await waitFor(() => expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument())
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: task.id, inspector: false, activeAction: null })
+  })
+
+  it('keeps a newer details draft after A→evidence→A when the first details save resolves', async () => {
+    const task = makeTask({ id: 'task-a', title: '任务 A', nextAction: '行动 A' })
+    const snapshot: WorkspaceSnapshot = { revision: 0, tasks: [task], dependencies: [], progressEntries: [] }
+    const submission = deferred<ReturnType<typeof commandResponse>>()
+    getSnapshotMock.mockResolvedValue(snapshot)
+    executeCommandMock.mockReturnValue(submission.promise)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: '查看详情：任务 A' }))
+    const firstTitle = screen.getByLabelText('任务标题')
+    await user.clear(firstTitle)
+    await user.type(firstTitle, '任务 A 的首次提交标题')
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+    expect(executeCommandMock).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: '添加证据' }))
+    await user.click(screen.getByRole('button', { name: '编辑详情' }))
+    const newerTitle = screen.getByLabelText('任务标题')
+    await user.clear(newerTitle)
+    await user.type(newerTitle, '返回详情后必须保留的新标题')
+
+    const saved = { ...snapshot, revision: 1, tasks: [{ ...task, title: '任务 A 的首次提交标题', revision: 1 }] }
+    await act(async () => { submission.resolve(commandResponse(saved, [task.id])); await submission.promise })
+    await waitFor(() => {
+      const currentTitle = screen.queryByLabelText('任务标题') as HTMLInputElement | null
+      expect({
+        draft: currentTitle?.value ?? null,
+        activeAction: parseWorkspaceUrl(window.location.href).activeAction,
+      }).toEqual({ draft: '返回详情后必须保留的新标题', activeAction: 'details' })
+    })
   })
 
   it.each([

@@ -175,6 +175,41 @@ test('measures the real owner completion control in the mobile default reading v
   expect(pageErrors).toEqual([])
 })
 
+test('gives both sectional editor add buttons 44px mobile targets without overflow', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openWorkspace(page, 390, 844, '/?selected=layout-task-1&inspector=1&action=details')
+
+  const addCriterion = page.getByRole('button', { name: '添加完成条件', exact: true })
+  const addChecklistItem = page.getByRole('button', { name: '添加清单项', exact: true })
+  await expect(addCriterion).toBeAttached()
+  await expect(addChecklistItem).toBeAttached()
+  await addChecklistItem.scrollIntoViewIfNeeded()
+  const criterionBounds = await addCriterion.boundingBox()
+  const checklistBounds = await addChecklistItem.boundingBox()
+  expect(criterionBounds).not.toBeNull()
+  expect(checklistBounds).not.toBeNull()
+  const measurements = {
+    viewport: { width: 390, height: 844 },
+    addButtons: [
+      { name: '添加完成条件', ...criterionBounds },
+      { name: '添加清单项', ...checklistBounds },
+    ],
+    rootWidth: await page.evaluate(() => document.documentElement.scrollWidth),
+    bodyWidth: await page.evaluate(() => document.body.scrollWidth),
+  }
+  await attachMeasurements(testInfo, 'mobile-details-add-button-measurements', measurements)
+  await page.screenshot({ path: testInfo.outputPath('inspector-mobile-details-390x844.png') })
+
+  for (const bounds of [criterionBounds!, checklistBounds!]) {
+    expect(bounds.width).toBeGreaterThanOrEqual(44)
+    expect(bounds.height).toBeGreaterThanOrEqual(44)
+  }
+  expect(measurements.rootWidth).toBeLessThanOrEqual(390)
+  expect(measurements.bodyWidth).toBeLessThanOrEqual(390)
+  expect(pageErrors).toEqual([])
+})
+
 for (const scenario of [
   { view: '看板', slug: 'board' },
   { view: '任务地图', slug: 'map' },

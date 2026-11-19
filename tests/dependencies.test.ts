@@ -157,7 +157,7 @@ describe('task availability', () => {
 
     expect(getAvailability(snapshot([predecessor, successor], [confirmed]), successor.id)).toEqual({
       status: 'blocked',
-      reasons: ['Predecessor predecessor is not complete'],
+      reasons: ['前置任务 predecessor 尚未完成'],
       blockingDependencyIds: ['confirmed'],
     })
     expect(getAvailability(snapshot([predecessor, successor], [suggested]), successor.id)).toEqual({
@@ -182,7 +182,7 @@ describe('task availability', () => {
     expect(availability.status).toBe('blocked')
     expect(availability.blockingDependencyIds).toEqual(['archived-edge'])
     expect(availability.reasons).toEqual([
-      'Predecessor predecessor is archived but not complete; resolve this conflict',
+      '前置任务 predecessor 已归档但未完成，请解决此冲突',
     ])
   })
 
@@ -193,7 +193,7 @@ describe('task availability', () => {
       blockedPeople: ['Downstream owner'],
     })
     expect(getAvailability(snapshot([waiting], []), waiting.id)).toEqual({
-      status: 'waiting', reasons: ['Waiting for Reviewer'], blockingDependencyIds: [],
+      status: 'waiting', reasons: ['等待 Reviewer'], blockingDependencyIds: [],
     })
 
     for (const lifecycle of ['done', 'archived'] as const) {
@@ -206,7 +206,7 @@ describe('task availability', () => {
       expect(getAvailability(snapshot([
         task, unfinished,
       ], [dependency(`${lifecycle}-predecessor`, lifecycle)]), task.id)).toEqual({
-        status: 'inactive', reasons: [`Task is ${lifecycle}`], blockingDependencyIds: [],
+        status: 'inactive', reasons: [lifecycle === 'done' ? '任务已完成' : '任务已归档'], blockingDependencyIds: [],
       })
     }
   })

@@ -62,9 +62,9 @@ describe('AgendaView', () => {
     expect(within(readySection).getByText('硬截止：2026-11-20')).toBeInTheDocument()
     expect(within(readySection).getByText('完成后可解锁 1 项工作')).toBeInTheDocument()
     expect(within(waitingSection).getByRole('article', { name: '执行项：等待检视' }))
-      .toHaveTextContent('Waiting for Reviewer')
+      .toHaveTextContent('等待 Reviewer')
     expect(within(blockedSection).getByRole('article', { name: '执行项：等待前置' }))
-      .toHaveTextContent('Predecessor ready is not complete')
+      .toHaveTextContent('前置任务 ready 尚未完成')
   })
 
   it('persists the WIP preference and warns without hiding or reordering ready work', () => {

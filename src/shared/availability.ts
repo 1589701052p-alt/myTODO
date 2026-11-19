@@ -11,12 +11,12 @@ export interface AvailabilityInfo {
 export function getAvailability(snapshot: WorkspaceSnapshot, taskId: string): AvailabilityInfo {
   const task = snapshot.tasks.find((candidate) => candidate.id === taskId)
   if (!task) {
-    return { status: 'inactive', reasons: [`Task not found: ${taskId}`], blockingDependencyIds: [] }
+    return { status: 'inactive', reasons: [`未找到任务：${taskId}`], blockingDependencyIds: [] }
   }
   if (task.lifecycle === 'done' || task.lifecycle === 'archived') {
     return {
       status: 'inactive',
-      reasons: [`Task is ${task.lifecycle}`],
+      reasons: [task.lifecycle === 'done' ? '任务已完成' : '任务已归档'],
       blockingDependencyIds: [],
     }
   }
@@ -33,14 +33,14 @@ export function getAvailability(snapshot: WorkspaceSnapshot, taskId: string): Av
     .sort((left, right) => compareIds(left.dependency.id, right.dependency.id))
 
   const reasons = blockingDependencies.map(({ dependency, predecessor }) => {
-    if (!predecessor) return `Predecessor ${dependency.predecessorId} is missing; resolve this conflict`
+    if (!predecessor) return `前置任务 ${dependency.predecessorId} 缺失，请解决此冲突`
     if (predecessor.lifecycle === 'archived') {
-      return `Predecessor ${predecessor.id} is archived but not complete; resolve this conflict`
+      return `前置任务 ${predecessor.id} 已归档但未完成，请解决此冲突`
     }
-    return `Predecessor ${predecessor.id} is not complete`
+    return `前置任务 ${predecessor.id} 尚未完成`
   })
   const blockingDependencyIds = blockingDependencies.map(({ dependency }) => dependency.id)
-  const waitingReason = task.waitingFor ? `Waiting for ${task.waitingFor.person}` : null
+  const waitingReason = task.waitingFor ? `等待 ${task.waitingFor.person}` : null
 
   if (blockingDependencyIds.length > 0) {
     return {

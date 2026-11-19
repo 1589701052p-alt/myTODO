@@ -47,9 +47,9 @@ describe('buildAgenda eligibility', () => {
       'child', 'predecessor', 'suggested',
     ])
     expect(agenda.waiting.map((item) => item.task.id)).toEqual(['waiting'])
-    expect(agenda.waiting[0]?.reasons).toContain('Waiting for Reviewer')
+    expect(agenda.waiting[0]?.reasons).toContain('等待 Reviewer')
     expect(agenda.blocked.map((item) => item.task.id)).toEqual(['blocked'])
-    expect(agenda.blocked[0]?.reasons).toContain('Predecessor predecessor is not complete')
+    expect(agenda.blocked[0]?.reasons).toContain('前置任务 predecessor 尚未完成')
     expect([...agenda.ready, ...agenda.waiting, ...agenda.blocked].map((item) => item.task.id))
       .not.toContain('parent')
     expect([...agenda.ready, ...agenda.waiting, ...agenda.blocked].map((item) => item.task.id))
@@ -94,7 +94,7 @@ describe('buildAgenda ordering and explanations', () => {
     expect(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
       .not.toContain('完成后可解锁 2 项工作')
     expect(agenda.blocked.find((item) => item.task.id === 'c')?.reasons)
-      .toContain('Predecessor b is archived but not complete; resolve this conflict')
+      .toContain('前置任务 b 已归档但未完成，请解决此冲突')
   })
 
   it('keeps blank next actions out of ready and surfaces them for clarification', () => {

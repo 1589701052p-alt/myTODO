@@ -12,3 +12,16 @@ try {
   app.log.error(error)
   process.exitCode = 1
 }
+
+const shutdown = (): void => {
+  void app.close().then(
+    () => process.exit(0),
+    (error: unknown) => {
+      app.log.error(error)
+      process.exit(1)
+    },
+  )
+}
+
+process.once('SIGINT', shutdown)
+process.once('SIGTERM', shutdown)

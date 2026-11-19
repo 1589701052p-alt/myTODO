@@ -5,4 +5,7 @@ data/
 *.db-shm
 *.db-wal
 coverage/
+test-results/
+playwright-report/
 .DS_Store
+.superpowers/

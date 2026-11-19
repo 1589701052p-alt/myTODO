@@ -80,7 +80,7 @@ describe('task map view', () => {
       dependency('confirmed', 'predecessor', 'mr-42', 'human-report'),
       dependency('suggested', 'suggested', 'mr-42', 'ai-suggested'),
     ])
-    const { container } = render(<TaskMapView snapshot={input} />)
+    const { container } = render(<TaskMapView snapshot={input} selectedTaskId="mr-42" />)
 
     const rootItem = screen.getByRole('listitem', { name: '任务：发布工作台' })
     const childItem = within(rootItem).getByRole('listitem', { name: '任务：MR 42' })
@@ -88,8 +88,8 @@ describe('task map view', () => {
     expect(within(childItem).getByText('缺少下一行动')).toBeInTheDocument()
     expect(within(childItem).getByText('缺少必需完成条件')).toBeInTheDocument()
     expect(within(screen.getByRole('listitem', { name: '任务：脱离来源的任务' })).getByText('脱离来源层级')).toBeInTheDocument()
-    expect(within(childItem).getByText('已确认依赖：准备接口')).toBeInTheDocument()
-    expect(within(childItem).getByText('AI 建议依赖：设计目标')).toBeInTheDocument()
+    expect(childItem).toHaveTextContent('已确认依赖：准备接口')
+    expect(childItem).toHaveTextContent('AI 建议依赖：设计目标')
     expect(within(childItem).getByText('等待对象：检视人甲')).toBeInTheDocument()
     expect(within(childItem).getByText('阻塞人员：发布负责人、QA')).toBeInTheDocument()
     expect(within(childItem).getByText('阻塞依赖：准备接口')).toBeInTheDocument()

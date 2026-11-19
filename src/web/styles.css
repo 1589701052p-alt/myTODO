@@ -380,28 +380,49 @@ button:disabled {
   font-size: 14px;
 }
 
+.task-map-view,
+.task-map-tree,
+.task-map-children,
+.map-node,
+.goal-summary {
+  min-width: 0;
+}
+
 .task-map-tree,
 .task-map-children {
   display: grid;
-  gap: 12px;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .task-map-children {
-  margin: 12px 0 0 28px;
-  padding-left: 18px;
+  margin: 10px 0 0 24px;
+  padding-left: 16px;
   border-left: 2px solid #c3d4ee;
+}
+
+.task-map-children[hidden] {
+  display: none;
 }
 
 .map-node {
   display: grid;
   gap: 8px;
-  padding: 14px 16px;
+  max-width: 100%;
+  padding: 12px 14px;
+  color: #33425e;
   background: #f8fafc;
   border: 1px solid #dce3ee;
   border-radius: 8px;
+}
+
+.map-node.is-selected {
+  border-color: #24599a;
+  outline: 3px solid #a9c8ee;
+  outline-offset: -3px;
+  box-shadow: inset 4px 0 #24599a;
 }
 
 .map-node p,
@@ -413,6 +434,192 @@ button:disabled {
 .map-node p,
 .board-card {
   font-size: 14px;
+}
+
+.map-node-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.map-expansion {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: #183d78;
+  background: #edf3fb;
+  border: 1px solid #a9c8ee;
+  border-radius: 6px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.map-title-group {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+
+.map-title-group strong {
+  color: #172033;
+  overflow-wrap: anywhere;
+}
+
+.map-node-kind {
+  color: #52637e;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.map-node-open {
+  flex: none;
+  padding: 5px 9px;
+}
+
+.map-context-label,
+.map-leaf-evidence,
+.goal-summary-evidence {
+  color: #52637e;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.map-hierarchy-warning {
+  padding: 6px 8px;
+  color: #75500b;
+  background: #fff3cf;
+  border-radius: 5px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.map-leaf-details {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.map-leaf-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.map-stage-badge {
+  display: inline-block;
+  padding: 3px 7px;
+  color: #183d78;
+  background: #edf3fb;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.map-evidence-alert {
+  color: #8b261f;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.goal-summary {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  color: #33425e;
+  background: #f0f5fc;
+  border-left: 3px solid #739dd2;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.goal-summary-stages,
+.goal-summary-availability {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.goal-summary-stages li {
+  padding: 2px 6px;
+  color: #183d78;
+  background: #ffffff;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.goal-summary-availability {
+  color: #44506a;
+  font-weight: 600;
+}
+
+.goal-summary-total {
+  color: #33425e;
+  font-weight: 700;
+}
+
+.goal-summary-next {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 8px;
+  min-width: 0;
+  padding: 7px 8px;
+  background: #ffffff;
+  border-radius: 5px;
+}
+
+.goal-summary-next > span {
+  grid-column: 1;
+  min-width: 0;
+  color: #52637e;
+  overflow-wrap: anywhere;
+}
+
+.goal-summary-next > button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  padding: 5px 8px;
+  white-space: nowrap;
+}
+
+.map-dependencies {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.map-dependency-group {
+  color: #44506a;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.map-dependency-link {
+  display: inline;
+  max-width: 100%;
+  padding: 2px 3px;
+  color: #183d78;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.task-map-view button:focus-visible {
+  outline: 3px solid #739dd2;
+  outline-offset: 2px;
 }
 
 .task-card-heading {
@@ -468,6 +675,52 @@ button:disabled {
 .map-badges li {
   color: #75500b;
   background: #fff3cf;
+}
+
+@media (max-width: 800px) {
+  .task-map-view {
+    padding: 14px;
+  }
+
+  .task-map-view button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .map-expansion {
+    width: 44px;
+    height: 44px;
+  }
+
+  .task-map-children {
+    margin-left: 5px;
+    padding-left: 8px;
+  }
+
+  .map-node {
+    padding: 10px;
+  }
+
+  .map-node-heading {
+    gap: 6px;
+  }
+
+  .goal-summary-next {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .goal-summary-next > button {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+    white-space: normal;
+  }
+
+  .map-dependency-link {
+    display: inline-flex;
+    align-items: center;
+    vertical-align: middle;
+  }
 }
 
 .board-filters {

@@ -13,6 +13,7 @@ import { GanttView } from './views/GanttView'
 import { TaskMapView } from './views/TaskMapView'
 import { WorkspaceProvider, useWorkspace } from './workspace/WorkspaceContext'
 import { applyTaskFilter } from './workspace/filter-tasks'
+import { DEFAULT_FILTER_STATE } from './workspace/types'
 
 function useOnlineStatus(): boolean {
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine)
@@ -38,6 +39,7 @@ function WorkspaceApp() {
   const workbench = useWorkbench()
   const {
     state,
+    preferences,
     preferenceError,
     selectTask,
     closeInspector,
@@ -137,6 +139,9 @@ function WorkspaceApp() {
   }, [workbench.snapshot, visibleTasks])
 
   const visibleTaskIds = useMemo(() => new Set(visibleTasks.map((task) => task.id)), [visibleTasks])
+  const mapFilterActive = state.search.trim().length > 0
+    || state.appliedFilterId !== null
+    || JSON.stringify(state.filter) !== JSON.stringify(DEFAULT_FILTER_STATE)
 
   const openTask = useCallback((taskId: string) => {
     const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -171,7 +176,17 @@ function WorkspaceApp() {
           />
         )
       case 'map':
-        return <TaskMapView snapshot={visibleSnapshot} onEditTask={openTask} />
+        return (
+          <TaskMapView
+            snapshot={workbench.snapshot}
+            visibleTaskIds={visibleTaskIds}
+            filterActive={mapFilterActive}
+            selectedTaskId={state.selectedTask ?? undefined}
+            currentGoalId={state.filter.goalId ?? undefined}
+            focusedTaskIds={preferences.focusTaskIds}
+            onEditTask={openTask}
+          />
+        )
       case 'gantt':
         return <GanttView snapshot={visibleSnapshot} onEditTask={openTask} />
       case 'history':

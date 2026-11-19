@@ -76,6 +76,27 @@ describe('buildAgenda ordering and explanations', () => {
       .not.toContain('完成后可解锁 1 项工作')
   })
 
+  it('does not treat archived predecessors as satisfied converging links', () => {
+    const first = makeTask({ id: 'a', title: 'A', nextAction: '完成 A' })
+    const direct = makeTask({ id: 'd', title: 'D', nextAction: '完成 D' })
+    const archived = makeTask({ id: 'b', title: 'B', lifecycle: 'archived' })
+    const converging = makeTask({ id: 'c', title: 'C', nextAction: '完成 C' })
+
+    const agenda = buildAgenda(snapshot([first, direct, archived, converging], [
+      dependency('a-d', 'a', 'd'),
+      dependency('a-b', 'a', 'b'),
+      dependency('b-c', 'b', 'c'),
+      dependency('d-c', 'd', 'c'),
+    ]))
+
+    expect(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
+      .toContain('完成后可解锁 1 项工作')
+    expect(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
+      .not.toContain('完成后可解锁 2 项工作')
+    expect(agenda.blocked.find((item) => item.task.id === 'c')?.reasons)
+      .toContain('Predecessor b is archived but not complete; resolve this conflict')
+  })
+
   it('keeps blank next actions out of ready and surfaces them for clarification', () => {
     const blank = makeTask({ id: 'blank', title: '待澄清', nextAction: '  \n' })
     const actionable = makeTask({ id: 'actionable', title: '可执行', nextAction: '编写测试' })

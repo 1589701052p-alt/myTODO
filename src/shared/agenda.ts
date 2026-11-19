@@ -86,8 +86,11 @@ export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {
         continue
       }
       const predecessors = predecessorIdsBySuccessor.get(successorId) ?? new Set<string>()
-      const willBeUnblocked = Array.from(predecessors).every((predecessorId) =>
-        visited.has(predecessorId) || tasksById.get(predecessorId)?.lifecycle === 'done')
+      const willBeUnblocked = Array.from(predecessors).every((predecessorId) => {
+        const predecessor = tasksById.get(predecessorId)
+        return predecessor?.lifecycle === 'done'
+          || (visited.has(predecessorId) && unfinished(predecessor))
+      })
       if (!willBeUnblocked) continue
       visited.add(successorId)
       count += 1

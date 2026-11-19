@@ -237,12 +237,12 @@ export class CommandService {
       }
 
       const movesStage = targetRank !== currentRank
-      if (movesStage && (task.lifecycle === 'done' || task.lifecycle === 'archived')) {
-        throw new ValidationError('已完成或已归档的任务不能变更阶段')
-      }
       if (input.kind === 'external-evidence' && targetRank < currentRank) {
         recordProgress(task, { ...input, observedStageId: stageId }, true)
         return
+      }
+      if (movesStage && (task.lifecycle === 'done' || task.lifecycle === 'archived')) {
+        throw new ValidationError('已完成或已归档的任务不能变更阶段')
       }
 
       if (movesStage && targetStage.requiresOwnerCompletion

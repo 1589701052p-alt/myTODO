@@ -313,6 +313,34 @@ describe('CommandService truthful progress and owner completion', () => {
     expect(harness.store.listChangeSets()).toEqual([])
   })
 
+  it.each(['done', 'archived'] as const)('records backward conflict evidence for %s tasks without moving', (lifecycle) => {
+    const task = makeTask({ templateId: 'development', stageId: 'verify', lifecycle })
+    const harness = createCommandHarness([task])
+
+    const result = harness.execute([{
+      type: 'progress.add',
+      taskId: task.id,
+      moveToStage: true,
+      entry: {
+        kind: 'external-evidence',
+        summary: 'Evidence only covers implementation',
+        observedStageId: 'implement',
+      },
+    }], AI_ACTOR)
+
+    expect(harness.store.read().tasks).toEqual([task])
+    expect(harness.store.read().tasks[0]).toMatchObject({ lifecycle, stageId: 'verify', revision: 0 })
+    expect(harness.store.read().progressEntries).toHaveLength(1)
+    expect(harness.store.read().progressEntries[0]).toMatchObject({
+      taskId: task.id,
+      kind: 'external-evidence',
+      observedStageId: 'implement',
+      conflict: true,
+    })
+    expect(result.changedTaskIds).toEqual([])
+    expect(harness.store.getChangeSet(result.changeSetId)?.changes).toHaveLength(1)
+  })
+
   it.each(['done', 'archived'] as const)('rejects stage changes for %s tasks without writing', (lifecycle) => {
     const task = makeTask({ lifecycle, stageId: 'acceptance' })
     const harness = createCommandHarness([task])

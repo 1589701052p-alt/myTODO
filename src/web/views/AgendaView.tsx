@@ -215,6 +215,8 @@ export function AgendaView({ snapshot, visibleTaskIds }: AgendaViewProps) {
     const row = Array.from(viewRef.current?.querySelectorAll<HTMLElement>('.execution-row') ?? [])
       .find((candidate) => candidate.dataset.taskId === taskId)
     if (!row) return
+    const disclosure = row.closest<HTMLDetailsElement>('details')
+    if (disclosure && !disclosure.open) disclosure.open = true
     row.querySelector<HTMLElement>('.focus-toggle')?.focus({ preventScroll: true })
     if (typeof row.scrollIntoView === 'function') {
       row.scrollIntoView({ block: 'nearest', inline: 'nearest' })

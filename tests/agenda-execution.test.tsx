@@ -151,6 +151,66 @@ describe('dense execution workspace', () => {
     expect(movedToggle).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it.each([
+    {
+      destination: 'waiting',
+      regionLabel: '等待与受阻工作',
+      unrelatedRegionLabel: '未来工作',
+      task: makeTask({
+        id: 'focused-waiting', title: '聚焦等待任务', nextAction: '处理回复',
+        waitingFor: { person: '王检视', since: '2026-01-01', nextFollowUp: null, note: '' },
+      }),
+      unrelatedTask: makeTask({
+        id: 'unrelated-future', title: '无关未来任务', nextAction: '准备未来工作', plannedStart: '2999-01-01',
+      }),
+    },
+    {
+      destination: 'future',
+      regionLabel: '未来工作',
+      unrelatedRegionLabel: '等待与受阻工作',
+      task: makeTask({
+        id: 'focused-future', title: '聚焦未来任务', nextAction: '准备未来工作', plannedStart: '2999-01-01',
+      }),
+      unrelatedTask: makeTask({
+        id: 'unrelated-waiting', title: '无关等待任务', nextAction: '处理回复',
+        waitingFor: { person: '王检视', since: '2026-01-01', nextFollowUp: null, note: '' },
+      }),
+    },
+  ])('opens the closed $destination destination before restoring keyboard focus', async ({
+    destination: destinationName, regionLabel, unrelatedRegionLabel, task, unrelatedTask,
+  }) => {
+    const user = userEvent.setup()
+    window.localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({
+      version: 1, focusTaskIds: [task.id], savedFilters: [],
+    }))
+    renderAgenda(snapshot([task, unrelatedTask]))
+    const originalToggle = within(screen.getByRole('region', { name: '当前聚焦工作' }))
+      .getByRole('button', { name: `取消聚焦：${task.title}` })
+    originalToggle.focus()
+    expect(originalToggle).toHaveFocus()
+    const unrelatedDetails = screen.getByRole('region', { name: unrelatedRegionLabel }).querySelector('details')
+    expect(unrelatedDetails).not.toBeNull()
+    expect(unrelatedDetails).not.toHaveAttribute('open')
+
+    await user.keyboard('{Enter}')
+
+    const destination = screen.getByRole('region', { name: regionLabel })
+    const movedRow = destination.querySelector<HTMLElement>(`.execution-row[data-task-id="${task.id}"]`)
+    const destinationDetails = movedRow?.closest('details')
+    const movedToggle = movedRow?.querySelector<HTMLElement>('.focus-toggle')
+    console.log(`Closed ${destinationName} disclosure restoration:`, JSON.stringify({
+      detailsOpen: destinationDetails?.open ?? null,
+      activeToggleLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+      rowVisible: movedRow ? movedRow.closest('details:not([open])') === null : false,
+      unrelatedDetailsOpen: unrelatedDetails?.open ?? null,
+    }))
+    expect.soft(destinationDetails?.open).toBe(true)
+    expect.soft(movedToggle).toHaveFocus()
+    expect.soft(movedToggle).toHaveAttribute('aria-pressed', 'false')
+    expect.soft(movedRow).toBeVisible()
+    expect.soft(unrelatedDetails).not.toHaveAttribute('open')
+  })
+
   it('opens the exact existing action for progress, evidence, waiting, details and dependencies', async () => {
     const user = userEvent.setup()
     const predecessor = makeTask({ id: 'predecessor', title: '前置开发', nextAction: '完成开发' })

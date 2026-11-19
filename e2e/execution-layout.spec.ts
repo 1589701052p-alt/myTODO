@@ -1,10 +1,26 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import type { WorkspaceSnapshot } from '../src/shared/model'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
-async function openPopulatedWorkspace(page: Page, width: number, height: number) {
+async function openPopulatedWorkspace(
+  page: Page,
+  width: number,
+  height: number,
+  options: { snapshot?: WorkspaceSnapshot; focusedTaskId?: string } = {},
+) {
   await page.route('**/api/snapshot', async (route) => {
-    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(populatedExecutionSnapshot) })
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify(options.snapshot ?? populatedExecutionSnapshot),
+    })
   })
+  if (options.focusedTaskId) {
+    await page.addInitScript((taskId) => {
+      window.localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({
+        version: 1, focusTaskIds: [taskId], savedFilters: [],
+      }))
+    }, options.focusedTaskId)
+  }
   await page.setViewportSize({ width, height })
   await page.clock.install({ time: new Date('2026-11-19T12:00:00.000Z') })
   await page.goto('/')
@@ -171,3 +187,84 @@ test('restores focus and intentional row visibility after keyboard focus regroup
   expect(focusState.rowFullyVisible).toBe(true)
   expect(pageErrors).toEqual([])
 })
+
+const closedDisclosureCases = [
+  {
+    kind: 'waiting', regionLabel: '等待与受阻工作', unrelatedKind: 'future', unrelatedRegionLabel: '未来工作',
+    screenshotName: 'execution-waiting-focus-restoration-1440x900.png',
+  },
+  {
+    kind: 'future', regionLabel: '未来工作', unrelatedKind: 'waiting', unrelatedRegionLabel: '等待与受阻工作',
+    screenshotName: 'execution-future-focus-restoration-1440x900.png',
+  },
+] as const
+
+for (const scenario of closedDisclosureCases) {
+  test(`opens the closed ${scenario.kind} destination and restores keyboard focus after unfocusing`, async ({ page }, testInfo) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+    const input = structuredClone(populatedExecutionSnapshot)
+    const placeInClosedSection = (taskId: string, destination: 'waiting' | 'future') => {
+      const task = input.tasks.find((candidate) => candidate.id === taskId)
+      if (!task) throw new Error(`Missing fixture task ${taskId}`)
+      task.hardDue = null
+      task.softDue = null
+      task.plannedStart = destination === 'future' ? '2999-01-01' : null
+      task.waitingFor = destination === 'waiting'
+        ? { person: '王检视', since: '2026-11-18', nextFollowUp: null, note: '' }
+        : null
+    }
+    const taskId = 'layout-task-1'
+    const title = '接口 01：实现批量查询'
+    placeInClosedSection(taskId, scenario.kind)
+    placeInClosedSection('layout-task-2', scenario.unrelatedKind)
+    await openPopulatedWorkspace(page, 1440, 900, { snapshot: input, focusedTaskId: taskId })
+
+    const originalToggle = page.getByRole('region', { name: '当前聚焦工作' })
+      .getByRole('button', { name: `取消聚焦：${title}` })
+    await originalToggle.scrollIntoViewIfNeeded()
+    await originalToggle.focus()
+    await expect(originalToggle).toBeVisible()
+    await expect(originalToggle).toBeFocused()
+    const unrelatedDetails = page.getByRole('region', { name: scenario.unrelatedRegionLabel }).locator('details')
+    await expect(unrelatedDetails).not.toHaveAttribute('open')
+
+    await page.keyboard.press('Enter')
+
+    const movedRow = page.locator(`.execution-row[data-task-id="${taskId}"]`)
+    const movedToggle = movedRow.getByRole('button', { name: `加入聚焦：${title}` })
+    const destinationDetails = page.getByRole('region', { name: scenario.regionLabel }).locator('details')
+    const focusState = await page.evaluate((id) => {
+      const active = document.activeElement
+      const row = document.querySelector<HTMLElement>(`.execution-row[data-task-id="${id}"]`)
+      const bounds = row?.getBoundingClientRect()
+      return {
+        detailsOpen: row?.closest('details')?.open ?? null,
+        activeElement: active?.tagName ?? null,
+        activeToggleLabel: active?.getAttribute('aria-label') ?? null,
+        rowRendered: row ? row.getClientRects().length > 0 : false,
+        rowBounds: bounds ? { top: bounds.top, bottom: bounds.bottom, left: bounds.left, right: bounds.right } : null,
+        rowFullyVisible: bounds
+          ? bounds.width > 0 && bounds.height > 0 && bounds.top >= 0 && bounds.bottom <= window.innerHeight
+            && bounds.left >= 0 && bounds.right <= window.innerWidth
+          : false,
+        disclosures: [...document.querySelectorAll<HTMLDetailsElement>('details.execution-disclosure')].map((details) => ({
+          summary: details.querySelector('summary')?.textContent ?? null,
+          open: details.open,
+        })),
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+      }
+    }, taskId)
+    await attachMeasurements(testInfo, `${scenario.kind}-closed-disclosure-restoration`, focusState)
+    await page.screenshot({ path: testInfo.outputPath(scenario.screenshotName) })
+
+    await expect.soft(destinationDetails).toHaveAttribute('open', '')
+    await expect.soft(movedToggle).toBeFocused()
+    await expect.soft(movedToggle).toHaveAttribute('aria-pressed', 'false')
+    await expect.soft(movedRow).toBeVisible()
+    await expect.soft(unrelatedDetails).not.toHaveAttribute('open')
+    expect.soft(focusState.activeToggleLabel).toBe(`加入聚焦：${title}`)
+    expect.soft(focusState.rowFullyVisible).toBe(true)
+    expect(pageErrors).toEqual([])
+  })
+}

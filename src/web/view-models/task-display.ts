@@ -1,4 +1,5 @@
 import { getAvailability, type Availability } from '../../shared/availability'
+import { parseStrictIsoTimestamp } from '../../shared/strict-timestamp'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../../shared/model'
 import type { ProgressSummary } from '../../shared/progress-summary'
 import { getWorkflow } from '../../shared/workflows'
@@ -42,7 +43,7 @@ function replaceTaskIds(reason: string, replacements: TaskReplacement[]): string
     result = result.replaceAll(` ${replacement.id} `, ` ${tokens[index]} `)
   })
   replacements.forEach((replacement, index) => {
-    result = result.replaceAll(tokens[index], replacement.title)
+    result = result.replaceAll(tokens[index], () => replacement.title)
   })
   return result
 }
@@ -75,9 +76,9 @@ export function formatBlockingDependencyTitles(snapshot: WorkspaceSnapshot, task
 
 export function formatEvidenceAge(observedAt: string | null | undefined, now: Date): string {
   if (observedAt === null || observedAt === undefined) return '暂无外部证据'
-  const observedTime = Date.parse(observedAt)
+  const observedTime = parseStrictIsoTimestamp(observedAt)
   const currentTime = now.getTime()
-  if (!Number.isFinite(observedTime) || !Number.isFinite(currentTime)) return '证据观察时间无效'
+  if (observedTime === null || !Number.isFinite(currentTime)) return '证据观察时间无效'
   const elapsed = currentTime - observedTime
   if (elapsed < 0) return '证据观察时间晚于当前时间'
   return `${Math.floor(elapsed / DAY_MS)} 天前`

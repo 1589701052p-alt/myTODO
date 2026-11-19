@@ -171,6 +171,28 @@ describe('summarizeTaskProgress', () => {
     expect(summary).not.toHaveProperty('stageId')
   })
 
+  it('rejects impossible calendar timestamps instead of normalizing them into latest evidence', () => {
+    const task = makeTask({ id: 'leaf', nextAction: '核对' })
+    const entries = [
+      progress('valid-offset', 'leaf', 'external-evidence', '2026-03-01T08:00:00+08:00'),
+      progress('impossible-day', 'leaf', 'external-evidence', '2026-02-30T00:00:00.000Z'),
+    ]
+
+    expect(summarizeTaskProgress(snapshot([task], [], entries), 'leaf').latestEvidence?.id)
+      .toBe('valid-offset')
+  })
+
+  it('never lets an offset-less observation outrank an explicit UTC observation', () => {
+    const task = makeTask({ id: 'leaf', nextAction: '核对' })
+    const entries = [
+      progress('valid-utc', 'leaf', 'external-evidence', '2026-11-19T05:00:00.000Z'),
+      progress('offset-less', 'leaf', 'external-evidence', '2026-11-19T09:00:00'),
+    ]
+
+    expect(summarizeTaskProgress(snapshot([task], [], entries), 'leaf').latestEvidence?.id)
+      .toBe('valid-utc')
+  })
+
   it('uses creation time and ID as deterministic evidence tie breakers', () => {
     const task = makeTask({ id: 'leaf', nextAction: '核对' })
     const entries = [

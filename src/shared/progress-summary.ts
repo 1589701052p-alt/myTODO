@@ -1,6 +1,7 @@
 import { buildAgenda } from './agenda'
 import { getAvailability } from './availability'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from './model'
+import { parseStrictIsoTimestamp } from './strict-timestamp'
 
 export interface ProgressSummary {
   total: number
@@ -20,8 +21,7 @@ function compareIds(left: string, right: string): number {
 }
 
 function timestamp(value: string): number {
-  const parsed = Date.parse(value)
-  return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY
+  return parseStrictIsoTimestamp(value) ?? Number.NEGATIVE_INFINITY
 }
 
 function compareEvidence(left: ProgressEntry, right: ProgressEntry): number {
@@ -87,7 +87,7 @@ export function summarizeTaskProgress(snapshot: WorkspaceSnapshot, taskId: strin
   const latestEvidence = snapshot.progressEntries
     .filter((entry) => workItemIds.has(entry.taskId)
       && entry.kind === 'external-evidence'
-      && Number.isFinite(Date.parse(entry.observedAt)))
+      && parseStrictIsoTimestamp(entry.observedAt) !== null)
     .sort(compareEvidence)[0] ?? null
   const nextActionTaskId = buildAgenda(snapshot).ready
     .find((item) => workItemIds.has(item.task.id))?.task.id ?? null

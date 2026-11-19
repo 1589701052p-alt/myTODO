@@ -115,15 +115,43 @@ describe('Chinese task display helpers', () => {
     ])
   })
 
+  it('inserts titles containing replacement metacharacters literally', () => {
+    const title = "预算 $$100 $& $` $'"
+    const predecessor = makeTask({ id: 'predecessor', title })
+    const successor = makeTask({ id: 'successor' })
+    const input = snapshot(
+      [predecessor, successor],
+      [dependency('dependency', 'predecessor')],
+    )
+
+    expect(formatAvailabilityReasons(input, 'successor')).toEqual([
+      `前置任务 ${title} 尚未完成`,
+    ])
+  })
+
   it.each([
     [null, '暂无外部证据'],
     [undefined, '暂无外部证据'],
     ['not-a-time', '证据观察时间无效'],
+    ['2026-02-30T00:00:00.000Z', '证据观察时间无效'],
+    ['2026-11-19T09:00:00', '证据观察时间无效'],
+    ['2023-02-29T00:00:00.000Z', '证据观察时间无效'],
+    ['2026-13-01T00:00:00.000Z', '证据观察时间无效'],
+    ['2026-11-19T24:00:00.000Z', '证据观察时间无效'],
+    ['2026-11-19T12:00:00.000+24:00', '证据观察时间无效'],
+    ['2026-11-19T12:00:00.000+08:60', '证据观察时间无效'],
     ['2026-11-19T12:00:00.001Z', '证据观察时间晚于当前时间'],
     ['2026-11-19T12:00:00.000Z', '0 天前'],
+    ['2026-11-19T20:00:00+08:00', '0 天前'],
     ['2026-11-16T11:59:00.000Z', '3 天前'],
   ])('formats evidence age for %s without timezone-dependent fixtures', (observedAt, expected) => {
     expect(formatEvidenceAge(observedAt, NOW)).toBe(expected)
+  })
+
+  it('accepts a real leap day without normalizing a non-leap-year date', () => {
+    const leapNow = new Date('2024-03-01T12:00:00.000Z')
+
+    expect(formatEvidenceAge('2024-02-29T12:00:00.000Z', leapNow)).toBe('1 天前')
   })
 
   it('does not invent an evidence age when the injected current time is invalid', () => {

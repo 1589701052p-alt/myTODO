@@ -452,7 +452,7 @@ describe('editor and shell error preservation', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: '编辑任务：原始任务' }))
+    await user.click(await screen.findByRole('button', { name: '查看详情：原始任务' }))
     const nextAction = screen.getByLabelText('下一行动')
     await user.clear(nextAction)
     await user.type(nextAction, '本地修改的行动')
@@ -490,7 +490,7 @@ describe('editor and shell error preservation', () => {
       message: 'Invalid command envelope',
     },
   ])('preserves the editor draft after a $name', async ({ error, message }) => {
-    const originalTask = makeTask({ title: '原始任务', outcome: '原始结果' })
+    const originalTask = makeTask({ title: '原始任务', outcome: '原始结果', nextAction: '原始行动' })
     getSnapshotMock.mockResolvedValue(makeSnapshot(originalTask, 2))
     if (error instanceof RevisionConflictError) {
       getSnapshotMock
@@ -501,7 +501,7 @@ describe('editor and shell error preservation', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: '编辑任务：原始任务' }))
+    await user.click(await screen.findByRole('button', { name: '查看详情：原始任务' }))
     const outcome = screen.getByLabelText('期望结果')
     await user.clear(outcome)
     await user.type(outcome, '尚未保存的新结果')

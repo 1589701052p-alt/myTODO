@@ -110,12 +110,12 @@ function WorkspaceApp() {
           />
         )
       case 'execution':
-        return <AgendaView snapshot={visibleSnapshot} onEditTask={openTask} />
+        return <AgendaView snapshot={visibleSnapshot} />
     }
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${state.view === 'execution' ? ' execution-shell' : ''}`}>
       <AppHeader onRefresh={retry} />
       <div className="app-body">
         <WorkspaceNav />

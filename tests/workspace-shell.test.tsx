@@ -373,7 +373,7 @@ describe('workspace state feedback', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: '编辑任务：待编辑任务' }))
+    await user.click(await screen.findByRole('button', { name: '查看详情：待编辑任务' }))
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
     await user.type(title, '尚未保存的标题')

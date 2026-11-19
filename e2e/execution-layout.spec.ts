@@ -1,0 +1,112 @@
+import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { populatedExecutionSnapshot } from './execution-fixture'
+
+async function openPopulatedWorkspace(page: Page, width: number, height: number) {
+  await page.route('**/api/snapshot', async (route) => {
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(populatedExecutionSnapshot) })
+  })
+  await page.setViewportSize({ width, height })
+  await page.goto('/')
+  await expect(page.getByText('当前快照版本：42，共 19 项任务')).toBeVisible()
+}
+
+async function measureLayout(page: Page) {
+  return page.evaluate(() => {
+    const rows = [...document.querySelectorAll<HTMLElement>('.execution-row')].map((row) => {
+      const bounds = row.getBoundingClientRect()
+      return {
+        taskId: row.dataset.taskId ?? null,
+        top: bounds.top,
+        bottom: bounds.bottom,
+        left: bounds.left,
+        right: bounds.right,
+        width: bounds.width,
+        height: bounds.height,
+      }
+    })
+    const visibleRows = rows.filter((row) => (
+      row.height > 0 && row.top >= 0 && row.bottom <= window.innerHeight
+      && row.left >= 0 && row.right <= window.innerWidth
+    ))
+    const sortedRows = [...visibleRows].sort((left, right) => left.top - right.top)
+    const gaps = sortedRows.slice(1).map((row, index) => row.top - sortedRows[index].bottom)
+    const touchTargets = [...document.querySelectorAll<HTMLElement>('.execution-row button')]
+      .filter((button) => button.getClientRects().length > 0)
+      .map((button) => {
+        const bounds = button.getBoundingClientRect()
+        return { name: button.getAttribute('aria-label') ?? button.textContent, width: bounds.width, height: bounds.height }
+      })
+    return {
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      rootWidth: document.documentElement.scrollWidth,
+      bodyWidth: document.body.scrollWidth,
+      renderedRows: rows.length,
+      visibleRows: visibleRows.length,
+      firstVisibleRow: sortedRows[0] ?? null,
+      lastVisibleRow: sortedRows.at(-1) ?? null,
+      largestInterRowGap: gaps.length > 0 ? Math.max(...gaps) : null,
+      minimumRowHeight: rows.length > 0 ? Math.min(...rows.map((row) => row.height)) : null,
+      maximumRowHeight: rows.length > 0 ? Math.max(...rows.map((row) => row.height)) : null,
+      touchTargetCount: touchTargets.length,
+      minimumTouchTargetWidth: touchTargets.length > 0 ? Math.min(...touchTargets.map((target) => target.width)) : null,
+      minimumTouchTargetHeight: touchTargets.length > 0 ? Math.min(...touchTargets.map((target) => target.height)) : null,
+      undersizedTouchTargets: touchTargets.filter((target) => target.width < 44 || target.height < 44),
+      truncatedDueCells: [...document.querySelectorAll<HTMLElement>('.execution-due-cell')]
+        .filter((cell) => cell.scrollWidth > cell.clientWidth).length,
+    }
+  })
+}
+
+async function attachMeasurements(testInfo: TestInfo, name: string, measurements: unknown) {
+  console.log(`${name}:`, JSON.stringify(measurements))
+  await testInfo.attach(name, {
+    body: JSON.stringify(measurements, null, 2),
+    contentType: 'application/json',
+  })
+}
+
+test('shows at least 12 populated execution rows in the first desktop viewport without overflow or blank gaps', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openPopulatedWorkspace(page, 1440, 900)
+
+  const measurements = await measureLayout(page)
+  await attachMeasurements(testInfo, 'desktop-execution-measurements', measurements)
+  await page.screenshot({ path: testInfo.outputPath('execution-desktop-1440x900.png') })
+
+  expect.soft(measurements.renderedRows).toBe(18)
+  expect.soft(measurements.visibleRows).toBeGreaterThanOrEqual(12)
+  expect.soft(measurements.largestInterRowGap ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(48)
+  expect.soft(measurements.truncatedDueCells).toBe(0)
+  expect.soft(measurements.rootWidth).toBeLessThanOrEqual(1440)
+  expect.soft(measurements.bodyWidth).toBeLessThanOrEqual(1440)
+  expect(pageErrors).toEqual([])
+})
+
+test('keeps populated mobile execution actions reachable with 44px targets and no root overflow', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openPopulatedWorkspace(page, 390, 844)
+
+  const firstRow = page.locator('.execution-row').first()
+  const measurements = await measureLayout(page)
+  await attachMeasurements(testInfo, 'mobile-execution-measurements', measurements)
+  await page.screenshot({ path: testInfo.outputPath('execution-mobile-390x844.png') })
+
+  expect.soft(measurements.renderedRows).toBe(18)
+  expect.soft(measurements.visibleRows).toBeGreaterThanOrEqual(1)
+  expect.soft(measurements.rootWidth).toBeLessThanOrEqual(390)
+  expect.soft(measurements.bodyWidth).toBeLessThanOrEqual(390)
+  expect.soft(measurements.touchTargetCount).toBeGreaterThan(0)
+  expect.soft(measurements.undersizedTouchTargets).toEqual([])
+  if (await firstRow.count()) {
+    const details = firstRow.getByRole('button', { name: /查看详情：/ })
+    await details.scrollIntoViewIfNeeded()
+    await expect(details).toBeVisible()
+    const bounds = await details.boundingBox()
+    expect(bounds).not.toBeNull()
+    expect(bounds!.x).toBeGreaterThanOrEqual(0)
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390)
+  }
+  expect(pageErrors).toEqual([])
+})

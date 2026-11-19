@@ -1,0 +1,70 @@
+import { getAvailability } from '../../../shared/availability'
+import type { Task, WorkspaceSnapshot } from '../../../shared/model'
+import { summarizeTaskProgress } from '../../../shared/progress-summary'
+import {
+  formatAvailabilityReasons,
+  formatAvailabilityStatus,
+  formatCriteriaProgress,
+  formatNextAction,
+  formatTaskStage,
+} from '../../view-models/task-display'
+
+const priorityLabels: Record<Task['priority'], string> = {
+  low: '低', normal: '普通', high: '高', urgent: '紧急',
+}
+
+const lifecycleLabels: Record<Task['lifecycle'], string> = {
+  inbox: '收集箱', active: '进行中', done: '已完成', archived: '已归档',
+}
+
+function dateValue(value: string | null): string {
+  return value ?? '未设置'
+}
+
+export function InspectorOverview({ snapshot, task }: { snapshot: WorkspaceSnapshot; task: Task }) {
+  const availability = getAvailability(snapshot, task.id)
+  const reasons = formatAvailabilityReasons(snapshot, task.id)
+  const summary = summarizeTaskProgress(snapshot, task.id)
+  const hasChildren = snapshot.tasks.some((candidate) => candidate.parentId === task.id)
+
+  return (
+    <section className="inspector-section inspector-overview" aria-labelledby="inspector-overview-heading">
+      <h3 id="inspector-overview-heading">概览与下一行动</h3>
+      <div className="inspector-status-line">
+        <span className={`availability-badge ${availability.status}`}>{formatAvailabilityStatus(availability.status)}</span>
+        <span>{lifecycleLabels[task.lifecycle]}</span>
+        <span>{formatTaskStage(task)}</span>
+      </div>
+      {reasons.length > 0 && <p className="inspector-availability-reasons">{reasons.join('；')}</p>}
+      <p className="inspector-next-action">{formatNextAction(task)}</p>
+      {task.description.trim() && <p>{task.description}</p>}
+      {task.outcome.trim() && <p><strong>期望结果：</strong>{task.outcome}</p>}
+      <dl className="inspector-facts">
+        <div><dt>优先级</dt><dd>{priorityLabels[task.priority]}</dd></div>
+        <div><dt>计划开始</dt><dd>{dateValue(task.plannedStart)}</dd></div>
+        <div><dt>计划结束</dt><dd>{dateValue(task.plannedEnd)}</dd></div>
+        <div><dt>硬截止</dt><dd>{dateValue(task.hardDue)}</dd></div>
+        <div><dt>软提醒</dt><dd>{dateValue(task.softDue)}</dd></div>
+        <div><dt>预估工作量</dt><dd>{task.estimateMinutes === null ? '未设置' : `${task.estimateMinutes} 分钟`}</dd></div>
+        <div><dt>剩余工作量</dt><dd>{task.remainingMinutes === null ? '未设置' : `剩余 ${task.remainingMinutes} 分钟`}</dd></div>
+        <div><dt>必需验收</dt><dd>{formatCriteriaProgress({
+          criteriaRequired: task.criteria.filter((criterion) => criterion.required).length,
+          criteriaSatisfied: task.criteria.filter((criterion) => criterion.required && criterion.satisfied).length,
+        })}</dd></div>
+      </dl>
+      {hasChildren && (
+        <p className="inspector-child-summary">
+          子项实际进展：{summary.done}/{summary.total} 项完成；{summary.ready} 项可推进，{summary.waiting} 项等待，{summary.blocked} 项阻塞。
+        </p>
+      )}
+      {task.waitingFor && (
+        <p className="inspector-waiting-fact">
+          等待 {task.waitingFor.person}，开始于 {task.waitingFor.since}；下次跟进：{dateValue(task.waitingFor.nextFollowUp)}
+          {task.waitingFor.note ? `；${task.waitingFor.note}` : ''}
+        </p>
+      )}
+      {task.blockedPeople.length > 0 && <p>阻塞的人或工作：{task.blockedPeople.join('、')}</p>}
+      <p className="inspector-record-time">任务记录更新时间：<time dateTime={task.updatedAt}>{task.updatedAt}</time></p>
+    </section>
+  )
+}

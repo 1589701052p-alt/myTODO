@@ -1,0 +1,193 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import type { Operation } from '../../../shared/commands'
+import type { Task, WorkspaceSnapshot } from '../../../shared/model'
+import { summarizeTaskProgress } from '../../../shared/progress-summary'
+import { formatTaskTitle } from '../../view-models/task-display'
+import type { WorkspaceAction } from '../../workspace/types'
+import { InspectorActivity } from './InspectorActivity'
+import { InspectorOverview } from './InspectorOverview'
+import { InspectorProgress } from './InspectorProgress'
+import { InspectorRelations } from './InspectorRelations'
+import { QuickActions } from './QuickActions'
+import { SectionEditor } from './SectionEditor'
+
+export interface TaskInspectorProps {
+  task: Task | null
+  snapshot: WorkspaceSnapshot
+  activeAction: WorkspaceAction | null
+  submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
+  submitting?: boolean
+  commandError?: string | null
+  onActionChange: (action: WorkspaceAction | null) => void
+  onClose: () => void
+  onSelectTask: (taskId: string) => void
+  onShowHistory: () => void
+}
+
+const quickActions: Array<{ action: Exclude<WorkspaceAction, 'details'>; label: string }> = [
+  { action: 'progress', label: '记录进展' },
+  { action: 'evidence', label: '添加证据' },
+  { action: 'waiting', label: '设置等待' },
+]
+
+export function TaskInspector({
+  task,
+  snapshot,
+  activeAction,
+  submitCommand,
+  submitting = false,
+  commandError = null,
+  onActionChange,
+  onClose,
+  onSelectTask,
+  onShowHistory,
+}: TaskInspectorProps) {
+  const [dirty, setDirty] = useState(false)
+  const formRef = useRef<HTMLFormElement | null>(null)
+  const title = task ? formatTaskTitle(task) : '任务检查器'
+  const summary = useMemo(() => task ? summarizeTaskProgress(snapshot, task.id) : null, [snapshot, task])
+  const entries = useMemo(() => task
+    ? snapshot.progressEntries.filter((entry) => entry.taskId === task.id)
+    : [], [snapshot.progressEntries, task])
+
+  const registerForm = useCallback((form: HTMLFormElement | null) => {
+    formRef.current = form
+  }, [])
+
+  useEffect(() => {
+    setDirty(false)
+  }, [activeAction, task?.id])
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia('(max-width: 800px)')
+    const originalOverflow = document.body.style.overflow
+    const update = () => {
+      document.body.style.overflow = media.matches ? 'hidden' : originalOverflow
+    }
+    update()
+    media.addEventListener('change', update)
+    return () => {
+      media.removeEventListener('change', update)
+      document.body.style.overflow = originalOverflow
+    }
+  }, [])
+
+  const confirmDiscard = () => !dirty || window.confirm('当前操作有未保存修改，确定放弃吗？')
+
+  const changeAction = (action: WorkspaceAction | null) => {
+    if (action === activeAction) return
+    if (!confirmDiscard()) return
+    setDirty(false)
+    onActionChange(action)
+  }
+
+  const close = () => {
+    if (!confirmDiscard()) return
+    setDirty(false)
+    onClose()
+  }
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && activeAction) {
+      event.preventDefault()
+      const form = formRef.current
+      if (!form) return
+      if (typeof form.requestSubmit === 'function') form.requestSubmit()
+      else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      return
+    }
+    if (event.key !== 'Escape' && event.key !== 'Esc') return
+    event.preventDefault()
+    event.stopPropagation()
+    if (activeAction) changeAction(null)
+    else close()
+  }
+
+  return (
+    <aside
+      className={`task-inspector${activeAction ? ' has-active-action' : ''}`}
+      aria-label={task ? `任务检查器：${title}` : '任务检查器'}
+      tabIndex={-1}
+      onKeyDown={handleKeyDown}
+    >
+      <header className="inspector-header">
+        <div>
+          <p className="inspector-kicker">任务检查器</p>
+          <h2>{task ? title : '所选任务不可用'}</h2>
+        </div>
+        <button type="button" className="secondary-button inspector-close" autoFocus={!activeAction} aria-label="关闭任务检查器" onClick={close}>
+          关闭
+        </button>
+      </header>
+      {commandError && <div className="inspector-command-error" role="alert"><strong>保存失败</strong><p>{commandError}</p><p>草稿和当前数据已保留，请根据提示重试。</p></div>}
+      {!task || !summary ? (
+        <section className="inspector-missing" role="status">
+          <h3>未找到所选任务</h3>
+          <p>可能已被移除或当前数据尚未同步。请关闭检查器后重新选择，或同步工作台数据。</p>
+        </section>
+      ) : (
+        <>
+          <nav className="inspector-quick-actions" aria-label="任务快速行动">
+            {quickActions.map(({ action, label }) => (
+              <button
+                type="button"
+                key={action}
+                aria-pressed={activeAction === action}
+                onClick={() => changeAction(action)}
+              >{label}</button>
+            ))}
+            <button type="button" aria-pressed={activeAction === 'details'} onClick={() => changeAction('details')}>编辑详情</button>
+          </nav>
+          <div className="inspector-content">
+            {activeAction && activeAction !== 'details' && (
+              <QuickActions
+                key={`${task.id}-${activeAction}`}
+                task={task}
+                action={activeAction}
+                submitCommand={submitCommand}
+                submitting={submitting}
+                onCancel={() => changeAction(null)}
+                onSaved={() => {
+                  setDirty(false)
+                  onActionChange(null)
+                }}
+                onDirtyChange={setDirty}
+                registerForm={registerForm}
+              />
+            )}
+            {activeAction === 'details' && (
+              <SectionEditor
+                key={task.id}
+                task={task}
+                submitCommand={submitCommand}
+                submitting={submitting}
+                onCancel={() => changeAction(null)}
+                onSaved={() => {
+                  setDirty(false)
+                  onActionChange(null)
+                }}
+                onDirtyChange={setDirty}
+                registerForm={registerForm}
+              />
+            )}
+            <InspectorOverview snapshot={snapshot} task={task} />
+            {!activeAction && (
+              <>
+                <InspectorProgress
+                  task={task}
+                  summary={summary}
+                  submitCommand={submitCommand}
+                  submitting={submitting}
+                  onDirtyChange={setDirty}
+                />
+                <InspectorRelations snapshot={snapshot} task={task} onSelectTask={onSelectTask} />
+                <InspectorActivity task={task} entries={entries} onShowHistory={onShowHistory} />
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </aside>
+  )
+}

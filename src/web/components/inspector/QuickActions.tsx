@@ -1,0 +1,274 @@
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import type { Operation } from '../../../shared/commands'
+import type { ExternalRef, Task } from '../../../shared/model'
+import { getWorkflow } from '../../../shared/workflows'
+import type { WorkspaceAction } from '../../workspace/types'
+import {
+  buildEvidenceOperation,
+  buildProgressOperation,
+  buildTaskEditOperations,
+  hasWaitingInput,
+  makeEditorDraft,
+  validateWaitingDraft,
+  type EditorDraft,
+} from './inspector-operations'
+import { useInspectorSubmission } from './useInspectorSubmission'
+
+export interface QuickActionsProps {
+  task: Task
+  action: Exclude<WorkspaceAction, 'details'>
+  submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
+  submitting: boolean
+  onCancel: () => void
+  onSaved: () => void
+  onDirtyChange: (dirty: boolean) => void
+  registerForm: (form: HTMLFormElement | null) => void
+}
+
+interface ActionFormProps extends Omit<QuickActionsProps, 'action'> {
+  headingId: string
+}
+
+function StageOptions({ task }: { task: Task }) {
+  return <>{getWorkflow(task.templateId).stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}</>
+}
+
+function ProgressForm(props: ActionFormProps) {
+  const { task, submitCommand, submitting, onDirtyChange, registerForm, headingId } = props
+  const [summary, setSummary] = useState('')
+  const [stageId, setStageId] = useState(task.stageId)
+  const [stageTouched, setStageTouched] = useState(false)
+  const [moveToStage, setMoveToStage] = useState(true)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
+
+  useEffect(() => {
+    if (!stageTouched) setStageId(task.stageId)
+  }, [task.stageId, stageTouched])
+
+  useEffect(() => {
+    onDirtyChange(summary.length > 0 || stageTouched || !moveToStage)
+  }, [summary, stageTouched, moveToStage, onDirtyChange])
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    if (!summary.trim()) {
+      setError('汇报说明不能为空。')
+      return
+    }
+    const operation = buildProgressOperation(task.id, { summary, stageId, moveToStage })
+    if (await submit([operation], '提交人工阶段汇报')) {
+      setSummary('')
+      setStageTouched(false)
+      setMoveToStage(true)
+      setNotice('人工汇报已提交，任务数据将按最新快照更新。')
+    }
+  }
+
+  return (
+    <form ref={registerForm} className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
+      <label>
+        汇报所达阶段
+        <select value={stageId} onChange={(event) => {
+          setStageTouched(true)
+          setStageId(event.target.value)
+          setNotice('')
+        }}><StageOptions task={task} /></select>
+      </label>
+      <label>
+        汇报说明
+        <textarea required autoFocus value={summary} onChange={(event) => {
+          setSummary(event.target.value)
+          setError('')
+          setNotice('')
+        }} />
+      </label>
+      <label className="inspector-checkbox-label">
+        <input type="checkbox" checked={moveToStage} onChange={(event) => setMoveToStage(event.target.checked)} />
+        按汇报更新任务阶段
+      </label>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      {notice && <p className="inspector-notice" role="status">{notice}</p>}
+      <div className="inspector-form-actions">
+        <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '提交人工汇报'}</button>
+        <button type="button" className="secondary-button" onClick={props.onCancel}>取消操作</button>
+      </div>
+      <span className="visually-hidden" id={headingId}>记录进展</span>
+    </form>
+  )
+}
+
+function localDateTimeInput(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function EvidenceForm(props: ActionFormProps) {
+  const { task, submitCommand, submitting, onDirtyChange, registerForm } = props
+  const [summary, setSummary] = useState('')
+  const [label, setLabel] = useState('')
+  const [kind, setKind] = useState<ExternalRef['kind']>('ci')
+  const [url, setUrl] = useState('')
+  const [externalId, setExternalId] = useState('')
+  const [observedAt, setObservedAt] = useState(() => localDateTimeInput(new Date()))
+  const initialObservedAt = useRef(observedAt)
+  const [stageId, setStageId] = useState(task.stageId)
+  const [stageTouched, setStageTouched] = useState(false)
+  const [moveToStage, setMoveToStage] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
+
+  useEffect(() => {
+    if (!stageTouched) setStageId(task.stageId)
+  }, [task.stageId, stageTouched])
+
+  useEffect(() => {
+    onDirtyChange(
+      Boolean(summary || label || url || externalId)
+      || observedAt !== initialObservedAt.current
+      || kind !== 'ci'
+      || stageTouched
+      || moveToStage,
+    )
+  }, [summary, label, url, externalId, observedAt, kind, stageTouched, moveToStage, onDirtyChange])
+
+  const clearMessages = () => {
+    setError('')
+    setNotice('')
+  }
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault()
+    clearMessages()
+    if (!summary.trim() || !label.trim()) {
+      setError('证据说明和证据来源不能为空。')
+      return
+    }
+    let operation: Operation
+    try {
+      operation = buildEvidenceOperation(task.id, {
+        summary, stageId, moveToStage, label, kind, url, externalId, observedAt,
+      })
+    } catch {
+      setError('证据观察时间无效，请填写有效时间。')
+      return
+    }
+    if (await submit([operation], '提交外部证据')) {
+      setSummary('')
+      setLabel('')
+      setKind('ci')
+      setUrl('')
+      setExternalId('')
+      const nextObservedAt = localDateTimeInput(new Date())
+      initialObservedAt.current = nextObservedAt
+      setObservedAt(nextObservedAt)
+      setStageTouched(false)
+      setMoveToStage(false)
+      setNotice('外部证据已提交，来源与观察时间已记录。')
+    }
+  }
+
+  return (
+    <form ref={registerForm} className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
+      <label>证据说明<textarea required autoFocus value={summary} onChange={(event) => { setSummary(event.target.value); clearMessages() }} /></label>
+      <label>证据来源<input required value={label} onChange={(event) => { setLabel(event.target.value); clearMessages() }} placeholder="例如：CI 构建 #99" /></label>
+      <label>来源类型<select value={kind} onChange={(event) => setKind(event.target.value as ExternalRef['kind'])}>
+        <option value="ci">CI / 流水线</option><option value="merge-request">合并请求</option>
+        <option value="repository">代码仓库</option><option value="other">其他来源</option>
+      </select></label>
+      <label>外部链接<input type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://…" /></label>
+      <label>外部编号<input value={externalId} onChange={(event) => setExternalId(event.target.value)} /></label>
+      <label>证据观察时间<input type="datetime-local" required value={observedAt} onChange={(event) => setObservedAt(event.target.value)} /></label>
+      <label>证据所达阶段<select value={stageId} onChange={(event) => { setStageTouched(true); setStageId(event.target.value) }}><StageOptions task={task} /></select></label>
+      <label className="inspector-checkbox-label"><input type="checkbox" checked={moveToStage} onChange={(event) => setMoveToStage(event.target.checked)} />按证据更新任务阶段</label>
+      <p className="inspector-field-help">观察时间按当前浏览器时区转换并保存为带时区的 ISO 时间。</p>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      {notice && <p className="inspector-notice" role="status">{notice}</p>}
+      <div className="inspector-form-actions">
+        <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '提交外部证据'}</button>
+        <button type="button" className="secondary-button" onClick={props.onCancel}>取消操作</button>
+      </div>
+    </form>
+  )
+}
+
+function WaitingForm(props: ActionFormProps) {
+  const { task, submitCommand, submitting, onDirtyChange, registerForm } = props
+  const [openingTask, setOpeningTask] = useState(() => structuredClone(task))
+  const [draft, setDraft] = useState<EditorDraft>(() => makeEditorDraft(task))
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
+  const operations = buildTaskEditOperations(openingTask, draft, openingTask.criteria, openingTask.checklist, ['waitingFor'])
+  const hasWaiting = hasWaitingInput(draft)
+
+  useEffect(() => {
+    onDirtyChange(operations.length > 0)
+  }, [operations.length, onDirtyChange])
+
+  const update = (key: keyof Pick<EditorDraft, 'waitingPerson' | 'waitingSince' | 'waitingNextFollowUp' | 'waitingNote'>, value: string) => {
+    setDraft((current) => ({ ...current, [key]: value }))
+    setError('')
+    setNotice('')
+  }
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    const waitingError = validateWaitingDraft(draft)
+    if (waitingError) {
+      setError(waitingError)
+      return
+    }
+    if (operations.length === 0) {
+      setNotice('没有需要保存的修改')
+      return
+    }
+    if (await submit(operations, '更新等待与跟进')) {
+      const nextOpening = structuredClone(openingTask)
+      const update = operations.find((operation) => operation.type === 'task.update')
+      if (update?.type === 'task.update') Object.assign(nextOpening, update.patch)
+      setOpeningTask(nextOpening)
+      setNotice('等待与跟进已更新。')
+      props.onSaved()
+    }
+  }
+
+  return (
+    <form ref={registerForm} className="inspector-action-form" noValidate={hasWaiting} onSubmit={(event) => { void save(event) }}>
+      <label>等待对象<input required={hasWaiting} autoFocus value={draft.waitingPerson} onChange={(event) => update('waitingPerson', event.target.value)} /></label>
+      <label>等待开始<input type="date" required={hasWaiting} value={draft.waitingSince} onChange={(event) => update('waitingSince', event.target.value)} /></label>
+      <label>下次跟进<input type="date" value={draft.waitingNextFollowUp} onChange={(event) => update('waitingNextFollowUp', event.target.value)} /></label>
+      <label>等待说明<textarea value={draft.waitingNote} onChange={(event) => update('waitingNote', event.target.value)} /></label>
+      <p className="inspector-field-help">清空全部等待字段后保存，即可解除外部等待。</p>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      {notice && <p className="inspector-notice" role="status">{notice}</p>}
+      <div className="inspector-form-actions">
+        <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在保存…' : '保存等待设置'}</button>
+        <button type="button" className="secondary-button" onClick={props.onCancel}>取消操作</button>
+      </div>
+    </form>
+  )
+}
+
+const actionHeadings: Record<Exclude<WorkspaceAction, 'details'>, string> = {
+  progress: '记录进展', evidence: '添加外部证据', waiting: '设置等待与跟进',
+}
+
+export function QuickActions(props: QuickActionsProps) {
+  const headingId = useId()
+  const heading = actionHeadings[props.action]
+  return (
+    <section className="inspector-action-section" data-inspector-section={props.action} aria-labelledby={headingId}>
+      <h3 id={headingId}>{heading}</h3>
+      {props.action === 'progress' && <ProgressForm {...props} headingId={`${headingId}-form`} />}
+      {props.action === 'evidence' && <EvidenceForm {...props} headingId={`${headingId}-form`} />}
+      {props.action === 'waiting' && <WaitingForm {...props} headingId={`${headingId}-form`} />}
+    </section>
+  )
+}

@@ -1,0 +1,576 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Operation } from '../src/shared/commands'
+import type { ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model'
+import App from '../src/web/App'
+import { executeCommand, getSnapshot } from '../src/web/api'
+import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
+import type { WorkspaceAction } from '../src/web/workspace/types'
+import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
+import { makeTask } from './factories'
+
+vi.mock('../src/web/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/web/api')>()
+  return { ...actual, getSnapshot: vi.fn(), executeCommand: vi.fn() }
+})
+
+const getSnapshotMock = vi.mocked(getSnapshot)
+const executeCommandMock = vi.mocked(executeCommand)
+
+function successfulSubmit() {
+  return vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>().mockResolvedValue(true)
+}
+
+function entry(overrides: Partial<ProgressEntry> = {}): ProgressEntry {
+  return {
+    id: 'progress-1',
+    taskId: 'task-inspected',
+    kind: 'human-report',
+    summary: '完成接口联调',
+    observedStageId: 'build',
+    externalRef: null,
+    observedAt: '2026-11-19T08:00:00.000Z',
+    createdAt: '2026-11-19T08:00:00.000Z',
+    conflict: false,
+    revision: 1,
+    ...overrides,
+  }
+}
+
+function richFixture() {
+  const parent = makeTask({ id: 'goal', title: '工作台交付目标', templateId: 'development', stageId: 'implement' })
+  const task = makeTask({
+    id: 'task-inspected',
+    parentId: parent.id,
+    title: '完成受保护接口联调',
+    description: '联调真实鉴权链路',
+    outcome: '接口在真实环境可用',
+    nextAction: '补充失败用例并重新验收',
+    templateId: 'development',
+    stageId: 'acceptance',
+    priority: 'urgent',
+    hardDue: '2026-11-25',
+    softDue: '2026-11-23',
+    plannedStart: '2026-11-18',
+    plannedEnd: '2026-11-24',
+    estimateMinutes: 480,
+    remainingMinutes: 90,
+    criteria: [
+      { id: 'criterion-required', text: '代码已检视', required: true, satisfied: false },
+      { id: 'criterion-optional', text: '文档已更新', required: false, satisfied: false },
+    ],
+    checklist: [{ id: 'checklist-test', text: '运行集成测试', done: false }],
+    externalRefs: [{ kind: 'merge-request', label: 'MR !128：鉴权接口', url: 'https://example.test/mr/128' }],
+    updatedAt: '2026-11-19T09:00:00.000Z',
+  })
+  const child = makeTask({ id: 'child', parentId: task.id, title: '补齐联调记录', nextAction: '上传记录' })
+  const predecessor = makeTask({ id: 'predecessor', title: '完成鉴权开发', nextAction: '提交检视' })
+  const successor = makeTask({ id: 'successor', title: '发布联调版本', nextAction: '等待建议确认' })
+  const snapshot: WorkspaceSnapshot = {
+    revision: 7,
+    tasks: [parent, task, child, predecessor, successor],
+    dependencies: [
+      { id: 'dependency-confirmed', predecessorId: predecessor.id, successorId: task.id, kind: 'finish-to-start', source: 'human-report', revision: 1 },
+      { id: 'dependency-suggested', predecessorId: task.id, successorId: successor.id, kind: 'finish-to-start', source: 'ai-suggested', revision: 1 },
+    ],
+    progressEntries: [
+      entry(),
+      entry({
+        id: 'evidence-latest',
+        kind: 'external-evidence',
+        summary: '流水线通过但覆盖阶段较旧',
+        observedStageId: 'build',
+        externalRef: { kind: 'ci', label: 'CI 构建 #88', url: 'https://example.test/ci/88', externalId: '88' },
+        observedAt: '2026-11-19T10:00:00.000Z',
+        createdAt: '2026-11-19T10:01:00.000Z',
+        conflict: true,
+      }),
+    ],
+  }
+  return { snapshot, task, parent, child, predecessor, successor }
+}
+
+interface RenderInspectorOptions {
+  action?: WorkspaceAction | null
+  task?: Task | null
+  snapshot?: WorkspaceSnapshot
+  submitCommand?: ReturnType<typeof successfulSubmit>
+  submitting?: boolean
+  commandError?: string | null
+  onActionChange?: (action: WorkspaceAction | null) => void
+  onClose?: () => void
+  onSelectTask?: (taskId: string) => void
+  onShowHistory?: () => void
+}
+
+function renderInspector(options: RenderInspectorOptions = {}) {
+  const fixture = richFixture()
+  const task = options.task === undefined ? fixture.task : options.task
+  const snapshot = options.snapshot ?? fixture.snapshot
+  const submitCommand = options.submitCommand ?? successfulSubmit()
+  const utils = render(
+    <TaskInspector
+      task={task}
+      snapshot={snapshot}
+      activeAction={options.action ?? null}
+      submitCommand={submitCommand}
+      submitting={options.submitting}
+      commandError={options.commandError}
+      onActionChange={options.onActionChange ?? vi.fn()}
+      onClose={options.onClose ?? vi.fn()}
+      onSelectTask={options.onSelectTask ?? vi.fn()}
+      onShowHistory={options.onShowHistory ?? vi.fn()}
+    />,
+  )
+  return { ...utils, fixture, task, snapshot, submitCommand }
+}
+
+beforeEach(() => {
+  getSnapshotMock.mockReset()
+  executeCommandMock.mockReset()
+  window.history.replaceState(null, '', '/')
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  window.history.replaceState(null, '', '/')
+})
+
+describe('truthful inspector reading and deep-linked sections', () => {
+  it('shows real overview, latest evidence, execution, relations, and activity without ID substitutes', () => {
+    const { fixture } = renderInspector()
+    const inspector = screen.getByRole('complementary', { name: '任务检查器：完成受保护接口联调' })
+
+    expect(inspector).toHaveTextContent('完成受保护接口联调')
+    expect(inspector).toHaveTextContent('待验收')
+    expect(inspector).toHaveTextContent('已阻塞')
+    expect(inspector).toHaveTextContent('补充失败用例并重新验收')
+    expect(inspector).toHaveTextContent('紧急')
+    expect(inspector).toHaveTextContent('2026-11-25')
+    expect(inspector).toHaveTextContent('剩余 90 分钟')
+    expect(inspector).toHaveTextContent('CI 构建 #88')
+    expect(inspector).toHaveTextContent('2026-11-19T10:00:00.000Z')
+    expect(inspector).toHaveTextContent('证据存在冲突')
+    expect(inspector).toHaveTextContent('必需完成条件：0/1 项已满足')
+    expect(inspector).toHaveTextContent('工作台交付目标')
+    expect(inspector).toHaveTextContent('补齐联调记录')
+    expect(inspector).toHaveTextContent('已确认依赖')
+    expect(inspector).toHaveTextContent('AI 建议依赖')
+    expect(inspector).toHaveTextContent('完成鉴权开发')
+    expect(inspector).toHaveTextContent('发布联调版本')
+    expect(inspector).toHaveTextContent('MR !128：鉴权接口')
+    expect(inspector).toHaveTextContent('完成接口联调')
+    expect(inspector).not.toHaveTextContent('dependency-confirmed')
+    expect(inspector).not.toHaveTextContent('predecessor')
+    expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
+    expect(fixture.task.title).toBe('完成受保护接口联调')
+  })
+
+  it('shows the latest real descendant evidence for a parent without inventing parent activity', () => {
+    const { fixture } = renderInspector()
+    cleanup()
+    renderInspector({ task: fixture.parent, snapshot: fixture.snapshot })
+
+    expect(screen.getByText('来源：CI 构建 #88')).toBeInTheDocument()
+    expect(screen.getByText('暂无任务活动')).toBeInTheDocument()
+  })
+
+  it('uses explicit Chinese empty states instead of fabricating records', () => {
+    const task = makeTask({ id: 'empty', title: '空任务', nextAction: '' })
+    renderInspector({ task, snapshot: { revision: 0, tasks: [task], dependencies: [], progressEntries: [] } })
+
+    expect(screen.getByText('下一行动：尚未填写')).toBeInTheDocument()
+    expect(screen.getByText('暂无外部证据')).toBeInTheDocument()
+    expect(screen.getByText('暂无子任务')).toBeInTheDocument()
+    expect(screen.getByText('暂无依赖关系')).toBeInTheDocument()
+    expect(screen.getByText('暂无外部引用')).toBeInTheDocument()
+    expect(screen.getByText('暂无任务活动')).toBeInTheDocument()
+  })
+
+  it('explains a missing selected task and leaves close available without fake actions', async () => {
+    const onClose = vi.fn()
+    renderInspector({ task: null, onClose })
+
+    expect(screen.getByText('未找到所选任务')).toBeInTheDocument()
+    expect(screen.getByText(/可能已被移除或当前数据尚未同步/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '记录进展' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { action: 'progress' as const, label: '汇报说明', heading: '记录进展' },
+    { action: 'evidence' as const, label: '证据来源', heading: '添加外部证据' },
+    { action: 'waiting' as const, label: '下次跟进', heading: '设置等待与跟进' },
+    { action: 'details' as const, label: '任务标题', heading: '编辑任务详情' },
+  ])('reveals the real $action section immediately for a deep link', ({ action, label, heading }) => {
+    renderInspector({ action })
+
+    expect(screen.getByRole('heading', { name: heading })).toBeVisible()
+    expect(screen.getByLabelText(label)).toBeVisible()
+  })
+
+  it('navigates to titled dependencies and retains selection when opening real history', async () => {
+    const onSelectTask = vi.fn()
+    const onShowHistory = vi.fn()
+    const user = userEvent.setup()
+    renderInspector({ onSelectTask, onShowHistory })
+
+    await user.click(screen.getByRole('button', { name: '前置任务：完成鉴权开发' }))
+    expect(onSelectTask).toHaveBeenCalledWith('predecessor')
+    await user.click(screen.getByRole('button', { name: '查看完整修改历史' }))
+    expect(onShowHistory).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('quick action command payloads', () => {
+  it('submits a human progress report through the shared command function', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ action: 'progress', submitCommand })
+
+    await user.selectOptions(screen.getByLabelText('汇报所达阶段'), 'review')
+    await user.type(screen.getByLabelText('汇报说明'), '检视意见已处理')
+    await user.click(screen.getByRole('button', { name: '提交人工汇报' }))
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'progress.add',
+      taskId: task!.id,
+      moveToStage: true,
+      entry: { kind: 'human-report', summary: '检视意见已处理', observedStageId: 'review' },
+    }], '提交人工阶段汇报')
+  })
+
+  it('submits external evidence with source, observation time, and stage through the command path', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ action: 'evidence', submitCommand })
+
+    await user.type(screen.getByLabelText('证据说明'), '流水线全部通过')
+    await user.type(screen.getByLabelText('证据来源'), 'CI 构建 #99')
+    await user.selectOptions(screen.getByLabelText('来源类型'), 'ci')
+    await user.type(screen.getByLabelText('外部链接'), 'https://example.test/ci/99')
+    await user.type(screen.getByLabelText('外部编号'), '99')
+    fireEvent.change(screen.getByLabelText('证据观察时间'), { target: { value: '2026-11-19T08:30' } })
+    await user.selectOptions(screen.getByLabelText('证据所达阶段'), 'verify')
+    await user.click(screen.getByLabelText('按证据更新任务阶段'))
+    await user.click(screen.getByRole('button', { name: '提交外部证据' }))
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'progress.add',
+      taskId: task!.id,
+      moveToStage: true,
+      entry: {
+        kind: 'external-evidence',
+        summary: '流水线全部通过',
+        observedStageId: 'verify',
+        externalRef: {
+          kind: 'ci', label: 'CI 构建 #99', url: 'https://example.test/ci/99', externalId: '99',
+        },
+        observedAt: new Date('2026-11-19T08:30').toISOString(),
+      },
+    }], '提交外部证据')
+  })
+
+  it('clears evidence dirty state after a successful nondefault-source submission', async () => {
+    const submitCommand = successfulSubmit()
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderInspector({ action: 'evidence', submitCommand, onClose })
+
+    await user.type(screen.getByLabelText('证据说明'), '仓库提交已验证')
+    await user.type(screen.getByLabelText('证据来源'), '仓库提交 abc')
+    await user.selectOptions(screen.getByLabelText('来源类型'), 'repository')
+    await user.click(screen.getByRole('button', { name: '提交外部证据' }))
+    expect(await screen.findByText('外部证据已提交，来源与观察时间已记录。')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('updates waiting and follow-up without emitting unrelated task fields', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const task = makeTask({
+      id: 'waiting-task', title: '等待检视', nextAction: '处理反馈',
+      waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-11-19', note: '第一轮' },
+    })
+    renderInspector({
+      action: 'waiting', task, submitCommand,
+      snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
+    })
+
+    await user.clear(screen.getByLabelText('下次跟进'))
+    await user.type(screen.getByLabelText('下次跟进'), '2026-11-21')
+    await user.clear(screen.getByLabelText('等待说明'))
+    await user.type(screen.getByLabelText('等待说明'), '等待第二轮意见')
+    await user.click(screen.getByRole('button', { name: '保存等待设置' }))
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.update',
+      taskId: task!.id,
+      patch: {
+        waitingFor: {
+          person: '王检视', since: '2026-11-18', nextFollowUp: '2026-11-21', note: '等待第二轮意见',
+        },
+      },
+    }], '更新等待与跟进')
+  })
+
+  it('emits checklist and required-criterion toggles as human operations', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ submitCommand })
+
+    await user.click(screen.getByRole('checkbox', { name: '清单项：运行集成测试' }))
+    expect(submitCommand).toHaveBeenNthCalledWith(1, [{
+      type: 'checklist.upsert', taskId: task!.id,
+      item: { id: 'checklist-test', text: '运行集成测试', done: true },
+    }], '更新执行清单')
+
+    await user.click(screen.getByRole('checkbox', { name: '必需完成条件：代码已检视' }))
+    expect(submitCommand).toHaveBeenNthCalledWith(2, [{
+      type: 'criterion.mark', taskId: task!.id, criterionId: 'criterion-required',
+      satisfied: true, source: 'human-report',
+    }], '更新完成条件')
+  })
+
+  it('preserves owner completion override validation before completing', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ submitCommand })
+
+    await user.click(screen.getByRole('button', { name: '确认完成' }))
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('请填写完成覆盖原因')
+
+    await user.type(screen.getByLabelText('完成覆盖原因'), '所有者接受剩余风险')
+    await user.click(screen.getByRole('button', { name: '确认完成' }))
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.complete', taskId: task!.id, overrideReason: '所有者接受剩余风险',
+    }], '确认任务完成')
+  })
+})
+
+describe('section editing, keyboard, and concurrency', () => {
+  it.each([{ key: 's', ctrlKey: true }, { key: 's', metaKey: true }])('saves the active section with $ctrlKey$metaKey keyboard modifier', async (modifier) => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ action: 'details', submitCommand })
+    const nextAction = screen.getByLabelText('下一行动')
+    await user.clear(nextAction)
+    await user.type(nextAction, '键盘保存的新行动')
+
+    fireEvent.keyDown(nextAction, { key: modifier.key, ctrlKey: modifier.ctrlKey, metaKey: modifier.metaKey })
+
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.update', taskId: task!.id, patch: { nextAction: '键盘保存的新行动' },
+    }], '编辑任务'))
+  })
+
+  it('gives no-change feedback and prevents duplicate submissions', async () => {
+    let resolve!: (value: boolean) => void
+    const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
+      .mockReturnValue(new Promise<boolean>((resolvePromise) => { resolve = resolvePromise }))
+    const user = userEvent.setup()
+    renderInspector({ action: 'details', submitCommand })
+
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+    expect(screen.getByRole('status')).toHaveTextContent('没有需要保存的修改')
+    expect(submitCommand).not.toHaveBeenCalled()
+
+    const nextAction = screen.getByLabelText('下一行动')
+    await user.clear(nextAction)
+    await user.type(nextAction, '只提交一次')
+    const save = screen.getByRole('button', { name: '保存修改' })
+    fireEvent.click(save)
+    fireEvent.click(save)
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+    expect(save).toBeDisabled()
+    resolve(true)
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+  })
+
+  it('requires confirmation for dirty cancel and close, while clean Escape closes', async () => {
+    const onActionChange = vi.fn()
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderInspector({ action: 'details', onActionChange, onClose })
+
+    const title = screen.getByLabelText('任务标题')
+    await user.clear(title)
+    await user.type(title, '尚未保存的标题')
+    fireEvent.keyDown(title, { key: 'Escape' })
+    expect(confirm).toHaveBeenCalled()
+    expect(onActionChange).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+
+    confirm.mockReturnValue(true)
+    fireEvent.keyDown(title, { key: 'Escape' })
+    expect(onActionChange).toHaveBeenCalledWith(null)
+    expect(onClose).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    cleanup()
+    const cleanClose = vi.fn()
+    renderInspector({ onClose: cleanClose })
+    fireEvent.keyDown(screen.getByRole('complementary'), { key: 'Escape' })
+    expect(cleanClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('protects deliberate evidence time and source-type edits from accidental close', async () => {
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderInspector({ action: 'evidence', onClose })
+    const observedAt = screen.getByLabelText('证据观察时间')
+    const originalTime = (observedAt as HTMLInputElement).value
+
+    fireEvent.change(observedAt, { target: { value: '2026-11-20T09:30' } })
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.change(observedAt, { target: { value: originalTime } })
+    await user.selectOptions(screen.getByLabelText('来源类型'), 'repository')
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('keeps concurrent fields and items outside the active edit unemitted', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const opening = makeTask({
+      id: 'concurrent', title: '原始标题', outcome: '原始结果', nextAction: '原始行动',
+      criteria: [{ id: 'criterion', text: '原始条件', required: true, satisfied: false }],
+      checklist: [{ id: 'item', text: '原始清单', done: false }],
+    })
+    const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [opening], dependencies: [], progressEntries: [] }
+    const view = renderInspector({ action: 'details', task: opening, snapshot, submitCommand })
+    const nextAction = screen.getByLabelText('下一行动')
+    await user.clear(nextAction)
+    await user.type(nextAction, '本地修改的行动')
+
+    const refreshed = makeTask({
+      ...opening,
+      title: '其他窗口标题', outcome: '其他窗口结果', revision: 2,
+      criteria: [{ id: 'criterion', text: '其他窗口条件', required: false, satisfied: true }],
+      checklist: [{ id: 'item', text: '其他窗口清单', done: true }],
+    })
+    view.rerender(
+      <TaskInspector
+        task={refreshed}
+        snapshot={{ ...snapshot, revision: 2, tasks: [refreshed] }}
+        activeAction="details"
+        submitCommand={submitCommand}
+        onActionChange={vi.fn()}
+        onClose={vi.fn()}
+        onSelectTask={vi.fn()}
+        onShowHistory={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText('期望结果')).toHaveValue('原始结果')
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.update', taskId: opening.id, patch: { nextAction: '本地修改的行动' },
+    }], '编辑任务')
+  })
+
+  it('uses the latest stage for an untouched progress target after polling', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const opening = makeTask({ id: 'stage-task', templateId: 'development', stageId: 'build' })
+    const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [opening], dependencies: [], progressEntries: [] }
+    const view = renderInspector({ action: 'progress', task: opening, snapshot, submitCommand })
+    const refreshed = { ...opening, stageId: 'review', revision: 2 }
+
+    view.rerender(
+      <TaskInspector
+        task={refreshed} snapshot={{ ...snapshot, revision: 2, tasks: [refreshed] }} activeAction="progress"
+        submitCommand={submitCommand} onActionChange={vi.fn()} onClose={vi.fn()}
+        onSelectTask={vi.fn()} onShowHistory={vi.fn()}
+      />,
+    )
+    await user.type(screen.getByLabelText('汇报说明'), '同步新阶段')
+    await user.click(screen.getByRole('button', { name: '提交人工汇报' }))
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'progress.add', taskId: opening.id, moveToStage: true,
+      entry: { kind: 'human-report', summary: '同步新阶段', observedStageId: 'review' },
+    }], '提交人工阶段汇报')
+  })
+
+  it('preserves a deliberate progress target across polling and keeps failed drafts', async () => {
+    const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>().mockResolvedValue(false)
+    const user = userEvent.setup()
+    const opening = makeTask({ id: 'stage-task', templateId: 'development', stageId: 'build' })
+    const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [opening], dependencies: [], progressEntries: [] }
+    const view = renderInspector({ action: 'progress', task: opening, snapshot, submitCommand, commandError: '保存失败，草稿已保留' })
+    await user.selectOptions(screen.getByLabelText('汇报所达阶段'), 'self-review')
+    await user.type(screen.getByLabelText('汇报说明'), '保留用户选择和说明')
+    const refreshed = { ...opening, stageId: 'merge', revision: 2 }
+
+    view.rerender(
+      <TaskInspector
+        task={refreshed} snapshot={{ ...snapshot, revision: 2, tasks: [refreshed] }} activeAction="progress"
+        submitCommand={submitCommand} commandError="保存失败，草稿已保留"
+        onActionChange={vi.fn()} onClose={vi.fn()} onSelectTask={vi.fn()} onShowHistory={vi.fn()}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: '提交人工汇报' }))
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'progress.add', taskId: opening.id, moveToStage: true,
+      entry: { kind: 'human-report', summary: '保留用户选择和说明', observedStageId: 'self-review' },
+    }], '提交人工阶段汇报')
+    expect(screen.getByLabelText('汇报说明')).toHaveValue('保留用户选择和说明')
+    expect(screen.getAllByText('保存失败，草稿已保留').length).toBeGreaterThan(0)
+  })
+})
+
+describe('application inspector integration', () => {
+  it('restores the originating row action focus and scroll after mobile return', async () => {
+    const task = makeTask({ id: 'mobile-task', title: '移动返回任务', nextAction: '验证返回' })
+    getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [task], dependencies: [], progressEntries: [] })
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    vi.spyOn(window, 'scrollY', 'get').mockReturnValue(260)
+    Element.prototype.scrollIntoView = vi.fn()
+    const user = userEvent.setup()
+    render(<App />)
+
+    const details = await screen.findByRole('button', { name: '查看详情：移动返回任务' })
+    details.focus()
+    await user.click(details)
+    expect(screen.getByLabelText('任务标题')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '查看详情：移动返回任务' })).toHaveFocus())
+    expect(scrollTo).toHaveBeenCalledWith({ top: 260, behavior: 'auto' })
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'mobile-task', inspector: false, activeAction: null })
+  })
+
+  it('restores a URL-selected quick action and renders a missing selection explicitly', async () => {
+    const task = makeTask({ id: 'deep-task', title: '深链任务', nextAction: '验证深链' })
+    getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [task], dependencies: [], progressEntries: [] })
+    window.history.replaceState(null, '', '/?selected=deep-task&inspector=1&action=evidence')
+    const first = render(<App />)
+    expect(await screen.findByLabelText('证据来源')).toBeVisible()
+    first.unmount()
+
+    window.history.replaceState(null, '', '/?selected=missing&inspector=1&action=details')
+    render(<App />)
+    expect(await screen.findByText('未找到所选任务')).toBeVisible()
+    expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
+  })
+})

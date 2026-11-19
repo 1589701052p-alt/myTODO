@@ -1,0 +1,248 @@
+import type { Operation, TaskCreateInput, TaskPatch } from '../../../shared/commands'
+import type {
+  ChecklistItem,
+  CompletionCriterion,
+  ExternalRef,
+  Priority,
+  ProgressMode,
+  Task,
+  WorkflowId,
+} from '../../../shared/model'
+
+export interface EditorDraft {
+  title: string
+  templateId: WorkflowId
+  description: string
+  outcome: string
+  nextAction: string
+  priority: Priority
+  plannedStart: string
+  plannedEnd: string
+  hardDue: string
+  softDue: string
+  estimateMinutes: string
+  remainingMinutes: string
+  progressMode: ProgressMode
+  waitingPerson: string
+  waitingSince: string
+  waitingNextFollowUp: string
+  waitingNote: string
+  blockedPeople: string
+}
+
+export type CriterionDraft = Pick<CompletionCriterion, 'id' | 'text' | 'required' | 'satisfied'>
+export type ChecklistDraft = ChecklistItem
+
+export const editableTaskKeys = [
+  'title', 'description', 'outcome', 'nextAction', 'priority',
+  'plannedStart', 'plannedEnd', 'hardDue', 'softDue',
+  'estimateMinutes', 'remainingMinutes', 'progressMode', 'waitingFor', 'blockedPeople',
+] as const
+
+export type EditableTaskKey = (typeof editableTaskKeys)[number]
+
+export function makeEditorDraft(task: Task | null): EditorDraft {
+  return {
+    title: task?.title ?? '',
+    templateId: task?.templateId ?? 'simple',
+    description: task?.description ?? '',
+    outcome: task?.outcome ?? '',
+    nextAction: task?.nextAction ?? '',
+    priority: task?.priority ?? 'normal',
+    plannedStart: task?.plannedStart ?? '',
+    plannedEnd: task?.plannedEnd ?? '',
+    hardDue: task?.hardDue ?? '',
+    softDue: task?.softDue ?? '',
+    estimateMinutes: task?.estimateMinutes?.toString() ?? '',
+    remainingMinutes: task?.remainingMinutes?.toString() ?? '',
+    progressMode: task?.progressMode ?? 'human-report',
+    waitingPerson: task?.waitingFor?.person ?? '',
+    waitingSince: task?.waitingFor?.since ?? '',
+    waitingNextFollowUp: task?.waitingFor?.nextFollowUp ?? '',
+    waitingNote: task?.waitingFor?.note ?? '',
+    blockedPeople: task?.blockedPeople.join('\n') ?? '',
+  }
+}
+
+function nullableMinutes(value: string): number | null {
+  return value === '' ? null : Number(value)
+}
+
+export function hasWaitingInput(draft: EditorDraft): boolean {
+  return draft.waitingPerson !== '' || draft.waitingSince !== ''
+    || draft.waitingNextFollowUp !== '' || draft.waitingNote !== ''
+}
+
+export function validateWaitingDraft(draft: EditorDraft): string | null {
+  if (hasWaitingInput(draft) && !draft.waitingPerson.trim()) {
+    return '等待对象不能为空，请填写等待对象或清空所有等待字段。'
+  }
+  if (hasWaitingInput(draft) && !draft.waitingSince) {
+    return '等待开始日期无效，请填写有效的 YYYY-MM-DD 日期。'
+  }
+  return null
+}
+
+function buildEditorFields(draft: EditorDraft): TaskCreateInput {
+  const hasWaiting = hasWaitingInput(draft)
+  return {
+    title: draft.title,
+    templateId: draft.templateId,
+    description: draft.description,
+    outcome: draft.outcome,
+    nextAction: draft.nextAction,
+    priority: draft.priority,
+    plannedStart: draft.plannedStart || null,
+    plannedEnd: draft.plannedEnd || null,
+    hardDue: draft.hardDue || null,
+    softDue: draft.softDue || null,
+    estimateMinutes: nullableMinutes(draft.estimateMinutes),
+    remainingMinutes: nullableMinutes(draft.remainingMinutes),
+    progressMode: draft.progressMode,
+    waitingFor: hasWaiting ? {
+      person: draft.waitingPerson,
+      since: draft.waitingSince,
+      nextFollowUp: draft.waitingNextFollowUp || null,
+      note: draft.waitingNote,
+    } : null,
+    blockedPeople: draft.blockedPeople.split(/\r?\n/).map((person) => person.trim()).filter(Boolean),
+  }
+}
+
+export function buildTaskEditOperations(
+  openingTask: Task | null,
+  draft: EditorDraft,
+  criteria: CriterionDraft[] = openingTask?.criteria ?? [],
+  checklist: ChecklistDraft[] = openingTask?.checklist ?? [],
+  activeKeys: readonly EditableTaskKey[] = editableTaskKeys,
+): Operation[] {
+  const fields = buildEditorFields(draft)
+  if (!openingTask) return [{ type: 'task.create', input: fields }]
+
+  const operations: Operation[] = []
+  const patch: TaskPatch = {}
+  for (const key of activeKeys) {
+    if (JSON.stringify(fields[key]) !== JSON.stringify(openingTask[key])) {
+      Object.assign(patch, { [key]: fields[key] })
+    }
+  }
+  if (Object.keys(patch).length > 0) {
+    operations.push({ type: 'task.update', taskId: openingTask.id, patch })
+  }
+
+  for (const criterion of criteria) {
+    const original = openingTask.criteria.find((candidate) => candidate.id === criterion.id)
+    if (!original || original.text !== criterion.text || original.required !== criterion.required) {
+      operations.push({
+        type: 'criterion.upsert',
+        taskId: openingTask.id,
+        criterion: { id: criterion.id, text: criterion.text, required: criterion.required },
+      })
+    }
+    const satisfactionChanged = original
+      ? original.satisfied !== criterion.satisfied
+      : criterion.satisfied
+    if (satisfactionChanged) {
+      operations.push({
+        type: 'criterion.mark',
+        taskId: openingTask.id,
+        criterionId: criterion.id,
+        satisfied: criterion.satisfied,
+        source: 'human-report',
+      })
+    }
+  }
+
+  for (const item of checklist) {
+    const original = openingTask.checklist.find((candidate) => candidate.id === item.id)
+    if (!original || original.text !== item.text || original.done !== item.done) {
+      operations.push({
+        type: 'checklist.upsert',
+        taskId: openingTask.id,
+        item: { id: item.id, text: item.text, done: item.done },
+      })
+    }
+  }
+  return operations
+}
+
+export interface ProgressInput {
+  summary: string
+  stageId: string
+  moveToStage: boolean
+}
+
+export function buildProgressOperation(taskId: string, input: ProgressInput): Operation {
+  return {
+    type: 'progress.add',
+    taskId,
+    moveToStage: input.moveToStage,
+    entry: {
+      kind: 'human-report',
+      summary: input.summary,
+      observedStageId: input.stageId,
+    },
+  }
+}
+
+export interface EvidenceInput extends ProgressInput {
+  label: string
+  kind: ExternalRef['kind']
+  url: string
+  externalId: string
+  observedAt: string
+}
+
+export function buildEvidenceOperation(taskId: string, input: EvidenceInput): Operation {
+  const observedAt = new Date(input.observedAt).toISOString()
+  const externalRef: ExternalRef = {
+    kind: input.kind,
+    label: input.label.trim(),
+    ...(input.url.trim() ? { url: input.url.trim() } : {}),
+    ...(input.externalId.trim() ? { externalId: input.externalId.trim() } : {}),
+  }
+  return {
+    type: 'progress.add',
+    taskId,
+    moveToStage: input.moveToStage,
+    entry: {
+      kind: 'external-evidence',
+      summary: input.summary,
+      observedStageId: input.stageId,
+      externalRef,
+      observedAt,
+    },
+  }
+}
+
+export function buildChecklistToggleOperation(task: Task, itemId: string): Operation {
+  const item = task.checklist.find((candidate) => candidate.id === itemId)
+  if (!item) throw new Error('清单项不存在，请刷新后重试')
+  return {
+    type: 'checklist.upsert',
+    taskId: task.id,
+    item: { id: item.id, text: item.text, done: !item.done },
+  }
+}
+
+export function buildCriterionToggleOperation(
+  taskId: string,
+  criterionId: string,
+  satisfied: boolean,
+): Operation {
+  return {
+    type: 'criterion.mark', taskId, criterionId, satisfied, source: 'human-report',
+  }
+}
+
+export function buildCompletionOperation(
+  taskId: string,
+  needsOverride: boolean,
+  overrideReason: string,
+): Operation {
+  return {
+    type: 'task.complete',
+    taskId,
+    ...(needsOverride ? { overrideReason: overrideReason.trim() } : {}),
+  }
+}

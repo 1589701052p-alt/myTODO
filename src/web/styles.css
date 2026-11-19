@@ -1172,7 +1172,7 @@ button:disabled {
   position: absolute;
   z-index: 20;
   top: calc(100% + 8px);
-  left: 0;
+  right: 0;
   display: grid;
   gap: 14px;
   width: min(580px, calc(100vw - 48px));
@@ -1492,7 +1492,8 @@ button:disabled {
   .filter-bar button,
   .filter-bar input,
   .filter-bar select,
-  .saved-filters-menu > summary {
+  .saved-filters-menu > summary,
+  .advanced-filters > summary {
     min-height: 44px;
   }
 

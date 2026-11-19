@@ -48,6 +48,60 @@ test('keeps all five views reachable in the mobile shell without body overflow',
   await page.screenshot({ path: testInfo.outputPath('workspace-mobile-overflow.png'), fullPage: true })
 })
 
+test('keeps the desktop saved-filter library within the viewport', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+
+  await page.locator('.saved-filters-menu > summary').click()
+  const popover = page.locator('.saved-filter-popover')
+  await expect(popover).toBeVisible()
+  const popoverBounds = await popover.boundingBox()
+  expect(popoverBounds).not.toBeNull()
+  const measurements = await page.evaluate(() => ({
+    bodyWidth: document.body.scrollWidth,
+    rootWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }))
+  const actual = { ...measurements, popover: popoverBounds }
+  console.log('Desktop saved-filter measurements:', JSON.stringify(actual))
+  await testInfo.attach('desktop-saved-filter-measurements', {
+    body: JSON.stringify(actual, null, 2),
+    contentType: 'application/json',
+  })
+  await page.screenshot({ path: testInfo.outputPath('workspace-desktop-filter-open.png'), fullPage: true })
+
+  expect.soft(popoverBounds!.x).toBeGreaterThanOrEqual(0)
+  expect.soft(popoverBounds!.x + popoverBounds!.width).toBeLessThanOrEqual(measurements.viewportWidth)
+  expect.soft(measurements.rootWidth).toBeLessThanOrEqual(measurements.viewportWidth)
+  expect.soft(measurements.bodyWidth).toBeLessThanOrEqual(measurements.viewportWidth)
+})
+
+test('gives the mobile advanced-filter disclosure a 44px touch target without overflow', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+
+  const summary = page.locator('.advanced-filters > summary')
+  await expect(summary).toBeVisible()
+  const summaryBounds = await summary.boundingBox()
+  expect(summaryBounds).not.toBeNull()
+  const measurements = await page.evaluate(() => ({
+    bodyWidth: document.body.scrollWidth,
+    rootWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }))
+  const actual = { ...measurements, summary: summaryBounds }
+  console.log('Mobile advanced-filter measurements:', JSON.stringify(actual))
+  await testInfo.attach('mobile-advanced-filter-measurements', {
+    body: JSON.stringify(actual, null, 2),
+    contentType: 'application/json',
+  })
+  await page.screenshot({ path: testInfo.outputPath('workspace-mobile-advanced-filter.png'), fullPage: true })
+
+  expect.soft(summaryBounds!.height).toBeGreaterThanOrEqual(44)
+  expect.soft(measurements.rootWidth).toBeLessThanOrEqual(measurements.viewportWidth)
+  expect.soft(measurements.bodyWidth).toBeLessThanOrEqual(measurements.viewportWidth)
+})
+
 test('restores deep-link state and retains it through navigation and browser back', async ({ page }) => {
   await page.goto('/?q=MR-42&selected=task-2&compare=task-1&compare=task-2&inspector=1&action=evidence&mr=1')
   await expect(page.getByLabel('搜索任务')).toHaveValue('MR-42')

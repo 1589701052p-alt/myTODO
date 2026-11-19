@@ -120,8 +120,7 @@ export function restoreViewScroll(
   }
   if (typeof window !== 'undefined' && typeof window.scrollTo === 'function'
     && (scene.window.top !== window.scrollY || scene.window.left !== window.scrollX)) {
-    const options: ScrollToOptions = { top: scene.window.top, behavior: 'auto' }
-    if (scene.window.left > 0) options.left = scene.window.left
+    const options: ScrollToOptions = { top: scene.window.top, left: scene.window.left, behavior: 'auto' }
     window.scrollTo(options)
   }
   return true

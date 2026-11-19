@@ -35,21 +35,22 @@ export function resolveWorkspaceShortcut(
   context: WorkspaceShortcutContext,
 ): WorkspaceShortcut | null {
   const key = event.key
+  if (event.isComposing) return null
   if ((key === 'Escape' || key === 'Esc') && !event.ctrlKey && !event.metaKey && !event.altKey) {
     if (context.comparisonOpen) return { type: 'close-comparison' }
     if (context.inspectorOpen) return { type: 'inspector-escape' }
     return null
   }
+  if (context.comparisonOpen) return null
   if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 's' && !event.altKey) {
-    return !context.comparisonOpen && context.inspectorOpen && context.activeAction
+    return context.inspectorOpen && context.activeAction
       ? { type: 'save-section' }
       : null
   }
-  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || isEditedTarget(event.target)) return null
+  if (event.ctrlKey || event.metaKey || event.altKey || isEditedTarget(event.target)) return null
   if (key === '/') return { type: 'focus-search' }
   const view = VIEW_KEYS[key]
   if (view) return { type: 'switch-view', view }
-  if (context.comparisonOpen) return null
   if (key === 'j') return { type: 'move-focus', direction: 'next' }
   if (key === 'k') return { type: 'move-focus', direction: 'previous' }
   if (key === 'x') return { type: 'toggle-compare' }

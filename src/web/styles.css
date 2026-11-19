@@ -3107,7 +3107,7 @@ button:disabled {
 
 .comparison-table thead th {
   position: sticky;
-  z-index: 1;
+  z-index: 3;
   top: 0;
   color: #183d78;
   background: #edf3fb;
@@ -3119,9 +3119,19 @@ button:disabled {
   width: 148px;
 }
 
+.comparison-table thead th:first-child {
+  left: 0;
+  z-index: 4;
+}
+
 .comparison-table tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 2;
   color: #33425e;
   background: #f8fafc;
+  background-clip: padding-box;
+  box-shadow: 5px 0 8px rgb(23 32 51 / 8%);
   text-align: left;
 }
 

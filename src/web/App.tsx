@@ -19,6 +19,7 @@ import { DEFAULT_FILTER_STATE, type WorkspaceView } from './workspace/types'
 import {
   activePrimaryTaskTarget,
   focusPrimaryTask,
+  getPrimaryTaskTargets,
   isNativeInteractiveTarget,
   resolveWorkspaceShortcut,
 } from './workspace/keyboard'
@@ -48,6 +49,25 @@ interface InspectorOrigin {
   taskId: string
   element: HTMLElement | null
   scrollY: number
+}
+
+function isOperableFocusTarget(element: HTMLElement | null): element is HTMLElement {
+  if (!element?.isConnected || element === document.body || element.matches(':disabled')) return false
+  if (element.getAttribute('aria-disabled') === 'true') return false
+  return !element.closest('[inert], [hidden], [aria-hidden="true"]')
+}
+
+function focusWorkspaceDestination(candidates: Array<HTMLElement | null>): HTMLElement | null {
+  for (const candidate of candidates) {
+    if (!isOperableFocusTarget(candidate)) continue
+    candidate.focus({ preventScroll: true })
+    return candidate
+  }
+  return null
+}
+
+function navigationFocusTargets(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.app-nav .nav-button'))
 }
 
 function WorkspaceApp() {
@@ -190,10 +210,15 @@ function WorkspaceApp() {
         if (typeof window.scrollTo === 'function' && (origin.scrollY !== 0 || window.scrollY !== 0)) {
           window.scrollTo({ top: origin.scrollY, behavior: 'auto' })
         }
-        if (connectedElement) connectedElement.focus({ preventScroll: true })
-        else if (row) {
-          row.focus({ preventScroll: true })
-          if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        const focused = focusWorkspaceDestination([
+          connectedElement,
+          row,
+          ...getPrimaryTaskTargets(),
+          viewHeadingRef.current,
+          ...navigationFocusTargets(),
+        ])
+        if (row && focused === row && focused !== connectedElement && typeof row.scrollIntoView === 'function') {
+          row.scrollIntoView({ block: 'nearest', inline: 'nearest' })
         }
       }
     }
@@ -246,6 +271,10 @@ function WorkspaceApp() {
       if (command.type === 'switch-view') {
         event.preventDefault()
         event.stopPropagation()
+        if (command.view === state.view) {
+          pendingKeyboardViewFocus.current = false
+          return
+        }
         pendingKeyboardViewFocus.current = true
         changeView(command.view)
         return
@@ -355,8 +384,13 @@ function WorkspaceApp() {
     wasComparisonOpen.current = false
     const invoker = comparisonInvoker.current
     comparisonInvoker.current = null
-    if (invoker?.isConnected) invoker.focus({ preventScroll: true })
-    else document.querySelector<HTMLElement>('.comparison-open, [data-primary-task]')?.focus({ preventScroll: true })
+    focusWorkspaceDestination([
+      invoker,
+      document.querySelector<HTMLElement>('.comparison-open'),
+      ...getPrimaryTaskTargets(),
+      viewHeadingRef.current,
+      ...navigationFocusTargets(),
+    ])
   }, [comparisonOpen])
 
   const retry = () => { void workbench.refresh() }
@@ -419,8 +453,9 @@ function WorkspaceApp() {
 
   return (
     <div className={`app-shell${state.view === 'execution' ? ' execution-shell' : ''}${inspectorOpen ? ' inspector-open' : ''}`}>
-      <AppHeader onRefresh={retry} />
-      <div className="app-body">
+      <div className="workspace-background" inert={comparisonOpen ? true : undefined}>
+        <AppHeader onRefresh={retry} />
+        <div className="app-body">
         <WorkspaceNav onBeforeViewChange={captureCurrentViewScroll} />
         <main className="app-main">
           <div className={`workspace-layout${inspectorOpen ? ' has-inspector' : ''}`}>
@@ -490,6 +525,7 @@ function WorkspaceApp() {
             )}
           </div>
         </main>
+        </div>
       </div>
       {comparisonOpen && workbench.snapshot && (
         <ComparisonView snapshot={workbench.snapshot} taskIds={state.compareSet} onClose={closeComparison} />

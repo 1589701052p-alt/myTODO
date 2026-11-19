@@ -1,5 +1,5 @@
-import { useMemo } from 'react'
-import type { Task, WorkspaceSnapshot } from '../../shared/model'
+import { useLayoutEffect, useMemo, useRef, type KeyboardEvent } from 'react'
+import type { ExternalRef, Task, WorkspaceSnapshot } from '../../shared/model'
 import { getAvailability } from '../../shared/availability'
 import { summarizeTaskProgress } from '../../shared/progress-summary'
 import {
@@ -47,10 +47,25 @@ function waitingAndBlockingText(snapshot: WorkspaceSnapshot, task: Task): string
   return values.length > 0 ? values.join('；') : '无阻塞或等待记录'
 }
 
+const EXTERNAL_REF_KIND_LABELS: Record<ExternalRef['kind'], string> = {
+  repository: '代码仓库',
+  'merge-request': '合并请求',
+  ci: 'CI / 流水线',
+  other: '其他来源',
+}
+
+function externalRefText(reference: ExternalRef | null): string {
+  if (!reference) return '来源：未注明来源；类型：未提供；外部编号：未提供；链接：未提供'
+  const label = reference.label.trim() || '未注明来源'
+  const externalId = reference.externalId?.trim() || '未提供'
+  const url = reference.url?.trim() || '未提供'
+  return `类型：${EXTERNAL_REF_KIND_LABELS[reference.kind]}；来源：${label}；外部编号：${externalId}；链接：${url}`
+}
+
 function evidenceText(snapshot: WorkspaceSnapshot, task: Task): string {
   const evidence = summarizeTaskProgress(snapshot, task.id).latestEvidence
   if (!evidence) return '暂无外部证据'
-  return `${evidence.externalRef?.label.trim() || '未注明来源'}；观察时间：${evidence.observedAt}；${evidence.summary}${evidence.conflict ? '；证据存在冲突，需人工核对' : ''}`
+  return `${externalRefText(evidence.externalRef)}；观察时间：${evidence.observedAt}；${evidence.summary}${evidence.conflict ? '；证据存在冲突，需人工核对' : ''}`
 }
 
 function criteriaText(task: Task): string {
@@ -61,11 +76,7 @@ function criteriaText(task: Task): string {
 
 function externalRefsText(task: Task): string {
   if (task.externalRefs.length === 0) return '暂无外部引用'
-  return task.externalRefs.map((reference) => {
-    const label = reference.label.trim() || '未命名外部引用'
-    const externalId = reference.externalId?.trim()
-    return externalId && !label.includes(externalId) ? `${label}（${externalId}）` : label
-  }).join('；')
+  return task.externalRefs.map((reference) => externalRefText(reference)).join('；')
 }
 
 function buildRows(snapshot: WorkspaceSnapshot, tasks: Array<Task | null>): ComparisonRow[] {
@@ -88,10 +99,47 @@ function buildRows(snapshot: WorkspaceSnapshot, tasks: Array<Task | null>): Comp
 }
 
 export function ComparisonView({ snapshot, taskIds, onClose }: ComparisonViewProps) {
+  const dialogRef = useRef<HTMLElement | null>(null)
   const tasks = useMemo(() => taskIds.map((taskId) => snapshot.tasks.find((task) => task.id === taskId) ?? null), [snapshot, taskIds])
   const rows = useMemo(() => buildRows(snapshot, tasks), [snapshot, tasks])
+
+  useLayoutEffect(() => {
+    const bodyOverflow = document.body.style.overflow
+    const documentOverflow = document.documentElement.style.overflow
+    document.body.style.overflow = 'hidden'
+    document.documentElement.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = bodyOverflow
+      document.documentElement.style.overflow = documentOverflow
+    }
+  }, [])
+
+  const trapFocus = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Tab') return
+    const dialog = dialogRef.current
+    if (!dialog) return
+    const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+    )).filter((element) => !element.closest('[hidden], [inert]'))
+    const first = controls[0]
+    const last = controls[controls.length - 1]
+    if (!first || !last) {
+      event.preventDefault()
+      dialog.focus({ preventScroll: true })
+      return
+    }
+    const active = document.activeElement
+    if (event.shiftKey && (active === first || !dialog.contains(active))) {
+      event.preventDefault()
+      last.focus({ preventScroll: true })
+    } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+      event.preventDefault()
+      first.focus({ preventScroll: true })
+    }
+  }
+
   return (
-    <section id="task-comparison" className="comparison-view" role="region" aria-label="任务比较" tabIndex={-1}>
+    <section ref={dialogRef} id="task-comparison" className="comparison-view" role="dialog" aria-modal="true" aria-label="任务比较" tabIndex={-1} onKeyDown={trapFocus}>
       <header className="comparison-header">
         <div>
           <p className="view-kicker">完整快照 · 只读</p>

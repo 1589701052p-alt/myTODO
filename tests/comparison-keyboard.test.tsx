@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/web/App'
 import { executeCommand, getChangeSets, getSnapshot } from '../src/web/api'
-import type { ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model'
+import type { ExternalRef, ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import { makeTask } from './factories'
 
@@ -142,6 +142,8 @@ afterEach(() => {
   window.localStorage.clear()
   window.sessionStorage.clear()
   window.history.replaceState(null, '', '/')
+  document.body.style.overflow = ''
+  document.documentElement.style.overflow = ''
 })
 
 describe('aligned read-only comparison', () => {
@@ -153,7 +155,7 @@ describe('aligned read-only comparison', () => {
 
     expect(screen.getByText('没有匹配的任务')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '打开比较（3 项）' }))
-    const comparison = screen.getByRole('region', { name: '任务比较' })
+    const comparison = screen.getByRole('dialog', { name: '任务比较' })
     const table = within(comparison).getByRole('table', { name: '只读任务比较：3 项' })
     expect(within(table).getAllByRole('columnheader')).toHaveLength(4)
     expect(table).toHaveTextContent('MR !101：批量查询接口')
@@ -199,12 +201,81 @@ describe('aligned read-only comparison', () => {
     expect(window.location.search).not.toContain('panel')
   })
 
+  it.each([
+    {
+      field: 'kind',
+      first: { kind: 'merge-request', label: '相同来源', url: 'https://example.test/same', externalId: 'same' } as ExternalRef,
+      second: { kind: 'ci', label: '相同来源', url: 'https://example.test/same', externalId: 'same' } as ExternalRef,
+      expected: ['合并请求', 'CI / 流水线'],
+    },
+    {
+      field: 'URL',
+      first: { kind: 'repository', label: '相同来源', url: 'https://example.test/first', externalId: 'same' } as ExternalRef,
+      second: { kind: 'repository', label: '相同来源', url: 'https://example.test/second', externalId: 'same' } as ExternalRef,
+      expected: ['https://example.test/first', 'https://example.test/second'],
+    },
+    {
+      field: 'externalId',
+      first: { kind: 'other', label: '相同来源 repeated-id', url: 'https://example.test/same', externalId: 'repeated-id' } as ExternalRef,
+      second: { kind: 'other', label: '相同来源 repeated-id', url: 'https://example.test/same', externalId: 'different-id' } as ExternalRef,
+      expected: ['外部编号：repeated-id', '外部编号：different-id'],
+    },
+  ])('marks matching labels different when the external-ref $field differs in references and latest evidence', async ({ first, second, expected }) => {
+    const references = [first, second]
+    const tasks = references.map((reference, index) => makeTask({
+      id: `ref-${index}`, order: index, title: `引用任务 ${index}`, nextAction: '相同行动', externalRefs: [reference],
+    }))
+    const progressEntries = references.map((externalRef, index) => ({
+      ...evidence(tasks[index].id, `ref-evidence-${index}`, '相同来源', '2026-11-19T08:00:00.000Z'),
+      summary: '相同证据', externalRef,
+    }))
+    window.history.replaceState(null, '', '/?compare=ref-0&compare=ref-1')
+    await renderWorkspace({ revision: 10, tasks, dependencies: [], progressEntries })
+    await userEvent.click(screen.getByRole('button', { name: '打开比较（2 项）' }))
+
+    for (const rowId of ['external-refs', 'evidence']) {
+      const cells = document.querySelector('#task-comparison')!
+        .querySelector(`[data-comparison-row="${rowId}"]`)!.querySelectorAll('td')
+      expect(cells).toHaveLength(2)
+      cells.forEach((cell, index) => {
+        expect(cell).toHaveAttribute('data-different', 'true')
+        expect(cell).toHaveTextContent(expected[index])
+        expect(cell).toHaveTextContent('差异')
+      })
+    }
+  })
+
+  it('shows explicit missing external-ref fields without inventing values', async () => {
+    const first = makeTask({
+      id: 'empty-ref-a', title: '空引用 A', externalRefs: [{ kind: 'other', label: '未附链接来源' }],
+    })
+    const second = makeTask({ id: 'empty-ref-b', title: '空引用 B', externalRefs: [] })
+    const progressEntries = [{
+      ...evidence(first.id, 'empty-ref-evidence', '未附链接来源', '2026-11-19T08:00:00.000Z'),
+      externalRef: { kind: 'other' as const, label: '未附链接来源' },
+    }]
+    window.history.replaceState(null, '', '/?compare=empty-ref-a&compare=empty-ref-b')
+    await renderWorkspace({ revision: 10, tasks: [first, second], dependencies: [], progressEntries })
+    await userEvent.click(screen.getByRole('button', { name: '打开比较（2 项）' }))
+
+    const comparison = document.querySelector('#task-comparison')!
+    const references = comparison.querySelector('[data-comparison-row="external-refs"]')!
+    const latestEvidence = comparison.querySelector('[data-comparison-row="evidence"]')!
+    expect(references).toHaveTextContent('类型：其他来源')
+    expect(references).toHaveTextContent('外部编号：未提供')
+    expect(references).toHaveTextContent('链接：未提供')
+    expect(references).toHaveTextContent('暂无外部引用')
+    expect(latestEvidence).toHaveTextContent('外部编号：未提供')
+    expect(latestEvidence).toHaveTextContent('链接：未提供')
+    expect(latestEvidence).toHaveTextContent('暂无外部证据')
+  })
+
   it('shows an explicit missing-task column without inventing values or marking equal values different', async () => {
     window.history.replaceState(null, '', '/?compare=mr-ready&compare=deleted-mr&compare=mr-waiting')
     await renderWorkspace(comparisonFixture())
     await userEvent.click(screen.getByRole('button', { name: '打开比较（3 项）' }))
 
-    const comparison = screen.getByRole('region', { name: '任务比较' })
+    const comparison = screen.getByRole('dialog', { name: '任务比较' })
     expect(comparison).toHaveTextContent('未找到所选任务')
     expect(within(comparison).getAllByText('所选任务已不存在').length).toBeGreaterThan(0)
     expect(comparison).toHaveTextContent('MR !101：批量查询接口')
@@ -224,11 +295,11 @@ describe('aligned read-only comparison', () => {
     expect(parseWorkspaceUrl(window.location.href).compareSet).toEqual([])
     await user.keyboard('j')
     await user.keyboard('x')
-    const open = screen.getByRole('button', { name: '打开比较（2 项）' })
+    const open = screen.getByRole<HTMLButtonElement>('button', { name: '打开比较（2 项）' })
     await user.click(open)
-    expect(screen.getByRole('region', { name: '任务比较' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: '任务比较' })).toBeInTheDocument()
     await user.keyboard('{Escape}')
-    expect(screen.queryByRole('region', { name: '任务比较' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '任务比较' })).not.toBeInTheDocument()
     expect(open).toHaveFocus()
 
     for (const taskNumber of [3, 4, 5]) {
@@ -239,9 +310,90 @@ describe('aligned read-only comparison', () => {
     expect(parseWorkspaceUrl(window.location.href).compareSet).toEqual(['task-1', 'task-2', 'task-3', 'task-4'])
     expect(screen.getByRole('button', { name: '打开比较（4 项）' })).toBeEnabled()
   })
+
+  it('traps repeated Tab cycles, locks background interaction and scroll, and restores exact close focus', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '/?compare=task-1&compare=task-2')
+    await renderWorkspace(simpleFixture())
+    document.body.style.overflow = 'clip'
+    document.documentElement.style.overflow = 'clip'
+    const open = screen.getByRole<HTMLButtonElement>('button', { name: '打开比较（2 项）' })
+    open.focus()
+    await user.click(open)
+
+    const comparison = screen.getByRole('dialog', { name: '任务比较' })
+    const close = within(comparison).getByRole('button', { name: '关闭任务比较' })
+    const scroller = within(comparison).getByRole('region', { name: '任务比较横向滚动区' })
+    expect(comparison).toHaveAttribute('aria-modal', 'true')
+    expect(document.querySelector('.workspace-background')).toHaveAttribute('inert')
+    expect(document.body.style.overflow).toBe('hidden')
+    expect(document.documentElement.style.overflow).toBe('hidden')
+    expect(close).toHaveFocus()
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      await user.tab()
+      expect(scroller).toHaveFocus()
+      await user.tab()
+      expect(close).toHaveFocus()
+      await user.tab({ shift: true })
+      expect(scroller).toHaveFocus()
+      await user.tab({ shift: true })
+      expect(close).toHaveFocus()
+    }
+
+    await user.keyboard('/2jkx')
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ view: 'execution', compareSet: ['task-1', 'task-2'] })
+    expect(screen.getByLabelText('搜索任务')).not.toHaveFocus()
+    expect(comparison).toBeInTheDocument()
+    fireEvent.keyDown(close, { key: 'Escape', isComposing: true })
+    expect(comparison).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('dialog', { name: '任务比较' })).not.toBeInTheDocument()
+    expect(open).toHaveFocus()
+    expect(document.body.style.overflow).toBe('clip')
+    expect(document.documentElement.style.overflow).toBe('clip')
+  })
+
+  it('uses an enabled primary task instead of a disabled comparison invoker', async () => {
+    window.history.replaceState(null, '', '/?compare=task-1&compare=task-2')
+    await renderWorkspace(simpleFixture())
+    const open = screen.getByRole<HTMLButtonElement>('button', { name: '打开比较（2 项）' })
+    await userEvent.click(open)
+    expect(document.querySelector('#task-comparison')).not.toBeNull()
+    const disabledFocus = vi.spyOn(open, 'focus')
+    open.disabled = true
+    await userEvent.keyboard('{Escape}')
+
+    await waitFor(() => expect(document.querySelector('#task-comparison')).toBeNull())
+    const fallback = screen.getByRole('article', { name: '执行项：任务 1' })
+    await waitFor(() => expect(fallback).toHaveFocus())
+    expect(open).toBeDisabled()
+    expect(disabledFocus).not.toHaveBeenCalled()
+    expect(open).not.toHaveFocus()
+    expect(document.body).not.toHaveFocus()
+  })
 })
 
 describe('central keyboard workflow', () => {
+  it.each([
+    { key: '1', view: 'execution', nav: null },
+    { key: '2', view: 'board', nav: '看板' },
+  ] as const)('keeps a same-view $view shortcut a no-op so Enter retains editor focus', async ({ key, view, nav }) => {
+    const user = userEvent.setup()
+    await renderWorkspace(simpleFixture())
+    if (nav) await user.click(screen.getByRole('button', { name: nav }))
+    expect(parseWorkspaceUrl(window.location.href).view).toBe(view)
+    const primary = document.querySelector<HTMLElement>('[data-primary-task="task-1"]')!
+    primary.focus()
+    await user.keyboard(key)
+    expect(primary).toHaveFocus()
+    expect(parseWorkspaceUrl(window.location.href).view).toBe(view)
+
+    await user.keyboard('{Enter}')
+    expect(await screen.findByLabelText('任务标题')).toHaveFocus()
+    expect(primary).not.toHaveFocus()
+  })
+
   it('searches, moves focus without selecting, opens the guarded editor, and saves once with Ctrl+S', async () => {
     const initial = simpleFixture()
     let current = initial
@@ -346,7 +498,7 @@ describe('central keyboard workflow', () => {
 
     await user.click(screen.getByRole('button', { name: '打开比较（2 项）' }))
     await user.keyboard('{Escape}')
-    expect(screen.queryByRole('region', { name: '任务比较' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '任务比较' })).not.toBeInTheDocument()
     expect(parseWorkspaceUrl(window.location.href).inspector).toBe(true)
     await user.keyboard('{Escape}')
     expect(parseWorkspaceUrl(window.location.href).inspector).toBe(false)
@@ -411,17 +563,21 @@ describe('central keyboard workflow', () => {
     await waitFor(() => expect(primaryTaskId()).toBe('task-1'))
   })
 
-  it('keeps comparison open across number-key scene switches without putting visibility in the URL', async () => {
+  it('keeps the modal comparison scene and focus unchanged for background number and task shortcuts', async () => {
     const user = userEvent.setup()
     window.history.replaceState(null, '', '/?compare=task-1&compare=task-2&compare=task-3')
     await renderWorkspace(simpleFixture())
     await user.click(screen.getByRole('button', { name: '打开比较（3 项）' }))
-    for (const [key, view] of [['2', 'board'], ['3', 'map'], ['4', 'gantt'], ['5', 'history'], ['1', 'execution']] as const) {
+    const close = screen.getByRole('button', { name: '关闭任务比较' })
+    for (const key of ['2', '3', '4', '5', '1', 'j', 'k', 'x', '/']) {
+      close.focus()
       await user.keyboard(key)
-      expect(parseWorkspaceUrl(window.location.href).view).toBe(view)
-      expect(screen.getByRole('region', { name: '任务比较' })).toBeInTheDocument()
+      expect(parseWorkspaceUrl(window.location.href)).toMatchObject({
+        view: 'execution', compareSet: ['task-1', 'task-2', 'task-3'], inspector: false,
+      })
+      expect(screen.getByRole('dialog', { name: '任务比较' })).toBeInTheDocument()
+      expect(close).toHaveFocus()
     }
     expect(window.location.search).not.toContain('panel')
-    expect(parseWorkspaceUrl(window.location.href).compareSet).toEqual(['task-1', 'task-2', 'task-3'])
   })
 })

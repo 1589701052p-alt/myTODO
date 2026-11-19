@@ -74,6 +74,9 @@ async function attach(page: Page, testInfo: TestInfo, name: string) {
       rootWidth: document.documentElement.scrollWidth,
       bodyWidth: document.body.scrollWidth,
       windowScroll: { top: window.scrollY, left: window.scrollX },
+      bodyOverflow: document.body.style.overflow,
+      documentOverflow: document.documentElement.style.overflow,
+      backgroundInert: document.querySelector('.workspace-background')?.hasAttribute('inert') ?? false,
       comparison: comparison ? {
         left: comparison.getBoundingClientRect().left,
         right: comparison.getBoundingClientRect().right,
@@ -179,8 +182,11 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await page.keyboard.press('/')
   await tabUntil(page, '.comparison-open')
   await page.keyboard.press('Enter')
-  const comparison = page.getByRole('region', { name: '任务比较', exact: true })
+  const comparison = page.locator('#task-comparison')
+  const comparisonClose = page.getByRole('button', { name: '关闭任务比较' })
+  const comparisonScroller = page.getByRole('region', { name: '任务比较横向滚动区' })
   await expect(comparison).toBeVisible()
+  await expect(comparisonClose).toBeFocused()
   await expect(comparison).toContainText('MR !101：批量查询接口')
   await expect(comparison).toContainText('MR !102：权限检视')
   await expect(comparison).toContainText('MR !103：受保护接口联调')
@@ -194,13 +200,35 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   const comparisonAxe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
   expect(comparisonAxe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
 
-  for (const [key, view] of [['2', 'board'], ['3', 'map'], ['4', 'gantt'], ['5', 'history'], ['1', 'execution']] as const) {
-    await page.keyboard.press(key)
-    expect(new URL(page.url()).searchParams.get('view') ?? 'execution').toBe(view)
-    await expect(comparison).toBeVisible()
-    expect(new URL(page.url()).searchParams.getAll('compare')).toEqual([...comparedMrIds])
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    await page.keyboard.press('Tab')
+    await expect(comparisonScroller).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(comparisonClose).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(comparisonScroller).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(comparisonClose).toBeFocused()
   }
+  await expect(comparison).toHaveAttribute('role', 'dialog')
+  await expect(comparison).toHaveAttribute('aria-modal', 'true')
+  await expect(page.locator('.workspace-background')).toHaveAttribute('inert', '')
+  for (const key of ['/', '2', 'j', 'k', 'x']) {
+    await page.keyboard.press(key)
+    expect(new URL(page.url()).searchParams.get('view') ?? 'execution').toBe('execution')
+    expect(new URL(page.url()).searchParams.getAll('compare')).toEqual([...comparedMrIds])
+    await expect(comparison).toBeVisible()
+    await expect(comparisonClose).toBeFocused()
+    await expect(page.getByLabel('搜索任务')).not.toBeFocused()
+  }
+  await comparisonClose.evaluate((element) => {
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }))
+  })
+  await expect(comparison).toBeVisible()
+  await expect(comparisonClose).toBeFocused()
   expect(new URL(page.url()).searchParams.has('panel')).toBe(false)
+  await attach(page, testInfo, 'modal-focus-measurements')
+  await page.screenshot({ path: testInfo.outputPath('modal-focus-1440x900.png') })
   await page.keyboard.press('Escape')
   await expect(comparison).toHaveCount(0)
   await expect(page.locator('.comparison-open')).toBeFocused()
@@ -267,7 +295,7 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   expect(new URL(page.url()).searchParams.get('inspector')).toBeNull()
   expect(new URL(page.url()).searchParams.get('q')).toBeNull()
   await expect(page.getByRole('button', { name: '按周显示' })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByRole('region', { name: '任务比较', exact: true })).toHaveCount(0)
+  await expect(page.locator('#task-comparison')).toHaveCount(0)
   expect(await activePrimaryTask(page)).toBe(inspectorOrigin)
   expect(await page.evaluate(() => window.scrollY)).toBe(310)
 
@@ -282,6 +310,60 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   expect(pageErrors).toEqual([])
 })
 
+test('keeps same-view shortcuts and IME Escape from stealing focus or closing editors', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await installRoutedWorkspace(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+
+  const executionRow = page.locator(`[data-primary-task="${comparedMrIds[0]}"]`)
+  await executionRow.focus()
+  await page.keyboard.press('1')
+  await expect(executionRow).toBeFocused()
+  expect(new URL(page.url()).searchParams.get('view') ?? 'execution').toBe('execution')
+  await page.keyboard.press('Enter')
+  const title = page.getByLabel('任务标题')
+  await expect(title).toBeFocused()
+  await title.fill('MR !101：批量查询接口输入法')
+  await page.evaluate(() => {
+    Object.assign(window, {
+      compositionConfirmCalls: 0,
+      confirm: () => {
+        const target = window as unknown as { compositionConfirmCalls: number }
+        target.compositionConfirmCalls += 1
+        return false
+      },
+    })
+  })
+  await title.evaluate((element) => {
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }))
+  })
+  await expect(page.getByRole('complementary', { name: /任务检查器/ })).toBeVisible()
+  await expect(title).toBeFocused()
+  expect(new URL(page.url()).searchParams.get('action')).toBe('details')
+  expect(await page.evaluate(() => (window as unknown as { compositionConfirmCalls: number }).compositionConfirmCalls)).toBe(0)
+  await title.fill('MR !101：批量查询接口')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: '编辑详情' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
+
+  await page.keyboard.press('2')
+  const boardCard = page.locator(`.board-card[data-primary-task="${comparedMrIds[0]}"]`)
+  await expect(boardCard).toBeVisible()
+  await boardCard.focus()
+  await page.keyboard.press('2')
+  await expect(boardCard).toBeFocused()
+  expect(new URL(page.url()).searchParams.get('view')).toBe('board')
+  await attach(page, testInfo, 'redundant-view-key-measurements')
+  await page.screenshot({ path: testInfo.outputPath('redundant-view-key-board-1440x900.png') })
+  await page.keyboard.press('Enter')
+  await expect(page.getByLabel('任务标题')).toBeFocused()
+  expect(pageErrors).toEqual([])
+})
+
 test('keeps the populated comparison scannable at 390px with 44px actions and no root overflow', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
@@ -291,8 +373,13 @@ test('keeps the populated comparison scannable at 390px with 44px actions and no
   await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
   await page.keyboard.press('/')
   await tabUntil(page, '.comparison-open')
+  const backgroundBeforeModal = await page.evaluate(() => ({
+    scrollY: window.scrollY,
+    bodyOverflow: document.body.style.overflow,
+    documentOverflow: document.documentElement.style.overflow,
+  }))
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('region', { name: '任务比较', exact: true })).toBeVisible()
+  await expect(page.locator('#task-comparison')).toBeVisible()
 
   const measurements = await attach(page, testInfo, 'mobile-comparison-measurements')
   await page.screenshot({ path: testInfo.outputPath('comparison-mobile-390x844.png') })
@@ -307,7 +394,132 @@ test('keeps the populated comparison scannable at 390px with 44px actions and no
   await expect(page.getByRole('region', { name: '任务比较横向滚动区' })).toBeFocused()
   await page.keyboard.press('ArrowRight')
   await expect.poll(() => page.locator('.comparison-scroller').evaluate((element) => element.scrollLeft)).toBeGreaterThan(0)
+  await page.locator('.comparison-scroller').evaluate((element) => {
+    element.scrollLeft = element.scrollWidth
+    element.dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+  await expect.poll(() => page.locator('.comparison-scroller').evaluate((element) => element.scrollLeft)).toBeGreaterThan(300)
+  const sticky = await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>('.comparison-scroller')!
+    const scrollerBounds = scroller.getBoundingClientRect()
+    const bounds = (element: Element) => {
+      const rect = element.getBoundingClientRect()
+      const style = getComputedStyle(element)
+      return {
+        text: element.textContent?.trim() ?? '', left: rect.left, right: rect.right, top: rect.top,
+        position: style.position, background: style.backgroundColor, zIndex: Number(style.zIndex),
+      }
+    }
+    return {
+      scrollLeft: scroller.scrollLeft,
+      scroller: { left: scrollerBounds.left, right: scrollerBounds.right },
+      corner: bounds(document.querySelector('.comparison-table thead th:first-child')!),
+      laterHeader: bounds(document.querySelector('.comparison-table thead th:nth-child(4)')!),
+      laterFact: bounds(document.querySelector('[data-comparison-row="next-action"] td:nth-child(4)')!),
+      labels: Array.from(document.querySelectorAll('.comparison-table tbody th'), bounds),
+    }
+  })
+  console.log('mobile-comparison-sticky-measurements:', JSON.stringify(sticky))
+  await testInfo.attach('mobile-comparison-sticky-measurements', { body: JSON.stringify(sticky, null, 2), contentType: 'application/json' })
+  for (const label of sticky.labels) {
+    expect(label.text.length).toBeGreaterThan(0)
+    expect(label.position).toBe('sticky')
+    expect(label.left).toBeGreaterThanOrEqual(sticky.scroller.left - 1)
+    expect(label.left).toBeLessThanOrEqual(sticky.scroller.left + 1)
+    expect(label.right).toBeLessThanOrEqual(sticky.scroller.right + 1)
+    expect(label.background).not.toBe('rgba(0, 0, 0, 0)')
+    expect(label.zIndex).toBeGreaterThan(0)
+  }
+  expect(sticky.corner.text).toBe('比较项目')
+  expect(sticky.corner.left).toBeGreaterThanOrEqual(sticky.scroller.left - 1)
+  expect(sticky.corner.left).toBeLessThanOrEqual(sticky.scroller.left + 1)
+  expect(sticky.corner.zIndex).toBeGreaterThan(sticky.laterHeader.zIndex)
+  expect(sticky.laterHeader.text).toContain('MR !103')
+  expect(sticky.laterHeader.right).toBeGreaterThan(sticky.labels[0].right)
+  expect(sticky.laterHeader.left).toBeLessThan(sticky.scroller.right)
+  expect(sticky.laterFact.text).toContain('尚未填写')
+  expect(sticky.laterFact.right).toBeGreaterThan(sticky.labels[0].right)
+  expect(sticky.laterFact.left).toBeLessThan(sticky.scroller.right)
+  await expect(page.locator('body')).toHaveCSS('overflow', 'hidden')
+  await expect(page.locator('html')).toHaveCSS('overflow', 'hidden')
+  expect(await page.evaluate(() => window.scrollY)).toBe(backgroundBeforeModal.scrollY)
+  await page.mouse.move(380, 20)
+  await page.mouse.wheel(0, 600)
+  expect(await page.evaluate(() => window.scrollY)).toBe(backgroundBeforeModal.scrollY)
+  await page.screenshot({ path: testInfo.outputPath('comparison-mobile-scrolled-390x844.png') })
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
   expect(results.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#task-comparison')).toHaveCount(0)
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe(backgroundBeforeModal.bodyOverflow)
+  expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe(backgroundBeforeModal.documentOverflow)
+  expect(await page.evaluate(() => window.scrollY)).toBe(backgroundBeforeModal.scrollY)
+  await expect(page.locator('.comparison-open')).toBeFocused()
+  expect(pageErrors).toEqual([])
+})
+
+test('falls back to an enabled task instead of a disabled comparison invoker', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await installRoutedWorkspace(page)
+  await page.goto(`/?compare=${comparedMrIds[0]}&compare=${comparedMrIds[1]}`)
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+  await page.locator('.comparison-open').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#task-comparison')).toBeVisible()
+  await page.locator('.comparison-open').evaluate((element: HTMLButtonElement) => {
+    Object.assign(window, { disabledInvokerFocusCalls: 0 })
+    element.disabled = true
+    element.focus = () => {
+      const target = window as unknown as { disabledInvokerFocusCalls: number }
+      target.disabledInvokerFocusCalls += 1
+    }
+  })
+  await page.keyboard.press('Escape')
+
+  await expect(page.locator('#task-comparison')).toHaveCount(0)
+  await expect(page.locator('.comparison-open')).toBeDisabled()
+  await expect.poll(() => activePrimaryTask(page)).not.toBeNull()
+  expect(await page.evaluate(() => (window as unknown as { disabledInvokerFocusCalls: number }).disabledInvokerFocusCalls)).toBe(0)
+  await expect(page.locator('.comparison-open')).not.toBeFocused()
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false)
+  expect(pageErrors).toEqual([])
+})
+
+test('preserves comparison exit focus and internal scroll across cross-view back and forward history', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await installRoutedWorkspace(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`/?compare=${comparedMrIds[0]}&compare=${comparedMrIds[1]}`)
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+  await page.getByRole('button', { name: '看板', exact: true }).click()
+  await expect(page.locator('.board-stages').first()).toBeVisible()
+  await page.locator('.board-stages').first().evaluate((element) => {
+    element.scrollLeft = 96
+    element.dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+  await page.locator('.comparison-open').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#task-comparison')).toBeVisible()
+
+  await page.goBack()
+  expect(new URL(page.url()).searchParams.get('view') ?? 'execution').toBe('execution')
+  await expect(page.locator('#task-comparison')).toBeVisible()
+  await page.goForward()
+  expect(new URL(page.url()).searchParams.get('view')).toBe('board')
+  await expect(page.locator('#task-comparison')).toBeVisible()
+  await expect.poll(() => page.locator('.board-stages').first().evaluate((element) => element.scrollLeft)).toBe(96)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.comparison-open')).toBeFocused()
+  await expect(page.locator('.board-stages').first()).toHaveJSProperty('scrollLeft', 96)
+  await attach(page, testInfo, 'cross-view-history-measurements')
+  await page.screenshot({ path: testInfo.outputPath('cross-view-history-board-1440x900.png') })
+
+  await page.goBack()
+  expect(new URL(page.url()).searchParams.get('view') ?? 'execution').toBe('execution')
+  await page.goForward()
+  expect(new URL(page.url()).searchParams.get('view')).toBe('board')
+  await expect.poll(() => page.locator('.board-stages').first().evaluate((element) => element.scrollLeft)).toBe(96)
   expect(pageErrors).toEqual([])
 })

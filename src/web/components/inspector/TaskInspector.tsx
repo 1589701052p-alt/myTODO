@@ -124,6 +124,7 @@ export function TaskInspector({
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.nativeEvent.isComposing) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && activeAction) {
       event.preventDefault()
       const form = formRef.current

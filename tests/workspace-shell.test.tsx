@@ -299,7 +299,7 @@ describe('responsive workspace shell and saved filters', () => {
     currentScroll = 30
     await user.click(screen.getByRole('button', { name: '看板' }))
 
-    expect(scrollTo).toHaveBeenCalledWith({ top: 220, behavior: 'auto' })
+    expect(scrollTo).toHaveBeenCalledWith({ top: 220, left: 0, behavior: 'auto' })
   })
 })
 

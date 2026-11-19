@@ -415,6 +415,23 @@ describe('section editing, keyboard, and concurrency', () => {
     await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
   })
 
+  it('ignores composition Escape before section exit, close, or dirty confirmation', async () => {
+    const onActionChange = vi.fn()
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    renderInspector({ action: 'details', onActionChange, onClose })
+    const title = screen.getByLabelText('任务标题')
+    await user.type(title, '输入法草稿')
+
+    fireEvent.keyDown(title, { key: 'Escape', isComposing: true })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onActionChange).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(title).toHaveValue('完成受保护接口联调输入法草稿')
+    expect(screen.getByRole('complementary', { name: /任务检查器/ })).toBeInTheDocument()
+  })
+
   it('requires confirmation for dirty cancel and close, while clean Escape closes', async () => {
     const onActionChange = vi.fn()
     const onClose = vi.fn()
@@ -873,6 +890,38 @@ describe('dirty selection guards and origin restoration', () => {
 
     await waitFor(() => expect(replacementRow).toHaveFocus())
     expect(originalRow).not.toHaveFocus()
+  })
+
+  it('falls back to an enabled primary task when the Inspector origin was filtered away', async () => {
+    const taskA = makeTask({ id: 'origin-a', title: '来源任务 A', nextAction: '行动 A' })
+    const taskB = makeTask({ id: 'remaining-b', title: '保留任务 B', nextAction: '行动 B' })
+    getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [taskA, taskB], dependencies: [], progressEntries: [] })
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: '查看详情：来源任务 A' }))
+    await user.click(screen.getByRole('button', { name: '取消编辑' }))
+    await user.type(screen.getByLabelText('搜索任务'), '保留任务 B')
+    expect(screen.queryByRole('article', { name: '执行项：来源任务 A' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+
+    const fallback = screen.getByRole('article', { name: '执行项：保留任务 B' })
+    await waitFor(() => expect(fallback).toHaveFocus())
+    expect(document.body).not.toHaveFocus()
+  })
+
+  it('falls back to the view heading when a missing Inspector origin has no primary task', async () => {
+    const task = makeTask({ id: 'visible-task', title: '其他任务' })
+    getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [task], dependencies: [], progressEntries: [] })
+    window.history.replaceState(null, '', '/?q=完全无匹配&selected=deleted-task&inspector=1')
+    render(<App />)
+    expect(await screen.findByText('未找到所选任务')).toBeVisible()
+    expect(document.querySelectorAll('[data-primary-task]')).toHaveLength(0)
+
+    await userEvent.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    const heading = screen.getByRole('heading', { name: '执行清单', level: 2 })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(document.body).not.toHaveFocus()
   })
 
   it('returns focus to a Board entry control through the shared openTask path', async () => {

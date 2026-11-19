@@ -7,6 +7,7 @@ import App from '../src/web/App'
 import { getChangeSets, getSnapshot } from '../src/web/api'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
+import { restoreViewScroll } from '../src/web/workspace/scroll-memory'
 import { makeTask } from './factories'
 
 vi.mock('../src/web/api', async (importOriginal) => {
@@ -103,17 +104,17 @@ describe('versioned scene and internal scroll restoration', () => {
     scrollWindowTo(30)
 
     await user.click(screen.getByRole('button', { name: '看板' }))
-    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 220, behavior: 'auto' }))
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 220, left: 0, behavior: 'auto' }))
     await waitFor(() => expect(document.querySelector<HTMLElement>('.board-stages')!.scrollLeft).toBe(96))
     await user.click(screen.getByRole('button', { name: '甘特图' }))
-    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 310, behavior: 'auto' }))
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 310, left: 0, behavior: 'auto' }))
     await waitFor(() => {
       const restored = document.querySelector<HTMLElement>('.gantt-planning-scroll')!
       expect(restored.scrollLeft).toBe(180)
       expect(restored.scrollTop).toBe(64)
     })
     await user.click(screen.getByRole('button', { name: '任务地图' }))
-    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 30, behavior: 'auto' }))
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 30, left: 0, behavior: 'auto' }))
   })
 
   it('restores URL scene and offsets after same-tab remount without reopening a closed Inspector or storing tasks', async () => {
@@ -129,7 +130,7 @@ describe('versioned scene and internal scroll restoration', () => {
     windowScroll = 0
     await renderScene()
 
-    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 275, behavior: 'auto' }))
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 275, left: 0, behavior: 'auto' }))
     await waitFor(() => expect(document.querySelector<HTMLElement>('.gantt-planning-scroll')!.scrollLeft).toBe(125))
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({
       view: 'gantt', search: '现场', compareSet: ['scene-1', 'scene-2'], selectedTask: 'scene-2', inspector: false,
@@ -153,7 +154,7 @@ describe('versioned scene and internal scroll restoration', () => {
     window.history.replaceState(null, '', boardUrl)
     window.dispatchEvent(new PopStateEvent('popstate'))
     await screen.findByRole('heading', { name: '看板' })
-    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 210, behavior: 'auto' }))
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 210, left: 0, behavior: 'auto' }))
     expect(parseWorkspaceUrl(window.location.href).view).toBe('board')
 
     window.history.pushState(null, '', '/?view=gantt')
@@ -162,11 +163,23 @@ describe('versioned scene and internal scroll restoration', () => {
     expect(screen.getByRole('button', { name: '按周显示' })).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('restores a saved horizontal zero over a nonzero current window offset with both axes', () => {
+    vi.spyOn(window, 'scrollX', 'get').mockReturnValue(180)
+    vi.spyOn(window, 'scrollY', 'get').mockReturnValue(140)
+    const root = document.createElement('div')
+
+    expect(restoreViewScroll({
+      version: 1,
+      views: { execution: { window: { top: 0, left: 0 }, scrollers: {} } },
+    }, 'execution', root)).toBe(true)
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, left: 0, behavior: 'auto' })
+  })
+
   it('ignores malformed and wrong-version session memory while keeping the workspace usable', async () => {
     window.sessionStorage.setItem(SCROLL_STORAGE_KEY, '{broken-json')
     await renderScene()
     expect(screen.getByRole('heading', { name: '执行清单' })).toBeInTheDocument()
-    expect(scrollTo).not.toHaveBeenCalledWith({ top: 9999, behavior: 'auto' })
+    expect(scrollTo).not.toHaveBeenCalledWith({ top: 9999, left: 0, behavior: 'auto' })
 
     cleanup()
     window.sessionStorage.setItem(SCROLL_STORAGE_KEY, JSON.stringify({
@@ -175,7 +188,7 @@ describe('versioned scene and internal scroll restoration', () => {
     }))
     await renderScene()
     expect(screen.getByRole('heading', { name: '执行清单' })).toBeInTheDocument()
-    expect(scrollTo).not.toHaveBeenCalledWith({ top: 9999, behavior: 'auto' })
+    expect(scrollTo).not.toHaveBeenCalledWith({ top: 9999, left: 0, behavior: 'auto' })
   })
 
   it('does not emit redundant scroll restoration when the saved offset already matches', async () => {
@@ -203,7 +216,7 @@ describe('versioned scene and internal scroll restoration', () => {
     scrollWindowTo(215)
     await user.click(screen.getByRole('button', { name: '执行清单' }))
 
-    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 165, behavior: 'auto' }))
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 165, left: 0, behavior: 'auto' }))
     expect(screen.getByRole('heading', { name: '执行清单' })).toBeInTheDocument()
     expect(screen.queryByText('滚动位置已保存')).not.toBeInTheDocument()
     expect(getItem).toHaveBeenCalled()

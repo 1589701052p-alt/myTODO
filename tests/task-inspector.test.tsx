@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation } from '../src/shared/commands'
@@ -22,6 +22,23 @@ const executeCommandMock = vi.mocked(executeCommand)
 
 function successfulSubmit() {
   return vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>().mockResolvedValue(true)
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
+}
+
+function commandResponse(snapshot: WorkspaceSnapshot, changedTaskIds: string[]) {
+  return {
+    result: { revision: snapshot.revision, changeSetId: `change-set-${snapshot.revision}`, changedTaskIds },
+    snapshot,
+  }
 }
 
 function entry(overrides: Partial<ProgressEntry> = {}): ProgressEntry {
@@ -536,6 +553,288 @@ describe('section editing, keyboard, and concurrency', () => {
     }], '提交人工阶段汇报')
     expect(screen.getByLabelText('汇报说明')).toHaveValue('保留用户选择和说明')
     expect(screen.getAllByText('保存失败，草稿已保留').length).toBeGreaterThan(0)
+  })
+})
+
+describe('round-one submission and navigation regressions', () => {
+  it.each([
+    { action: 'progress' as const, label: '汇报说明', initial: '提交时说明', submit: '提交人工汇报' },
+    { action: 'evidence' as const, label: '证据说明', initial: '提交时证据', submit: '提交外部证据' },
+  ])('freezes the entire $action draft until a deferred submission settles', async ({ action, label, initial, submit }) => {
+    const submission = deferred<boolean>()
+    const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
+      .mockReturnValue(submission.promise)
+    const user = userEvent.setup()
+    renderInspector({ action, submitCommand })
+    const summary = screen.getByLabelText(label)
+    await user.type(summary, initial)
+    if (action === 'evidence') await user.type(screen.getByLabelText('证据来源'), 'CI #100')
+
+    const save = screen.getByRole('button', { name: submit })
+    fireEvent.click(save)
+    fireEvent.click(save)
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+    const form = summary.closest('form')!
+    await waitFor(() => {
+      for (const control of form.querySelectorAll('input, select, textarea')) expect(control).toBeDisabled()
+    })
+    await user.type(summary, '提交后不应写入')
+    expect(summary).toHaveValue(initial)
+
+    await act(async () => { submission.resolve(true); await submission.promise })
+    await waitFor(() => expect(summary).toHaveValue(''))
+    expect(summary).not.toHaveValue('提交后不应写入')
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { action: 'details' as const, label: '任务标题', initial: '提交时标题', submit: '保存修改' },
+    { action: 'waiting' as const, label: '等待说明', initial: '提交时等待说明', submit: '保存等待设置' },
+  ])('does not erase or accept post-submit edits in $action', async ({ action, label, initial, submit }) => {
+    const submission = deferred<boolean>()
+    const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
+      .mockReturnValue(submission.promise)
+    const onActionChange = vi.fn()
+    const user = userEvent.setup()
+    const task = action === 'waiting'
+      ? makeTask({ waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: null, note: '' } })
+      : undefined
+    renderInspector({ action, task, submitCommand, onActionChange })
+    const input = screen.getByLabelText(label)
+    if (action === 'details') await user.clear(input)
+    await user.type(input, initial)
+    const save = screen.getByRole('button', { name: submit })
+    fireEvent.click(save)
+    fireEvent.click(save)
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+
+    await waitFor(() => expect(input).toBeDisabled())
+    await user.type(input, '提交后不应写入')
+    expect(input).toHaveValue(initial)
+    await act(async () => { submission.resolve(true); await submission.promise })
+    await waitFor(() => expect(onActionChange).toHaveBeenCalledWith(null))
+    expect(onActionChange).toHaveBeenCalledTimes(1)
+    expect(input).toHaveValue(initial)
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('freezes the completion override and ignores duplicate completion while pending', async () => {
+    const submission = deferred<boolean>()
+    const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
+      .mockReturnValue(submission.promise)
+    const user = userEvent.setup()
+    renderInspector({ submitCommand })
+    const override = screen.getByLabelText('完成覆盖原因')
+    await user.type(override, '所有者接受风险')
+    const complete = screen.getByRole('button', { name: '确认完成' })
+    fireEvent.click(complete)
+    fireEvent.click(complete)
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+
+    await waitFor(() => expect(override).toBeDisabled())
+    await user.type(override, '提交后不应写入')
+    expect(override).toHaveValue('所有者接受风险')
+    await act(async () => { submission.resolve(true); await submission.promise })
+    await waitFor(() => expect(override).toHaveValue(''))
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('restores criteria and checklist authoring with opening-baseline operations only', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const task = makeTask({
+      id: 'authoring-task',
+      title: '原始标题',
+      criteria: [{ id: 'existing-criterion', text: '原条件', required: true, satisfied: false }],
+      checklist: [{ id: 'existing-item', text: '原清单', done: false }],
+    })
+    const uuid = vi.spyOn(crypto, 'randomUUID')
+      .mockReturnValueOnce('new-criterion' as ReturnType<typeof crypto.randomUUID>)
+      .mockReturnValueOnce('new-item' as ReturnType<typeof crypto.randomUUID>)
+    renderInspector({ action: 'details', task, submitCommand })
+
+    await user.clear(screen.getByLabelText('完成条件 1'))
+    await user.type(screen.getByLabelText('完成条件 1'), '修改后的条件')
+    await user.click(screen.getByLabelText('条件 1 为必需'))
+    await user.click(screen.getByLabelText('条件 1 已满足'))
+    await user.clear(screen.getByLabelText('清单项 1'))
+    await user.type(screen.getByLabelText('清单项 1'), '修改后的清单')
+    await user.click(screen.getByLabelText('清单项 1 已完成'))
+    await user.click(screen.getByRole('button', { name: '添加完成条件' }))
+    await user.type(screen.getByLabelText('完成条件 2'), '新增条件')
+    await user.click(screen.getByLabelText('条件 2 已满足'))
+    await user.click(screen.getByRole('button', { name: '添加清单项' }))
+    await user.type(screen.getByLabelText('清单项 2'), '新增清单')
+    await user.click(screen.getByLabelText('清单项 2 已完成'))
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+
+    expect(uuid).toHaveBeenCalledTimes(2)
+    expect(submitCommand).toHaveBeenCalledWith([
+      { type: 'criterion.upsert', taskId: task.id, criterion: { id: 'existing-criterion', text: '修改后的条件', required: false } },
+      { type: 'criterion.mark', taskId: task.id, criterionId: 'existing-criterion', satisfied: true, source: 'human-report' },
+      { type: 'criterion.upsert', taskId: task.id, criterion: { id: 'new-criterion', text: '新增条件', required: true } },
+      { type: 'criterion.mark', taskId: task.id, criterionId: 'new-criterion', satisfied: true, source: 'human-report' },
+      { type: 'checklist.upsert', taskId: task.id, item: { id: 'existing-item', text: '修改后的清单', done: true } },
+      { type: 'checklist.upsert', taskId: task.id, item: { id: 'new-item', text: '新增清单', done: true } },
+    ], '编辑任务')
+  })
+})
+
+describe('late completion identity at the application boundary', () => {
+  it('keeps a confirmed-closed inspector closed when its details save resolves late', async () => {
+    const task = makeTask({ id: 'task-a', title: '任务 A', nextAction: '行动 A' })
+    const snapshot: WorkspaceSnapshot = { revision: 0, tasks: [task], dependencies: [], progressEntries: [] }
+    const submission = deferred<ReturnType<typeof commandResponse>>()
+    getSnapshotMock.mockResolvedValue(snapshot)
+    executeCommandMock.mockReturnValue(submission.promise)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: '查看详情：任务 A' }))
+    const title = screen.getByLabelText('任务标题')
+    await user.clear(title)
+    await user.type(title, '任务 A 的已提交标题')
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+    expect(executeCommandMock).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument()
+
+    const saved = { ...snapshot, revision: 1, tasks: [{ ...task, title: '任务 A 的已提交标题', revision: 1 }] }
+    await act(async () => { submission.resolve(commandResponse(saved, [task.id])); await submission.promise })
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument())
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: task.id, inspector: false, activeAction: null })
+  })
+
+  it.each([
+    { sameTask: true, otherTitle: '任务 A' },
+    { sameTask: false, otherTitle: '任务 B' },
+  ])('does not cancel a newer $otherTitle evidence draft when an older details save resolves', async ({ sameTask }) => {
+    const taskA = makeTask({ id: 'task-a', title: '任务 A', nextAction: '行动 A' })
+    const taskB = makeTask({ id: 'task-b', title: '任务 B', nextAction: '行动 B' })
+    const snapshot: WorkspaceSnapshot = { revision: 0, tasks: [taskA, taskB], dependencies: [], progressEntries: [] }
+    const submission = deferred<ReturnType<typeof commandResponse>>()
+    getSnapshotMock.mockResolvedValue(snapshot)
+    executeCommandMock.mockReturnValue(submission.promise)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: '查看详情：任务 A' }))
+    const title = screen.getByLabelText('任务标题')
+    await user.clear(title)
+    await user.type(title, '任务 A 的已提交标题')
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+    if (sameTask) await user.click(screen.getByRole('button', { name: '添加证据' }))
+    else await user.click(screen.getByRole('button', { name: '添加证据：任务 B' }))
+    const summary = screen.getByLabelText('证据说明')
+    await user.type(summary, sameTask ? '同任务的新证据草稿' : '任务 B 的新证据草稿')
+    await user.type(screen.getByLabelText('证据来源'), 'CI #101')
+
+    const saved = { ...snapshot, revision: 1, tasks: [{ ...taskA, title: '任务 A 的已提交标题', revision: 1 }, taskB] }
+    await act(async () => { submission.resolve(commandResponse(saved, [taskA.id])); await submission.promise })
+    await waitFor(() => expect(screen.getByLabelText('证据说明')).toHaveValue(sameTask ? '同任务的新证据草稿' : '任务 B 的新证据草稿'))
+    expect(screen.getByLabelText('证据来源')).toHaveValue('CI #101')
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({
+      selectedTask: sameTask ? taskA.id : taskB.id,
+      inspector: true,
+      activeAction: 'evidence',
+    })
+  })
+})
+
+describe('dirty selection guards and origin restoration', () => {
+  it('guards an external execution-row selection without losing a canceled draft', async () => {
+    const taskA = makeTask({ id: 'task-a', title: '任务 A', nextAction: '行动 A' })
+    const taskB = makeTask({ id: 'task-b', title: '任务 B', nextAction: '行动 B' })
+    getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [taskA, taskB], dependencies: [], progressEntries: [] })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: '查看详情：任务 A' }))
+    const title = screen.getByLabelText('任务标题')
+    await user.clear(title)
+    await user.type(title, '尚未保存的任务 A')
+    await user.click(screen.getByRole('button', { name: '查看详情：任务 B' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(title).toHaveValue('尚未保存的任务 A')
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: taskA.id, activeAction: 'details' })
+
+    confirm.mockReturnValue(true)
+    await user.click(screen.getByRole('button', { name: '查看详情：任务 B' }))
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(await screen.findByLabelText('任务标题')).toHaveValue('任务 B')
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: taskB.id, activeAction: 'details' })
+  })
+
+  it.each([
+    { route: 'relation' as const, button: '上级任务：目标 B' },
+    { route: 'history' as const, button: '查看完整修改历史' },
+  ])('guards $route navigation exactly once and preserves the draft on cancel', async ({ route, button }) => {
+    const goal = makeTask({ id: 'goal-b', title: '目标 B' })
+    const task = makeTask({
+      id: 'task-a', parentId: goal.id, title: '任务 A', nextAction: '行动 A',
+      templateId: 'development', stageId: 'acceptance',
+      criteria: [{ id: 'required', text: '必需验收', required: true, satisfied: false }],
+    })
+    getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [goal, task], dependencies: [], progressEntries: [] })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: '查看详情：任务 A' }))
+    await user.click(screen.getByRole('button', { name: '取消编辑' }))
+    await user.type(screen.getByLabelText('完成覆盖原因'), '尚未提交的覆盖原因')
+    await user.click(screen.getByRole('button', { name: button }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('完成覆盖原因')).toHaveValue('尚未提交的覆盖原因')
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: task.id, inspector: true, activeAction: null, view: 'execution' })
+
+    confirm.mockReturnValue(true)
+    await user.click(screen.getByRole('button', { name: button }))
+    expect(confirm).toHaveBeenCalledTimes(2)
+    if (route === 'relation') {
+      expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: goal.id, inspector: true, activeAction: null })
+      expect(screen.getByRole('complementary', { name: '任务检查器：目标 B' })).toBeInTheDocument()
+    } else {
+      expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: task.id, view: 'history', inspector: false, activeAction: null })
+      expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument()
+    }
+  })
+
+  it('falls back to a remounted execution row instead of focusing a detached origin row', async () => {
+    const task = makeTask({ id: 'remount-task', title: '重挂载任务', nextAction: '验证焦点' })
+    getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [task], dependencies: [], progressEntries: [] })
+    Element.prototype.scrollIntoView = vi.fn()
+    const user = userEvent.setup()
+    render(<App />)
+
+    const details = await screen.findByRole('button', { name: '查看详情：重挂载任务' })
+    const originalRow = details.closest<HTMLElement>('.execution-row')!
+    await user.click(details)
+    await user.click(screen.getByRole('button', { name: '加入聚焦：重挂载任务' }))
+    const replacementRow = document.querySelector<HTMLElement>('.execution-row[data-task-id="remount-task"]')!
+    expect(replacementRow).not.toBe(originalRow)
+    expect(details.isConnected).toBe(false)
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+
+    await waitFor(() => expect(replacementRow).toHaveFocus())
+    expect(originalRow).not.toHaveFocus()
+  })
+
+  it('returns focus to a Board entry control through the shared openTask path', async () => {
+    const task = makeTask({ id: 'board-task', title: '看板任务', nextAction: '验证看板焦点' })
+    getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [task], dependencies: [], progressEntries: [] })
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 1 项任务')
+    await user.click(screen.getByRole('button', { name: '看板' }))
+    const edit = await screen.findByRole('button', { name: '编辑任务：看板任务' })
+    await user.click(edit)
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+
+    await waitFor(() => expect(edit).toHaveFocus())
   })
 })
 

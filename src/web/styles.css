@@ -1982,7 +1982,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  max-height: calc(100vh - 24px);
+  max-height: calc(100vh - 152px);
   overflow: hidden;
   color: #172033;
   background: #ffffff;
@@ -2511,6 +2511,7 @@ button:disabled {
   .inspector-form-actions button,
   .inspector-section-heading button,
   .inspector-relation-link,
+  .completion-panel button,
   .inspector-section a[href] {
     min-width: 44px;
     min-height: 44px;

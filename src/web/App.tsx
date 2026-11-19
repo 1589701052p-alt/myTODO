@@ -43,6 +43,7 @@ function WorkspaceApp() {
     closeInspector,
     clearFilters,
     updateState,
+    registerSelectionGuard,
   } = useWorkspace()
   const online = useOnlineStatus()
   const scrollPositions = useRef<Partial<Record<string, number>>>({})
@@ -104,7 +105,8 @@ function WorkspaceApp() {
       const origin = inspectorOrigin.current
       inspectorOrigin.current = null
       if (origin) {
-        const row = origin.element?.closest<HTMLElement>('.execution-row')
+        const connectedElement = origin.element?.isConnected ? origin.element : null
+        const row = connectedElement?.closest<HTMLElement>('.execution-row')
           ?? Array.from(document.querySelectorAll<HTMLElement>('.execution-row'))
             .find((candidate) => candidate.dataset.taskId === origin.taskId)
           ?? null
@@ -113,7 +115,7 @@ function WorkspaceApp() {
         if (typeof window.scrollTo === 'function') {
           window.scrollTo({ top: origin.scrollY, behavior: 'auto' })
         }
-        if (origin.element?.isConnected) origin.element.focus({ preventScroll: true })
+        if (connectedElement) connectedElement.focus({ preventScroll: true })
         else if (row) {
           row.focus({ preventScroll: true })
           if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -137,6 +139,8 @@ function WorkspaceApp() {
   const visibleTaskIds = useMemo(() => new Set(visibleTasks.map((task) => task.id)), [visibleTasks])
 
   const openTask = useCallback((taskId: string) => {
+    const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    capturedInspectorOrigin.current = { taskId, element: activeElement, scrollY: window.scrollY }
     selectTask(taskId, { inspector: true, action: 'details' })
   }, [selectTask])
 
@@ -229,14 +233,21 @@ function WorkspaceApp() {
                 submitCommand={workbench.submitCommand}
                 submitting={workbench.submitting}
                 commandError={workbench.errorKind === 'command' ? workbench.error : null}
-                onActionChange={(action) => updateState((current) => ({
-                  ...current, inspector: true, activeAction: action,
-                }), { replace: true })}
+                registerSelectionGuard={registerSelectionGuard}
+                onActionChange={(action) => {
+                  const expectedTaskId = state.selectedTask
+                  const expectedAction = state.activeAction
+                  updateState((current) => {
+                    if (!current.inspector || current.selectedTask !== expectedTaskId
+                      || current.activeAction !== expectedAction) return current
+                    return { ...current, inspector: true, activeAction: action }
+                  }, { replace: true })
+                }}
                 onClose={closeInspector}
                 onSelectTask={(taskId) => selectTask(taskId, { inspector: true, action: null })}
                 onShowHistory={() => updateState((current) => ({
                   ...current, view: 'history', inspector: false, activeAction: null,
-                }))}
+                }), { guardSelection: true })}
               />
             )}
           </div>

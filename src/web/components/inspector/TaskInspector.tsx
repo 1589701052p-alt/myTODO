@@ -4,6 +4,7 @@ import type { Task, WorkspaceSnapshot } from '../../../shared/model'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
 import { formatTaskTitle } from '../../view-models/task-display'
 import type { WorkspaceAction } from '../../workspace/types'
+import type { WorkspaceSelectionGuard } from '../../workspace/WorkspaceContext'
 import { InspectorActivity } from './InspectorActivity'
 import { InspectorOverview } from './InspectorOverview'
 import { InspectorProgress } from './InspectorProgress'
@@ -22,6 +23,7 @@ export interface TaskInspectorProps {
   onClose: () => void
   onSelectTask: (taskId: string) => void
   onShowHistory: () => void
+  registerSelectionGuard?: (guard: WorkspaceSelectionGuard) => () => void
 }
 
 const quickActions: Array<{ action: Exclude<WorkspaceAction, 'details'>; label: string }> = [
@@ -41,9 +43,17 @@ export function TaskInspector({
   onClose,
   onSelectTask,
   onShowHistory,
+  registerSelectionGuard,
 }: TaskInspectorProps) {
   const [dirty, setDirty] = useState(false)
   const formRef = useRef<HTMLFormElement | null>(null)
+  const dirtyRef = useRef(dirty)
+  const mountedRef = useRef(false)
+  const identityRef = useRef<{ taskId: string | null; action: WorkspaceAction | null }>({
+    taskId: null, action: null,
+  })
+  dirtyRef.current = dirty
+  identityRef.current = { taskId: task?.id ?? null, action: activeAction }
   const title = task ? formatTaskTitle(task) : '任务检查器'
   const summary = useMemo(() => task ? summarizeTaskProgress(snapshot, task.id) : null, [snapshot, task])
   const entries = useMemo(() => task
@@ -53,6 +63,15 @@ export function TaskInspector({
   const registerForm = useCallback((form: HTMLFormElement | null) => {
     formRef.current = form
   }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  useEffect(() => registerSelectionGuard?.(() => {
+    return !dirtyRef.current || window.confirm('当前操作有未保存修改，确定放弃吗？')
+  }), [registerSelectionGuard])
 
   useEffect(() => {
     setDirty(false)
@@ -86,6 +105,13 @@ export function TaskInspector({
     if (!confirmDiscard()) return
     setDirty(false)
     onClose()
+  }
+
+  const handleSaved = (taskId: string, action: WorkspaceAction) => {
+    const current = identityRef.current
+    if (!mountedRef.current || current.taskId !== taskId || current.action !== action) return
+    setDirty(false)
+    onActionChange(null)
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -148,10 +174,7 @@ export function TaskInspector({
                 submitCommand={submitCommand}
                 submitting={submitting}
                 onCancel={() => changeAction(null)}
-                onSaved={() => {
-                  setDirty(false)
-                  onActionChange(null)
-                }}
+                onSaved={() => handleSaved(task.id, activeAction)}
                 onDirtyChange={setDirty}
                 registerForm={registerForm}
               />
@@ -163,10 +186,7 @@ export function TaskInspector({
                 submitCommand={submitCommand}
                 submitting={submitting}
                 onCancel={() => changeAction(null)}
-                onSaved={() => {
-                  setDirty(false)
-                  onActionChange(null)
-                }}
+                onSaved={() => handleSaved(task.id, activeAction)}
                 onDirtyChange={setDirty}
                 registerForm={registerForm}
               />

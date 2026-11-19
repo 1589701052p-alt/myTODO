@@ -126,7 +126,7 @@ export function InspectorProgress({
           {needsOverride && (
             <label>
               完成覆盖原因
-              <textarea value={overrideReason} onChange={(event) => {
+              <textarea disabled={pending} value={overrideReason} onChange={(event) => {
                 setOverrideReason(event.target.value)
                 setCompletionError('')
                 setNotice('')

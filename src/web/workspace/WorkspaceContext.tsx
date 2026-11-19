@@ -37,7 +37,13 @@ type WorkspaceStateUpdate = Partial<WorkspaceViewState>
 
 interface UpdateOptions {
   replace?: boolean
+  guardSelection?: boolean
 }
+
+export type WorkspaceSelectionGuard = (
+  next: WorkspaceViewState,
+  current: WorkspaceViewState,
+) => boolean
 
 export interface SelectTaskOptions {
   inspector?: boolean
@@ -54,6 +60,7 @@ export interface WorkspaceContextValue {
   preferences: WorkspacePreferences
   preferenceError: string | null
   updateState: (update: WorkspaceStateUpdate, options?: UpdateOptions) => void
+  registerSelectionGuard: (guard: WorkspaceSelectionGuard) => () => void
   setView: (view: WorkspaceView) => void
   setSearch: (search: string) => void
   setFilter: (filter: Partial<FilterState>) => void
@@ -121,10 +128,18 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
   const [preferenceError, setPreferenceError] = useState<string | null>(null)
   const stateRef = useRef(state)
   const preferencesRef = useRef(preferences)
+  const selectionGuardRef = useRef<WorkspaceSelectionGuard | null>(null)
 
   const updateState = useCallback((update: WorkspaceStateUpdate, options: UpdateOptions = {}) => {
     const current = stateRef.current
     const next = typeof update === 'function' ? update(current) : { ...current, ...update }
+    const replacesSelection = current.inspector && (
+      current.selectedTask !== next.selectedTask
+      || current.inspector !== next.inspector
+      || current.activeAction !== next.activeAction
+    )
+    if (options.guardSelection && replacesSelection && selectionGuardRef.current
+      && !selectionGuardRef.current(next, current)) return
     stateRef.current = next
     setState(next)
 
@@ -134,6 +149,13 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     if (nextUrl === currentUrl) return
     const method = options.replace ? 'replaceState' : 'pushState'
     window.history[method](null, '', nextUrl)
+  }, [])
+
+  const registerSelectionGuard = useCallback((guard: WorkspaceSelectionGuard) => {
+    selectionGuardRef.current = guard
+    return () => {
+      if (selectionGuardRef.current === guard) selectionGuardRef.current = null
+    }
   }, [])
 
   useEffect(() => {
@@ -188,7 +210,7 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
       selectedTask,
       inspector,
       activeAction: inspector ? options.action ?? null : null,
-    }))
+    }), { guardSelection: true })
   }, [updateState])
 
   const closeInspector = useCallback(() => {
@@ -269,6 +291,7 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     preferences,
     preferenceError,
     updateState,
+    registerSelectionGuard,
     setView,
     setSearch,
     setFilter,
@@ -289,6 +312,7 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     preferences,
     preferenceError,
     updateState,
+    registerSelectionGuard,
     setView,
     setSearch,
     setFilter,

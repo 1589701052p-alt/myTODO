@@ -42,6 +42,7 @@ function ProgressForm(props: ActionFormProps) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
+  const controlsDisabled = pending
 
   useEffect(() => {
     if (!stageTouched) setStageId(task.stageId)
@@ -72,7 +73,7 @@ function ProgressForm(props: ActionFormProps) {
     <form ref={registerForm} className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
       <label>
         汇报所达阶段
-        <select value={stageId} onChange={(event) => {
+        <select value={stageId} disabled={controlsDisabled} onChange={(event) => {
           setStageTouched(true)
           setStageId(event.target.value)
           setNotice('')
@@ -80,14 +81,14 @@ function ProgressForm(props: ActionFormProps) {
       </label>
       <label>
         汇报说明
-        <textarea required autoFocus value={summary} onChange={(event) => {
+        <textarea required autoFocus disabled={controlsDisabled} value={summary} onChange={(event) => {
           setSummary(event.target.value)
           setError('')
           setNotice('')
         }} />
       </label>
       <label className="inspector-checkbox-label">
-        <input type="checkbox" checked={moveToStage} onChange={(event) => setMoveToStage(event.target.checked)} />
+        <input type="checkbox" checked={moveToStage} disabled={controlsDisabled} onChange={(event) => setMoveToStage(event.target.checked)} />
         按汇报更新任务阶段
       </label>
       {error && <p className="field-error" role="alert">{error}</p>}
@@ -121,6 +122,7 @@ function EvidenceForm(props: ActionFormProps) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
+  const controlsDisabled = pending
 
   useEffect(() => {
     if (!stageTouched) setStageId(task.stageId)
@@ -174,17 +176,17 @@ function EvidenceForm(props: ActionFormProps) {
 
   return (
     <form ref={registerForm} className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
-      <label>证据说明<textarea required autoFocus value={summary} onChange={(event) => { setSummary(event.target.value); clearMessages() }} /></label>
-      <label>证据来源<input required value={label} onChange={(event) => { setLabel(event.target.value); clearMessages() }} placeholder="例如：CI 构建 #99" /></label>
-      <label>来源类型<select value={kind} onChange={(event) => setKind(event.target.value as ExternalRef['kind'])}>
+      <label>证据说明<textarea required autoFocus disabled={controlsDisabled} value={summary} onChange={(event) => { setSummary(event.target.value); clearMessages() }} /></label>
+      <label>证据来源<input required disabled={controlsDisabled} value={label} onChange={(event) => { setLabel(event.target.value); clearMessages() }} placeholder="例如：CI 构建 #99" /></label>
+      <label>来源类型<select value={kind} disabled={controlsDisabled} onChange={(event) => setKind(event.target.value as ExternalRef['kind'])}>
         <option value="ci">CI / 流水线</option><option value="merge-request">合并请求</option>
         <option value="repository">代码仓库</option><option value="other">其他来源</option>
       </select></label>
-      <label>外部链接<input type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://…" /></label>
-      <label>外部编号<input value={externalId} onChange={(event) => setExternalId(event.target.value)} /></label>
-      <label>证据观察时间<input type="datetime-local" required value={observedAt} onChange={(event) => setObservedAt(event.target.value)} /></label>
-      <label>证据所达阶段<select value={stageId} onChange={(event) => { setStageTouched(true); setStageId(event.target.value) }}><StageOptions task={task} /></select></label>
-      <label className="inspector-checkbox-label"><input type="checkbox" checked={moveToStage} onChange={(event) => setMoveToStage(event.target.checked)} />按证据更新任务阶段</label>
+      <label>外部链接<input type="url" disabled={controlsDisabled} value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://…" /></label>
+      <label>外部编号<input disabled={controlsDisabled} value={externalId} onChange={(event) => setExternalId(event.target.value)} /></label>
+      <label>证据观察时间<input type="datetime-local" required disabled={controlsDisabled} value={observedAt} onChange={(event) => setObservedAt(event.target.value)} /></label>
+      <label>证据所达阶段<select value={stageId} disabled={controlsDisabled} onChange={(event) => { setStageTouched(true); setStageId(event.target.value) }}><StageOptions task={task} /></select></label>
+      <label className="inspector-checkbox-label"><input type="checkbox" checked={moveToStage} disabled={controlsDisabled} onChange={(event) => setMoveToStage(event.target.checked)} />按证据更新任务阶段</label>
       <p className="inspector-field-help">观察时间按当前浏览器时区转换并保存为带时区的 ISO 时间。</p>
       {error && <p className="field-error" role="alert">{error}</p>}
       {notice && <p className="inspector-notice" role="status">{notice}</p>}
@@ -203,6 +205,7 @@ function WaitingForm(props: ActionFormProps) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
+  const controlsDisabled = pending
   const operations = buildTaskEditOperations(openingTask, draft, openingTask.criteria, openingTask.checklist, ['waitingFor'])
   const hasWaiting = hasWaitingInput(draft)
 
@@ -241,10 +244,10 @@ function WaitingForm(props: ActionFormProps) {
 
   return (
     <form ref={registerForm} className="inspector-action-form" noValidate={hasWaiting} onSubmit={(event) => { void save(event) }}>
-      <label>等待对象<input required={hasWaiting} autoFocus value={draft.waitingPerson} onChange={(event) => update('waitingPerson', event.target.value)} /></label>
-      <label>等待开始<input type="date" required={hasWaiting} value={draft.waitingSince} onChange={(event) => update('waitingSince', event.target.value)} /></label>
-      <label>下次跟进<input type="date" value={draft.waitingNextFollowUp} onChange={(event) => update('waitingNextFollowUp', event.target.value)} /></label>
-      <label>等待说明<textarea value={draft.waitingNote} onChange={(event) => update('waitingNote', event.target.value)} /></label>
+      <label>等待对象<input required={hasWaiting} autoFocus disabled={controlsDisabled} value={draft.waitingPerson} onChange={(event) => update('waitingPerson', event.target.value)} /></label>
+      <label>等待开始<input type="date" required={hasWaiting} disabled={controlsDisabled} value={draft.waitingSince} onChange={(event) => update('waitingSince', event.target.value)} /></label>
+      <label>下次跟进<input type="date" disabled={controlsDisabled} value={draft.waitingNextFollowUp} onChange={(event) => update('waitingNextFollowUp', event.target.value)} /></label>
+      <label>等待说明<textarea disabled={controlsDisabled} value={draft.waitingNote} onChange={(event) => update('waitingNote', event.target.value)} /></label>
       <p className="inspector-field-help">清空全部等待字段后保存，即可解除外部等待。</p>
       {error && <p className="field-error" role="alert">{error}</p>}
       {notice && <p className="inspector-notice" role="status">{notice}</p>}

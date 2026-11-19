@@ -1,11 +1,17 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
-async function openWorkspace(page: Page, width: number, height: number, url = '/') {
+async function openWorkspace(
+  page: Page,
+  width: number,
+  height: number,
+  url = '/',
+  snapshot: typeof populatedExecutionSnapshot = populatedExecutionSnapshot,
+) {
   await page.route('**/api/snapshot', async (route) => {
     await route.fulfill({
       contentType: 'application/json',
-      body: JSON.stringify(populatedExecutionSnapshot),
+      body: JSON.stringify(snapshot),
     })
   })
   await page.setViewportSize({ width, height })
@@ -128,6 +134,83 @@ test('keeps the narrow desktop dock boundary free of root and body overflow', as
   expect.soft(measurements.inspector?.right ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1100)
   expect(pageErrors).toEqual([])
 })
+
+test('measures the real owner completion control in the mobile default reading view', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  const acceptanceSnapshot = {
+    ...populatedExecutionSnapshot,
+    tasks: populatedExecutionSnapshot.tasks.map((task) => task.id === 'layout-task-1'
+      ? {
+          ...task,
+          stageId: 'acceptance',
+          criteria: [{ id: 'mobile-required', text: '所有者验收条件', required: true, satisfied: false }],
+        }
+      : task),
+  }
+  await openWorkspace(
+    page,
+    390,
+    844,
+    '/?selected=layout-task-1&inspector=1',
+    acceptanceSnapshot,
+  )
+  const completion = page.getByRole('button', { name: '确认完成' })
+  await completion.scrollIntoViewIfNeeded()
+  await expect(completion).toBeVisible()
+  const bounds = await completion.boundingBox()
+  expect(bounds).not.toBeNull()
+  const measurements = {
+    viewport: { width: 390, height: 844 },
+    completion: bounds,
+    rootWidth: await page.evaluate(() => document.documentElement.scrollWidth),
+    bodyWidth: await page.evaluate(() => document.body.scrollWidth),
+  }
+  await attachMeasurements(testInfo, 'mobile-owner-completion-measurements', measurements)
+  await page.screenshot({ path: testInfo.outputPath('inspector-mobile-owner-completion-390x844.png') })
+  expect(bounds!.width).toBeGreaterThanOrEqual(44)
+  expect(bounds!.height).toBeGreaterThanOrEqual(44)
+  expect(measurements.rootWidth).toBeLessThanOrEqual(390)
+  expect(measurements.bodyWidth).toBeLessThanOrEqual(390)
+  expect(pageErrors).toEqual([])
+})
+
+for (const scenario of [
+  { view: '看板', slug: 'board' },
+  { view: '任务地图', slug: 'map' },
+  { view: '甘特图', slug: 'gantt' },
+]) {
+  test(`keeps a populated ${scenario.view} default inspector inside the desktop viewport`, async ({ page }, testInfo) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+    await openWorkspace(page, 1100, 900, `/?view=${scenario.slug}&selected=layout-task-1&inspector=1`)
+    await expect(page.getByRole('heading', { name: '真实进展、执行与验收' })).toBeVisible()
+
+    const measurements = await measureInspector(page)
+    const scrolling = await page.locator('.inspector-content').evaluate((content) => {
+      const maximum = content.scrollHeight - content.clientHeight
+      content.scrollTop = content.scrollHeight
+      return {
+        clientHeight: content.clientHeight,
+        scrollHeight: content.scrollHeight,
+        maximum,
+        reachedScrollTop: content.scrollTop,
+      }
+    })
+    await attachMeasurements(testInfo, `${scenario.slug}-default-inspector-measurements`, { ...measurements, scrolling })
+    if (scenario.slug === 'board') {
+      await page.locator('.inspector-content').evaluate((content) => { content.scrollTop = 0 })
+      await page.screenshot({ path: testInfo.outputPath('inspector-board-default-1100x900.png') })
+    }
+
+    expect.soft(measurements.rootWidth).toBeLessThanOrEqual(1100)
+    expect.soft(measurements.bodyWidth).toBeLessThanOrEqual(1100)
+    expect.soft(measurements.inspector?.bottom ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(900)
+    expect.soft(scrolling.maximum).toBeGreaterThan(0)
+    expect.soft(scrolling.reachedScrollTop).toBe(scrolling.maximum)
+    expect(pageErrors).toEqual([])
+  })
+}
 
 test('restores every URL-selected inspector action after reload', async ({ page }) => {
   const pageErrors: string[] = []

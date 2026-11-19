@@ -48,7 +48,7 @@ export function BoardColumn({
         <h4>{label}</h4>
         <p><span>{tasks.length} 项</span><span>WIP {wip}</span></p>
       </div>
-      <div className="board-column-cards">
+      <div className="board-column-cards" data-workspace-scroller={`board-column:${workflowId}:${stageId}`}>
         {tasks.length === 0 ? <p className="empty-column">暂无叶子任务</p> : tasks.map((task) => (
           <BoardCard
             key={task.id}

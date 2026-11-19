@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { buildGantt, type GanttConflict } from '../../shared/gantt'
 import type { Dependency, Task, WorkspaceSnapshot } from '../../shared/model'
 import { GanttTaskList, type GanttTaskEntry } from '../components/GanttTaskList'
@@ -117,8 +117,31 @@ const ZOOM_OPTIONS: ReadonlyArray<{ id: GanttZoom; label: string }> = [
   { id: 'month', label: '按月显示' },
 ]
 
+const GANTT_ZOOM_STORAGE_KEY = 'local-workbench.gantt-zoom.v1'
+
+function loadZoom(): GanttZoom {
+  if (typeof window === 'undefined') return 'day'
+  try {
+    const raw = window.sessionStorage.getItem(GANTT_ZOOM_STORAGE_KEY)
+    if (!raw) return 'day'
+    const value = JSON.parse(raw) as { version?: unknown; zoom?: unknown }
+    return value.version === 1 && ZOOM_OPTIONS.some((option) => option.id === value.zoom)
+      ? value.zoom as GanttZoom
+      : 'day'
+  } catch {
+    return 'day'
+  }
+}
+
 export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask }: GanttViewProps) {
-  const [zoom, setZoom] = useState<GanttZoom>('day')
+  const [zoom, setZoom] = useState<GanttZoom>(loadZoom)
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(GANTT_ZOOM_STORAGE_KEY, JSON.stringify({ version: 1, zoom }))
+    } catch {
+      // Zoom remains usable for this mounted view when session storage is unavailable.
+    }
+  }, [zoom])
   const projection = useMemo(() => buildGantt(snapshot), [snapshot])
   const layout = useMemo(() => computeGanttLayout(projection.rows, zoom), [projection, zoom])
   const eligible = (taskId: string) => visibleTaskIds === undefined || visibleTaskIds.has(taskId)
@@ -190,6 +213,7 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
         className="gantt-planning-scroll"
         role="region"
         aria-label="可滚动甘特规划区"
+        data-workspace-scroller="gantt-planning"
         tabIndex={0}
       >
         <div className="gantt-planning-grid" style={gridStyle}>

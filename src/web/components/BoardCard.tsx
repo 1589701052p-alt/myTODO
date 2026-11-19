@@ -105,6 +105,8 @@ export function BoardCard({
       aria-label={`任务卡片：${title}`}
       aria-current={selected ? 'true' : undefined}
       data-task-id={task.id}
+      data-primary-task={task.id}
+      tabIndex={0}
       data-selected={selected ? 'true' : undefined}
     >
       <div className="board-card-heading">

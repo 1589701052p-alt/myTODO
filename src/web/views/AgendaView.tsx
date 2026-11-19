@@ -22,6 +22,7 @@ import { useWorkspace } from '../workspace/WorkspaceContext'
 export interface AgendaViewProps {
   snapshot: WorkspaceSnapshot
   visibleTaskIds?: ReadonlySet<string>
+  showCompareTray?: boolean
 }
 
 const WIP_LIMIT_STORAGE_KEY = 'local-workbench.agenda.wip-limit'
@@ -187,7 +188,7 @@ function ExecutionSection({ title, regionLabel, rows, onToggleFocus, collapsible
   )
 }
 
-export function AgendaView({ snapshot, visibleTaskIds }: AgendaViewProps) {
+export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true }: AgendaViewProps) {
   const { preferences, setTaskFocused } = useWorkspace()
   const viewRef = useRef<HTMLElement>(null)
   const pendingFocusTaskId = useRef<string | null>(null)
@@ -258,7 +259,7 @@ export function AgendaView({ snapshot, visibleTaskIds }: AgendaViewProps) {
           当前聚焦为 {sections.focus.length} 项，超过 WIP 上限 {wipLimit} 项；请减少并行，其他工作仍保留在下方清单中。
         </p>
       )}
-      <CompareTray snapshot={snapshot} />
+      {showCompareTray && <CompareTray snapshot={snapshot} />}
       {rowCount > 0 && (
         <div className="execution-column-header" aria-hidden="true">
           <span>现场</span><span>任务 / 目标</span><span>阶段</span><span>下一行动 / 验收</span>

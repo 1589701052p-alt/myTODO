@@ -137,7 +137,7 @@ export function BoardView({
             return (
               <section className="board-workflow" aria-label={`${workflow.label}看板`} key={workflowId}>
                 <h3>{workflow.label}</h3>
-                <div className="board-stages" tabIndex={0} aria-label={`${workflow.label}阶段横向滚动区`}>
+                <div className="board-stages" tabIndex={0} aria-label={`${workflow.label}阶段横向滚动区`} data-workspace-scroller={`board-stages:${workflowId}`}>
                   {workflow.stages.map((stage) => {
                     const tasks = visibleLeaves.filter((task) => task.templateId === workflowId && task.stageId === stage.id)
                     if (hideEmpty && tasks.length === 0) return null

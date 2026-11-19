@@ -114,6 +114,8 @@ export function GoalTreeNode({
       <article
         id={articleId}
         className={`map-node${hasChildren ? ' is-goal' : ' is-leaf'}${selected ? ' is-selected' : ''}`}
+        data-primary-task={filteredOut ? undefined : task.id}
+        tabIndex={filteredOut ? undefined : 0}
         aria-label={`地图节点：${title}`}
       >
         <div className="map-node-heading">

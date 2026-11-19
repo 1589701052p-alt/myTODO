@@ -3012,6 +3012,173 @@ button:disabled {
   }
 }
 
+/* Read-only aligned comparison. The labeled scroller owns small-screen overflow. */
+.comparison-view {
+  position: fixed;
+  z-index: 120;
+  inset: 24px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 1392px;
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  overflow: hidden;
+  color: #172033;
+  background: #ffffff;
+  border: 1px solid #9eb5dc;
+  border-radius: 14px;
+  box-shadow: 0 24px 72px rgb(23 32 51 / 28%);
+}
+
+.comparison-header {
+  display: flex;
+  align-items: flex-start;
+  flex: none;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  background: #f4f6fa;
+  border-bottom: 1px solid #dce3ee;
+}
+
+.comparison-header h2,
+.comparison-header p {
+  margin: 0;
+}
+
+.comparison-header p:not(.view-kicker) {
+  max-width: 80ch;
+  margin-top: 6px;
+  color: #52637e;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.comparison-close {
+  flex: none;
+  min-width: 64px;
+  min-height: 44px;
+}
+
+.comparison-scroller {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.comparison-scroller:focus-visible,
+.comparison-view button:focus-visible {
+  outline: 3px solid #739dd2;
+  outline-offset: -3px;
+}
+
+.comparison-table {
+  width: 100%;
+  min-width: 920px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.comparison-table caption {
+  padding: 10px 16px;
+  color: #52637e;
+  text-align: left;
+}
+
+.comparison-table th,
+.comparison-table td {
+  min-width: 0;
+  padding: 12px 14px;
+  vertical-align: top;
+  border-right: 1px solid #e0e5ee;
+  border-bottom: 1px solid #e0e5ee;
+  overflow-wrap: anywhere;
+}
+
+.comparison-table th:last-child,
+.comparison-table td:last-child {
+  border-right: 0;
+}
+
+.comparison-table thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  color: #183d78;
+  background: #edf3fb;
+  text-align: left;
+}
+
+.comparison-table thead th:first-child,
+.comparison-table tbody th {
+  width: 148px;
+}
+
+.comparison-table tbody th {
+  color: #33425e;
+  background: #f8fafc;
+  text-align: left;
+}
+
+.comparison-table td[data-different="true"] {
+  background: #fff8e7;
+  box-shadow: inset 3px 0 #9b650d;
+}
+
+.comparison-difference {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  color: #75500b;
+  background: #fff3cf;
+  border: 1px solid #d7b34a;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.compare-tray .comparison-open {
+  min-height: 36px;
+  padding: 6px 10px;
+}
+
+@media (max-width: 800px) {
+  .comparison-view {
+    inset: 0;
+    width: 100vw;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .comparison-header {
+    padding: 12px;
+  }
+
+  .comparison-header h2 {
+    font-size: 20px;
+  }
+
+  .comparison-header p:not(.view-kicker) {
+    font-size: 12px;
+  }
+
+  .compare-tray .comparison-open {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .comparison-table {
+    min-width: 860px;
+  }
+}
+
 /* Task inspector: desktop dock, compact list context, and mobile full-screen details. */
 .workspace-layout,
 .workspace-primary {

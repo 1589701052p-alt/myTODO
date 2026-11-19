@@ -1,0 +1,127 @@
+import type { WorkspaceAction, WorkspaceView } from './types'
+
+export interface WorkspaceShortcutContext {
+  comparisonOpen: boolean
+  inspectorOpen: boolean
+  activeAction: WorkspaceAction | null
+}
+
+export type WorkspaceShortcut =
+  | { type: 'focus-search' }
+  | { type: 'move-focus'; direction: 'next' | 'previous' }
+  | { type: 'open-inspector' }
+  | { type: 'toggle-compare' }
+  | { type: 'switch-view'; view: WorkspaceView }
+  | { type: 'save-section' }
+  | { type: 'close-comparison' }
+  | { type: 'inspector-escape' }
+
+const VIEW_KEYS: Record<string, WorkspaceView> = {
+  '1': 'execution',
+  '2': 'board',
+  '3': 'map',
+  '4': 'gantt',
+  '5': 'history',
+}
+
+export function isEditedTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  if (target instanceof HTMLElement && target.isContentEditable) return true
+  return target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [data-workspace-editable]') !== null
+}
+
+export function resolveWorkspaceShortcut(
+  event: KeyboardEvent,
+  context: WorkspaceShortcutContext,
+): WorkspaceShortcut | null {
+  const key = event.key
+  if ((key === 'Escape' || key === 'Esc') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (context.comparisonOpen) return { type: 'close-comparison' }
+    if (context.inspectorOpen) return { type: 'inspector-escape' }
+    return null
+  }
+  if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 's' && !event.altKey) {
+    return !context.comparisonOpen && context.inspectorOpen && context.activeAction
+      ? { type: 'save-section' }
+      : null
+  }
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || isEditedTarget(event.target)) return null
+  if (key === '/') return { type: 'focus-search' }
+  const view = VIEW_KEYS[key]
+  if (view) return { type: 'switch-view', view }
+  if (context.comparisonOpen) return null
+  if (key === 'j') return { type: 'move-focus', direction: 'next' }
+  if (key === 'k') return { type: 'move-focus', direction: 'previous' }
+  if (key === 'x') return { type: 'toggle-compare' }
+  if (key === 'Enter') return { type: 'open-inspector' }
+  return null
+}
+
+function isVisiblePrimaryTarget(element: HTMLElement): boolean {
+  if (element.closest('[hidden], [aria-hidden="true"]')) return false
+  if (element.closest('details:not([open])')) return false
+  if (element.closest('.task-inspector, .comparison-view')) return false
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const style = window.getComputedStyle(element)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+  }
+  return true
+}
+
+export function getPrimaryTaskTargets(root: ParentNode = document): HTMLElement[] {
+  const scope = root instanceof Document
+    ? root.querySelector('.workspace-view') ?? root
+    : root
+  const result: HTMLElement[] = []
+  const seen = new Set<string>()
+  for (const element of Array.from(scope.querySelectorAll<HTMLElement>('[data-primary-task]'))) {
+    const taskId = element.dataset.primaryTask?.trim()
+    if (!taskId || seen.has(taskId) || !isVisiblePrimaryTarget(element)) continue
+    seen.add(taskId)
+    result.push(element)
+  }
+  return result
+}
+
+export function activePrimaryTaskTarget(root: ParentNode = document): HTMLElement | null {
+  const active = root instanceof Document ? root.activeElement : document.activeElement
+  if (!(active instanceof HTMLElement)) return null
+  const target = active.closest<HTMLElement>('[data-primary-task]')
+  if (!target?.dataset.primaryTask) return null
+  return getPrimaryTaskTargets(root).includes(target) ? target : null
+}
+
+export function focusPrimaryTask(
+  direction: 'next' | 'previous',
+  options: { selectedTaskId?: string | null; currentTaskId?: string | null } = {},
+): HTMLElement | null {
+  const targets = getPrimaryTaskTargets()
+  if (targets.length === 0) return null
+  const active = activePrimaryTaskTarget()
+  const activeIndex = active ? targets.indexOf(active) : -1
+  if (activeIndex >= 0) {
+    const nextIndex = direction === 'next'
+      ? Math.min(targets.length - 1, activeIndex + 1)
+      : Math.max(0, activeIndex - 1)
+    targets[nextIndex].focus({ preventScroll: true })
+    targets[nextIndex].scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    return targets[nextIndex]
+  }
+  const candidates = [options.currentTaskId, options.selectedTaskId]
+  const currentIndex = candidates.findIndex((taskId) => taskId && targets.some((target) => target.dataset.primaryTask === taskId))
+  if (currentIndex >= 0) {
+    const taskId = candidates[currentIndex]
+    const target = targets.find((candidate) => candidate.dataset.primaryTask === taskId)!
+    target.focus({ preventScroll: true })
+    target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    return target
+  }
+  const target = direction === 'next' ? targets[0] : targets[targets.length - 1]
+  target.focus({ preventScroll: true })
+  target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  return target
+}
+
+export function isNativeInteractiveTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('button, a, input, textarea, select, summary, [role="button"], [contenteditable]:not([contenteditable="false"])') !== null
+}

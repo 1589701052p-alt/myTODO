@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { Operation } from '../../../shared/commands'
 import type { Task, WorkspaceSnapshot } from '../../../shared/model'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
@@ -47,11 +47,13 @@ export function TaskInspector({
 }: TaskInspectorProps) {
   const [dirty, setDirty] = useState(false)
   const formRef = useRef<HTMLFormElement | null>(null)
+  const inspectorRef = useRef<HTMLElement | null>(null)
   const dirtyRef = useRef(dirty)
   const mountedRef = useRef(false)
   const identityRef = useRef<{ taskId: string | null; action: WorkspaceAction | null }>({
     taskId: null, action: null,
   })
+  const previousActionRef = useRef<WorkspaceAction | null>(activeAction)
   dirtyRef.current = dirty
   identityRef.current = { taskId: task?.id ?? null, action: activeAction }
   const title = task ? formatTaskTitle(task) : '任务检查器'
@@ -76,6 +78,13 @@ export function TaskInspector({
   useEffect(() => {
     setDirty(false)
   }, [activeAction, task?.id])
+
+  useLayoutEffect(() => {
+    const previousAction = previousActionRef.current
+    previousActionRef.current = activeAction
+    if (!previousAction || activeAction) return
+    inspectorRef.current?.querySelector<HTMLElement>(`[data-inspector-action="${previousAction}"]`)?.focus({ preventScroll: true })
+  }, [activeAction])
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return
@@ -132,6 +141,7 @@ export function TaskInspector({
 
   return (
     <aside
+      ref={inspectorRef}
       className={`task-inspector${activeAction ? ' has-active-action' : ''}`}
       aria-label={task ? `任务检查器：${title}` : '任务检查器'}
       tabIndex={-1}
@@ -159,11 +169,12 @@ export function TaskInspector({
               <button
                 type="button"
                 key={action}
+                data-inspector-action={action}
                 aria-pressed={activeAction === action}
                 onClick={() => changeAction(action)}
               >{label}</button>
             ))}
-            <button type="button" aria-pressed={activeAction === 'details'} onClick={() => changeAction('details')}>编辑详情</button>
+            <button type="button" data-inspector-action="details" aria-pressed={activeAction === 'details'} onClick={() => changeAction('details')}>编辑详情</button>
           </nav>
           <div className="inspector-content">
             {activeAction && activeAction !== 'details' && (

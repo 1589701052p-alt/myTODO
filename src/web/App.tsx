@@ -4,6 +4,8 @@ import { FilterBar } from './components/FilterBar'
 import { StatusMessage } from './components/StatusMessage'
 import { TaskCreateButton } from './components/TaskCreateButton'
 import { HistoryPanel } from './components/HistoryPanel'
+import { CompareTray } from './components/CompareTray'
+import { ComparisonView } from './components/ComparisonView'
 import { TaskInspector } from './components/inspector/TaskInspector'
 import { WORKSPACE_NAV_ITEMS, WorkspaceNav } from './components/WorkspaceNav'
 import { useWorkbench } from './useWorkbench'
@@ -13,7 +15,20 @@ import { GanttView } from './views/GanttView'
 import { TaskMapView } from './views/TaskMapView'
 import { WorkspaceProvider, useWorkspace } from './workspace/WorkspaceContext'
 import { applyTaskFilter } from './workspace/filter-tasks'
-import { DEFAULT_FILTER_STATE } from './workspace/types'
+import { DEFAULT_FILTER_STATE, type WorkspaceView } from './workspace/types'
+import {
+  activePrimaryTaskTarget,
+  focusPrimaryTask,
+  isNativeInteractiveTarget,
+  resolveWorkspaceShortcut,
+} from './workspace/keyboard'
+import {
+  captureViewScroll,
+  loadScrollMemory,
+  restoreViewScroll,
+  saveScrollMemory,
+  type WorkspaceScrollMemory,
+} from './workspace/scroll-memory'
 
 function useOnlineStatus(): boolean {
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine)
@@ -45,10 +60,22 @@ function WorkspaceApp() {
     closeInspector,
     clearFilters,
     updateState,
+    setView,
+    toggleCompareTask,
     registerSelectionGuard,
   } = useWorkspace()
   const online = useOnlineStatus()
-  const scrollPositions = useRef<Partial<Record<string, number>>>({})
+  const [comparisonOpen, setComparisonOpen] = useState(false)
+  const comparisonInvoker = useRef<HTMLElement | null>(null)
+  const wasComparisonOpen = useRef(false)
+  const keyboardTaskByView = useRef<Partial<Record<string, string>>>({})
+  const pendingKeyboardViewFocus = useRef(false)
+  const viewHeadingRef = useRef<HTMLHeadingElement | null>(null)
+  const scrollMemory = useRef<WorkspaceScrollMemory | null>(null)
+  const restoringScene = useRef(false)
+  const stateViewRef = useRef(state.view)
+  stateViewRef.current = state.view
+  if (scrollMemory.current === null) scrollMemory.current = loadScrollMemory()
   const inspectorOrigin = useRef<InspectorOrigin | null>(null)
   const capturedInspectorOrigin = useRef<InspectorOrigin | null>(null)
   const wasInspectorOpen = useRef(false)
@@ -57,14 +84,25 @@ function WorkspaceApp() {
     ? workbench.snapshot.tasks.find((task) => task.id === state.selectedTask) ?? null
     : null
   const inspectorOpen = Boolean(state.inspector && state.selectedTask && workbench.snapshot)
+  const snapshotReady = workbench.snapshot !== null
+  const captureCurrentViewScroll = useCallback(() => {
+    const memory = scrollMemory.current
+    if (!memory) return
+    memory.views[stateViewRef.current] = captureViewScroll()
+    saveScrollMemory(memory)
+  }, [])
+  const changeView = useCallback((view: WorkspaceView) => {
+    captureCurrentViewScroll()
+    setView(view)
+  }, [captureCurrentViewScroll, setView])
 
   useEffect(() => {
     const captureOrigin = (event: Event) => {
       if (!(event.target instanceof HTMLElement)) return
-      const row = event.target.closest<HTMLElement>('.execution-row')
-      if (!row?.dataset.taskId) return
+      const row = event.target.closest<HTMLElement>('[data-primary-task]')
+      if (!row?.dataset.primaryTask) return
       capturedInspectorOrigin.current = {
-        taskId: row.dataset.taskId,
+        taskId: row.dataset.primaryTask,
         element: event.target,
         scrollY: window.scrollY,
       }
@@ -78,17 +116,52 @@ function WorkspaceApp() {
   }, [])
 
   useLayoutEffect(() => {
-    const savedPosition = scrollPositions.current[state.view] ?? 0
-    if (savedPosition > 0 && typeof window.scrollTo === 'function') {
-      window.scrollTo({ top: savedPosition, behavior: 'auto' })
+    const memory = scrollMemory.current
+    if (!snapshotReady || !memory) return
+    const restored = restoreViewScroll(memory, state.view)
+    restoringScene.current = restored
+    let frame: number | null = null
+    const cancelPendingRestore = () => {
+      restoringScene.current = false
+      if (frame !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(frame)
+      frame = null
+    }
+    if (restored && typeof window.requestAnimationFrame === 'function') {
+      frame = window.requestAnimationFrame(() => {
+        frame = null
+        restoreViewScroll(memory, state.view)
+        restoringScene.current = false
+      })
     } else {
-      document.documentElement.scrollTop = 0
-      document.body.scrollTop = 0
+      restoringScene.current = false
     }
+    window.addEventListener('wheel', cancelPendingRestore, { passive: true })
+    window.addEventListener('touchmove', cancelPendingRestore, { passive: true })
+    window.addEventListener('pointerdown', cancelPendingRestore, { passive: true })
+    window.addEventListener('keydown', cancelPendingRestore, true)
     return () => {
-      scrollPositions.current[state.view] = window.scrollY
+      cancelPendingRestore()
+      window.removeEventListener('wheel', cancelPendingRestore)
+      window.removeEventListener('touchmove', cancelPendingRestore)
+      window.removeEventListener('pointerdown', cancelPendingRestore)
+      window.removeEventListener('keydown', cancelPendingRestore, true)
     }
-  }, [state.view])
+  }, [state.view, snapshotReady])
+
+  useEffect(() => {
+    const capture = () => {
+      if (restoringScene.current) return
+      captureCurrentViewScroll()
+    }
+    window.addEventListener('scroll', capture, true)
+    window.addEventListener('pagehide', captureCurrentViewScroll)
+    window.addEventListener('popstate', captureCurrentViewScroll)
+    return () => {
+      window.removeEventListener('scroll', capture, true)
+      window.removeEventListener('pagehide', captureCurrentViewScroll)
+      window.removeEventListener('popstate', captureCurrentViewScroll)
+    }
+  }, [captureCurrentViewScroll])
 
   useLayoutEffect(() => {
     if (inspectorOpen && !wasInspectorOpen.current) {
@@ -99,7 +172,7 @@ function WorkspaceApp() {
       capturedInspectorOrigin.current = null
       inspectorOrigin.current = {
         taskId: state.selectedTask ?? '',
-        element: captured?.element ?? (activeElement?.closest('.execution-row') ? activeElement : null),
+        element: captured?.element ?? (activeElement?.closest('[data-primary-task]') ? activeElement : null),
         scrollY: captured?.scrollY ?? window.scrollY,
       }
     }
@@ -108,13 +181,13 @@ function WorkspaceApp() {
       inspectorOrigin.current = null
       if (origin) {
         const connectedElement = origin.element?.isConnected ? origin.element : null
-        const row = connectedElement?.closest<HTMLElement>('.execution-row')
-          ?? Array.from(document.querySelectorAll<HTMLElement>('.execution-row'))
-            .find((candidate) => candidate.dataset.taskId === origin.taskId)
+        const row = connectedElement?.closest<HTMLElement>('[data-primary-task]')
+          ?? Array.from(document.querySelectorAll<HTMLElement>('[data-primary-task]'))
+            .find((candidate) => candidate.dataset.primaryTask === origin.taskId)
           ?? null
         const disclosure = row?.closest<HTMLDetailsElement>('details')
         if (disclosure && !disclosure.open) disclosure.open = true
-        if (typeof window.scrollTo === 'function') {
+        if (typeof window.scrollTo === 'function' && (origin.scrollY !== 0 || window.scrollY !== 0)) {
           window.scrollTo({ top: origin.scrollY, behavior: 'auto' })
         }
         if (connectedElement) connectedElement.focus({ preventScroll: true })
@@ -143,6 +216,148 @@ function WorkspaceApp() {
     capturedInspectorOrigin.current = { taskId, element: activeElement, scrollY: window.scrollY }
     selectTask(taskId, { inspector: true, action: 'details' })
   }, [selectTask])
+
+  const openComparison = useCallback(() => {
+    comparisonInvoker.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setComparisonOpen(true)
+  }, [])
+
+  const closeComparison = useCallback(() => setComparisonOpen(false), [])
+
+  useEffect(() => {
+    const trackPrimaryFocus = (event: FocusEvent) => {
+      if (!(event.target instanceof HTMLElement)) return
+      const target = event.target.closest<HTMLElement>('[data-primary-task]')
+      const taskId = target?.dataset.primaryTask
+      if (taskId) keyboardTaskByView.current[state.view] = taskId
+    }
+    document.addEventListener('focusin', trackPrimaryFocus)
+    return () => document.removeEventListener('focusin', trackPrimaryFocus)
+  }, [state.view])
+
+  useEffect(() => {
+    const handleKeyboard = (event: KeyboardEvent) => {
+      const command = resolveWorkspaceShortcut(event, {
+        comparisonOpen,
+        inspectorOpen: Boolean(state.inspector),
+        activeAction: state.activeAction,
+      })
+      if (!command) return
+      if (command.type === 'switch-view') {
+        event.preventDefault()
+        event.stopPropagation()
+        pendingKeyboardViewFocus.current = true
+        changeView(command.view)
+        return
+      }
+      if (command.type === 'close-comparison') {
+        event.preventDefault()
+        event.stopPropagation()
+        closeComparison()
+        return
+      }
+      if (command.type === 'inspector-escape') {
+        if (event.target instanceof Element && event.target.closest('.task-inspector')) return
+        const inspector = document.querySelector<HTMLElement>('.task-inspector')
+        const control = state.activeAction
+          ? inspector?.querySelector<HTMLButtonElement>('.inspector-quick-actions button[aria-pressed="true"]')
+          : inspector?.querySelector<HTMLButtonElement>('.inspector-close')
+        if (!control) return
+        event.preventDefault()
+        event.stopPropagation()
+        control.click()
+        return
+      }
+      if (command.type === 'save-section') {
+        const form = document.querySelector<HTMLFormElement>('.task-inspector form.inspector-action-form')
+        if (!form) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.repeat) return
+        const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')
+        if (typeof form.requestSubmit === 'function') form.requestSubmit(submit ?? undefined)
+        else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        return
+      }
+      if (command.type === 'focus-search') {
+        const search = document.querySelector<HTMLInputElement>('.workspace-search input[type="search"]')
+        if (!search) return
+        event.preventDefault()
+        event.stopPropagation()
+        search.focus()
+        search.select()
+        return
+      }
+      if (command.type === 'move-focus') {
+        const target = focusPrimaryTask(command.direction, {
+          selectedTaskId: state.selectedTask,
+          currentTaskId: keyboardTaskByView.current[state.view],
+        })
+        if (!target) return
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      const target = activePrimaryTaskTarget()
+      const taskId = target?.dataset.primaryTask
+      if (!target || !taskId) return
+      if (command.type === 'toggle-compare') {
+        event.preventDefault()
+        event.stopPropagation()
+        toggleCompareTask(taskId)
+        return
+      }
+      if (command.type === 'open-inspector' && !isNativeInteractiveTarget(event.target)) {
+        event.preventDefault()
+        event.stopPropagation()
+        openTask(taskId)
+      }
+    }
+    document.addEventListener('keydown', handleKeyboard, true)
+    return () => document.removeEventListener('keydown', handleKeyboard, true)
+  }, [changeView, closeComparison, comparisonOpen, openTask, state.activeAction, state.inspector, state.selectedTask, state.view, toggleCompareTask])
+
+  useLayoutEffect(() => {
+    if (!workbench.snapshot) return
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const shouldRestoreFocus = pendingKeyboardViewFocus.current
+      || !active
+      || active === document.body
+      || !active.isConnected
+    if (!shouldRestoreFocus) return
+    pendingKeyboardViewFocus.current = false
+    if (comparisonOpen) {
+      document.querySelector<HTMLElement>('.comparison-close')?.focus({ preventScroll: true })
+      return
+    }
+    if (state.view === 'history') {
+      viewHeadingRef.current?.focus({ preventScroll: true })
+      return
+    }
+    focusPrimaryTask('next', {
+      selectedTaskId: state.selectedTask,
+      currentTaskId: keyboardTaskByView.current[state.view],
+    })
+  }, [state.view, workbench.snapshot, comparisonOpen, state.selectedTask])
+
+  useEffect(() => {
+    if (comparisonOpen && (state.compareSet.length < 2 || state.compareSet.length > 4)) {
+      setComparisonOpen(false)
+    }
+  }, [comparisonOpen, state.compareSet.length])
+
+  useLayoutEffect(() => {
+    if (comparisonOpen) {
+      wasComparisonOpen.current = true
+      return
+    }
+    if (!wasComparisonOpen.current) return
+    wasComparisonOpen.current = false
+    const invoker = comparisonInvoker.current
+    comparisonInvoker.current = null
+    if (invoker?.isConnected) invoker.focus({ preventScroll: true })
+    else document.querySelector<HTMLElement>('.comparison-open, [data-primary-task]')?.focus({ preventScroll: true })
+  }, [comparisonOpen])
 
   const retry = () => { void workbench.refresh() }
 
@@ -198,7 +413,7 @@ function WorkspaceApp() {
           />
         )
       case 'execution':
-        return <AgendaView snapshot={workbench.snapshot} visibleTaskIds={visibleTaskIds} />
+        return <AgendaView snapshot={workbench.snapshot} visibleTaskIds={visibleTaskIds} showCompareTray={false} />
     }
   }
 
@@ -206,14 +421,14 @@ function WorkspaceApp() {
     <div className={`app-shell${state.view === 'execution' ? ' execution-shell' : ''}${inspectorOpen ? ' inspector-open' : ''}`}>
       <AppHeader onRefresh={retry} />
       <div className="app-body">
-        <WorkspaceNav />
+        <WorkspaceNav onBeforeViewChange={captureCurrentViewScroll} />
         <main className="app-main">
           <div className={`workspace-layout${inspectorOpen ? ' has-inspector' : ''}`}>
             <div className="workspace-primary">
               <div className="view-heading">
                 <div>
                   <p className="view-kicker">当前工作区</p>
-                  <h2>{activeView.label}</h2>
+                  <h2 ref={viewHeadingRef} tabIndex={-1}>{activeView.label}</h2>
                 </div>
                 {workbench.snapshot && (
                   <div className="view-actions">
@@ -223,6 +438,9 @@ function WorkspaceApp() {
               </div>
 
               {workbench.snapshot && <FilterBar tasks={workbench.snapshot.tasks} />}
+              {workbench.snapshot && (
+                <CompareTray snapshot={workbench.snapshot} onOpenComparison={openComparison} comparisonOpen={comparisonOpen} />
+              )}
 
               <div className="workspace-statuses">
                 {workbench.submitting && <StatusMessage kind="saving" />}
@@ -262,14 +480,20 @@ function WorkspaceApp() {
                 }}
                 onClose={closeInspector}
                 onSelectTask={(taskId) => selectTask(taskId, { inspector: true, action: null })}
-                onShowHistory={() => updateState((current) => ({
-                  ...current, view: 'history', inspector: false, activeAction: null,
-                }), { guardSelection: true })}
+                onShowHistory={() => {
+                  captureCurrentViewScroll()
+                  updateState((current) => ({
+                    ...current, view: 'history', inspector: false, activeAction: null,
+                  }), { guardSelection: true })
+                }}
               />
             )}
           </div>
         </main>
       </div>
+      {comparisonOpen && workbench.snapshot && (
+        <ComparisonView snapshot={workbench.snapshot} taskIds={state.compareSet} onClose={closeComparison} />
+      )}
     </div>
   )
 }

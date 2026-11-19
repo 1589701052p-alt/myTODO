@@ -24,7 +24,7 @@ export function QuickActionButton({ action, title, clarification = false, onActi
       aria-label={`${isClarification ? '补充下一行动' : labels.verb}：${title}`}
       onClick={() => onAction(action)}
     >
-      {isClarification ? '澄清' : labels.short}
+      {isClarification ? '补充下一行动' : labels.short}
     </button>
   )
 }

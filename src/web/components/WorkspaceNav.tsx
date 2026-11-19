@@ -9,7 +9,7 @@ export const WORKSPACE_NAV_ITEMS: ReadonlyArray<{ id: WorkspaceView; label: stri
   { id: 'history', label: '修改历史' },
 ]
 
-export function WorkspaceNav() {
+export function WorkspaceNav({ onBeforeViewChange }: { onBeforeViewChange?: () => void } = {}) {
   const { state, setView } = useWorkspace()
   return (
     <nav className="app-nav" aria-label="主导航">
@@ -19,7 +19,10 @@ export function WorkspaceNav() {
           type="button"
           className={view.id === state.view ? 'nav-button active' : 'nav-button'}
           aria-current={view.id === state.view ? 'page' : undefined}
-          onClick={() => setView(view.id)}
+          onClick={() => {
+            onBeforeViewChange?.()
+            setView(view.id)
+          }}
         >
           {view.label}
         </button>

@@ -62,6 +62,7 @@ export function TaskRow({ data, onToggleFocus }: TaskRowProps) {
     <article
       className={`execution-row${focused ? ' is-focused' : ''}${state.selectedTask === task.id ? ' is-selected' : ''}`}
       data-task-id={task.id}
+      data-primary-task={task.id}
       aria-label={`执行项：${data.title}`}
       aria-keyshortcuts="x"
       tabIndex={0}
@@ -105,7 +106,7 @@ export function TaskRow({ data, onToggleFocus }: TaskRowProps) {
             aria-label={`前置任务：${predecessor.title}`}
             onClick={() => selectTask(predecessor.id, { inspector: true, action: 'details' })}
           >
-            前置：{predecessor.title}
+            前置任务：{predecessor.title}
           </button>
         ))}
         {data.future && task.plannedStart && <small>计划开始：{task.plannedStart}</small>}

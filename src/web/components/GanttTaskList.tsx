@@ -67,6 +67,7 @@ export function GanttTaskList({
                 <button
                   type="button"
                   className="gantt-task-open"
+                  data-primary-task={task.id}
                   aria-label={`打开任务：${title}；${statusText}；${dateText}；${estimateText}`}
                   aria-current={selectedTaskId === task.id ? 'true' : undefined}
                   onClick={() => onOpenTask?.(task.id)}

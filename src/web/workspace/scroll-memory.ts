@@ -1,0 +1,128 @@
+import type { WorkspaceView } from './types'
+
+export const WORKSPACE_SCROLL_STORAGE_KEY = 'local-workbench.workspace-scroll.v1'
+
+export interface ScrollOffset {
+  top: number
+  left: number
+}
+
+export interface ViewScrollScene {
+  window: ScrollOffset
+  scrollers: Record<string, ScrollOffset>
+}
+
+export interface WorkspaceScrollMemory {
+  version: 1
+  views: Partial<Record<WorkspaceView, ViewScrollScene>>
+}
+
+function emptyMemory(): WorkspaceScrollMemory {
+  return { version: 1, views: {} }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function offset(value: unknown): ScrollOffset | null {
+  if (!isRecord(value)) return null
+  const top = value.top
+  const left = value.left
+  if (typeof top !== 'number' || !Number.isFinite(top) || top < 0
+    || typeof left !== 'number' || !Number.isFinite(left) || left < 0) return null
+  return { top, left }
+}
+
+function defaultSessionStorage(): Storage | null {
+  if (typeof window === 'undefined') return null
+  try {
+    return window.sessionStorage
+  } catch {
+    return null
+  }
+}
+
+export function loadScrollMemory(storage?: Storage | null): WorkspaceScrollMemory {
+  const target = storage === undefined ? defaultSessionStorage() : storage
+  if (!target) return emptyMemory()
+  try {
+    const raw = target.getItem(WORKSPACE_SCROLL_STORAGE_KEY)
+    if (!raw) return emptyMemory()
+    const parsed = JSON.parse(raw) as unknown
+    if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.views)) return emptyMemory()
+    const result = emptyMemory()
+    for (const [view, value] of Object.entries(parsed.views)) {
+      if (!['execution', 'board', 'map', 'gantt', 'history'].includes(view) || !isRecord(value)) continue
+      const windowOffset = offset(value.window)
+      if (!windowOffset || !isRecord(value.scrollers)) continue
+      const scrollers: Record<string, ScrollOffset> = {}
+      for (const [key, candidate] of Object.entries(value.scrollers)) {
+        if (!key || key.length > 160) continue
+        const normalized = offset(candidate)
+        if (normalized) scrollers[key] = normalized
+      }
+      result.views[view as WorkspaceView] = { window: windowOffset, scrollers }
+    }
+    return result
+  } catch {
+    return emptyMemory()
+  }
+}
+
+export function saveScrollMemory(memory: WorkspaceScrollMemory, storage?: Storage | null): boolean {
+  const target = storage === undefined ? defaultSessionStorage() : storage
+  if (!target) return false
+  try {
+    target.setItem(WORKSPACE_SCROLL_STORAGE_KEY, JSON.stringify({ version: 1, views: memory.views }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function emptyScrollScene(): ViewScrollScene {
+  return { window: { top: 0, left: 0 }, scrollers: {} }
+}
+
+export function captureViewScroll(root: ParentNode = document): ViewScrollScene {
+  const scene = emptyScrollScene()
+  if (typeof window !== 'undefined') {
+    scene.window = {
+      top: Number.isFinite(window.scrollY) ? Math.max(0, window.scrollY) : 0,
+      left: Number.isFinite(window.scrollX) ? Math.max(0, window.scrollX) : 0,
+    }
+  }
+  for (const element of Array.from(root.querySelectorAll<HTMLElement>('[data-workspace-scroller]'))) {
+    const key = element.dataset.workspaceScroller?.trim()
+    if (!key) continue
+    scene.scrollers[key] = {
+      top: Math.max(0, element.scrollTop),
+      left: Math.max(0, element.scrollLeft),
+    }
+  }
+  return scene
+}
+
+export function restoreViewScroll(
+  memory: WorkspaceScrollMemory,
+  view: WorkspaceView,
+  root: ParentNode = document,
+): boolean {
+  const scene = memory.views[view]
+  if (!scene) return false
+  for (const element of Array.from(root.querySelectorAll<HTMLElement>('[data-workspace-scroller]'))) {
+    const key = element.dataset.workspaceScroller?.trim()
+    const saved = key ? scene.scrollers[key] : undefined
+    if (!saved) continue
+    element.scrollTop = saved.top
+    element.scrollLeft = saved.left
+  }
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function'
+    && (scene.window.top !== window.scrollY || scene.window.left !== window.scrollX)) {
+    const options: ScrollToOptions = { top: scene.window.top, behavior: 'auto' }
+    if (scene.window.left > 0) options.left = scene.window.left
+    window.scrollTo(options)
+  }
+  return true
+}

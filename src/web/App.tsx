@@ -1,126 +1,152 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { AppHeader } from './components/AppHeader'
+import { FilterBar } from './components/FilterBar'
+import { StatusMessage } from './components/StatusMessage'
 import { TaskCreateButton } from './components/TaskCreateButton'
 import { TaskEditor } from './components/TaskEditor'
-import { ExportButtons } from './components/ExportButtons'
 import { HistoryPanel } from './components/HistoryPanel'
+import { WORKSPACE_NAV_ITEMS, WorkspaceNav } from './components/WorkspaceNav'
 import { useWorkbench } from './useWorkbench'
-import { BoardView } from './views/BoardView'
 import { AgendaView } from './views/AgendaView'
-import { TaskMapView } from './views/TaskMapView'
+import { BoardView } from './views/BoardView'
 import { GanttView } from './views/GanttView'
+import { TaskMapView } from './views/TaskMapView'
+import { WorkspaceProvider, useWorkspace } from './workspace/WorkspaceContext'
+import { applyTaskFilter } from './workspace/filter-tasks'
 
-const views = [
-  { id: 'map', label: '任务地图', placeholder: '目标树与任务关系将在这里展示。' },
-  { id: 'board', label: '看板', placeholder: '按工作阶段整理的任务卡片将在这里展示。' },
-  { id: 'agenda', label: '执行清单', placeholder: '现在可以推进、正在等待和受到阻塞的工作将在这里展示。' },
-  { id: 'gantt', label: '甘特图', placeholder: '已有排期和依赖冲突将在这里展示。' },
-  { id: 'history', label: '修改历史', placeholder: '人与 AI 的修改记录将在这里展示。' },
-] as const
+function useOnlineStatus(): boolean {
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine)
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
+  return online
+}
 
-type ViewId = (typeof views)[number]['id']
-
-export default function App() {
-  const [activeViewId, setActiveViewId] = useState<ViewId>('map')
-  const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
+function WorkspaceApp() {
   const workbench = useWorkbench()
-  const activeView = views.find((view) => view.id === activeViewId) ?? views[0]
-  const editingTask = workbench.snapshot?.tasks.find((task) => task.id === editingTaskId) ?? null
+  const {
+    state,
+    preferenceError,
+    selectTask,
+    closeInspector,
+    clearFilters,
+  } = useWorkspace()
+  const online = useOnlineStatus()
+  const scrollPositions = useRef<Partial<Record<string, number>>>({})
+  const activeView = WORKSPACE_NAV_ITEMS.find((view) => view.id === state.view) ?? WORKSPACE_NAV_ITEMS[0]
+
+  useLayoutEffect(() => {
+    const savedPosition = scrollPositions.current[state.view] ?? 0
+    if (savedPosition > 0 && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: savedPosition, behavior: 'auto' })
+    } else {
+      document.documentElement.scrollTop = 0
+      document.body.scrollTop = 0
+    }
+    return () => {
+      scrollPositions.current[state.view] = window.scrollY
+    }
+  }, [state.view])
+
+  const visibleTasks = useMemo(() => {
+    if (!workbench.snapshot) return []
+    const now = new Date()
+    return applyTaskFilter(workbench.snapshot, state, now)
+  }, [workbench.snapshot, state.search, state.filter])
+
+  const visibleSnapshot = useMemo(() => {
+    if (!workbench.snapshot) return null
+    return { ...workbench.snapshot, tasks: visibleTasks }
+  }, [workbench.snapshot, visibleTasks])
+
+  const openTask = useCallback((taskId: string) => {
+    selectTask(taskId, { inspector: true, action: 'details' })
+  }, [selectTask])
+
+  const editingTask = state.inspector && state.selectedTask
+    ? workbench.snapshot?.tasks.find((task) => task.id === state.selectedTask) ?? null
+    : null
+
+  const retry = () => { void workbench.refresh() }
+
+  const renderView = () => {
+    if (!workbench.snapshot) {
+      return workbench.loading
+        ? <StatusMessage kind="loading" />
+        : <StatusMessage kind="load-error" detail={workbench.error ?? undefined} onRetry={retry} />
+    }
+    if (workbench.snapshot.tasks.length === 0) return <StatusMessage kind="empty" />
+    if (state.view !== 'history' && visibleTasks.length === 0) {
+      return <StatusMessage kind="no-results" onClearFilters={clearFilters} />
+    }
+    if (!visibleSnapshot) return null
+
+    switch (state.view) {
+      case 'board':
+        return (
+          <BoardView
+            snapshot={visibleSnapshot}
+            submitCommand={workbench.submitCommand}
+            submitting={workbench.submitting}
+            onEditTask={openTask}
+          />
+        )
+      case 'map':
+        return <TaskMapView snapshot={visibleSnapshot} onEditTask={openTask} />
+      case 'gantt':
+        return <GanttView snapshot={visibleSnapshot} onEditTask={openTask} />
+      case 'history':
+        return (
+          <HistoryPanel
+            submitCommand={workbench.submitCommand}
+            submitting={workbench.submitting}
+            workspaceRevision={workbench.snapshot.revision}
+          />
+        )
+      case 'execution':
+        return <AgendaView snapshot={visibleSnapshot} onEditTask={openTask} />
+    }
+  }
 
   return (
     <div className="app-shell">
-      <header className="app-header">
-        <div>
-          <p className="app-eyebrow">LOCAL WORKBENCH</p>
-          <h1>个人任务工作台</h1>
-        </div>
-        <p className="sync-note">聚焦窗口时同步 · 每 3 秒自动同步</p>
-      </header>
-
+      <AppHeader onRefresh={retry} />
       <div className="app-body">
-        <nav className="app-nav" aria-label="主导航">
-          {views.map((view) => (
-            <button
-              key={view.id}
-              type="button"
-              className={view.id === activeViewId ? 'nav-button active' : 'nav-button'}
-              aria-current={view.id === activeViewId ? 'page' : undefined}
-              onClick={() => setActiveViewId(view.id)}
-            >
-              {view.label}
-            </button>
-          ))}
-        </nav>
-
+        <WorkspaceNav />
         <main className="app-main">
           <div className="view-heading">
             <div>
-              <p className="view-kicker">工作视图</p>
+              <p className="view-kicker">当前工作区</p>
               <h2>{activeView.label}</h2>
             </div>
-            <div className="view-actions">
-              <TaskCreateButton submitCommand={workbench.submitCommand} submitting={workbench.submitting} />
-              <ExportButtons />
-              <button type="button" className="refresh-button" onClick={() => void workbench.refresh()}>
-                立即同步
-              </button>
-            </div>
+            {workbench.snapshot && (
+              <div className="view-actions">
+                <TaskCreateButton submitCommand={workbench.submitCommand} submitting={workbench.submitting} />
+              </div>
+            )}
           </div>
 
-          {workbench.error && (
-            <div className="error-banner" role="alert">
-              <span>{workbench.error}</span>
-              <button type="button" onClick={() => void workbench.refresh()}>重试</button>
-            </div>
-          )}
-          {workbench.submitting && <p role="status">正在保存修改…</p>}
+          {workbench.snapshot && <FilterBar tasks={workbench.snapshot.tasks} />}
 
-          {workbench.snapshot && activeViewId === 'map' ? (
-            <TaskMapView snapshot={workbench.snapshot} onEditTask={setEditingTaskId} />
-          ) : workbench.snapshot && activeViewId === 'board' ? (
-            <BoardView
-              snapshot={workbench.snapshot}
-              submitCommand={workbench.submitCommand}
-              submitting={workbench.submitting}
-              onEditTask={setEditingTaskId}
-            />
-          ) : workbench.snapshot && activeViewId === 'agenda' ? (
-            <AgendaView snapshot={workbench.snapshot} onEditTask={setEditingTaskId} />
-          ) : workbench.snapshot && activeViewId === 'gantt' ? (
-            <GanttView snapshot={workbench.snapshot} onEditTask={setEditingTaskId} />
-          ) : workbench.snapshot && activeViewId === 'history' ? (
-            <HistoryPanel
-              submitCommand={workbench.submitCommand}
-              submitting={workbench.submitting}
-              workspaceRevision={workbench.snapshot.revision}
-            />
-          ) : (
-            <section className="view-placeholder" aria-label={`${activeView.label}内容`}>
-              <p>{activeView.placeholder}</p>
-              {workbench.loading && !workbench.snapshot && (
-                <p role="status">正在加载工作台数据…</p>
-              )}
-              {workbench.snapshot && workbench.snapshot.tasks.length > 0 && (
-                <ul className="task-list" aria-label="任务列表">
-                  {workbench.snapshot.tasks.map((task) => {
-                    const title = task.title || '未命名任务'
-                    return (
-                      <li key={task.id}>
-                        <span>{title}</span>
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          aria-label={`编辑任务：${title}`}
-                          onClick={() => setEditingTaskId(task.id)}
-                        >
-                          编辑
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </section>
-          )}
+          <div className="workspace-statuses">
+            {workbench.submitting && <StatusMessage kind="saving" />}
+            {workbench.error && workbench.errorKind === 'command' && (
+              <StatusMessage kind="save-error" detail={workbench.error} />
+            )}
+            {preferenceError && <StatusMessage kind="preference-save-error" detail={preferenceError} />}
+            {!online && <StatusMessage kind="offline" />}
+            {workbench.error && workbench.errorKind === 'read' && workbench.snapshot && (
+              <StatusMessage kind="stale" detail={workbench.error} onRetry={retry} />
+            )}
+          </div>
+
+          <div className="workspace-view">{renderView()}</div>
           <p className="snapshot-summary">
             当前快照版本：{workbench.snapshot?.revision ?? '无'}，共 {workbench.snapshot?.tasks.length ?? 0} 项任务
           </p>
@@ -131,12 +157,24 @@ export default function App() {
               task={editingTask}
               submitCommand={workbench.submitCommand}
               submitting={workbench.submitting}
-              onSaved={() => setEditingTaskId(null)}
-              onCancel={() => setEditingTaskId(null)}
+              onSaved={closeInspector}
+              onCancel={closeInspector}
             />
           )}
         </main>
       </div>
     </div>
+  )
+}
+
+export interface AppProps {
+  storage?: Storage | null
+}
+
+export default function App({ storage }: AppProps = {}) {
+  return (
+    <WorkspaceProvider storage={storage}>
+      <WorkspaceApp />
+    </WorkspaceProvider>
   )
 }

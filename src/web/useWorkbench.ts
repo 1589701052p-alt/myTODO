@@ -11,13 +11,14 @@ import {
 
 export const REVISION_CONFLICT_MESSAGE = '数据已被其他窗口更新，请重试'
 
-type ErrorKind = 'read' | 'command'
+export type WorkbenchErrorKind = 'read' | 'command'
 
 export interface Workbench {
   snapshot: WorkspaceSnapshot | null
   loading: boolean
   submitting: boolean
   error: string | null
+  errorKind: WorkbenchErrorKind | null
   refresh: () => Promise<void>
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
 }
@@ -31,24 +32,27 @@ export function useWorkbench(): Workbench {
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [errorKind, setErrorKind] = useState<WorkbenchErrorKind | null>(null)
 
   const mountedRef = useRef(false)
   const snapshotRef = useRef<WorkspaceSnapshot | null>(null)
   const readSequenceRef = useRef(0)
-  const errorKindRef = useRef<ErrorKind | null>(null)
+  const errorKindRef = useRef<WorkbenchErrorKind | null>(null)
   const errorGenerationRef = useRef(0)
   const submittingRef = useRef(false)
 
-  const showError = useCallback((kind: ErrorKind, message: string) => {
+  const showError = useCallback((kind: WorkbenchErrorKind, message: string) => {
     if (!mountedRef.current) return
     errorKindRef.current = kind
     errorGenerationRef.current += 1
+    setErrorKind(kind)
     setError(message)
   }, [])
 
   const clearError = useCallback(() => {
     if (!mountedRef.current) return
     errorKindRef.current = null
+    setErrorKind(null)
     setError(null)
   }, [])
 
@@ -139,5 +143,5 @@ export function useWorkbench(): Workbench {
     }
   }, [acceptSnapshot, clearError, refreshSnapshot, showError])
 
-  return { snapshot, loading, submitting, error, refresh, submitCommand }
+  return { snapshot, loading, submitting, error, errorKind, refresh, submitCommand }
 }

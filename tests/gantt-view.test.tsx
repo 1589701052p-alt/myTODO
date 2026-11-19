@@ -38,7 +38,8 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('GanttView', () => {
-  it('renders inclusive read-only SVG bars, unscheduled reasons, and visible conflict explanations', () => {
+  it('renders inclusive read-only bars, integrated unscheduled reasons, and visible conflict explanations', async () => {
+    const user = userEvent.setup()
     render(<GanttView snapshot={snapshot([
       makeTask({
         id: 'scheduled', title: '按期任务', plannedStart: '2026-11-18', plannedEnd: '2026-11-19', estimateMinutes: 120,
@@ -51,23 +52,24 @@ describe('GanttView', () => {
       makeTask({ id: 'reversed', title: '反向日期任务', plannedStart: '2026-05-10', plannedEnd: '2026-05-01' }),
     ])} />)
 
-    expect(screen.getByRole('img', { name: '甘特时间轴' })).toBeInTheDocument()
-    const scheduled = screen.getByRole('article', { name: '已排期任务：按期任务' })
+    expect(screen.getByRole('group', { name: '甘特时间轴' })).toBeInTheDocument()
+    const scheduled = screen.getByRole('listitem', { name: '甘特任务：按期任务' })
     expect(scheduled).toHaveTextContent('2026-11-18 → 2026-11-19（2 天）')
     expect(scheduled).toHaveTextContent('预估：120 分钟')
-    expect(screen.getByRole('img', { name: '甘特时间轴' }).querySelector('[data-task-id="scheduled"]'))
+    expect(screen.getByRole('group', { name: '甘特时间轴' }).querySelector('[data-bar-task-id="scheduled"]'))
       .toHaveAttribute('aria-label', expect.stringContaining('2 天'))
 
-    const unscheduled = screen.getByRole('region', { name: '未排期' })
-    expect(within(unscheduled).getByRole('article', { name: '未排期任务：缺日期任务' }))
+    const taskList = screen.getByRole('list', { name: '甘特任务列表' })
+    expect(within(taskList).getByRole('listitem', { name: '甘特任务：缺日期任务' }))
       .toHaveTextContent('缺少计划开始日期')
-    expect(within(unscheduled).getByRole('article', { name: '未排期任务：缺日期任务' }))
+    expect(within(taskList).getByRole('listitem', { name: '甘特任务：缺日期任务' }))
       .toHaveTextContent('缺少计划结束日期')
-    expect(within(unscheduled).getByRole('article', { name: '未排期任务：坏日期任务' }))
+    expect(within(taskList).getByRole('listitem', { name: '甘特任务：坏日期任务' }))
       .toHaveTextContent('计划开始日期无效：2026-02-30')
-    expect(within(unscheduled).getByRole('article', { name: '未排期任务：反向日期任务' }))
+    expect(within(taskList).getByRole('listitem', { name: '甘特任务：反向日期任务' }))
       .toHaveTextContent('计划开始日期晚于计划结束日期')
 
+    await user.click(screen.getByText(/依赖与冲突导航/))
     const conflicts = screen.getByRole('region', { name: '排期冲突' })
     expect(within(conflicts).getByText(/计划结束 2026-11-22 晚于硬截止 2026-11-21/)).toBeInTheDocument()
     expect(within(conflicts).getByText(/2026-02-30/)).toBeInTheDocument()
@@ -85,7 +87,7 @@ describe('GanttView', () => {
       dependency('suggested-link', 'first', 'suggested', 'ai-suggested'),
     ])} />)
 
-    const timeline = screen.getByRole('img', { name: '甘特时间轴' })
+    const timeline = screen.getByRole('group', { name: '甘特时间轴' })
     expect(timeline.querySelector('[data-dependency-id="confirmed-link"]')).toHaveClass('gantt-dependency', 'confirmed')
     expect(timeline.querySelector('[data-dependency-id="suggested-link"]')).toHaveClass('gantt-dependency', 'suggested')
     expect(timeline.querySelector('[data-dependency-id="suggested-link"]')).toHaveAttribute('stroke-dasharray')
@@ -123,11 +125,11 @@ describe('GanttView', () => {
 
     expect(await screen.findByText('当前快照版本：0，共 1 项任务')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '甘特图' }))
-    const scheduled = screen.getByRole('article', { name: '已排期任务：集成排期' })
+    const scheduled = screen.getByRole('listitem', { name: '甘特任务：集成排期' })
     expect(scheduled).toHaveTextContent('2026-11-18 → 2026-11-18（1 天）')
     expect(screen.queryByText('已有排期和依赖冲突将在这里展示。')).not.toBeInTheDocument()
 
-    await user.click(within(scheduled).getByRole('button', { name: '编辑任务：集成排期' }))
+    await user.click(within(scheduled).getByRole('button', { name: /^打开任务：集成排期/ }))
     const editor = screen.getByRole('region', { name: '编辑任务：集成排期' })
     expect(within(editor).getByLabelText('计划开始')).toHaveValue('2026-11-18')
     expect(within(editor).getByLabelText('计划结束')).toHaveValue('2026-11-18')

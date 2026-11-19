@@ -1,0 +1,238 @@
+// @vitest-environment jsdom
+
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import App from '../src/web/App'
+import { executeCommand, getSnapshot } from '../src/web/api'
+import { GanttView } from '../src/web/views/GanttView'
+import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
+import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
+import { makeTask } from './factories'
+
+vi.mock('../src/web/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/web/api')>()
+  return { ...actual, getSnapshot: vi.fn(), executeCommand: vi.fn() }
+})
+
+const getSnapshotMock = vi.mocked(getSnapshot)
+const executeCommandMock = vi.mocked(executeCommand)
+
+function snapshot(tasks: Task[], dependencies: Dependency[] = []): WorkspaceSnapshot {
+  return { revision: 9, tasks, dependencies, progressEntries: [] }
+}
+
+function dependency(id: string, predecessorId: string, successorId: string, source: Dependency['source'] = 'human-report'): Dependency {
+  return { id, predecessorId, successorId, kind: 'finish-to-start', source, revision: 0 }
+}
+
+function scheduled(id: string, title: string, start: string, end: string, overrides: Partial<Task> = {}): Task {
+  return makeTask({ id, title, plannedStart: start, plannedEnd: end, nextAction: '推进真实工作', ...overrides })
+}
+
+function relationshipFixture() {
+  const predecessor = scheduled('gantt-predecessor', '鉴权前置 MR', '2026-11-01', '2026-11-03')
+  const successor = scheduled('gantt-successor', '集成后续 MR', '2026-11-03', '2026-11-06')
+  return {
+    predecessor,
+    successor,
+    input: snapshot([predecessor, successor], [dependency('confirmed-relation', predecessor.id, successor.id)]),
+  }
+}
+
+beforeEach(() => {
+  getSnapshotMock.mockReset()
+  executeCommandMock.mockReset()
+  window.localStorage.clear()
+  window.history.replaceState(null, '', '/')
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  window.localStorage.clear()
+  window.history.replaceState(null, '', '/')
+})
+
+describe('integrated Gantt task rows and truthful schedule states', () => {
+  it('renders one integrated row per task without legacy duplicate cards or invented unscheduled bars', () => {
+    // Catches reintroducing the static card list and fabricating bars for invalid/missing dates.
+    const input = snapshot([
+      scheduled('scheduled', '有效排期', '2026-11-18', '2026-11-19', { estimateMinutes: 120 }),
+      makeTask({ id: 'missing', title: '缺日期任务', estimateMinutes: 600 }),
+      makeTask({ id: 'invalid', title: '坏日期任务', plannedStart: '2026-02-30', plannedEnd: '2026-03-01' }),
+      makeTask({ id: 'reversed', title: '反向日期任务', plannedStart: '2026-05-10', plannedEnd: '2026-05-01' }),
+    ])
+    const { container } = render(<GanttView snapshot={input} onEditTask={vi.fn()} />)
+
+    const list = screen.getByRole('list', { name: '甘特任务列表' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(4)
+    expect(container.querySelectorAll('.gantt-row-list, .gantt-task-row')).toHaveLength(0)
+    expect(container.querySelectorAll('.gantt-timeline-row')).toHaveLength(4)
+    expect(screen.getAllByRole('button', { name: /^打开任务条：/ })).toHaveLength(1)
+    expect(within(list).getByRole('listitem', { name: '甘特任务：缺日期任务' }))
+      .toHaveTextContent('未排期：缺少计划开始日期；缺少计划结束日期')
+    expect(within(list).getByRole('listitem', { name: '甘特任务：坏日期任务' }))
+      .toHaveTextContent('计划开始日期无效：2026-02-30')
+    expect(within(list).getByRole('listitem', { name: '甘特任务：反向日期任务' }))
+      .toHaveTextContent('计划开始日期晚于计划结束日期')
+    expect(container.querySelector('[data-bar-task-id="missing"]')).toBeNull()
+    expect(container.querySelector('[data-bar-task-id="invalid"]')).toBeNull()
+    expect(container.querySelector('[data-bar-task-id="reversed"]')).toBeNull()
+    expect(screen.getByRole('button', { name: '查看未排期任务：缺日期任务' })).toBeInTheDocument()
+  })
+
+  it('keeps an explicit empty state and an unscheduled-only integrated workspace', () => {
+    // Catches Math.min(...[]) axes and hiding every task when no bars can be drawn.
+    const empty = render(<GanttView snapshot={snapshot([])} />)
+    expect(screen.getByText('暂无任务可显示。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^打开任务条：/ })).not.toBeInTheDocument()
+    empty.unmount()
+
+    render(<GanttView snapshot={snapshot([makeTask({ id: 'only-missing', title: '仅缺日期' })])} />)
+    expect(screen.getByRole('listitem', { name: '甘特任务：仅缺日期' })).toHaveTextContent('未排期')
+    expect(screen.getByText('暂无已排期日期')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '查看未排期任务：仅缺日期' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^打开任务条：/ })).not.toBeInTheDocument()
+  })
+
+  it('changes zoom as UI-only state without changing task dates or workspace URL', async () => {
+    // Catches zoom controls that mutate tasks, URL selection, or use identical tick geometry.
+    const input = snapshot([scheduled('zoom-task', '缩放任务', '2026-11-18', '2026-11-19')])
+    const user = userEvent.setup()
+    render(<GanttView snapshot={input} onEditTask={vi.fn()} />)
+    const originalUrl = window.location.href
+    const initialBar = screen.getByRole('button', { name: /^打开任务条：缩放任务/ })
+    const dayWidth = initialBar.style.width
+
+    await user.click(screen.getByRole('button', { name: '按周显示' }))
+    expect(screen.getByRole('button', { name: '按周显示' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /^打开任务条：缩放任务/ })).not.toHaveStyle({ width: dayWidth })
+    expect(screen.getByText('2026-11-16')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '按月显示' }))
+    expect(screen.getByText('2026-11-01')).toBeInTheDocument()
+    expect(window.location.href).toBe(originalUrl)
+    expect(input.tasks[0]).toMatchObject({ plannedStart: '2026-11-18', plannedEnd: '2026-11-19' })
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  })
+})
+
+describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () => {
+  it('opens the shared callback from native bar Enter/Space and unscheduled detail paths', async () => {
+    // Catches non-focusable SVG rects and a separate editor path for unscheduled rows.
+    const onEditTask = vi.fn()
+    const user = userEvent.setup()
+    render(<GanttView snapshot={snapshot([
+      scheduled('keyboard', '键盘排期', '2026-11-18', '2026-11-19'),
+      makeTask({ id: 'details-missing', title: '键盘未排期' }),
+    ])} onEditTask={onEditTask} />)
+
+    const bar = screen.getByRole('button', { name: /^打开任务条：键盘排期/ })
+    bar.focus()
+    await user.keyboard('{Enter}')
+    expect(onEditTask).toHaveBeenLastCalledWith('keyboard')
+    await user.keyboard(' ')
+    expect(onEditTask).toHaveBeenLastCalledWith('keyboard')
+    expect(onEditTask).toHaveBeenCalledTimes(2)
+    await user.click(screen.getByRole('button', { name: '查看未排期任务：键盘未排期' }))
+    expect(onEditTask).toHaveBeenLastCalledWith('details-missing')
+  })
+
+  it('provides titled textual predecessor, successor, and conflict links with actual target IDs', async () => {
+    // Catches raw-ID labels, SVG-only relationships, and swapped dependency endpoints.
+    const { input } = relationshipFixture()
+    const onEditTask = vi.fn()
+    const user = userEvent.setup()
+    const { container } = render(<GanttView snapshot={input} onEditTask={onEditTask} />)
+
+    await user.click(screen.getByText(/依赖与冲突导航/))
+    await user.click(screen.getByRole('button', { name: '打开前置任务：鉴权前置 MR' }))
+    expect(onEditTask).toHaveBeenLastCalledWith('gantt-predecessor')
+    await user.click(screen.getByRole('button', { name: '打开后续任务：集成后续 MR' }))
+    expect(onEditTask).toHaveBeenLastCalledWith('gantt-successor')
+    await user.click(screen.getByRole('button', { name: '打开冲突任务：集成后续 MR' }))
+    expect(onEditTask).toHaveBeenLastCalledWith('gantt-successor')
+    const conflicts = screen.getByRole('region', { name: '排期冲突' })
+    expect(conflicts).toHaveTextContent('鉴权前置 MR')
+    expect(conflicts).toHaveTextContent('集成后续 MR')
+    expect(container).not.toHaveTextContent('gantt-predecessor')
+    expect(container).not.toHaveTextContent('gantt-successor')
+    expect(container.querySelector('[data-dependency-id="confirmed-relation"]')).toHaveClass('gantt-dependency', 'confirmed', 'conflict')
+  })
+
+  it('filters only row eligibility while retaining full-domain range, conflicts, and titled navigation', async () => {
+    // Catches rebuilding projection truth from a task-stripped snapshot.
+    const { input } = relationshipFixture()
+    const onEditTask = vi.fn()
+    const user = userEvent.setup()
+    render(<GanttView snapshot={input} visibleTaskIds={new Set(['gantt-successor'])} onEditTask={onEditTask} />)
+
+    const list = screen.getByRole('list', { name: '甘特任务列表' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(list).getByRole('listitem', { name: '甘特任务：集成后续 MR' })).toBeInTheDocument()
+    expect(screen.queryByRole('listitem', { name: '甘特任务：鉴权前置 MR' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^打开任务条：鉴权前置 MR/ })).not.toBeInTheDocument()
+    expect(screen.getByText('2026-11-01', { selector: '.gantt-axis-label' })).toBeInTheDocument()
+    await user.click(screen.getByText(/依赖与冲突导航/))
+    expect(screen.getByRole('region', { name: '排期冲突' })).toHaveTextContent('鉴权前置 MR')
+    await user.click(screen.getByRole('button', { name: '打开前置任务：鉴权前置 MR' }))
+    expect(onEditTask).toHaveBeenCalledWith('gantt-predecessor')
+  })
+
+  it('uses the real App Inspector for keyboard entry, dependency/conflict selection, dirty guard, and origin focus', async () => {
+    // Catches an alternate editor or navigation path that bypasses Task 6 selection semantics.
+    const { input } = relationshipFixture()
+    getSnapshotMock.mockResolvedValue(input)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    window.history.replaceState(null, '', '/?view=gantt')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：9，共 2 项任务')
+
+    const successorBar = screen.getByRole('button', { name: /^打开任务条：集成后续 MR/ })
+    successorBar.focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('complementary', { name: '任务检查器：集成后续 MR' })).toBeVisible()
+    expect(screen.getByLabelText('计划开始')).toHaveValue('2026-11-03')
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    await waitFor(() => expect(successorBar).toHaveFocus())
+
+    await user.click(screen.getByText(/依赖与冲突导航/))
+    await user.click(screen.getByRole('button', { name: '打开前置任务：鉴权前置 MR' }))
+    expect(await screen.findByRole('complementary', { name: '任务检查器：鉴权前置 MR' })).toBeVisible()
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'gantt-predecessor', inspector: true })
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+
+    await user.click(successorBar)
+    const title = screen.getByLabelText('任务标题')
+    await user.clear(title)
+    await user.type(title, '尚未保存的后续任务')
+    await user.click(screen.getByRole('button', { name: '打开冲突任务：鉴权前置 MR' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'gantt-successor', activeAction: 'details' })
+    expect(title).toHaveValue('尚未保存的后续任务')
+
+    confirm.mockReturnValue(true)
+    await user.click(screen.getByRole('button', { name: '打开冲突任务：鉴权前置 MR' }))
+    expect(await screen.findByRole('complementary', { name: '任务检查器：鉴权前置 MR' })).toBeVisible()
+  })
+
+  it('passes the full snapshot through App filtering rather than deleting scheduling truth', async () => {
+    // Catches App reverting to visibleSnapshot for Gantt props.
+    const { input } = relationshipFixture()
+    getSnapshotMock.mockResolvedValue(input)
+    window.history.replaceState(null, '', '/?view=gantt&q=集成后续')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：9，共 2 项任务')
+
+    expect(screen.getAllByRole('listitem', { name: /^甘特任务：/ })).toHaveLength(1)
+    expect(screen.getByRole('listitem', { name: '甘特任务：集成后续 MR' })).toBeInTheDocument()
+    expect(screen.getByText('2026-11-01', { selector: '.gantt-axis-label' })).toBeInTheDocument()
+    await user.click(screen.getByText(/依赖与冲突导航/))
+    await user.click(screen.getByRole('button', { name: '打开前置任务：鉴权前置 MR' }))
+    expect(await screen.findByRole('complementary', { name: '任务检查器：鉴权前置 MR' })).toBeVisible()
+  })
+})

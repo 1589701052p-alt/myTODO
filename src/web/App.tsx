@@ -133,11 +133,6 @@ function WorkspaceApp() {
     return applyTaskFilter(workbench.snapshot, state, now)
   }, [workbench.snapshot, state.search, state.filter])
 
-  const visibleSnapshot = useMemo(() => {
-    if (!workbench.snapshot) return null
-    return { ...workbench.snapshot, tasks: visibleTasks }
-  }, [workbench.snapshot, visibleTasks])
-
   const visibleTaskIds = useMemo(() => new Set(visibleTasks.map((task) => task.id)), [visibleTasks])
   const mapFilterActive = state.search.trim().length > 0
     || state.appliedFilterId !== null
@@ -161,8 +156,6 @@ function WorkspaceApp() {
     if (state.view !== 'history' && visibleTasks.length === 0) {
       return <StatusMessage kind="no-results" onClearFilters={clearFilters} />
     }
-    if (!visibleSnapshot) return null
-
     switch (state.view) {
       case 'board':
         return (
@@ -188,7 +181,14 @@ function WorkspaceApp() {
           />
         )
       case 'gantt':
-        return <GanttView snapshot={visibleSnapshot} onEditTask={openTask} />
+        return (
+          <GanttView
+            snapshot={workbench.snapshot}
+            visibleTaskIds={visibleTaskIds}
+            selectedTaskId={state.selectedTask ?? undefined}
+            onEditTask={openTask}
+          />
+        )
       case 'history':
         return (
           <HistoryPanel

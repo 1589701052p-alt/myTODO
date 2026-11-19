@@ -52,7 +52,7 @@ Add availability cases asserting reasons contain `等待` and `前置任务` and
 
 - [ ] **Step 2: Verify RED**
 
-Run `npm test -- tests/availability.test.ts` and `npx playwright test e2e/smoke.spec.ts`.
+Run `npm test -- tests/availability.test.ts` and `npm run e2e -- e2e/smoke.spec.ts`.
 
 Expected: Chinese reasons fail; Playwright is not configured.
 
@@ -62,7 +62,7 @@ Localize every availability reason at the shared source, preserving structured b
 
 - [ ] **Step 4: Verify GREEN**
 
-Run focused unit tests and `npx playwright test e2e/smoke.spec.ts`; expect all pass with system Chrome and no uncaught errors.
+Run focused unit tests and `npm run e2e -- e2e/smoke.spec.ts`; expect all pass with system Chrome and no uncaught errors.
 
 - [ ] **Step 5: Commit**
 
@@ -364,7 +364,7 @@ Seed exactly 120 tasks, 200 confirmed/suggested dependencies, and 600 progress e
 
 - [ ] **Step 2: Verify RED against unvirtualized views**
 
-Run `npx playwright test e2e/scale.spec.ts e2e/accessibility.spec.ts`; expect density/DOM-count or accessibility failures.
+Run `npm run e2e -- e2e/scale.spec.ts e2e/accessibility.spec.ts`; expect density/DOM-count or accessibility failures.
 
 - [ ] **Step 3: Implement bounded rendering and accessibility fixes**
 

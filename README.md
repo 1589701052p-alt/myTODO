@@ -79,3 +79,12 @@ npm test
 ```
 
 The suite includes an end-to-end DMF → KMS/SDF migration scenario using the real in-memory SQLite store, command service, readiness and Gantt projections, JSON/Markdown exports, and owner-safe undo of an AI batch.
+
+Browser tests require installed system Chrome. Provision only Playwright's local FFmpeg/support binaries (never browsers), then run tests through the environment wrapper:
+
+```sh
+npm run e2e:setup
+npm run e2e -- e2e/smoke.spec.ts
+```
+
+`npm run e2e:check` reproduces a fresh support-binary directory, verifies Playwright selects it during module initialization, and checks both the smoke test and retained failure video. It downloads no browsers and removes its temporary probe files afterward.

@@ -12,7 +12,7 @@ import {
   type FilterState,
 } from '../src/web/workspace/types'
 
-const now = new Date(2026, 10, 19, 12, 0, 0)
+const now = new Date('2026-11-19T12:00:00.000Z')
 
 function makeSnapshot(tasks: Task[], progressEntries: ProgressEntry[] = []): WorkspaceSnapshot {
   return { revision: 1, tasks, dependencies: [], progressEntries }
@@ -96,7 +96,8 @@ describe('task search and filters', () => {
     const snapshot = makeSnapshot(
       [stale, fresh, noEvidence, humanOnly],
       [
-        progress('stale-external', 'stale', '2026-11-15T11:59:00.000Z'),
+        // Exactly 3 days and 1 minute old: stale at three days, fresh at four.
+        progress('stale-external', 'stale', '2026-11-16T11:59:00.000Z'),
         progress('fresh-external', 'fresh', '2026-11-18T12:00:00.000Z'),
         progress('stale-human', 'stale', '2026-11-19T11:00:00.000Z', 'human-report'),
         progress('human-only', 'human-only', '2026-11-19T11:00:00.000Z', 'human-report'),

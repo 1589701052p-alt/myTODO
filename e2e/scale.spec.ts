@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import { applyTaskFilter } from '../src/web/workspace/filter-tasks'
 import { buildAgenda } from '../src/shared/agenda'
 import { DEFAULT_WORKSPACE_VIEW_STATE } from '../src/web/workspace/types'
@@ -288,6 +289,102 @@ test('does not let canceled Inspector return or Agenda regroup reveals steal new
   expect(regroup).toEqual({ candidate: candidate.id, activeLabel: '搜索任务', activeTask: null })
 })
 
+test('keeps a newer BODY-active Gantt reveal when the old Inspector origin is unmounted', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openScale(page)
+  await page.locator('.execution-row').first().focus()
+  for (let index = 0; index < 60; index += 1) await page.keyboard.press('j')
+  await settleVirtualMount(page)
+  const origin = await activeTaskId(page)
+  expect(origin).not.toBeNull()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'auto' }))
+  await expect.poll(() => page.locator(`[data-primary-task="${origin}"]`).count()).toBe(0)
+
+  const overlap = await page.evaluate(() => {
+    document.querySelector<HTMLButtonElement>('.task-inspector .inspector-close')!.click()
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    const bodyActive = document.activeElement === document.body
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true, cancelable: true }))
+    return { bodyActive }
+  })
+  await expect(page.locator('.gantt-view')).toBeVisible()
+  await settleVirtualMount(page)
+  await settleVirtualMount(page)
+  await expect.poll(() => activeTaskId(page), { timeout: 10_000 }).not.toBeNull()
+  const result = {
+    origin,
+    overlap,
+    activeTask: await activeTaskId(page),
+    activeTag: await page.evaluate(() => document.activeElement?.tagName ?? null),
+    view: new URL(page.url()).searchParams.get('view'),
+  }
+  await attach(testInfo, 'inspector-return-application-intent', result)
+  expect(overlap.bodyActive).toBe(true)
+  expect(result.view).toBe('gantt')
+  expect(result.activeTask).toBe(origin)
+  expect(pageErrors).toEqual([])
+})
+
+test('keeps a newer BODY-active offscreen j reveal when an Agenda regroup completes', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  const candidate = buildAgenda(scaleSnapshot).ready.at(-1)!.task
+  await page.addInitScript((taskId) => {
+    localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({ version: 1, focusTaskIds: [taskId], savedFilters: [] }))
+  }, candidate.id)
+  await openScale(page)
+  await expect(page.locator(`.execution-row[data-task-id="${candidate.id}"] .focus-toggle`)).toBeVisible()
+  await page.locator('.execution-row').first().focus()
+  for (let index = 0; index < 60; index += 1) await page.keyboard.press('j')
+  await settleVirtualMount(page)
+  const destination = await activeTaskId(page)
+  expect(destination).not.toBeNull()
+  expect(destination).not.toBe(candidate.id)
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'auto' }))
+  await expect(page.locator(`.execution-row[data-task-id="${candidate.id}"] .focus-toggle`)).toBeVisible()
+  await expect.poll(() => page.locator(`[data-primary-task="${destination}"]`).count()).toBe(0)
+  expect(await activeTaskId(page)).toBeNull()
+
+  const overlap = await page.evaluate((taskId) => {
+    const before = document.activeElement === document.body
+    const focusHistory: Array<{ taskId: string | null; className: string; tagName: string }> = []
+    Object.assign(window, { agendaIntentFocusHistory: focusHistory })
+    document.addEventListener('focusin', (event) => {
+      if (!(event.target instanceof HTMLElement)) return
+      focusHistory.push({
+        taskId: event.target.closest<HTMLElement>('[data-primary-task]')?.dataset.primaryTask ?? null,
+        className: event.target.className,
+        tagName: event.target.tagName,
+      })
+    })
+    document.querySelector<HTMLButtonElement>(`.execution-row[data-task-id="${taskId}"] .focus-toggle`)!.click()
+    const afterToggle = document.activeElement === document.body
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true }))
+    return { before, afterToggle }
+  }, candidate.id)
+  await settleVirtualMount(page)
+  await settleVirtualMount(page)
+  await expect.poll(() => activeTaskId(page), { timeout: 10_000 }).not.toBeNull()
+  const result = {
+    candidate: candidate.id,
+    destination,
+    overlap,
+    activeTask: await activeTaskId(page),
+    activeClass: await page.evaluate(() => document.activeElement instanceof HTMLElement ? document.activeElement.className : null),
+    focusHistory: await page.evaluate(() => (window as unknown as {
+      agendaIntentFocusHistory: Array<{ taskId: string | null; className: string; tagName: string }>
+    }).agendaIntentFocusHistory),
+  }
+  await attach(testInfo, 'agenda-regroup-application-intent', result)
+  expect(overlap).toEqual({ before: true, afterToggle: true })
+  expect(result.activeTask).toBe(destination)
+  expect(result.activeClass).toContain('execution-row')
+  expect(pageErrors).toEqual([])
+})
+
 test('moves keyboard focus through far-offscreen Gantt rows without diverging either side', async ({ page }, testInfo) => {
   await openScale(page, 1440, 900, '/?view=gantt')
   const first = page.locator('.gantt-task-open').first()
@@ -364,10 +461,14 @@ test('exposes clipped waiting facts in a keyboard-scrollable named desktop regio
 
 for (const viewport of [{ width: 1440, height: 900, minimumRows: 6, expandedMinimumRows: 4 }, { width: 390, height: 844, minimumRows: 2, expandedMinimumRows: 1 }]) {
   test(`keeps the large Gantt grid in the initial ${viewport.width}px viewport with a bounded critical disclosure`, async ({ page }, testInfo) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
     await openScale(page, viewport.width, viewport.height, '/?view=gantt')
-    const measure = () => page.evaluate(() => {
+    const measure = () => page.evaluate((viewportWidth) => {
       const report = document.querySelector<HTMLElement>('.gantt-critical-summary')!
       const details = report instanceof HTMLDetailsElement ? report : null
+      const summary = report.querySelector<HTMLElement>(':scope > summary')!
+      const summaryStyle = getComputedStyle(summary)
       const grid = document.querySelector<HTMLElement>('.gantt-planning-scroll')!
       const gridBounds = grid.getBoundingClientRect()
       const rows = [...document.querySelectorAll<HTMLElement>('.gantt-task-list-row')]
@@ -375,36 +476,92 @@ for (const viewport of [{ width: 1440, height: 900, minimumRows: 6, expandedMini
         const bounds = row.getBoundingClientRect()
         return bounds.top >= gridBounds.top && bounds.bottom <= gridBounds.bottom && bounds.top >= 0 && bounds.bottom <= innerHeight
       }).length
+      const targets = [...document.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, summary, [tabindex="0"]')]
+        .filter((element) => element.getClientRects().length > 0
+          && !element.matches(':disabled')
+          && !element.closest('[inert], [hidden]')
+          && (element.tagName === 'SUMMARY' || !element.closest('details:not([open])')))
+        .map((element) => {
+          const labeled = element.matches('input[type="checkbox"], input[type="radio"]') ? element.closest('label') ?? element : element
+          const bounds = labeled.getBoundingClientRect()
+          return {
+            name: element.getAttribute('aria-label') ?? element.textContent?.trim().slice(0, 80) ?? element.tagName,
+            width: bounds.width,
+            height: bounds.height,
+          }
+        })
       return {
         detailsPresent: details !== null,
         detailsOpen: details?.open ?? null,
         reportHeight: report.getBoundingClientRect().height,
+        summaryWidth: summary.getBoundingClientRect().width,
+        summaryHeight: summary.getBoundingClientRect().height,
+        summaryDisplay: summaryStyle.display,
+        summaryAlignItems: summaryStyle.alignItems,
         criticalTitles: report.querySelectorAll('li').length,
         gridTop: gridBounds.top,
         fullyVisibleRows,
         dependencyLines: document.querySelectorAll('[data-dependency-id]').length,
         rootWidth: document.documentElement.scrollWidth,
+        bodyWidth: document.body.scrollWidth,
+        undersized: viewportWidth <= 800 ? targets.filter((target) => target.width < 44 || target.height < 44) : [],
       }
-    })
+    }, viewport.width)
+    const axe = async (name: string) => {
+      const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      const seriousCritical = results.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))
+      await attach(testInfo, name, {
+        seriousCritical,
+        allViolations: results.violations.map((violation) => ({ id: violation.id, impact: violation.impact, nodes: violation.nodes.length })),
+      })
+      expect(seriousCritical).toEqual([])
+    }
+
     const collapsed = await measure()
-    await page.screenshot({ path: testInfo.outputPath(`gantt-critical-collapsed-${viewport.width}x${viewport.height}.png`) })
-    await page.locator('.gantt-critical-summary').evaluate((element) => {
-      if (element instanceof HTMLDetailsElement) element.open = true
+    const summary = page.locator('.gantt-critical-disclosure > summary')
+    const summaryFocus = await summary.evaluate((element) => {
+      element.focus({ preventScroll: true })
+      const style = getComputedStyle(element)
+      return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth }
     })
+    await page.screenshot({ path: testInfo.outputPath(`gantt-critical-collapsed-${viewport.width}x${viewport.height}.png`) })
+    if (viewport.width <= 800) await axe(`gantt-critical-collapsed-${viewport.width}-axe`)
+    const summaryBounds = await summary.boundingBox()
+    expect(summaryBounds).not.toBeNull()
+    await page.mouse.click(summaryBounds!.x + summaryBounds!.width / 2, summaryBounds!.y + summaryBounds!.height / 2)
+    await expect(page.locator('.gantt-critical-summary')).toHaveAttribute('open', '')
     await settleVirtualMount(page)
     const expanded = await measure()
     await page.screenshot({ path: testInfo.outputPath(`gantt-critical-expanded-${viewport.width}x${viewport.height}.png`) })
-    await attach(testInfo, `gantt-critical-${viewport.width}`, { collapsed, expanded })
+    await attach(testInfo, `gantt-critical-${viewport.width}`, { collapsed, expanded, summaryFocus })
     expect(collapsed.criticalTitles).toBeGreaterThan(3)
     expect(collapsed.detailsPresent).toBe(true)
     expect(collapsed.detailsOpen).toBe(false)
     expect(collapsed.fullyVisibleRows).toBeGreaterThanOrEqual(viewport.minimumRows)
     expect(collapsed.gridTop).toBeLessThan(viewport.height)
+    expect(collapsed.rootWidth).toBeLessThanOrEqual(viewport.width)
+    expect(collapsed.bodyWidth).toBeLessThanOrEqual(viewport.width)
+    expect(collapsed.undersized).toEqual([])
+    expect(expanded.detailsOpen).toBe(true)
     expect(expanded.reportHeight).toBeLessThanOrEqual(192)
     expect(expanded.criticalTitles).toBe(collapsed.criticalTitles)
     expect(expanded.fullyVisibleRows).toBeGreaterThanOrEqual(viewport.expandedMinimumRows)
     expect(expanded.dependencyLines).toBe(collapsed.dependencyLines)
     expect(expanded.rootWidth).toBeLessThanOrEqual(viewport.width)
+    expect(expanded.bodyWidth).toBeLessThanOrEqual(viewport.width)
+    expect(expanded.undersized).toEqual([])
+    if (viewport.width <= 800) {
+      for (const state of [collapsed, expanded]) {
+        expect(state.summaryWidth).toBeGreaterThanOrEqual(44)
+        expect(state.summaryHeight).toBeGreaterThanOrEqual(44)
+        expect(state.summaryDisplay).toBe('flex')
+        expect(state.summaryAlignItems).toBe('center')
+      }
+      expect(summaryFocus.outlineStyle).not.toBe('none')
+      expect(Number.parseFloat(summaryFocus.outlineWidth)).toBeGreaterThan(0)
+    }
+    if (viewport.width <= 800) await axe(`gantt-critical-expanded-${viewport.width}-axe`)
+    expect(pageErrors).toEqual([])
   })
 }
 
@@ -488,11 +645,20 @@ test('moves far offscreen on mobile and restores large-Gantt zoom and internal s
   await attach(testInfo, 'mobile-and-large-gantt-restoration', { origin, far, zoom: 'week', scrollLeft: 120, scrollTop: 256 })
 })
 
-test('measures only committed input-to-painted-results filter updates below 100ms and excludes 0→0 no-ops', async ({ page }, testInfo) => {
+test('measures only committed input-to-post-frame-task filter updates below 100ms and excludes 0→0 no-ops', async ({ page }, testInfo) => {
   await openScale(page)
   await expect(page.locator('.workspace-view')).toHaveAttribute('data-result-count', '120')
   const searches = ['批量查询', '等待评审 第', 'MR !1120', '批量查询', '没有匹配']
-  const measurements: Array<{ query: string; results: number; inputAt: number; paintedAt: number; committedMutations: number; durationMs: number }> = []
+  const measurements: Array<{
+    query: string
+    results: number
+    inputAt: number
+    committedAt: number
+    frameAt: number
+    settledAt: number
+    committedMutations: number
+    durationMs: number
+  }> = []
   for (const query of searches) {
     const results = applyTaskFilter(scaleSnapshot, { ...DEFAULT_WORKSPACE_VIEW_STATE, search: query }, new Date(SCALE_CLOCK)).length
     const beforeCount = Number(await page.locator('.workspace-view').getAttribute('data-result-count'))
@@ -500,17 +666,30 @@ test('measures only committed input-to-painted-results filter updates below 100m
     await page.evaluate(({ expected }) => {
       const view = document.querySelector<HTMLElement>('.workspace-view')!
       const input = document.querySelector<HTMLInputElement>('.workspace-search input')!
-      const result = new Promise<{ inputAt: number; paintedAt: number; committedMutations: number; durationMs: number }>((resolve) => {
+      const result = new Promise<{
+        inputAt: number
+        committedAt: number
+        frameAt: number
+        settledAt: number
+        committedMutations: number
+        durationMs: number
+      }>((resolve) => {
         let inputAt: number | null = null
         let committedMutations = 0
         const finish = (mutations?: MutationRecord[]) => {
           if (mutations) committedMutations += mutations.length
           const startedAt = inputAt
           if (startedAt === null || committedMutations === 0 || Number(view.dataset.resultCount) !== expected) return
+          const committedAt = performance.now()
+          observer.disconnect()
           requestAnimationFrame(() => {
-            const paintedAt = performance.now()
-            observer.disconnect()
-            resolve({ inputAt: startedAt, paintedAt, committedMutations, durationMs: paintedAt - startedAt })
+            requestAnimationFrame(() => {
+              const frameAt = performance.now()
+              setTimeout(() => {
+                const settledAt = performance.now()
+                resolve({ inputAt: startedAt, committedAt, frameAt, settledAt, committedMutations, durationMs: settledAt - startedAt })
+              }, 0)
+            })
           })
         }
         const observer = new MutationObserver(finish)
@@ -522,7 +701,14 @@ test('measures only committed input-to-painted-results filter updates below 100m
       Object.assign(window, { scaleFilterMeasurement: result })
     }, { expected: results })
     await page.getByLabel('搜索任务').fill(query)
-    const timing = await page.evaluate(() => (window as unknown as { scaleFilterMeasurement: Promise<{ inputAt: number; paintedAt: number; committedMutations: number; durationMs: number }> }).scaleFilterMeasurement)
+    const timing = await page.evaluate(() => (window as unknown as { scaleFilterMeasurement: Promise<{
+      inputAt: number
+      committedAt: number
+      frameAt: number
+      settledAt: number
+      committedMutations: number
+      durationMs: number
+    }> }).scaleFilterMeasurement)
     measurements.push({ query, results, ...timing })
     await expect(page.locator('.workspace-view')).toHaveAttribute('data-result-count', String(results))
   }
@@ -546,12 +732,17 @@ test('measures only committed input-to-painted-results filter updates below 100m
   })
   expect(noOp).toEqual({ mutations: 0, oldCount: 0, newCount: 0 })
   await attach(testInfo, 'real-chrome-filter-timings', {
+    mechanism: 'expected-result MutationObserver → double requestAnimationFrame → zero-delay task',
     measurements,
     noOp: { query: zeroQuery, results: zeroResults, ...noOp, timingReported: false },
     worstMs: Math.max(...measurements.map((item) => item.durationMs)),
   })
   for (const measurement of measurements) {
     expect(measurement.committedMutations, measurement.query).toBeGreaterThan(0)
+    expect(measurement.committedAt, measurement.query).toBeGreaterThanOrEqual(measurement.inputAt)
+    expect(measurement.frameAt, measurement.query).toBeGreaterThanOrEqual(measurement.committedAt)
+    expect(measurement.settledAt, measurement.query).not.toBeNull()
+    expect(measurement.settledAt, measurement.query).toBeGreaterThanOrEqual(measurement.frameAt)
     expect(measurement.durationMs, measurement.query).toBeLessThan(100)
   }
   expect(await page.locator('.snapshot-summary').textContent()).toContain('共 120 项任务')

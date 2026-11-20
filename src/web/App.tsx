@@ -134,6 +134,7 @@ function WorkspaceApp() {
   const registerTaskNavigation = useCallback((navigation: LogicalTaskNavigation | null) => {
     taskNavigation.current = navigation
   }, [])
+  const getNavigationSequence = useCallback(() => navigationSequence.current, [])
   const focusRegisteredTask = useCallback(async (taskId: string, immediate = false, preserveScroll = false): Promise<HTMLElement | null> => {
     const navigation = taskNavigation.current
     if (!navigation || !navigation.taskIds.includes(taskId)) return null
@@ -277,10 +278,15 @@ function WorkspaceApp() {
             return
           }
           wasInspectorOpen.current = inspectorOpen
-          void focusRegisteredTask(origin.taskId).then((target) => {
+          const returnView = stateViewRef.current
+          const returnReveal = focusRegisteredTask(origin.taskId)
+          const returnSequence = navigationSequence.current
+          void returnReveal.then((target) => {
+            if (returnSequence !== navigationSequence.current || returnView !== stateViewRef.current || inspectorOpenRef.current) return
             if (target) return
             const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
             if (active && active !== document.body && active.isConnected) return
+            if (returnSequence !== navigationSequence.current || returnView !== stateViewRef.current || inspectorOpenRef.current) return
             focusWorkspaceDestination([
               ...getPrimaryTaskTargets(),
               viewHeadingRef.current,
@@ -593,7 +599,7 @@ function WorkspaceApp() {
           />
         )
       case 'execution':
-        return <AgendaView snapshot={workbench.snapshot} visibleTaskIds={visibleTaskIds} showCompareTray={false} onRegisterTaskNavigation={registerTaskNavigation} />
+        return <AgendaView snapshot={workbench.snapshot} visibleTaskIds={visibleTaskIds} showCompareTray={false} onRegisterTaskNavigation={registerTaskNavigation} getNavigationSequence={getNavigationSequence} />
     }
   }
 

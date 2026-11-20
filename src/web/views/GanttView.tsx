@@ -235,7 +235,7 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
       {criticalTitles.length > 3 ? (
         <details className="gantt-critical-summary gantt-critical-disclosure">
           <summary>关键路径任务（{criticalTitles.length}）</summary>
-          <div className="gantt-critical-content">
+          <div className="gantt-critical-content" tabIndex={0}>
             <ul aria-label="关键路径任务">
               {criticalTitles.map((title, index) => (
                 <li key={projection.criticalPathTaskIds[index]}>{title}</li>

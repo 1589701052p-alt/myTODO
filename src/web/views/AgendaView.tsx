@@ -25,6 +25,7 @@ export interface AgendaViewProps {
   visibleTaskIds?: ReadonlySet<string>
   showCompareTray?: boolean
   onRegisterTaskNavigation?: RegisterTaskNavigation
+  getNavigationSequence?: () => number
 }
 
 const WIP_LIMIT_STORAGE_KEY = 'local-workbench.agenda.wip-limit'
@@ -209,10 +210,11 @@ function ExecutionSection({
 
 const SECTION_ORDER = ['focus', 'intervention', 'clarification', 'ready', 'waitingBlocked', 'future'] as const
 
-export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, onRegisterTaskNavigation }: AgendaViewProps) {
+export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, onRegisterTaskNavigation, getNavigationSequence }: AgendaViewProps) {
   const { preferences, setTaskFocused } = useWorkspace()
   const viewRef = useRef<HTMLElement>(null)
   const pendingFocusTaskId = useRef<string | null>(null)
+  const pendingFocusApplicationSequence = useRef<number | undefined>(undefined)
   const focusSequence = useRef(0)
   const listRefs = useRef<Partial<Record<keyof ExecutionSections, VirtualTaskListHandle | null>>>({})
   const [openSections, setOpenSections] = useState({ waitingBlocked: false, future: false })
@@ -230,15 +232,17 @@ export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, o
   const sections = useMemo(() => groupRows(visibleRows, preferences.focusTaskIds), [visibleRows, preferences.focusTaskIds])
   const logicalTaskIds = useMemo(() => SECTION_ORDER.flatMap((key) => sections[key].map((row) => row.item.task.id)), [sections])
 
-  const revealTask = useCallback(async (taskId: string): Promise<HTMLElement | null> => {
+  const revealTask = useCallback(async (taskId: string, isCurrent: () => boolean = () => true): Promise<HTMLElement | null> => {
     const section = SECTION_ORDER.find((key) => sections[key].some((row) => row.item.task.id === taskId))
-    if (!section) return null
+    if (!section || !isCurrent()) return null
     if ((section === 'waitingBlocked' || section === 'future') && !openSections[section]) {
       setOpenSections((current) => ({ ...current, [section]: true }))
       await afterVirtualMount()
+      if (!isCurrent()) return null
     }
     listRefs.current[section]?.scrollToTask(taskId)
     await afterVirtualMount()
+    if (!isCurrent()) return null
     const findTarget = () => Array.from(viewRef.current?.querySelectorAll<HTMLElement>('[data-primary-task]') ?? [])
       .find((candidate) => candidate.dataset.primaryTask === taskId) ?? null
     let target = findTarget()
@@ -246,9 +250,10 @@ export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, o
     while (!target && retries < 3) {
       retries += 1
       await afterVirtualMount()
+      if (!isCurrent()) return null
       target = findTarget()
     }
-    return target
+    return isCurrent() ? target : null
   }, [sections, openSections])
 
   useLayoutEffect(() => {
@@ -263,6 +268,7 @@ export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, o
 
   const toggleFocus = (taskId: string, focused: boolean) => {
     pendingFocusTaskId.current = taskId
+    pendingFocusApplicationSequence.current = getNavigationSequence?.()
     setTaskFocused(taskId, focused)
   }
 
@@ -270,6 +276,8 @@ export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, o
     const taskId = pendingFocusTaskId.current
     if (!taskId) return
     pendingFocusTaskId.current = null
+    const applicationSequence = pendingFocusApplicationSequence.current
+    pendingFocusApplicationSequence.current = undefined
     const sequence = ++focusSequence.current
     const mountedRow = Array.from(viewRef.current?.querySelectorAll<HTMLElement>('.execution-row') ?? [])
       .find((candidate) => candidate.dataset.taskId === taskId)
@@ -280,14 +288,17 @@ export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, o
       mountedRow.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
       return
     }
-    void revealTask(taskId).then((row) => {
-      if (sequence !== focusSequence.current || !row?.isConnected || !logicalTaskIds.includes(taskId)) return
+    const isCurrent = () => sequence === focusSequence.current
+      && (getNavigationSequence?.() ?? applicationSequence) === applicationSequence
+    void revealTask(taskId, isCurrent).then((row) => {
+      if (!isCurrent() || !row?.isConnected || !logicalTaskIds.includes(taskId)) return
       const active = document.activeElement
       if (active instanceof HTMLElement && active.isConnected && active !== document.body) return
+      if (!isCurrent()) return
       row.querySelector<HTMLElement>('.focus-toggle')?.focus({ preventScroll: true })
       row.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     })
-  }, [preferences.focusTaskIds, revealTask, logicalTaskIds])
+  }, [preferences.focusTaskIds, revealTask, logicalTaskIds, getNavigationSequence])
 
   const changeWipLimit = (event: ChangeEvent<HTMLInputElement>) => {
     const nextLimit = event.currentTarget.valueAsNumber

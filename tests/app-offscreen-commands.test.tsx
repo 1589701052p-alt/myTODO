@@ -40,6 +40,24 @@ vi.mock('../src/web/views/AgendaView', async () => {
   }
 })
 
+vi.mock('../src/web/views/GanttView', async () => {
+  const { useLayoutEffect } = await import('react')
+  return {
+    GanttView: ({ onRegisterTaskNavigation }: { onRegisterTaskNavigation?: RegisterTaskNavigation }) => {
+      useLayoutEffect(() => {
+        onRegisterTaskNavigation?.({
+          taskIds: ['task-a', 'task-b', 'task-c'],
+          revealTask: (taskId) => new Promise<HTMLElement | null>((resolve) => {
+            harness.reveals.push({ taskId, resolve })
+          }),
+        })
+        return () => onRegisterTaskNavigation?.(null)
+      }, [onRegisterTaskNavigation])
+      return <article data-primary-task="task-c" data-task-id="task-c" aria-label="甘特任务 C" tabIndex={0}>任务 C</article>
+    },
+  }
+})
+
 vi.mock('../src/web/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/web/api')>()
   return { ...actual, getSnapshot: vi.fn(), executeCommand: vi.fn(), getChangeSets: vi.fn() }
@@ -165,5 +183,41 @@ describe('canceled Inspector-origin reveal', () => {
       activeTag: document.activeElement?.tagName,
     }).toEqual({ activeLabel: '搜索任务', activeTag: 'INPUT' }))
     expect(search).toHaveFocus()
+  })
+
+  it('does not run a stale Inspector fallback over a newer BODY-active view reveal', async () => {
+    const origin = await renderApp()
+    origin.focus()
+    fireEvent.keyDown(origin, { key: 'Enter' })
+    expect(screen.getByRole('region', { name: '编辑任务：任务 A' })).toBeInTheDocument()
+    origin.remove()
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(harness.reveals.map((reveal) => reveal.taskId)).toEqual(['task-a'])
+    expect(document.activeElement).toBe(document.body)
+    fireEvent.keyDown(document.body, { key: '4' })
+    expect(harness.reveals.map((reveal) => reveal.taskId)).toEqual(['task-a', 'task-a'])
+    expect(screen.getByRole('article', { name: '甘特任务 C' })).toBeInTheDocument()
+
+    await resolveReveal(0, false)
+    const staleFallback = {
+      activeTask: document.activeElement instanceof HTMLElement
+        ? document.activeElement.closest<HTMLElement>('[data-primary-task]')?.dataset.primaryTask ?? null
+        : null,
+      activeTag: document.activeElement?.tagName,
+    }
+    await resolveReveal(1, true)
+
+    expect({
+      staleFallback,
+      finalTask: document.activeElement instanceof HTMLElement
+        ? document.activeElement.closest<HTMLElement>('[data-primary-task]')?.dataset.primaryTask ?? null
+        : null,
+      finalView: parseWorkspaceUrl(window.location.href).view,
+    }).toEqual({
+      staleFallback: { activeTask: null, activeTag: 'BODY' },
+      finalTask: 'task-a',
+      finalView: 'gantt',
+    })
   })
 })

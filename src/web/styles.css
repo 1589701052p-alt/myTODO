@@ -3938,6 +3938,13 @@ details.gantt-critical-summary {
     margin-bottom: 8px;
   }
 
+  .gantt-critical-disclosure > summary {
+    display: flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   .gantt-critical-content {
     max-height: 64px;
   }

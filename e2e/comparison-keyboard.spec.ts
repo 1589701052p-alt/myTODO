@@ -523,3 +523,129 @@ test('preserves comparison exit focus and internal scroll across cross-view back
   await expect.poll(() => page.locator('.board-stages').first().evaluate((element) => element.scrollLeft)).toBe(96)
   expect(pageErrors).toEqual([])
 })
+
+async function nestedScrollState(page: Page) {
+  return page.evaluate(() => ({
+    bodyInline: document.body.style.overflow,
+    documentInline: document.documentElement.style.overflow,
+    bodyComputed: getComputedStyle(document.body).overflow,
+    documentComputed: getComputedStyle(document.documentElement).overflow,
+    scrollY: window.scrollY,
+    rootWidth: document.documentElement.scrollWidth,
+    bodyWidth: document.body.scrollWidth,
+    comparison: document.querySelector('#task-comparison') !== null,
+    inspector: document.querySelector('.task-inspector') !== null,
+    backgroundInert: document.querySelector('.workspace-background')?.hasAttribute('inert') ?? false,
+  }))
+}
+
+async function openComparisonThenForwardInspector(page: Page) {
+  await installRoutedWorkspace(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`/?compare=${comparedMrIds[0]}&compare=${comparedMrIds[1]}`)
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+  await page.evaluate(() => {
+    document.body.style.overflow = 'auto'
+    document.documentElement.style.overflow = 'visible'
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  })
+  const origin = page.locator(`.execution-row[data-task-id="${comparedMrIds[0]}"]`)
+  await origin.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
+
+  await page.locator('.comparison-open').click()
+  await expect(page.locator('#task-comparison')).toBeVisible()
+  await page.goForward()
+  await expect(page.locator('#task-comparison')).toBeVisible()
+  await expect(page.getByRole('complementary', { name: /任务检查器/ })).toBeAttached()
+  await expect(page.locator('.workspace-background')).toHaveAttribute('inert', '')
+}
+
+async function expectWheelRemainsLocked(page: Page) {
+  const before = await page.evaluate(() => window.scrollY)
+  await page.mouse.move(380, 800)
+  await page.mouse.wheel(0, 360)
+  await page.waitForTimeout(100)
+  expect(await page.evaluate(() => window.scrollY)).toBe(before)
+}
+
+async function expectWheelUnlocksWindow(page: Page) {
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'auto' }))
+  const before = await page.evaluate(() => window.scrollY)
+  await page.mouse.move(200, 760)
+  await page.mouse.wheel(0, 360)
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before)
+  return { before, after: await page.evaluate(() => window.scrollY) }
+}
+
+test.describe('nested mobile history scroll locks', () => {
+  for (const closeFirst of ['comparison', 'inspector'] as const) {
+    test(`restores real scrolling when ${closeFirst} closes first at 390px`, async ({ page }, testInfo) => {
+      const pageErrors: string[] = []
+      page.on('pageerror', (error) => pageErrors.push(error.message))
+      await openComparisonThenForwardInspector(page)
+      const overlap = await nestedScrollState(page)
+      expect(overlap).toMatchObject({
+        bodyInline: 'hidden', documentInline: 'hidden', bodyComputed: 'hidden', documentComputed: 'hidden',
+        comparison: true, inspector: true, backgroundInert: true,
+      })
+      const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect(axe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
+
+      if (closeFirst === 'comparison') {
+        await page.getByRole('button', { name: '关闭任务比较' }).click()
+        await expect(page.locator('#task-comparison')).toHaveCount(0)
+        await expect(page.getByRole('complementary', { name: /任务检查器/ })).toBeVisible()
+      } else {
+        await page.goBack()
+        await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
+        await expect(page.locator('#task-comparison')).toBeVisible()
+      }
+
+      const intermediate = await nestedScrollState(page)
+      console.log(`nested-${closeFirst}-first-intermediate:`, JSON.stringify(intermediate))
+      await testInfo.attach(`nested-${closeFirst}-first-intermediate`, { body: JSON.stringify(intermediate, null, 2), contentType: 'application/json' })
+      expect(intermediate).toMatchObject({
+        bodyInline: 'hidden',
+        documentInline: closeFirst === 'comparison' ? 'visible' : 'hidden',
+        bodyComputed: 'hidden',
+        documentComputed: closeFirst === 'comparison' ? 'visible' : 'hidden',
+        comparison: closeFirst === 'inspector',
+        inspector: closeFirst === 'comparison',
+        backgroundInert: closeFirst === 'inspector',
+      })
+      expect(intermediate.rootWidth).toBeLessThanOrEqual(390)
+      expect(intermediate.bodyWidth).toBeLessThanOrEqual(390)
+      const remainingClose = closeFirst === 'comparison'
+        ? page.getByRole('button', { name: '关闭任务检查器' })
+        : page.getByRole('button', { name: '关闭任务比较' })
+      const closeBounds = await remainingClose.boundingBox()
+      expect(closeBounds?.width).toBeGreaterThanOrEqual(44)
+      expect(closeBounds?.height).toBeGreaterThanOrEqual(44)
+      await page.screenshot({ path: testInfo.outputPath(`nested-${closeFirst}-first-intermediate-390x844.png`) })
+      await expectWheelRemainsLocked(page)
+      await remainingClose.click()
+
+      await expect(page.locator('#task-comparison')).toHaveCount(0)
+      await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
+      const unlocked = await nestedScrollState(page)
+      expect(unlocked).toMatchObject({
+        bodyInline: 'auto', documentInline: 'visible', bodyComputed: 'auto', documentComputed: 'visible',
+        comparison: false, inspector: false, backgroundInert: false,
+      })
+      expect(unlocked.rootWidth).toBeLessThanOrEqual(390)
+      expect(unlocked.bodyWidth).toBeLessThanOrEqual(390)
+      const wheel = await expectWheelUnlocksWindow(page)
+      const finalMeasurements = { ...unlocked, wheel }
+      console.log(`nested-${closeFirst}-first-unlocked:`, JSON.stringify(finalMeasurements))
+      await testInfo.attach(`nested-${closeFirst}-first-unlocked`, { body: JSON.stringify(finalMeasurements, null, 2), contentType: 'application/json' })
+      await page.screenshot({ path: testInfo.outputPath(`nested-${closeFirst}-first-unlocked-390x844.png`) })
+      if (closeFirst === 'comparison') expect(await activePrimaryTask(page)).toBe(comparedMrIds[0])
+      else await expect(page.locator('.comparison-open')).toBeFocused()
+      expect(pageErrors).toEqual([])
+    })
+  }
+})

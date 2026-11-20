@@ -5,6 +5,7 @@ import { summarizeTaskProgress } from '../../../shared/progress-summary'
 import { formatTaskTitle } from '../../view-models/task-display'
 import type { WorkspaceAction } from '../../workspace/types'
 import type { WorkspaceSelectionGuard } from '../../workspace/WorkspaceContext'
+import { acquireScrollLock } from '../../workspace/scroll-lock'
 import { InspectorActivity } from './InspectorActivity'
 import { InspectorOverview } from './InspectorOverview'
 import { InspectorProgress } from './InspectorProgress'
@@ -89,15 +90,20 @@ export function TaskInspector({
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return
     const media = window.matchMedia('(max-width: 800px)')
-    const originalOverflow = document.body.style.overflow
+    let release: (() => void) | null = null
     const update = () => {
-      document.body.style.overflow = media.matches ? 'hidden' : originalOverflow
+      if (media.matches && !release) release = acquireScrollLock()
+      else if (!media.matches && release) {
+        release()
+        release = null
+      }
     }
     update()
     media.addEventListener('change', update)
     return () => {
       media.removeEventListener('change', update)
-      document.body.style.overflow = originalOverflow
+      release?.()
+      release = null
     }
   }, [])
 

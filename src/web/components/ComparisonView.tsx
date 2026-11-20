@@ -8,6 +8,7 @@ import {
   formatTaskStage,
   formatTaskTitle,
 } from '../view-models/task-display'
+import { acquireScrollLock } from '../workspace/scroll-lock'
 
 export interface ComparisonViewProps {
   snapshot: WorkspaceSnapshot
@@ -103,16 +104,7 @@ export function ComparisonView({ snapshot, taskIds, onClose }: ComparisonViewPro
   const tasks = useMemo(() => taskIds.map((taskId) => snapshot.tasks.find((task) => task.id === taskId) ?? null), [snapshot, taskIds])
   const rows = useMemo(() => buildRows(snapshot, tasks), [snapshot, tasks])
 
-  useLayoutEffect(() => {
-    const bodyOverflow = document.body.style.overflow
-    const documentOverflow = document.documentElement.style.overflow
-    document.body.style.overflow = 'hidden'
-    document.documentElement.style.overflow = 'hidden'
-    return () => {
-      document.body.style.overflow = bodyOverflow
-      document.documentElement.style.overflow = documentOverflow
-    }
-  }, [])
+  useLayoutEffect(() => acquireScrollLock({ documentElement: true }), [])
 
   const trapFocus = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Tab') return

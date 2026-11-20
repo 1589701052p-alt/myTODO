@@ -125,6 +125,18 @@ function primaryTaskId(): string | null {
   return active instanceof HTMLElement ? active.dataset.primaryTask ?? null : null
 }
 
+function stubMobileMedia() {
+  let matches = true
+  const listeners = new Set<(event: MediaQueryListEvent) => void>()
+  const media = {
+    get matches() { return matches },
+    media: '(max-width: 800px)',
+    addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => listeners.delete(listener),
+  } as unknown as MediaQueryList
+  vi.stubGlobal('matchMedia', vi.fn(() => media))
+}
+
 beforeEach(() => {
   getSnapshotMock.mockReset()
   executeCommandMock.mockReset()
@@ -139,6 +151,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   window.localStorage.clear()
   window.sessionStorage.clear()
   window.history.replaceState(null, '', '/')
@@ -371,6 +384,72 @@ describe('aligned read-only comparison', () => {
     expect(disabledFocus).not.toHaveBeenCalled()
     expect(open).not.toHaveFocus()
     expect(document.body).not.toHaveFocus()
+  })
+})
+
+describe('nested mobile scroll-lock history regressions', () => {
+  it.each([
+    { mountFirst: 'comparison', closeFirst: 'comparison' },
+    { mountFirst: 'comparison', closeFirst: 'inspector' },
+    { mountFirst: 'inspector', closeFirst: 'comparison' },
+    { mountFirst: 'inspector', closeFirst: 'inspector' },
+  ] as const)('preserves originals when $mountFirst mounts first and $closeFirst closes first', async ({ mountFirst, closeFirst }) => {
+    stubMobileMedia()
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '/?compare=task-1&compare=task-2')
+    await renderWorkspace(simpleFixture())
+    document.body.style.overflow = 'clip'
+    document.documentElement.style.overflow = 'auto'
+
+    await user.click(screen.getByRole('button', { name: '查看详情：任务 1' }))
+    expect(screen.getByLabelText('任务标题')).toBeInTheDocument()
+    if (mountFirst === 'comparison') {
+      await act(async () => { window.history.back() })
+      await waitFor(() => expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument())
+    }
+    await user.click(screen.getByRole('button', { name: '打开比较（2 项）' }))
+    expect(screen.getByRole('dialog', { name: '任务比较' })).toBeInTheDocument()
+    if (mountFirst === 'comparison') {
+      await act(async () => { window.history.forward() })
+      await waitFor(() => expect(screen.getByRole('complementary', { name: /任务检查器/ })).toBeInTheDocument())
+    }
+    expect(document.body.style.overflow).toBe('hidden')
+    expect(document.documentElement.style.overflow).toBe('hidden')
+
+    if (closeFirst === 'comparison') {
+      await user.click(screen.getByRole('button', { name: '关闭任务比较' }))
+    } else {
+      await act(async () => { window.history.back() })
+      await waitFor(() => expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument())
+    }
+    const intermediate = {
+      body: document.body.style.overflow,
+      document: document.documentElement.style.overflow,
+      comparison: screen.queryByRole('dialog', { name: '任务比较' }) !== null,
+      inspector: screen.queryByRole('complementary', { name: /任务检查器/ }) !== null,
+    }
+
+    if (closeFirst === 'comparison') await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    else await user.click(screen.getByRole('button', { name: '关闭任务比较' }))
+
+    expect({
+      intermediate,
+      finalBody: document.body.style.overflow,
+      finalDocument: document.documentElement.style.overflow,
+      finalComparison: screen.queryByRole('dialog', { name: '任务比较' }) !== null,
+      finalInspector: screen.queryByRole('complementary', { name: /任务检查器/ }) !== null,
+    }).toEqual({
+      intermediate: {
+        body: 'hidden',
+        document: closeFirst === 'comparison' ? 'auto' : 'hidden',
+        comparison: closeFirst === 'inspector',
+        inspector: closeFirst === 'comparison',
+      },
+      finalBody: 'clip',
+      finalDocument: 'auto',
+      finalComparison: false,
+      finalInspector: false,
+    })
   })
 })
 

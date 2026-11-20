@@ -53,6 +53,9 @@ function guardedE2EPath(environment: NodeJS.ProcessEnv, projectRoot: string): st
 
   const candidateEntry = lstatSync(candidate, { throwIfNoEntry: false })
   if (candidateEntry) {
+    if (candidateEntry.nlink > 1) {
+      throw guardError(`file link count ${candidateEntry.nlink} is unsafe; the E2E database must have exactly one link`)
+    }
     const canonicalCandidate = realpath(candidate)
     assertInsideProject(canonicalRoot, canonicalCandidate)
     const canonicalExpected = resolve(realpath(expectedParent), basename(expected))
@@ -61,6 +64,36 @@ function guardedE2EPath(environment: NodeJS.ProcessEnv, projectRoot: string): st
     }
   }
   return expected
+}
+
+interface SQLiteColumn {
+  name: string
+  type: string
+  notnull: number
+  pk: number
+}
+
+function assertKnownSchema(database: DatabaseSync, names: ReadonlySet<string>): void {
+  const knownTables = ['meta', ...workflowTables]
+  if (names.size !== knownTables.length || knownTables.some((table) => !names.has(table))) {
+    throw guardError('only the exact complete known workbench table set may be reset')
+  }
+  for (const table of knownTables) {
+    const columns = database.prepare(`PRAGMA table_info(${table})`).all() as unknown as SQLiteColumn[]
+    const actual = columns.map(({ name, type, notnull, pk }) => ({ name, type: type.toUpperCase(), notnull, pk }))
+    const expected = table === 'meta'
+      ? [
+          { name: 'key', type: 'TEXT', notnull: 0, pk: 1 },
+          { name: 'value', type: 'INTEGER', notnull: 1, pk: 0 },
+        ]
+      : [
+          { name: 'id', type: 'TEXT', notnull: 0, pk: 1 },
+          { name: 'json', type: 'TEXT', notnull: 1, pk: 0 },
+        ]
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      throw guardError(`incompatible known-schema columns for ${table}`)
+    }
+  }
 }
 
 /**
@@ -84,9 +117,7 @@ export function resetE2EDatabase(
     if (tables.length === 0) return { path, reset: false }
 
     const names = new Set(tables.map((table) => table.name))
-    if (!names.has('meta') || workflowTables.some((table) => !names.has(table))) {
-      throw guardError('only the complete known workbench schema may be reset')
-    }
+    assertKnownSchema(database, names)
     const version = database.prepare("SELECT value FROM meta WHERE key = 'schema_version'")
       .get() as unknown as { value: number } | undefined
     if (version?.value !== 1) {

@@ -192,7 +192,7 @@ export function BoardCard({
           <button
             type="button"
             className="secondary-button"
-            aria-label={`编辑任务：${title}`}
+            aria-label={`打开任务：${title}`}
             onClick={() => onEditTask(task.id)}
           >
             打开

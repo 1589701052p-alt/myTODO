@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import App from '../src/web/App'
+import { executeCommand, getChangeSets, getSnapshot } from '../src/web/api'
+import type { WorkspaceSnapshot } from '../src/shared/model'
+import { makeTask } from './factories'
+
+vi.mock('../src/web/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/web/api')>()
+  return { ...actual, getSnapshot: vi.fn(), executeCommand: vi.fn(), getChangeSets: vi.fn() }
+})
+
+const getSnapshotMock = vi.mocked(getSnapshot)
+const executeCommandMock = vi.mocked(executeCommand)
+const getChangeSetsMock = vi.mocked(getChangeSets)
+
+function fixture(): WorkspaceSnapshot {
+  return {
+    revision: 11,
+    tasks: [1, 2, 3].map((number) => makeTask({
+      id: `a11y-task-${number}`,
+      order: number - 1,
+      title: number === 1 ? '超长执行单元标题：鉴权、审计、灰度、回滚与真实证据验收完整路径' : `可访问任务 ${number}`,
+      nextAction: number === 1 ? '完成包含全部上下文的下一行动并保留截断文本访问' : `行动 ${number}`,
+      blockedPeople: number === 2 ? ['检视负责人'] : [],
+    })),
+    dependencies: [],
+    progressEntries: [],
+  }
+}
+
+function media(matches: boolean) {
+  const listeners = new Set<(event: MediaQueryListEvent) => void>()
+  const value = {
+    get matches() { return matches },
+    media: '(max-width: 800px)',
+    addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => listeners.delete(listener),
+  } as unknown as MediaQueryList
+  vi.stubGlobal('matchMedia', vi.fn(() => value))
+}
+
+async function renderApp() {
+  getSnapshotMock.mockResolvedValue(fixture())
+  render(<App />)
+  await screen.findByText('当前快照版本：11，共 3 项任务')
+}
+
+beforeEach(() => {
+  getSnapshotMock.mockReset()
+  executeCommandMock.mockReset()
+  getChangeSetsMock.mockReset()
+  getChangeSetsMock.mockResolvedValue([])
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  window.history.replaceState(null, '', '/')
+  Element.prototype.scrollIntoView = vi.fn()
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  document.body.style.overflow = ''
+  document.documentElement.style.overflow = ''
+})
+
+describe('responsive accessibility and Inspector containment', () => {
+  it('uses a labeled trapped mobile dialog with inert background and exact origin return', async () => {
+    media(true)
+    const user = userEvent.setup()
+    await renderApp()
+    const origin = screen.getByRole('article', { name: /执行项：超长执行单元标题/ })
+    origin.focus()
+    await user.keyboard('{Enter}')
+
+    const dialog = screen.getByRole('dialog', { name: /任务检查器：超长执行单元标题/ })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(document.querySelector('.workspace-background')).toHaveAttribute('inert')
+    expect(screen.getByLabelText('任务标题')).toHaveFocus()
+    const close = within(dialog).getByRole('button', { name: '关闭任务检查器' })
+    close.focus()
+    await user.keyboard('2jkx/')
+    expect(window.location.search).toContain('a11y-task-1')
+    expect(document.querySelector('.board-view')).toBeNull()
+    expect(close).toHaveFocus()
+
+    const controls = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')]
+    const first = controls[0]
+    const last = controls.at(-1)!
+    last.focus()
+    await user.tab()
+    expect(first).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(last).toHaveFocus()
+
+    const title = screen.getByLabelText('任务标题')
+    fireEvent.keyDown(title, { key: 's', ctrlKey: true })
+    expect(await screen.findByText('没有需要保存的修改')).toBeInTheDocument()
+    fireEvent.keyDown(title, { key: 'Escape', isComposing: true })
+    expect(dialog).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(origin).toHaveFocus())
+    expect(document.querySelector('.workspace-background')).not.toHaveAttribute('inert')
+  })
+
+  it('keeps the desktop Inspector complementary without modal isolation', async () => {
+    media(false)
+    const user = userEvent.setup()
+    await renderApp()
+    await user.click(screen.getByRole('button', { name: /查看详情：超长执行单元标题/ }))
+
+    const inspector = screen.getByRole('complementary', { name: /任务检查器：超长执行单元标题/ })
+    expect(inspector).not.toHaveAttribute('aria-modal')
+    expect(document.querySelector('.workspace-background')).not.toHaveAttribute('inert')
+  })
+
+  it('exposes intervention reasons and full ellipsized execution text to assistive technology', async () => {
+    media(false)
+    await renderApp()
+    const intervention = screen.getByRole('region', { name: '需要干预的工作' })
+    expect(intervention).toHaveAccessibleDescription(/阻塞|等待|截止|证据/)
+    const longRow = screen.getByRole('article', { name: /执行项：超长执行单元标题/ })
+    expect(longRow.querySelector('.execution-task-cell h4')?.getAttribute('title')).toMatch(/完整路径$/)
+    expect(longRow.querySelector('.execution-next-cell > span')?.getAttribute('title')).toMatch(/截断文本访问$/)
+  })
+})

@@ -798,7 +798,7 @@ button:disabled {
 
 .empty-column {
   margin: 0;
-  color: #71809b;
+  color: #52637e;
   font-size: 13px;
   text-align: center;
 }
@@ -980,10 +980,16 @@ button:disabled {
 }
 
 .parent-rollup-heading h4 {
+  display: -webkit-box;
   min-width: 0;
+  max-height: 40px;
+  overflow: hidden;
   overflow-wrap: anywhere;
   color: #172033;
   font-size: 14px;
+  line-height: 20px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .parent-rollup-heading .secondary-button,
@@ -1422,6 +1428,19 @@ button:disabled {
   display: block;
 }
 
+.virtual-task-list {
+  position: relative;
+  min-width: 0;
+}
+
+.virtual-task-item {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  min-width: 0;
+}
+
 .agenda-section {
   min-width: 0;
   padding: 0;
@@ -1585,6 +1604,53 @@ button:disabled {
   align-items: flex-start;
   flex-direction: column;
   gap: 1px;
+}
+
+.execution-status-details {
+  display: contents;
+}
+
+@media (min-width: 1281px) {
+  .execution-row {
+    height: 42px;
+  }
+
+  .execution-status-cell {
+    justify-content: center;
+  }
+
+  .execution-status-details {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    width: 100%;
+    height: 16px;
+    min-height: 16px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+
+  .execution-status-details:empty {
+    display: none;
+  }
+
+  .execution-status-details > span,
+  .execution-status-details > small {
+    flex: none;
+    line-height: 14px;
+  }
+
+  .execution-status-details .dependency-link {
+    flex: none;
+    width: auto;
+    max-width: 160px;
+    height: 16px;
+    min-height: 16px;
+    padding: 0 3px;
+    line-height: 14px;
+  }
 }
 
 .execution-status-cell .availability-badge {
@@ -1852,7 +1918,15 @@ button:disabled {
   color: #52637e;
 }
 
+.gantt-task-list-body {
+  position: relative;
+  min-width: 0;
+}
+
 .gantt-task-list-row {
+  position: absolute;
+  left: 0;
+  width: 100%;
   min-width: 0;
   overflow: hidden;
   background: #ffffff;
@@ -3793,8 +3867,7 @@ button:disabled {
   *::before,
   *::after {
     scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+    transition: none !important;
+    animation: none !important;
   }
 }

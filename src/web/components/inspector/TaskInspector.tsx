@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { Operation } from '../../../shared/commands'
 import type { Task, WorkspaceSnapshot } from '../../../shared/model'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
@@ -6,6 +7,7 @@ import { formatTaskTitle } from '../../view-models/task-display'
 import type { WorkspaceAction } from '../../workspace/types'
 import type { WorkspaceSelectionGuard } from '../../workspace/WorkspaceContext'
 import { acquireScrollLock } from '../../workspace/scroll-lock'
+import { useMediaQuery } from '../../workspace/use-media-query'
 import { InspectorActivity } from './InspectorActivity'
 import { InspectorOverview } from './InspectorOverview'
 import { InspectorProgress } from './InspectorProgress'
@@ -22,6 +24,7 @@ export interface TaskInspectorProps {
   commandError?: string | null
   onActionChange: (action: WorkspaceAction | null) => void
   onClose: () => void
+  obscured?: boolean
   onSelectTask: (taskId: string) => void
   onShowHistory: () => void
   registerSelectionGuard?: (guard: WorkspaceSelectionGuard) => () => void
@@ -42,11 +45,13 @@ export function TaskInspector({
   commandError = null,
   onActionChange,
   onClose,
+  obscured = false,
   onSelectTask,
   onShowHistory,
   registerSelectionGuard,
 }: TaskInspectorProps) {
   const [dirty, setDirty] = useState(false)
+  const mobile = useMediaQuery('(max-width: 800px)')
   const formRef = useRef<HTMLFormElement | null>(null)
   const inspectorRef = useRef<HTMLElement | null>(null)
   const dirtyRef = useRef(dirty)
@@ -81,6 +86,16 @@ export function TaskInspector({
   }, [activeAction, task?.id])
 
   useLayoutEffect(() => {
+    if (!mobile) return
+    const dialog = inspectorRef.current
+    if (!dialog || dialog.contains(document.activeElement)) return
+    const target = activeAction
+      ? dialog.querySelector<HTMLElement>('.inspector-action-form input, .inspector-action-form textarea, .inspector-action-form select')
+      : dialog.querySelector<HTMLElement>('.inspector-close')
+    target?.focus({ preventScroll: true })
+  }, [activeAction, mobile, task?.id])
+
+  useLayoutEffect(() => {
     const previousAction = previousActionRef.current
     previousActionRef.current = activeAction
     if (!previousAction || activeAction) return
@@ -88,24 +103,9 @@ export function TaskInspector({
   }, [activeAction])
 
   useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return
-    const media = window.matchMedia('(max-width: 800px)')
-    let release: (() => void) | null = null
-    const update = () => {
-      if (media.matches && !release) release = acquireScrollLock()
-      else if (!media.matches && release) {
-        release()
-        release = null
-      }
-    }
-    update()
-    media.addEventListener('change', update)
-    return () => {
-      media.removeEventListener('change', update)
-      release?.()
-      release = null
-    }
-  }, [])
+    if (!mobile) return
+    return acquireScrollLock()
+  }, [mobile])
 
   const confirmDiscard = () => !dirty || window.confirm('当前操作有未保存修改，确定放弃吗？')
 
@@ -129,7 +129,33 @@ export function TaskInspector({
     onActionChange(null)
   }
 
+  const trapMobileFocus = (event: KeyboardEvent<HTMLElement>) => {
+    if (!mobile || event.key !== 'Tab') return
+    const dialog = inspectorRef.current
+    if (!dialog) return
+    const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])',
+    )).filter((element) => !element.closest('[hidden], [inert]'))
+    const first = controls[0]
+    const last = controls[controls.length - 1]
+    if (!first || !last) {
+      event.preventDefault()
+      dialog.focus({ preventScroll: true })
+      return
+    }
+    const active = document.activeElement
+    if (event.shiftKey && (active === first || !dialog.contains(active))) {
+      event.preventDefault()
+      last.focus({ preventScroll: true })
+    } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+      event.preventDefault()
+      first.focus({ preventScroll: true })
+    }
+  }
+
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    trapMobileFocus(event)
+    if (event.defaultPrevented) return
     if (event.nativeEvent.isComposing) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && activeAction) {
       event.preventDefault()
@@ -146,10 +172,13 @@ export function TaskInspector({
     else close()
   }
 
-  return (
+  const inspector = (
     <aside
       ref={inspectorRef}
       className={`task-inspector${activeAction ? ' has-active-action' : ''}`}
+      role={mobile ? 'dialog' : undefined}
+      aria-modal={mobile ? 'true' : undefined}
+      inert={obscured ? true : undefined}
       aria-label={task ? `任务检查器：${title}` : '任务检查器'}
       tabIndex={-1}
       onKeyDown={handleKeyDown}
@@ -228,4 +257,6 @@ export function TaskInspector({
       )}
     </aside>
   )
+
+  return mobile ? createPortal(inspector, document.body) : inspector
 }

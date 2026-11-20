@@ -931,7 +931,7 @@ describe('dirty selection guards and origin restoration', () => {
     render(<App />)
     await screen.findByText('当前快照版本：0，共 1 项任务')
     await user.click(screen.getByRole('button', { name: '看板' }))
-    const edit = await screen.findByRole('button', { name: '编辑任务：看板任务' })
+    const edit = await screen.findByRole('button', { name: '打开任务：看板任务' })
     await user.click(edit)
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
 

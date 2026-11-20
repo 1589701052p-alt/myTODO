@@ -255,7 +255,7 @@ describe('stage-correct board leaves and compact parent rollups', () => {
       onEditTask={onEditTask}
     />)
 
-    await user.click(screen.getByRole('button', { name: '编辑任务：子任务' }))
+    await user.click(screen.getByRole('button', { name: '打开任务：子任务' }))
     expect(onEditTask).toHaveBeenCalledWith('child')
     view.rerender(<BoardView
       snapshot={snapshot([parent, child])}

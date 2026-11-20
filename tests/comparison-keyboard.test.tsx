@@ -405,13 +405,13 @@ describe('nested mobile scroll-lock history regressions', () => {
     expect(screen.getByLabelText('任务标题')).toBeInTheDocument()
     if (mountFirst === 'comparison') {
       await act(async () => { window.history.back() })
-      await waitFor(() => expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument())
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /任务检查器/ })).not.toBeInTheDocument())
     }
     await user.click(screen.getByRole('button', { name: '打开比较（2 项）' }))
     expect(screen.getByRole('dialog', { name: '任务比较' })).toBeInTheDocument()
     if (mountFirst === 'comparison') {
       await act(async () => { window.history.forward() })
-      await waitFor(() => expect(screen.getByRole('complementary', { name: /任务检查器/ })).toBeInTheDocument())
+      await waitFor(() => expect(screen.getByRole('dialog', { name: /任务检查器/ })).toBeInTheDocument())
     }
     expect(document.body.style.overflow).toBe('hidden')
     expect(document.documentElement.style.overflow).toBe('hidden')
@@ -420,13 +420,13 @@ describe('nested mobile scroll-lock history regressions', () => {
       await user.click(screen.getByRole('button', { name: '关闭任务比较' }))
     } else {
       await act(async () => { window.history.back() })
-      await waitFor(() => expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument())
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /任务检查器/ })).not.toBeInTheDocument())
     }
     const intermediate = {
       body: document.body.style.overflow,
       document: document.documentElement.style.overflow,
       comparison: screen.queryByRole('dialog', { name: '任务比较' }) !== null,
-      inspector: screen.queryByRole('complementary', { name: /任务检查器/ }) !== null,
+      inspector: screen.queryByRole('dialog', { name: /任务检查器/ }) !== null,
     }
 
     if (closeFirst === 'comparison') await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
@@ -437,7 +437,7 @@ describe('nested mobile scroll-lock history regressions', () => {
       finalBody: document.body.style.overflow,
       finalDocument: document.documentElement.style.overflow,
       finalComparison: screen.queryByRole('dialog', { name: '任务比较' }) !== null,
-      finalInspector: screen.queryByRole('complementary', { name: /任务检查器/ }) !== null,
+      finalInspector: screen.queryByRole('dialog', { name: /任务检查器/ }) !== null,
     }).toEqual({
       intermediate: {
         body: 'hidden',

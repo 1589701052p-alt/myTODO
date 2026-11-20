@@ -296,7 +296,7 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   expect(new URL(page.url()).searchParams.get('q')).toBeNull()
   await expect(page.getByRole('button', { name: '按周显示' })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('#task-comparison')).toHaveCount(0)
-  expect(await activePrimaryTask(page)).toBe(inspectorOrigin)
+  await expect(page.locator(`[data-primary-task="${inspectorOrigin}"]`)).toBeFocused()
   expect(await page.evaluate(() => window.scrollY)).toBe(310)
 
   await page.keyboard.press('Enter')
@@ -554,13 +554,13 @@ async function openComparisonThenForwardInspector(page: Page) {
   await page.keyboard.press('Enter')
   await expect(page.getByLabel('任务标题')).toBeVisible()
   await page.goBack()
-  await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: /任务检查器/ })).toHaveCount(0)
 
   await page.locator('.comparison-open').click()
   await expect(page.locator('#task-comparison')).toBeVisible()
   await page.goForward()
   await expect(page.locator('#task-comparison')).toBeVisible()
-  await expect(page.getByRole('complementary', { name: /任务检查器/ })).toBeAttached()
+  await expect(page.getByRole('dialog', { name: /任务检查器/ })).toBeAttached()
   await expect(page.locator('.workspace-background')).toHaveAttribute('inert', '')
 }
 
@@ -598,10 +598,10 @@ test.describe('nested mobile history scroll locks', () => {
       if (closeFirst === 'comparison') {
         await page.getByRole('button', { name: '关闭任务比较' }).click()
         await expect(page.locator('#task-comparison')).toHaveCount(0)
-        await expect(page.getByRole('complementary', { name: /任务检查器/ })).toBeVisible()
+        await expect(page.getByRole('dialog', { name: /任务检查器/ })).toBeVisible()
       } else {
         await page.goBack()
-        await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
+        await expect(page.getByRole('dialog', { name: /任务检查器/ })).toHaveCount(0)
         await expect(page.locator('#task-comparison')).toBeVisible()
       }
 
@@ -615,7 +615,7 @@ test.describe('nested mobile history scroll locks', () => {
         documentComputed: closeFirst === 'comparison' ? 'visible' : 'hidden',
         comparison: closeFirst === 'inspector',
         inspector: closeFirst === 'comparison',
-        backgroundInert: closeFirst === 'inspector',
+        backgroundInert: true,
       })
       expect(intermediate.rootWidth).toBeLessThanOrEqual(390)
       expect(intermediate.bodyWidth).toBeLessThanOrEqual(390)
@@ -630,7 +630,7 @@ test.describe('nested mobile history scroll locks', () => {
       await remainingClose.click()
 
       await expect(page.locator('#task-comparison')).toHaveCount(0)
-      await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
+      await expect(page.getByRole('dialog', { name: /任务检查器/ })).toHaveCount(0)
       const unlocked = await nestedScrollState(page)
       expect(unlocked).toMatchObject({
         bodyInline: 'auto', documentInline: 'visible', bodyComputed: 'auto', documentComputed: 'visible',

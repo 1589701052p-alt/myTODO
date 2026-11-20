@@ -284,7 +284,7 @@ for (const width of [390, 320] as const) {
       const successorBar = page.getByRole('button', { name: /^打开任务条：集成后续 MR/ })
       await successorBar.focus()
       await successorBar.press('Enter')
-      await expect(page.getByRole('complementary', { name: '任务检查器：集成后续 MR' })).toBeVisible()
+      await expect(page.getByRole('dialog', { name: '任务检查器：集成后续 MR' })).toBeVisible()
       await expect(page.getByLabel('计划开始', { exact: true })).toHaveValue('2026-11-03')
       await page.getByRole('button', { name: '关闭任务检查器' }).press('Enter')
       await expect(successorBar).toBeFocused()

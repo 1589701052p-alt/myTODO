@@ -84,32 +84,36 @@ export function TaskRow({ data, onToggleFocus }: TaskRowProps) {
       </div>
 
       <div className="execution-task-cell">
-        <h4>{data.title}</h4>
+        <h4 title={data.title}>{data.title}</h4>
         <span title={data.goalLabel}>{data.goalLabel}</span>
       </div>
       <div className="execution-stage-cell" data-label="阶段">{data.stageLabel}</div>
       <div className={`execution-next-cell${data.needsClarification ? ' needs-clarification' : ''}`}>
-        <span>{data.needsClarification ? '需要澄清：请先补充具体行动' : data.nextActionLabel}</span>
-        <small>{data.criteriaLabel}</small>
-        {data.impactLabel && <small className="execution-impact">{data.impactLabel}</small>}
+        <span title={data.needsClarification ? '需要澄清：请先补充具体行动' : data.nextActionLabel}>{data.needsClarification ? '需要澄清：请先补充具体行动' : data.nextActionLabel}</span>
+        <small title={[data.criteriaLabel, data.impactLabel].filter(Boolean).join('；')}>
+          {data.criteriaLabel}
+          {data.impactLabel && <><span aria-hidden="true"> · </span><span className="execution-impact">{data.impactLabel}</span></>}
+        </small>
       </div>
       <div className="execution-status-cell" title={data.availabilityDescription}>
         <span className={`availability-badge ${data.availability.status}`}>{data.statusLabel}</span>
-        {task.waitingFor && <span>等待 {task.waitingFor.person}</span>}
-        {task.waitingFor?.nextFollowUp && <small>下次跟进：{task.waitingFor.nextFollowUp}</small>}
-        {task.blockedPeople.length > 0 && <span>阻塞人员：{task.blockedPeople.join('、')}</span>}
-        {data.predecessors.map((predecessor) => (
-          <button
-            type="button"
-            className="dependency-link"
-            key={predecessor.id}
-            aria-label={`前置任务：${predecessor.title}`}
-            onClick={() => selectTask(predecessor.id, { inspector: true, action: 'details' })}
-          >
-            前置任务：{predecessor.title}
-          </button>
-        ))}
-        {data.future && task.plannedStart && <small>计划开始：{task.plannedStart}</small>}
+        <div className="execution-status-details">
+          {task.waitingFor && <span>等待 {task.waitingFor.person}</span>}
+          {task.waitingFor?.nextFollowUp && <small>下次跟进：{task.waitingFor.nextFollowUp}</small>}
+          {task.blockedPeople.length > 0 && <span>阻塞人员：{task.blockedPeople.join('、')}</span>}
+          {data.predecessors.map((predecessor) => (
+            <button
+              type="button"
+              className="dependency-link"
+              key={predecessor.id}
+              aria-label={`前置任务：${predecessor.title}`}
+              onClick={() => selectTask(predecessor.id, { inspector: true, action: 'details' })}
+            >
+              前置任务：{predecessor.title}
+            </button>
+          ))}
+          {data.future && task.plannedStart && <small>计划开始：{task.plannedStart}</small>}
+        </div>
       </div>
       <div className="execution-evidence-cell" aria-label={data.evidenceDescription} title={data.evidenceDescription}>
         {data.evidenceLabel}

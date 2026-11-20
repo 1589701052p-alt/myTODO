@@ -1,3 +1,4 @@
+import type { VirtualItem } from '@tanstack/react-virtual'
 import type { GanttConflict } from '../../shared/gantt'
 import type { Dependency } from '../../shared/model'
 import { formatTaskTitle } from '../view-models/task-display'
@@ -15,6 +16,8 @@ export interface GanttTimelineProps {
   conflicts: GanttConflict[]
   selectedTaskId?: string
   onOpenTask?: (taskId: string) => void
+  virtualRows: VirtualItem[]
+  totalSize: number
 }
 
 export function GanttTimeline({
@@ -24,9 +27,11 @@ export function GanttTimeline({
   conflicts,
   selectedTaskId,
   onOpenTask,
+  virtualRows,
+  totalSize,
 }: GanttTimelineProps) {
   const timelineWidth = layout?.width ?? 360
-  const bodyHeight = entries.length * GANTT_ROW_HEIGHT
+  const bodyHeight = totalSize
   const bars = new Map(layout?.bars.map((bar) => [bar.taskId, bar]) ?? [])
   const entryIndexes = new Map(entries.map((entry, index) => [entry.task.id, index]))
   const conflictPairs = new Set(conflicts
@@ -100,7 +105,9 @@ export function GanttTimeline({
             })}
           </svg>
         )}
-        {entries.map((entry, index) => {
+        {virtualRows.map((virtualRow) => {
+          const entry = entries[virtualRow.index]
+          const index = virtualRow.index
           const { task, scheduled } = entry
           const title = formatTaskTitle(task)
           const bar = bars.get(task.id)
@@ -109,8 +116,8 @@ export function GanttTimeline({
               className="gantt-timeline-row"
               data-timeline-task-id={task.id}
               data-scheduled={scheduled !== null && bar !== undefined ? 'true' : 'false'}
-              key={task.id}
-              style={{ top: index * GANTT_ROW_HEIGHT, height: GANTT_ROW_HEIGHT }}
+              key={virtualRow.key}
+              style={{ top: virtualRow.start, height: GANTT_ROW_HEIGHT }}
             >
               {scheduled !== null && bar !== undefined ? (
                 <button

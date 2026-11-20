@@ -1,16 +1,19 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { defaultRangeExtractor, observeElementRect, useVirtualizer } from '@tanstack/react-virtual'
 import { buildGantt, type GanttConflict } from '../../shared/gantt'
 import type { Dependency, Task, WorkspaceSnapshot } from '../../shared/model'
 import { GanttTaskList, type GanttTaskEntry } from '../components/GanttTaskList'
 import { GanttTimeline } from '../components/GanttTimeline'
-import { computeGanttLayout, type GanttZoom } from '../view-models/gantt-layout'
+import { computeGanttLayout, GANTT_ROW_HEIGHT, type GanttZoom } from '../view-models/gantt-layout'
 import { formatTaskTitle } from '../view-models/task-display'
+import { afterVirtualMount, type RegisterTaskNavigation } from '../workspace/task-navigation'
 
 export interface GanttViewProps {
   snapshot: WorkspaceSnapshot
   visibleTaskIds?: ReadonlySet<string>
   selectedTaskId?: string
   onEditTask?: (taskId: string) => void
+  onRegisterTaskNavigation?: RegisterTaskNavigation
 }
 
 interface TaskLinkProps {
@@ -133,7 +136,8 @@ function loadZoom(): GanttZoom {
   }
 }
 
-export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask }: GanttViewProps) {
+export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask, onRegisterTaskNavigation }: GanttViewProps) {
+  const planningScrollRef = useRef<HTMLDivElement | null>(null)
   const [zoom, setZoom] = useState<GanttZoom>(loadZoom)
   useEffect(() => {
     try {
@@ -157,6 +161,35 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
       reasons: entry.reasons,
     })),
   ], [projection, visibleTaskIds])
+  const virtualizer = useVirtualizer({
+    count: entries.length,
+    getScrollElement: () => planningScrollRef.current,
+    estimateSize: () => GANTT_ROW_HEIGHT,
+    getItemKey: (index) => entries[index].task.id,
+    overscan: 8,
+    initialRect: { width: 1000, height: 558 },
+    observeElementRect: (instance, callback) => observeElementRect(instance, (rect) => {
+      callback(rect.width === 0 && rect.height === 0 ? { width: 1000, height: 558 } : rect)
+    }),
+    rangeExtractor: (range) => entries.length <= 24
+      ? Array.from({ length: entries.length }, (_, index) => index)
+      : defaultRangeExtractor(range),
+  })
+  const virtualRows = virtualizer.getVirtualItems()
+  const totalSize = virtualizer.getTotalSize()
+  const revealTask = useCallback(async (taskId: string): Promise<HTMLElement | null> => {
+    const index = entries.findIndex((entry) => entry.task.id === taskId)
+    if (index < 0) return null
+    virtualizer.scrollToIndex(index, { align: 'auto', behavior: 'auto' })
+    await afterVirtualMount()
+    return Array.from(planningScrollRef.current?.querySelectorAll<HTMLElement>('.gantt-task-open') ?? [])
+      .find((candidate) => candidate.dataset.primaryTask === taskId) ?? null
+  }, [entries, virtualizer])
+  useLayoutEffect(() => {
+    if (!onRegisterTaskNavigation) return
+    onRegisterTaskNavigation({ taskIds: entries.map((entry) => entry.task.id), revealTask })
+    return () => onRegisterTaskNavigation(null)
+  }, [entries, onRegisterTaskNavigation, revealTask])
   const conflictCounts = useMemo(() => {
     const counts = new Map<string, number>()
     for (const conflict of projection.conflicts) {
@@ -210,6 +243,7 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
       </div>
 
       <div
+        ref={planningScrollRef}
         className="gantt-planning-scroll"
         role="region"
         aria-label="可滚动甘特规划区"
@@ -223,6 +257,8 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
             conflictCounts={conflictCounts}
             selectedTaskId={selectedTaskId}
             onOpenTask={onEditTask}
+            virtualRows={virtualRows}
+            totalSize={totalSize}
           />
           <GanttTimeline
             entries={entries}
@@ -231,6 +267,8 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
             conflicts={projection.conflicts}
             selectedTaskId={selectedTaskId}
             onOpenTask={onEditTask}
+            virtualRows={virtualRows}
+            totalSize={totalSize}
           />
         </div>
       </div>

@@ -23,6 +23,8 @@ import {
   isNativeInteractiveTarget,
   resolveWorkspaceShortcut,
 } from './workspace/keyboard'
+import { afterVirtualMount, type LogicalTaskNavigation } from './workspace/task-navigation'
+import { useMediaQuery } from './workspace/use-media-query'
 import {
   captureViewScroll,
   loadScrollMemory,
@@ -89,6 +91,8 @@ function WorkspaceApp() {
   const comparisonInvoker = useRef<HTMLElement | null>(null)
   const wasComparisonOpen = useRef(false)
   const keyboardTaskByView = useRef<Partial<Record<string, string>>>({})
+  const taskNavigation = useRef<LogicalTaskNavigation | null>(null)
+  const navigationSequence = useRef(0)
   const pendingKeyboardViewFocus = useRef(false)
   const viewHeadingRef = useRef<HTMLHeadingElement | null>(null)
   const scrollMemory = useRef<WorkspaceScrollMemory | null>(null)
@@ -104,6 +108,10 @@ function WorkspaceApp() {
     ? workbench.snapshot.tasks.find((task) => task.id === state.selectedTask) ?? null
     : null
   const inspectorOpen = Boolean(state.inspector && state.selectedTask && workbench.snapshot)
+  const mobileViewport = useMediaQuery('(max-width: 800px)')
+  const mobileInspectorOpen = inspectorOpen && mobileViewport
+  const inspectorOpenRef = useRef(false)
+  inspectorOpenRef.current = inspectorOpen
   const snapshotReady = workbench.snapshot !== null
   const captureCurrentViewScroll = useCallback(() => {
     const memory = scrollMemory.current
@@ -115,12 +123,46 @@ function WorkspaceApp() {
     captureCurrentViewScroll()
     setView(view)
   }, [captureCurrentViewScroll, setView])
+  const registerTaskNavigation = useCallback((navigation: LogicalTaskNavigation | null) => {
+    taskNavigation.current = navigation
+  }, [])
+  const focusRegisteredTask = useCallback(async (taskId: string, immediate = false, preserveScroll = false): Promise<HTMLElement | null> => {
+    const navigation = taskNavigation.current
+    if (!navigation || !navigation.taskIds.includes(taskId)) return null
+    const sequence = ++navigationSequence.current
+    keyboardTaskByView.current[stateViewRef.current] = taskId
+    if (preserveScroll) {
+      await afterVirtualMount()
+      if (sequence !== navigationSequence.current || inspectorOpenRef.current) return null
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      if (active && active !== document.body && active.isConnected) return null
+      const targets = getPrimaryTaskTargets()
+      const target = targets.find((candidate) => candidate.dataset.primaryTask === taskId) ?? targets[0] ?? null
+      target?.focus({ preventScroll: true })
+      return target
+    }
+    const mountedTarget = immediate
+      ? getPrimaryTaskTargets().find((candidate) => candidate.dataset.primaryTask === taskId)
+      : null
+    if (mountedTarget) {
+      if (inspectorOpenRef.current) return null
+      mountedTarget.focus({ preventScroll: true })
+      mountedTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      return mountedTarget
+    }
+    const target = await navigation.revealTask(taskId)
+    if (sequence !== navigationSequence.current || inspectorOpenRef.current || !target?.isConnected) return null
+    target.focus({ preventScroll: true })
+    target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    return target
+  }, [])
 
   useEffect(() => {
     const captureOrigin = (event: Event) => {
       if (!(event.target instanceof HTMLElement)) return
       const row = event.target.closest<HTMLElement>('[data-primary-task]')
       if (!row?.dataset.primaryTask) return
+      navigationSequence.current += 1
       capturedInspectorOrigin.current = {
         taskId: row.dataset.primaryTask,
         element: event.target,
@@ -210,6 +252,18 @@ function WorkspaceApp() {
         if (typeof window.scrollTo === 'function' && (origin.scrollY !== 0 || window.scrollY !== 0)) {
           window.scrollTo({ top: origin.scrollY, behavior: 'auto' })
         }
+        if (!row && taskNavigation.current?.taskIds.includes(origin.taskId)) {
+          wasInspectorOpen.current = inspectorOpen
+          void focusRegisteredTask(origin.taskId).then((target) => {
+            if (target) return
+            focusWorkspaceDestination([
+              ...getPrimaryTaskTargets(),
+              viewHeadingRef.current,
+              ...navigationFocusTargets(),
+            ])
+          })
+          return
+        }
         const focused = focusWorkspaceDestination([
           connectedElement,
           row,
@@ -223,7 +277,7 @@ function WorkspaceApp() {
       }
     }
     wasInspectorOpen.current = inspectorOpen
-  }, [inspectorOpen, state.selectedTask])
+  }, [inspectorOpen, state.selectedTask, focusRegisteredTask])
 
   const visibleTasks = useMemo(() => {
     if (!workbench.snapshot) return []
@@ -254,7 +308,11 @@ function WorkspaceApp() {
       if (!(event.target instanceof HTMLElement)) return
       const target = event.target.closest<HTMLElement>('[data-primary-task]')
       const taskId = target?.dataset.primaryTask
-      if (taskId) keyboardTaskByView.current[state.view] = taskId
+      if (taskId) {
+        keyboardTaskByView.current[state.view] = taskId
+      } else {
+        navigationSequence.current += 1
+      }
     }
     document.addEventListener('focusin', trackPrimaryFocus)
     return () => document.removeEventListener('focusin', trackPrimaryFocus)
@@ -268,6 +326,11 @@ function WorkspaceApp() {
         activeAction: state.activeAction,
       })
       if (!command) return
+      if (mobileInspectorOpen && ['switch-view', 'focus-search', 'move-focus', 'toggle-compare'].includes(command.type)) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       if (command.type === 'switch-view') {
         event.preventDefault()
         event.stopPropagation()
@@ -318,6 +381,27 @@ function WorkspaceApp() {
         return
       }
       if (command.type === 'move-focus') {
+        const navigation = taskNavigation.current
+        if (navigation && navigation.taskIds.length > 0) {
+          const activeTaskId = activePrimaryTaskTarget()?.dataset.primaryTask
+          const currentTaskId = keyboardTaskByView.current[state.view]
+            ?? activeTaskId
+            ?? state.selectedTask
+          const currentIndex = currentTaskId ? navigation.taskIds.indexOf(currentTaskId) : -1
+          const nextIndex = currentIndex >= 0
+            ? activeTaskId
+              ? command.direction === 'next'
+                ? Math.min(navigation.taskIds.length - 1, currentIndex + 1)
+                : Math.max(0, currentIndex - 1)
+              : currentIndex
+            : command.direction === 'next' ? 0 : navigation.taskIds.length - 1
+          const taskId = navigation.taskIds[nextIndex]
+          keyboardTaskByView.current[state.view] = taskId
+          event.preventDefault()
+          event.stopPropagation()
+          void focusRegisteredTask(taskId, true)
+          return
+        }
         const target = focusPrimaryTask(command.direction, {
           selectedTaskId: state.selectedTask,
           currentTaskId: keyboardTaskByView.current[state.view],
@@ -344,11 +428,12 @@ function WorkspaceApp() {
     }
     document.addEventListener('keydown', handleKeyboard, true)
     return () => document.removeEventListener('keydown', handleKeyboard, true)
-  }, [changeView, closeComparison, comparisonOpen, openTask, state.activeAction, state.inspector, state.selectedTask, state.view, toggleCompareTask])
+  }, [changeView, closeComparison, comparisonOpen, focusRegisteredTask, mobileInspectorOpen, openTask, state.activeAction, state.inspector, state.selectedTask, state.view, toggleCompareTask])
 
   useLayoutEffect(() => {
-    if (!workbench.snapshot) return
+    if (!workbench.snapshot || (inspectorOpen && !comparisonOpen) || (!comparisonOpen && wasComparisonOpen.current)) return
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const preserveScroll = !pendingKeyboardViewFocus.current
     const shouldRestoreFocus = pendingKeyboardViewFocus.current
       || !active
       || active === document.body
@@ -363,11 +448,20 @@ function WorkspaceApp() {
       viewHeadingRef.current?.focus({ preventScroll: true })
       return
     }
+    const navigation = taskNavigation.current
+    if (navigation && navigation.taskIds.length > 0) {
+      const currentTaskId = keyboardTaskByView.current[state.view] ?? state.selectedTask
+      const taskId = currentTaskId && navigation.taskIds.includes(currentTaskId)
+        ? currentTaskId
+        : navigation.taskIds[0]
+      void focusRegisteredTask(taskId, false, preserveScroll)
+      return
+    }
     focusPrimaryTask('next', {
       selectedTaskId: state.selectedTask,
       currentTaskId: keyboardTaskByView.current[state.view],
     })
-  }, [state.view, workbench.snapshot, comparisonOpen, state.selectedTask])
+  }, [state.view, workbench.snapshot, comparisonOpen, inspectorOpen, state.selectedTask, focusRegisteredTask])
 
   useEffect(() => {
     if (comparisonOpen && (state.compareSet.length < 2 || state.compareSet.length > 4)) {
@@ -436,6 +530,7 @@ function WorkspaceApp() {
             visibleTaskIds={visibleTaskIds}
             selectedTaskId={state.selectedTask ?? undefined}
             onEditTask={openTask}
+            onRegisterTaskNavigation={registerTaskNavigation}
           />
         )
       case 'history':
@@ -447,13 +542,13 @@ function WorkspaceApp() {
           />
         )
       case 'execution':
-        return <AgendaView snapshot={workbench.snapshot} visibleTaskIds={visibleTaskIds} showCompareTray={false} />
+        return <AgendaView snapshot={workbench.snapshot} visibleTaskIds={visibleTaskIds} showCompareTray={false} onRegisterTaskNavigation={registerTaskNavigation} />
     }
   }
 
   return (
     <div className={`app-shell${state.view === 'execution' ? ' execution-shell' : ''}${inspectorOpen ? ' inspector-open' : ''}`}>
-      <div className="workspace-background" inert={comparisonOpen ? true : undefined}>
+      <div className="workspace-background" inert={comparisonOpen || mobileInspectorOpen ? true : undefined}>
         <AppHeader onRefresh={retry} />
         <div className="app-body">
         <WorkspaceNav onBeforeViewChange={captureCurrentViewScroll} />
@@ -489,7 +584,7 @@ function WorkspaceApp() {
                 )}
               </div>
 
-              <div className="workspace-view">{renderView()}</div>
+              <div className="workspace-view" data-result-count={visibleTasks.length}>{renderView()}</div>
               <p className="snapshot-summary">
                 当前快照版本：{workbench.snapshot?.revision ?? '无'}，共 {workbench.snapshot?.tasks.length ?? 0} 项任务
               </p>
@@ -514,6 +609,7 @@ function WorkspaceApp() {
                   }, { replace: true })
                 }}
                 onClose={closeInspector}
+                obscured={comparisonOpen}
                 onSelectTask={(taskId) => selectTask(taskId, { inspector: true, action: null })}
                 onShowHistory={() => {
                   captureCurrentViewScroll()

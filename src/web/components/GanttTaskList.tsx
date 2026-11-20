@@ -1,6 +1,7 @@
+import type { VirtualItem } from '@tanstack/react-virtual'
 import type { GanttRow } from '../../shared/gantt'
 import type { Task, WorkspaceSnapshot } from '../../shared/model'
-import { getAvailability } from '../../shared/availability'
+import { getSnapshotPerformanceSelectors } from '../view-models/performance-selectors'
 import {
   formatAvailabilityReasons,
   formatAvailabilityStatus,
@@ -21,6 +22,8 @@ export interface GanttTaskListProps {
   conflictCounts: ReadonlyMap<string, number>
   selectedTaskId?: string
   onOpenTask?: (taskId: string) => void
+  virtualRows: VirtualItem[]
+  totalSize: number
 }
 
 export function GanttTaskList({
@@ -29,18 +32,22 @@ export function GanttTaskList({
   conflictCounts,
   selectedTaskId,
   onOpenTask,
+  virtualRows,
+  totalSize,
 }: GanttTaskListProps) {
+  const selectors = getSnapshotPerformanceSelectors(snapshot)
   return (
     <div className="gantt-task-list">
       <div className="gantt-task-header" style={{ height: GANTT_HEADER_HEIGHT }}>
         任务 / 阶段 / 执行状态 / 计划
       </div>
       {entries.length === 0 ? <p className="gantt-empty">暂无任务可显示。</p> : (
-        <div className="gantt-task-list-body" role="list" aria-label="甘特任务列表">
-          {entries.map((entry) => {
+        <div className="gantt-task-list-body" role="list" aria-label="甘特任务列表" data-logical-count={entries.length} style={{ height: totalSize }}>
+          {virtualRows.map((virtualRow) => {
+            const entry = entries[virtualRow.index]
             const { task, scheduled, reasons } = entry
             const title = formatTaskTitle(task)
-            const availability = getAvailability(snapshot, task.id)
+            const availability = selectors.availabilityById.get(task.id)!
             const availabilityReasons = formatAvailabilityReasons(snapshot, task.id)
             const conflictCount = conflictCounts.get(task.id) ?? 0
             const dateText = scheduled
@@ -61,8 +68,10 @@ export function GanttTaskList({
                 data-task-id={task.id}
                 role="listitem"
                 aria-label={`甘特任务：${title}`}
-                key={task.id}
-                style={{ height: GANTT_ROW_HEIGHT }}
+                aria-posinset={virtualRow.index + 1}
+                aria-setsize={entries.length}
+                key={virtualRow.key}
+                style={{ top: virtualRow.start, height: GANTT_ROW_HEIGHT }}
               >
                 <button
                   type="button"

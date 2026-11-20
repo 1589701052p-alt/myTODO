@@ -1,0 +1,619 @@
+import { expect, test, type APIRequestContext, type Page, type TestInfo } from '@playwright/test'
+import type { ChangeSet, Operation } from '../src/shared/commands'
+import type { Task, WorkspaceSnapshot } from '../src/shared/model'
+import type { CommandResponse } from '../src/web/api'
+import { e2eDatabasePath } from './fixtures'
+import { resetE2EDatabase } from './reset-database'
+
+const parentTitle = '开发者并行工作台：鉴权、批量查询与发布验收的真实交付目标'
+const mr1Title = 'MR !901：批量查询接口与鉴权链路实现'
+const mr2Title = 'MR !902：权限检视与发布前确认'
+const mr3Title = 'MR !903：受保护接口联调与超长标题场景验证——跨仓库鉴权、审计、灰度及回滚证据必须保持可读'
+
+async function snapshot(request: APIRequestContext): Promise<WorkspaceSnapshot> {
+  const response = await request.get('/api/snapshot')
+  expect(response.ok()).toBe(true)
+  return await response.json() as WorkspaceSnapshot
+}
+
+async function changesets(request: APIRequestContext): Promise<ChangeSet[]> {
+  const response = await request.get('/api/changesets')
+  expect(response.ok()).toBe(true)
+  return await response.json() as ChangeSet[]
+}
+
+async function command(
+  request: APIRequestContext,
+  operations: Operation[],
+  reason: string,
+): Promise<CommandResponse> {
+  const current = await snapshot(request)
+  const response = await request.post('/api/commands', {
+    data: { expectedRevision: current.revision, reason, operations },
+  })
+  expect(response.ok(), `${reason}: ${await response.text()}`).toBe(true)
+  return await response.json() as CommandResponse
+}
+
+function taskByTitle(current: WorkspaceSnapshot, title: string): Task {
+  const task = current.tasks.find((candidate) => candidate.title === title)
+  if (!task) throw new Error(`Missing real SQLite task: ${title}`)
+  return task
+}
+
+async function createThroughUi(page: Page, input: {
+  title: string
+  nextAction: string
+  plannedStart: string
+  plannedEnd: string
+}): Promise<void> {
+  await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  const editor = page.getByRole('region', { name: '新建任务编辑器' })
+  await expect(editor).toBeVisible()
+  await editor.getByLabel('任务标题').fill(input.title)
+  await editor.getByLabel('工作流').selectOption('development')
+  await editor.getByLabel('任务描述').fill('由真实系统 Chrome 创建并通过 HTTP CommandService 持久化。')
+  await editor.getByLabel('期望结果').fill('真实任务、依赖、证据、历史和撤销在刷新后保持一致。')
+  await editor.getByLabel('下一行动', { exact: true }).fill(input.nextAction)
+  await editor.getByLabel('计划开始', { exact: true }).fill(input.plannedStart)
+  await editor.getByLabel('计划结束', { exact: true }).fill(input.plannedEnd)
+  const saved = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+  await editor.getByRole('button', { name: '保存修改', exact: true }).click()
+  const response = await saved
+  expect(response.ok(), await response.text()).toBe(true)
+  await expect(page.getByRole('button', { name: '新建任务', exact: true })).toBeVisible()
+}
+
+async function submitActiveForm(page: Page, buttonName: string): Promise<CommandResponse> {
+  const submitted = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+  await page.getByRole('button', { name: buttonName, exact: true }).click()
+  const response = await submitted
+  expect(response.ok(), await response.text()).toBe(true)
+  const body = await response.json() as CommandResponse
+  return body
+}
+
+async function reportStage(page: Page, taskId: string, stageId: string, summary: string): Promise<void> {
+  await page.goto(`/?selected=${taskId}&inspector=1&action=progress`)
+  await expect(page.getByLabel('汇报说明')).toBeVisible()
+  await page.getByLabel('汇报所达阶段').selectOption(stageId)
+  await page.getByLabel('汇报说明').fill(summary)
+  await submitActiveForm(page, '提交人工汇报')
+  await expect(page.getByText('人工汇报已提交，任务数据将按最新快照更新。')).toBeVisible()
+  await page.getByRole('button', { name: '取消操作', exact: true }).click()
+  await expect(page.locator('.inspector-action-form')).toHaveCount(0)
+}
+
+async function toggleRealCheckbox(page: Page, name: string): Promise<void> {
+  const submitted = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+  const checkbox = page.getByRole('checkbox', { name, exact: true })
+  await checkbox.click()
+  expect((await submitted).ok()).toBe(true)
+  await expect(checkbox).toBeChecked()
+}
+
+async function capture(page: Page, testInfo: TestInfo, name: string, fullPage = true): Promise<void> {
+  await page.screenshot({ path: testInfo.outputPath(name), fullPage })
+}
+
+function collectErrors(page: Page): { pageErrors: string[]; consoleErrors: string[] } {
+  const errors = { pageErrors: [] as string[], consoleErrors: [] as string[] }
+  page.on('pageerror', (error) => errors.pageErrors.push(error.message))
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.consoleErrors.push(`${message.text()} @ ${message.location().url}`)
+  })
+  return errors
+}
+
+async function tabUntil(page: Page, selector: string, maximum = 40): Promise<void> {
+  for (let index = 0; index < maximum; index += 1) {
+    if (await page.locator(selector).evaluate((element) => element === document.activeElement).catch(() => false)) return
+    await page.keyboard.press('Tab')
+  }
+  throw new Error(`Keyboard focus did not reach ${selector} within ${maximum} Tab stops`)
+}
+
+test.describe('real SQLite browser acceptance', () => {
+  test.use({ timezoneId: 'UTC', actionTimeout: 10_000 })
+  test.setTimeout(300_000)
+
+  test.beforeEach(() => {
+    resetE2EDatabase({ WORKBENCH_E2E: '1', WORKBENCH_DB_PATH: e2eDatabasePath })
+  })
+
+  test('creates, edits, proves evidence, waits, unblocks, completes and undoes through the built app and real API', async ({ page, request }, testInfo) => {
+    const errors = collectErrors(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByRole('status', { name: '工作区为空' })).toBeVisible()
+    await capture(page, testInfo, '00-real-empty-1440x900.png')
+
+    for (const input of [
+      { title: parentTitle, nextAction: '推进三个真实 MR 的交付闭环', plannedStart: '2026-11-19', plannedEnd: '2026-11-30' },
+      { title: mr1Title, nextAction: '补充批量查询与权限回归证据', plannedStart: '2026-11-19', plannedEnd: '2026-11-24' },
+      { title: mr2Title, nextAction: '等待王检视确认第二轮意见', plannedStart: '2026-11-20', plannedEnd: '2026-11-25' },
+      { title: mr3Title, nextAction: '前置 MR 完成后执行受保护接口联调', plannedStart: '2026-11-19', plannedEnd: '2026-11-28' },
+    ]) {
+      await createThroughUi(page, input)
+    }
+
+    let current = await snapshot(request)
+    expect(current.revision).toBe(4)
+    const parent = taskByTitle(current, parentTitle)
+    const mr1 = taskByTitle(current, mr1Title)
+    const mr2 = taskByTitle(current, mr2Title)
+    const mr3 = taskByTitle(current, mr3Title)
+    const ids = { parent: parent.id, mr1: mr1.id, mr2: mr2.id, mr3: mr3.id }
+    const linked = await command(request, [
+      { type: 'task.move', taskId: mr1.id, parentId: parent.id, order: 0 },
+      { type: 'task.move', taskId: mr2.id, parentId: parent.id, order: 1 },
+      { type: 'task.move', taskId: mr3.id, parentId: parent.id, order: 2 },
+      { type: 'task.stage.change', taskId: parent.id, stageId: 'implement', source: 'human-report', summary: '目标进入真实实现阶段' },
+      { type: 'task.update', taskId: mr1.id, patch: { externalRefs: [{ kind: 'merge-request', label: 'MR !901：批量查询与鉴权', externalId: '!901', url: 'https://example.test/mr/901' }] } },
+      { type: 'task.update', taskId: mr2.id, patch: { externalRefs: [{ kind: 'merge-request', label: 'MR !902：权限检视', externalId: '!902', url: 'https://example.test/mr/902' }] } },
+      { type: 'task.update', taskId: mr3.id, patch: { externalRefs: [{ kind: 'repository', label: 'REPO-PROTECTED-903：受保护接口', externalId: 'REPO-PROTECTED-903' }] } },
+    ], '建立真实层级和 MR 外部事实')
+    expect(linked.result.changedTaskIds).toHaveLength(4)
+    await command(request, [
+      { type: 'dependency.add', predecessorId: mr2.id, successorId: mr3.id, source: 'human-report' },
+      { type: 'dependency.add', predecessorId: mr1.id, successorId: mr3.id, source: 'ai-suggested' },
+      { type: 'task.stage.change', taskId: mr3.id, stageId: 'acceptance', source: 'human-report', summary: '子项已进入所有者验收，父项仍在实现' },
+    ], '建立已确认与建议依赖及父子阶段真相')
+
+    await page.goto('/?view=board')
+    const mr1Card = page.locator(`.board-card[data-task-id="${mr1.id}"]`)
+    await expect(mr1Card).toBeVisible()
+    const stageResponse = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+    await mr1Card.getByRole('combobox', { name: `调整阶段：${mr1Title}` }).selectOption('implement')
+    expect((await stageResponse).ok()).toBe(true)
+    expect(taskByTitle(await snapshot(request), mr1Title).stageId).toBe('implement')
+
+    await page.goto(`/?selected=${mr2.id}&inspector=1&action=waiting`)
+    await page.getByLabel('等待对象', { exact: true }).fill('王检视')
+    await page.getByLabel('等待开始', { exact: true }).fill('2026-11-19')
+    await page.getByLabel('下次跟进', { exact: true }).fill('2026-11-21')
+    await page.getByLabel('等待说明', { exact: true }).fill('等待第二轮权限意见；2026-11-21 必须跟进')
+    await submitActiveForm(page, '保存等待设置')
+    expect(taskByTitle(await snapshot(request), mr2Title).waitingFor).toEqual({
+      person: '王检视', since: '2026-11-19', nextFollowUp: '2026-11-21', note: '等待第二轮权限意见；2026-11-21 必须跟进',
+    })
+
+    await page.goto('/')
+    await expect(page.locator(`.execution-row[data-task-id="${mr1.id}"]`)).toContainText('可推进')
+    await expect(page.locator(`.execution-row[data-task-id="${mr2.id}"]`)).toContainText('等待中')
+    await expect(page.locator(`.execution-row[data-task-id="${mr2.id}"]`)).toContainText('下次跟进：2026-11-21')
+    await expect(page.locator(`.execution-row[data-task-id="${mr3.id}"]`)).toContainText('已阻塞')
+    await expect(page.locator(`.execution-row[data-task-id="${mr3.id}"]`)).toContainText(`前置任务：${mr2Title}`)
+    await page.getByRole('region', { name: '等待与受阻工作' }).locator('summary').click()
+    await expect(page.locator(`.execution-row[data-task-id="${mr2.id}"]`)).toBeVisible()
+    await capture(page, testInfo, '01-real-execution-ready-waiting-blocked-1440x900.png')
+
+    await page.goto(`/?selected=${parent.id}&inspector=1`)
+    await expect(page.locator('.inspector-child-summary')).toHaveText('子项实际进展：0/3 项完成；1 项可推进，1 项等待，1 项阻塞。')
+    await capture(page, testInfo, '02-real-parent-rollup-inspector-1440x900.png')
+
+    await page.goto('/?view=board')
+    const acceptanceColumn = page.getByRole('region', { name: '开发流程：待验收', exact: true })
+    const implementColumn = page.getByRole('region', { name: '开发流程：实现', exact: true })
+    await expect(acceptanceColumn.locator(`.board-card[data-task-id="${mr3.id}"]`)).toHaveCount(1)
+    await expect(implementColumn.locator(`.board-card[data-task-id="${mr3.id}"]`)).toHaveCount(0)
+    await expect(page.locator(`.board-card[data-task-id="${parent.id}"]`)).toHaveCount(0)
+    await expect(page.locator(`.parent-rollup[data-rollup-task-id="${parent.id}"]`)).toHaveCount(1)
+    await capture(page, testInfo, '03-real-board-parent-implement-child-acceptance-1440x900.png')
+
+    await page.goto('/?view=map')
+    await page.getByRole('button', { name: `折叠目标：${parentTitle}`, exact: true }).click()
+    await expect(page.getByRole('region', { name: `目标汇总：${parentTitle}` })).toContainText('可推进 1')
+    await expect(page.getByRole('region', { name: `目标汇总：${parentTitle}` })).toContainText('等待中 1')
+    await expect(page.getByRole('region', { name: `目标汇总：${parentTitle}` })).toContainText('已阻塞 1')
+    await capture(page, testInfo, '04-real-map-rollup-1440x900.png')
+
+    await page.goto('/?view=gantt')
+    await expect(page.locator('.gantt-view')).toBeVisible()
+    expect(await page.locator('.gantt-bar[data-bar-task-id]').count()).toBe(4)
+    expect(await page.locator('.gantt-axis-label, .gantt-axis-tick text').count()).toBeGreaterThan(0)
+    await capture(page, testInfo, '05-real-gantt-1440x900.png')
+
+    await page.goto(`/?selected=${mr1.id}&inspector=1&action=details`)
+    await page.getByRole('textbox', { name: '下一行动', exact: true }).fill('用严格 UTC 证据完成鉴权回归，再进入检视与返工闭环')
+    await page.getByLabel('剩余分钟', { exact: true }).fill('90')
+    await page.getByRole('button', { name: '添加完成条件', exact: true }).click()
+    await page.getByLabel('完成条件 1', { exact: true }).fill('接口鉴权与批量查询回归通过')
+    await page.getByRole('button', { name: '添加清单项', exact: true }).click()
+    await page.getByRole('textbox', { name: '清单项 1', exact: true }).fill('完成真实浏览器验收并核对 SQLite 历史')
+    const editResponse = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+    await page.getByRole('textbox', { name: '下一行动', exact: true }).focus()
+    await page.keyboard.press('Control+s')
+    expect((await editResponse).ok()).toBe(true)
+    await expect(page.locator('.inspector-action-form')).toHaveCount(0)
+
+    await page.getByRole('button', { name: '添加证据', exact: true }).click()
+    await page.getByLabel('证据说明').fill('鉴权与批量查询回归全部通过，严格 UTC 证据可追溯')
+    await page.getByLabel('证据来源').fill('CI 构建 #901（UTC 严格证据）')
+    await page.getByLabel('来源类型').selectOption('ci')
+    await page.getByLabel('外部链接').fill('https://example.test/ci/901')
+    await page.getByLabel('外部编号').fill('901')
+    await page.getByLabel('证据观察时间').fill('2026-11-19T09:30')
+    await page.getByLabel('证据所达阶段').selectOption('implement')
+    const evidenceResponse = await submitActiveForm(page, '提交外部证据')
+    await expect(page.getByText('外部证据已提交，来源与观察时间已记录。')).toBeVisible()
+    await page.getByRole('button', { name: '取消操作', exact: true }).click()
+    await expect(page.locator('.inspector-action-form')).toHaveCount(0)
+    const strictEvidence = evidenceResponse.snapshot.progressEntries.find((entry) => entry.summary === '鉴权与批量查询回归全部通过，严格 UTC 证据可追溯')
+    expect(strictEvidence).toMatchObject({
+      taskId: mr1.id, kind: 'external-evidence', observedAt: '2026-11-19T09:30:00.000Z', conflict: false,
+      externalRef: { kind: 'ci', label: 'CI 构建 #901（UTC 严格证据）', externalId: '901', url: 'https://example.test/ci/901' },
+    })
+    await expect(page.locator('.inspector-latest-evidence')).toContainText('CI 构建 #901（UTC 严格证据）')
+    await expect(page.locator('.inspector-latest-evidence')).toContainText('2026-11-19T09:30:00.000Z')
+    await page.locator('.inspector-latest-evidence').scrollIntoViewIfNeeded()
+    await capture(page, testInfo, '06-real-inspector-strict-evidence-1440x900.png')
+
+    const progressCountBeforeInvalid = (await snapshot(request)).progressEntries.length
+    await page.getByRole('button', { name: '添加证据', exact: true }).click()
+    await page.getByLabel('证据说明').fill('无效观察时间必须被拒绝')
+    await page.getByLabel('证据来源').fill('CI 无效时间')
+    await page.getByLabel('证据观察时间').fill('')
+    await page.getByRole('button', { name: '提交外部证据', exact: true }).click()
+    await expect(page.getByRole('alert')).toHaveText('证据观察时间无效，请填写有效时间。')
+    expect((await snapshot(request)).progressEntries).toHaveLength(progressCountBeforeInvalid)
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByRole('button', { name: '取消操作', exact: true }).click()
+    await expect(page.locator('.inspector-latest-evidence')).toContainText('CI 构建 #901（UTC 严格证据）')
+    await expect(page.locator('.inspector-latest-evidence')).not.toContainText('CI 无效时间')
+
+    await page.reload()
+    await expect(page.locator('.inspector-latest-evidence')).toContainText('CI 构建 #901（UTC 严格证据）')
+    await page.goto('/')
+    await expect(page.locator(`.execution-row[data-task-id="${mr1.id}"] .execution-evidence-cell`)).toContainText('CI 构建 #901（UTC 严格证据）')
+    await page.goto(`/?selected=${parent.id}&inspector=1`)
+    await expect(page.locator('.inspector-latest-evidence')).toContainText('CI 构建 #901（UTC 严格证据）')
+    const persistedEvidence = (await snapshot(request)).progressEntries.find((entry) => entry.id === strictEvidence?.id)
+    expect(persistedEvidence).toEqual(strictEvidence)
+
+    for (const [stage, summary] of [
+      ['build', '开发完成并通过基础编译验证'],
+      ['self-review', '所有者完成自查与代码复查'],
+      ['review', '提交他人检视并记录真实意见'],
+      ['rework', '按检视意见返工，阶段真实回退'],
+      ['review', '返工完成，重新提交他人检视'],
+      ['merge', '检视通过并合入主分支'],
+    ] as const) {
+      await reportStage(page, mr1.id, stage, summary)
+      expect(taskByTitle(await snapshot(request), mr1Title).stageId).toBe(stage)
+    }
+
+    await page.goto(`/?selected=${mr1.id}&inspector=1&action=evidence`)
+    await page.getByLabel('证据说明').fill('合入后验证环境通过受保护接口与权限回归')
+    await page.getByLabel('证据来源').fill('CI 合入后验证 #901-V')
+    await page.getByLabel('证据观察时间').fill('2026-11-19T10:15')
+    await page.getByLabel('证据所达阶段').selectOption('verify')
+    await page.getByLabel('按证据更新任务阶段').check()
+    await submitActiveForm(page, '提交外部证据')
+    expect(taskByTitle(await snapshot(request), mr1Title).stageId).toBe('verify')
+    await reportStage(page, mr1.id, 'acceptance', '合入后验证完成，提交所有者最终验收')
+
+    await page.goto(`/?selected=${mr1.id}&inspector=1`)
+    await page.getByRole('button', { name: '确认完成', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('必需完成条件尚未全部满足')
+    expect(taskByTitle(await snapshot(request), mr1Title).lifecycle).toBe('active')
+    await toggleRealCheckbox(page, '清单项：完成真实浏览器验收并核对 SQLite 历史')
+    await toggleRealCheckbox(page, '必需完成条件：接口鉴权与批量查询回归通过')
+    const completion = await submitActiveCompletion(page)
+    const completed = taskByTitle(completion.snapshot, mr1Title)
+    expect(completed).toMatchObject({ lifecycle: 'done', stageId: 'acceptance' })
+    expect(completed.criteria[0]).toMatchObject({ required: true, satisfied: true })
+    expect(completed.checklist[0]).toMatchObject({ done: true })
+
+    await page.goto(`/?selected=${mr2.id}&inspector=1&action=details`)
+    await page.getByRole('button', { name: '添加完成条件', exact: true }).click()
+    await page.getByLabel('完成条件 1', { exact: true }).fill('第二轮权限意见已确认')
+    await submitActiveForm(page, '保存修改')
+    await reportStage(page, mr2.id, 'acceptance', '权限检视收尾，等待记录保留并由所有者验收')
+    await page.goto(`/?selected=${mr2.id}&inspector=1`)
+    await toggleRealCheckbox(page, '必需完成条件：第二轮权限意见已确认')
+    await page.getByRole('button', { name: '确认完成', exact: true }).click()
+    await expect(page.getByText('任务已由所有者确认完成')).toBeVisible()
+    await page.goto('/')
+    await expect(page.locator(`.execution-row[data-task-id="${mr3.id}"]`)).toContainText('可推进')
+    await expect(page.locator(`.execution-row[data-task-id="${mr3.id}"]`)).not.toContainText(`前置任务：${mr1Title}`)
+    expect(taskByTitle(await snapshot(request), mr2Title).lifecycle).toBe('done')
+
+    await page.goto(`/?compare=${mr1.id}&compare=${mr2.id}&compare=${mr3.id}`)
+    await page.getByRole('button', { name: '打开比较（3 项）', exact: true }).click()
+    await expect(page.locator('#task-comparison')).toContainText(mr1Title)
+    await expect(page.locator('#task-comparison')).toContainText(mr2Title)
+    await expect(page.locator('#task-comparison')).toContainText(mr3Title)
+    await expect(page.locator('[data-comparison-row="availability"]')).toContainText('已结束')
+    await expect(page.locator('[data-comparison-row="availability"]')).toContainText('可推进')
+    await capture(page, testInfo, '07-real-comparison-three-mrs-1440x900.png')
+    await page.getByRole('button', { name: '关闭任务比较', exact: true }).click()
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    await capture(page, testInfo, '08-real-execution-mobile-390x844.png')
+    for (const [view, name] of [
+      ['board', '09-real-board-mobile-390x844.png'],
+      ['map', '10-real-map-mobile-390x844.png'],
+      ['gantt', '11-real-gantt-mobile-390x844.png'],
+    ] as const) {
+      await page.goto(`/?view=${view}`)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      await capture(page, testInfo, name)
+    }
+    await page.goto(`/?selected=${mr3.id}&inspector=1`)
+    await expect(page.getByRole('dialog', { name: `任务检查器：${mr3Title}` })).toBeVisible()
+    await expect(page.locator('.inspector-relations')).toContainText('AI 建议依赖')
+    await expect(page.locator('.inspector-relations')).toContainText(mr1Title)
+    await capture(page, testInfo, '12-real-inspector-mobile-390x844.png', false)
+    await page.getByRole('button', { name: '关闭任务检查器', exact: true }).click()
+    await page.goto(`/?compare=${mr1.id}&compare=${mr2.id}&compare=${mr3.id}`)
+    await page.getByRole('button', { name: '打开比较（3 项）', exact: true }).click()
+    await capture(page, testInfo, '13-real-comparison-mobile-390x844.png', false)
+    await page.getByRole('button', { name: '关闭任务比较', exact: true }).click()
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(`/?selected=${mr1.id}&inspector=1`)
+    await page.getByRole('button', { name: '查看完整修改历史', exact: true }).click()
+    await expect(page.locator('.history-panel')).toBeVisible()
+    await expect(page.locator('.history-panel')).toContainText('鉴权与批量查询回归全部通过，严格 UTC 证据可追溯')
+    await expect(page.locator('.history-panel')).toContainText('CI 构建 #901（UTC 严格证据）')
+    const history = await changesets(request)
+    const completionChange = history.find((changeSet) => changeSet.id === completion.result.changeSetId)
+    expect(completionChange?.reason).toBe('确认任务完成')
+    const completionEntry = page.locator('.history-entry').filter({ hasText: '原因：确认任务完成' }).filter({ hasText: mr1Title }).first()
+    await expect(completionEntry).toBeVisible()
+    const undoResponse = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+    await completionEntry.getByRole('button', { name: '撤销此变更', exact: true }).click()
+    expect((await undoResponse).ok()).toBe(true)
+    await page.reload()
+    const restored = taskByTitle(await snapshot(request), mr1Title)
+    expect(restored).toMatchObject({ lifecycle: 'active', stageId: 'acceptance' })
+    const afterUndoHistory = await changesets(request)
+    expect(afterUndoHistory.at(-1)?.undoOf).toBe(completion.result.changeSetId)
+    const persistedHistoryEvidence = afterUndoHistory.flatMap((changeSet) => changeSet.changes)
+      .find((change) => change.entityType === 'progress-entry' && change.entityId === strictEvidence?.id)
+    expect(persistedHistoryEvidence?.after).toEqual(strictEvidence)
+    await page.goto(`/?selected=${mr1.id}&inspector=1`)
+    await expect(page.locator('.inspector-status-line')).toContainText('进行中')
+    await expect(page.locator('.inspector-status-line')).toContainText('待验收')
+    await expect(page.locator('.inspector-activity')).toContainText('严格 UTC 证据可追溯')
+    await capture(page, testInfo, '14-real-history-restored-inspector-1440x900.png')
+
+    const bodyText = await page.locator('body').textContent()
+    expect(bodyText).not.toContain('Waiting for')
+    expect(bodyText).not.toContain('Predecessor')
+    for (const id of Object.values(ids)) expect(bodyText).not.toContain(id)
+    expect(errors.pageErrors).toEqual([])
+    expect(errors.consoleErrors).toEqual([])
+    await testInfo.attach('real-sqlite-final-evidence', {
+      body: JSON.stringify({ ids, strictEvidence, restored, revision: (await snapshot(request)).revision, changeSetCount: afterUndoHistory.length }, null, 2),
+      contentType: 'application/json',
+    })
+  })
+
+  test('keeps keyboard-only real saves, progress, comparison, views, deep links and back restoration truthful', async ({ page, request }, testInfo) => {
+    const errors = collectErrors(page)
+    await command(request, [
+      { type: 'task.create', input: { id: 'keyboard-mr-1', title: 'MR !911：键盘批量查询', templateId: 'development', nextAction: '键盘原始行动', plannedStart: '2026-11-19', plannedEnd: '2026-11-22', externalRefs: [{ kind: 'merge-request', label: 'MR !911', externalId: '!911' }] } },
+      { type: 'task.create', input: { id: 'keyboard-mr-2', title: 'MR !912：键盘权限检视', templateId: 'development', nextAction: '核对权限意见', plannedStart: '2026-11-20', plannedEnd: '2026-11-23', externalRefs: [{ kind: 'merge-request', label: 'MR !912', externalId: '!912' }] } },
+      { type: 'task.create', input: { id: 'keyboard-mr-3', title: 'MR !913：键盘联调', templateId: 'development', nextAction: '联调受保护接口', plannedStart: '2026-11-19', plannedEnd: '2026-11-24', externalRefs: [{ kind: 'merge-request', label: 'MR !913', externalId: '!913' }] } },
+    ], '真实键盘验收种子')
+    const browserCommands: Operation[][] = []
+    page.on('request', (request) => {
+      if (request.url().endsWith('/api/commands') && request.method() === 'POST') {
+        browserCommands.push((request.postDataJSON() as { operations: Operation[] }).operations)
+      }
+    })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.locator('.execution-row')).toHaveCount(3)
+    await page.keyboard.press('/')
+    await expect(page.getByLabel('搜索任务')).toBeFocused()
+    await page.keyboard.type('MR !911')
+    await expect(page.locator('.execution-row')).toHaveCount(1)
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('j')
+    const origin = page.locator('.execution-row[data-task-id="keyboard-mr-1"]')
+    await expect(origin).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByLabel('任务标题')).toBeFocused()
+    for (let index = 0; index < 3; index += 1) await page.keyboard.press('Tab')
+    const nextAction = page.getByRole('textbox', { name: '下一行动', exact: true })
+    await expect(nextAction).toBeFocused()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.type('键盘真实 SQLite 保存后的下一行动')
+    await page.keyboard.press('Control+s')
+    await page.keyboard.press('Control+s')
+    await expect(page.getByRole('button', { name: '编辑详情', exact: true })).toBeFocused()
+    expect(browserCommands.filter((operations) => operations.some((operation) => operation.type === 'task.update'))).toHaveLength(1)
+    expect(taskByTitle(await snapshot(request), 'MR !911：键盘批量查询').nextAction).toBe('键盘真实 SQLite 保存后的下一行动')
+
+    for (let index = 0; index < 3; index += 1) await page.keyboard.press('Shift+Tab')
+    await expect(page.getByRole('button', { name: '记录进展', exact: true })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByLabel('汇报说明')).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(page.getByLabel('汇报所达阶段')).toBeFocused()
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Tab')
+    await page.keyboard.type('键盘提交真实实现进展')
+    await page.keyboard.press('Control+s')
+    await expect(page.getByText('人工汇报已提交，任务数据将按最新快照更新。')).toBeVisible()
+    await tabUntil(page, '.inspector-action-form .secondary-button')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: '记录进展', exact: true })).toBeFocused()
+    expect(taskByTitle(await snapshot(request), 'MR !911：键盘批量查询').stageId).toBe('build')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.task-inspector')).toHaveCount(0)
+    await expect(origin).toBeFocused()
+
+    await page.keyboard.press('x')
+    for (const [taskId, query] of [['keyboard-mr-2', 'MR !912'], ['keyboard-mr-3', 'MR !913']] as const) {
+      await page.keyboard.press('/')
+      await page.keyboard.press('Control+a')
+      await page.keyboard.type(query)
+      await expect(page.locator('.execution-row')).toHaveCount(1)
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('j')
+      await expect(page.locator(`.execution-row[data-task-id="${taskId}"]`)).toBeFocused()
+      await page.keyboard.press('x')
+    }
+    expect(new URL(page.url()).searchParams.getAll('compare')).toEqual(['keyboard-mr-1', 'keyboard-mr-2', 'keyboard-mr-3'])
+    await page.keyboard.press('/')
+    await tabUntil(page, '.comparison-open')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('#task-comparison')).toContainText('MR !911：键盘批量查询')
+    await expect(page.locator('#task-comparison')).toContainText('MR !912：键盘权限检视')
+    await expect(page.locator('#task-comparison')).toContainText('MR !913：键盘联调')
+    await capture(page, testInfo, '15-real-keyboard-comparison-1440x900.png')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.comparison-open')).toBeFocused()
+    await page.keyboard.press('/')
+    await page.keyboard.press('Control+a')
+    await page.keyboard.type('MR !91')
+    await page.keyboard.press('Tab')
+    for (const [key, selector] of [['2', '.board-view'], ['3', '.task-map-view'], ['4', '.gantt-view'], ['1', '.agenda-view']] as const) {
+      await page.keyboard.press(key)
+      await expect(page.locator(selector)).toBeVisible()
+      expect(new URL(page.url()).searchParams.getAll('compare')).toEqual(['keyboard-mr-1', 'keyboard-mr-2', 'keyboard-mr-3'])
+      expect(new URL(page.url()).searchParams.get('q')).toBe('MR !91')
+    }
+    await page.keyboard.press('4')
+    await expect(page.locator('.gantt-view')).toBeVisible()
+    await page.reload()
+    await expect(page.locator('.gantt-view')).toBeVisible()
+    expect(new URL(page.url()).searchParams.getAll('compare')).toEqual(['keyboard-mr-1', 'keyboard-mr-2', 'keyboard-mr-3'])
+    await page.goBack()
+    await expect(page.locator('.agenda-view')).toBeVisible()
+    await page.goto('/?selected=keyboard-mr-1&inspector=1&action=progress')
+    await expect(page.getByLabel('汇报说明')).toBeVisible()
+    await page.reload()
+    await expect(page.getByLabel('汇报说明')).toBeVisible()
+    expect(errors.pageErrors).toEqual([])
+    expect(errors.consoleErrors).toEqual([])
+  })
+
+  test('keeps stale data and offline feedback distinct, then recovers through unrouted real reads', async ({ page, request }, testInfo) => {
+    const errors = collectErrors(page)
+    await command(request, [{
+      type: 'task.create',
+      input: { id: 'read-recovery-task', title: 'MR !919：旧数据与离线恢复', templateId: 'development', nextAction: '保留真实旧数据', plannedStart: '2026-11-19', plannedEnd: '2026-11-22' },
+    }], '真实读取恢复种子')
+    await page.goto('/')
+    await expect(page.locator('.execution-row[data-task-id="read-recovery-task"]')).toBeVisible()
+    await page.route('**/api/snapshot', async (route) => {
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: '模拟刷新故障，保留旧数据' }) })
+    })
+    await page.getByRole('button', { name: '立即同步', exact: true }).click()
+    await expect(page.getByRole('alert', { name: '刷新失败，显示旧数据' })).toContainText('模拟刷新故障，保留旧数据')
+    await expect(page.locator('.execution-row[data-task-id="read-recovery-task"]')).toContainText('保留真实旧数据')
+    await capture(page, testInfo, '16-real-stale-data-1440x900.png')
+
+    await page.unroute('**/api/snapshot')
+    await page.context().setOffline(true)
+    await expect(page.getByRole('status', { name: '当前离线' })).toBeVisible()
+    await expect(page.locator('.execution-row[data-task-id="read-recovery-task"]')).toBeVisible()
+    await capture(page, testInfo, '17-real-offline-1440x900.png')
+    await page.context().setOffline(false)
+    await expect(page.getByRole('status', { name: '当前离线' })).toHaveCount(0)
+    await page.getByRole('button', { name: '立即同步', exact: true }).click()
+    await expect(page.getByRole('alert', { name: '刷新失败，显示旧数据' })).toHaveCount(0)
+    expect(taskByTitle(await snapshot(request), 'MR !919：旧数据与离线恢复').nextAction).toBe('保留真实旧数据')
+    expect(errors.pageErrors).toEqual([])
+    for (const message of errors.consoleErrors) {
+      expect(message).toMatch(/503|ERR_INTERNET_DISCONNECTED/)
+      expect(message).toContain('/api/snapshot')
+    }
+  })
+
+  test('rejects a duplicated failing save once, preserves the draft, then removes interception and recovers without duplicate writes', async ({ page, request }, testInfo) => {
+    const errors = collectErrors(page)
+    await command(request, [{
+      type: 'task.create',
+      input: { id: 'save-recovery-task', title: 'MR !920：保存失败恢复', templateId: 'development', nextAction: '原始真实行动', plannedStart: '2026-11-19', plannedEnd: '2026-11-22' },
+    }], '真实保存恢复种子')
+    await page.goto('/?selected=save-recovery-task&inspector=1&action=details')
+    const nextAction = page.getByRole('textbox', { name: '下一行动', exact: true })
+    await nextAction.fill('失败重试后只写入一次的真实行动')
+    let interceptedCommands = 0
+    const browserCommandRequests: string[] = []
+    page.on('request', (request) => {
+      if (request.url().endsWith('/api/commands') && request.method() === 'POST') browserCommandRequests.push(request.postData() ?? '')
+    })
+    await page.route('**/api/commands', async (route) => {
+      interceptedCommands += 1
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: '模拟保存故障，SQLite 未写入' }) })
+    })
+    const save = page.getByRole('button', { name: '保存修改', exact: true })
+    const failed = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.status() === 503)
+    await save.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+    await failed
+    await expect(page.locator('.inspector-command-error')).toContainText('模拟保存故障，SQLite 未写入')
+    await expect(nextAction).toHaveValue('失败重试后只写入一次的真实行动')
+    expect(interceptedCommands).toBe(1)
+    expect(browserCommandRequests).toHaveLength(1)
+    expect(taskByTitle(await snapshot(request), 'MR !920：保存失败恢复').nextAction).toBe('原始真实行动')
+    await capture(page, testInfo, '18-real-save-failure-draft-1440x900.png')
+
+    await page.unroute('**/api/commands')
+    const recovered = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+    await save.click()
+    expect((await recovered).ok()).toBe(true)
+    await expect(page.locator('.inspector-action-form')).toHaveCount(0)
+    expect(taskByTitle(await snapshot(request), 'MR !920：保存失败恢复').nextAction).toBe('失败重试后只写入一次的真实行动')
+    expect(browserCommandRequests).toHaveLength(2)
+    const history = await changesets(request)
+    expect(history.filter((changeSet) => changeSet.reason === '编辑任务')).toHaveLength(1)
+    await capture(page, testInfo, '19-real-save-recovery-1440x900.png')
+    expect(errors.pageErrors).toEqual([])
+    expect(errors.consoleErrors).toHaveLength(1)
+    expect(errors.consoleErrors[0]).toContain('503')
+    expect(errors.consoleErrors[0]).toContain('/api/commands')
+  })
+
+  test('gives real no-change feedback and protects a dirty cancel without writing either draft', async ({ page, request }, testInfo) => {
+    const errors = collectErrors(page)
+    await command(request, [{
+      type: 'task.create',
+      input: { id: 'dirty-cancel-task', title: 'MR !921：无变更与脏取消', templateId: 'development', nextAction: '原始行动', plannedStart: '2026-11-19', plannedEnd: '2026-11-22' },
+    }], '真实编辑保护种子')
+    await page.goto('/?selected=dirty-cancel-task&inspector=1&action=details')
+    let browserCommandCount = 0
+    page.on('request', (request) => {
+      if (request.url().endsWith('/api/commands') && request.method() === 'POST') browserCommandCount += 1
+    })
+    await page.getByRole('button', { name: '保存修改', exact: true }).click()
+    await expect(page.getByRole('status')).toHaveText('没有需要保存的修改')
+    expect(browserCommandCount).toBe(0)
+    await page.getByRole('status').scrollIntoViewIfNeeded()
+    await capture(page, testInfo, '20-real-no-change-1440x900.png')
+
+    const title = page.getByLabel('任务标题')
+    await title.fill('尚未保存且必须取消的标题')
+    page.once('dialog', (dialog) => dialog.dismiss())
+    await page.getByRole('button', { name: '取消编辑', exact: true }).click()
+    await expect(title).toHaveValue('尚未保存且必须取消的标题')
+    await expect(page.locator('.inspector-action-form')).toBeVisible()
+    await capture(page, testInfo, '21-real-dirty-cancel-kept-1440x900.png')
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByRole('button', { name: '取消编辑', exact: true }).click()
+    await expect(page.locator('.inspector-action-form')).toHaveCount(0)
+    expect(browserCommandCount).toBe(0)
+    expect(taskByTitle(await snapshot(request), 'MR !921：无变更与脏取消').title).toBe('MR !921：无变更与脏取消')
+    expect(errors.pageErrors).toEqual([])
+    expect(errors.consoleErrors).toEqual([])
+  })
+})
+
+async function submitActiveCompletion(page: Page): Promise<CommandResponse> {
+  const submitted = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+  await page.getByRole('button', { name: '确认完成', exact: true }).click()
+  const response = await submitted
+  expect(response.ok(), await response.text()).toBe(true)
+  return await response.json() as CommandResponse
+}

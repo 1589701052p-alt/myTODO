@@ -12,9 +12,9 @@ export default defineConfig({
     video: 'retain-on-failure',
   },
   webServer: {
-    command: 'npm run build && npm start',
+    command: 'npm run build && tsx e2e/start-server.ts',
     url: `${workbenchBaseUrl}/api/health`,
-    env: { WORKBENCH_DB_PATH: e2eDatabasePath },
+    env: { WORKBENCH_E2E: '1', WORKBENCH_DB_PATH: e2eDatabasePath },
     reuseExistingServer: false,
     timeout: 60_000,
   },

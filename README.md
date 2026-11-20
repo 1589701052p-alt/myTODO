@@ -80,11 +80,26 @@ npm test
 
 The suite includes an end-to-end DMF → KMS/SDF migration scenario using the real in-memory SQLite store, command service, readiness and Gantt projections, JSON/Markdown exports, and owner-safe undo of an AI batch.
 
-Browser tests require installed system Chrome. Provision only Playwright's local FFmpeg/support binaries (never browsers), then run tests through the environment wrapper:
+Browser tests require Node.js 24+ and installed system Chrome. Normal runs download nothing. If Playwright's local FFmpeg/support files are absent, provision only those support files (never browsers), then run through the environment wrapper:
 
 ```sh
 npm run e2e:setup
-npm run e2e -- e2e/smoke.spec.ts
+npm run e2e
 ```
 
-`npm run e2e:check` reproduces a fresh support-binary directory, verifies Playwright selects it during module initialization, and checks both the smoke test and retained failure video. It downloads no browsers and removes its temporary probe files afterward.
+Useful acceptance commands:
+
+```sh
+npm run e2e:real                       # built app + real API/CommandService + isolated SQLite
+npm run e2e:real -- --repeat-each=2    # deterministic reset/repeatability proof
+npm run e2e:visual                     # curated desktop/tablet/mobile visuals and states
+npm run e2e -- e2e/scale.spec.ts e2e/accessibility.spec.ts
+npm run e2e:check                      # fresh support registry + smoke + retained-video probe
+npm run check                          # typecheck + unit tests + production build
+```
+
+`npm run e2e:check` recreates a temporary support-binary directory, verifies Playwright selects it during module initialization, and checks both the smoke test and retained failure video. It installs no browsers and removes its temporary probe files afterward; provisioning FFmpeg/support files may require a one-time platform-appropriate download when they are not cached.
+
+**Database warning:** browser tests use only the guarded, disposable **`data/workbench.e2e.db`**. The test server resets that dedicated file at startup and between stateful scenarios; it never reads or resets **`data/workbench.db`**. There is no production reset endpoint or generic reset command. See [`e2e/README.md`](e2e/README.md) for the exact realpath guards, deleted tables, fixture boundaries, failure/recovery scenarios, artifact locations, and platform requirements.
+
+The ten-check executable evidence matrix is in [`docs/superpowers/reports/2026-11-19-ux-acceptance.md`](docs/superpowers/reports/2026-11-19-ux-acceptance.md).

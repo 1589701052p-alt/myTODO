@@ -429,6 +429,27 @@ describe('nested mobile scroll-lock history regressions', () => {
       inspector: screen.queryByRole('dialog', { name: /任务检查器/ }) !== null,
     }
 
+    if (closeFirst === 'comparison') {
+      const survivingInspector = screen.getByRole('dialog', { name: /任务检查器/ })
+      expect({
+        activeTag: document.activeElement?.tagName,
+        activeLabel: document.activeElement?.getAttribute('aria-label'),
+        insideInspector: survivingInspector.contains(document.activeElement),
+        bodyFocused: document.activeElement === document.body,
+      }).toMatchObject({ insideInspector: true, bodyFocused: false })
+      const controls = [...survivingInspector.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex="0"]')]
+        .filter((element) => !element.closest('[hidden], [inert]'))
+      const first = controls[0]
+      const last = controls.at(-1)!
+      for (let cycle = 0; cycle < 2; cycle += 1) {
+        last.focus()
+        await user.tab()
+        expect(first).toHaveFocus()
+        await user.tab({ shift: true })
+        expect(last).toHaveFocus()
+      }
+    }
+
     if (closeFirst === 'comparison') await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
     else await user.click(screen.getByRole('button', { name: '关闭任务比较' }))
 

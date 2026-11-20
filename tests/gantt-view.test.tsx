@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/web/App'
 import { executeCommand, getSnapshot } from '../src/web/api'
 import { GanttView } from '../src/web/views/GanttView'
+import { activePrimaryTaskTarget, getPrimaryTaskTargets } from '../src/web/workspace/keyboard'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { makeTask } from './factories'
 
@@ -95,7 +96,8 @@ describe('GanttView', () => {
     expect(screen.queryByRole('region', { name: '排期冲突' })).not.toBeInTheDocument()
   })
 
-  it('lists tied and disconnected critical tasks without implying one sequential path', () => {
+  it('collapses a large critical report by default and lists every tied and disconnected title on disclosure', async () => {
+    const user = userEvent.setup()
     render(<GanttView snapshot={snapshot([
       makeTask({ id: 'root', title: '根任务', plannedStart: '2026-11-01', plannedEnd: '2026-11-02' }),
       makeTask({ id: 'left', title: '左分支', plannedStart: '2026-11-03', plannedEnd: '2026-11-05' }),
@@ -109,11 +111,33 @@ describe('GanttView', () => {
       dependency('right-finish', 'right', 'finish'),
     ])} />)
 
+    const disclosure = document.querySelector<HTMLDetailsElement>('details.gantt-critical-summary')
+    expect(disclosure).not.toBeNull()
+    expect(disclosure).not.toHaveAttribute('open')
+    await user.click(disclosure!.querySelector('summary')!)
     const criticalTasks = screen.getByRole('list', { name: '关键路径任务' })
     expect(within(criticalTasks).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       '根任务', '独立任务', '左分支', '右分支', '收尾任务',
     ])
     expect(criticalTasks).not.toHaveTextContent('→')
+  })
+
+  it('gives native scheduled and unscheduled bars logical identity without duplicate primary targets', () => {
+    render(<GanttView snapshot={snapshot([
+      makeTask({ id: 'scheduled', title: '排期任务', plannedStart: '2026-11-18', plannedEnd: '2026-11-19' }),
+      makeTask({ id: 'unscheduled', title: '未排期任务', plannedStart: null, plannedEnd: null }),
+    ])} />)
+
+    const scheduled = document.querySelector<HTMLButtonElement>('[data-bar-task-id="scheduled"]')!
+    const unscheduled = document.querySelector<HTMLButtonElement>('[data-timeline-task-id="unscheduled"] .gantt-unscheduled-open')!
+    expect(scheduled).toHaveAttribute('data-primary-task', 'scheduled')
+    expect(unscheduled).toHaveAttribute('data-primary-task', 'unscheduled')
+    scheduled.focus()
+    expect(activePrimaryTaskTarget()).toBe(scheduled)
+    expect(getPrimaryTaskTargets().map((target) => target.dataset.primaryTask)).toEqual(['scheduled', 'unscheduled'])
+    unscheduled.focus()
+    expect(activePrimaryTaskTarget()).toBe(unscheduled)
+    expect(getPrimaryTaskTargets()).toHaveLength(2)
   })
 
   it('is integrated into application navigation and opens the existing date editor', async () => {

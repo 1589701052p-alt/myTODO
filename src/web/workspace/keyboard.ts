@@ -88,8 +88,8 @@ export function activePrimaryTaskTarget(root: ParentNode = document): HTMLElemen
   const active = root instanceof Document ? root.activeElement : document.activeElement
   if (!(active instanceof HTMLElement)) return null
   const target = active.closest<HTMLElement>('[data-primary-task]')
-  if (!target?.dataset.primaryTask) return null
-  return getPrimaryTaskTargets(root).includes(target) ? target : null
+  if (!target?.dataset.primaryTask || !isVisiblePrimaryTarget(target)) return null
+  return target
 }
 
 export function focusPrimaryTask(

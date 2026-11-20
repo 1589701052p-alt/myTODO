@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { Operation } from '../../../shared/commands'
 import type { Task, WorkspaceSnapshot } from '../../../shared/model'
@@ -52,6 +52,9 @@ export function TaskInspector({
 }: TaskInspectorProps) {
   const [dirty, setDirty] = useState(false)
   const mobile = useMediaQuery('(max-width: 800px)')
+  const [portalHost] = useState(() => document.createElement('div'))
+  const [visualViewportStyle, setVisualViewportStyle] = useState<CSSProperties>({})
+  const desktopDockRef = useRef<HTMLDivElement | null>(null)
   const formRef = useRef<HTMLFormElement | null>(null)
   const inspectorRef = useRef<HTMLElement | null>(null)
   const dirtyRef = useRef(dirty)
@@ -77,6 +80,47 @@ export function TaskInspector({
     return () => { mountedRef.current = false }
   }, [])
 
+  useLayoutEffect(() => {
+    portalHost.className = 'task-inspector-portal-host'
+    const parent = mobile ? document.body : desktopDockRef.current
+    parent?.appendChild(portalHost)
+  }, [mobile, portalHost])
+
+  useLayoutEffect(() => () => {
+    portalHost.remove()
+  }, [portalHost])
+
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!mobile || !viewport || window.innerWidth <= 800) {
+      setVisualViewportStyle({})
+      return
+    }
+    const update = () => {
+      if (viewport.scale <= 1) {
+        setVisualViewportStyle({})
+        return
+      }
+      setVisualViewportStyle({
+        position: 'fixed',
+        left: viewport.offsetLeft,
+        top: viewport.offsetTop,
+        right: 'auto',
+        bottom: 'auto',
+        width: viewport.width,
+        height: viewport.height,
+        maxHeight: 'none',
+      })
+    }
+    update()
+    viewport.addEventListener('resize', update)
+    viewport.addEventListener('scroll', update)
+    return () => {
+      viewport.removeEventListener('resize', update)
+      viewport.removeEventListener('scroll', update)
+    }
+  }, [mobile])
+
   useEffect(() => registerSelectionGuard?.(() => {
     return !dirtyRef.current || window.confirm('当前操作有未保存修改，确定放弃吗？')
   }), [registerSelectionGuard])
@@ -86,14 +130,14 @@ export function TaskInspector({
   }, [activeAction, task?.id])
 
   useLayoutEffect(() => {
-    if (!mobile) return
+    if (obscured) return
     const dialog = inspectorRef.current
     if (!dialog || dialog.contains(document.activeElement)) return
     const target = activeAction
       ? dialog.querySelector<HTMLElement>('.inspector-action-form input, .inspector-action-form textarea, .inspector-action-form select')
       : dialog.querySelector<HTMLElement>('.inspector-close')
     target?.focus({ preventScroll: true })
-  }, [activeAction, mobile, task?.id])
+  }, [activeAction, mobile, obscured, task?.id])
 
   useLayoutEffect(() => {
     const previousAction = previousActionRef.current
@@ -175,12 +219,13 @@ export function TaskInspector({
   const inspector = (
     <aside
       ref={inspectorRef}
-      className={`task-inspector${activeAction ? ' has-active-action' : ''}`}
+      className={`task-inspector${mobile ? ' is-mobile' : ''}${activeAction ? ' has-active-action' : ''}`}
       role={mobile ? 'dialog' : undefined}
       aria-modal={mobile ? 'true' : undefined}
       inert={obscured ? true : undefined}
       aria-label={task ? `任务检查器：${title}` : '任务检查器'}
       tabIndex={-1}
+      style={visualViewportStyle}
       onKeyDown={handleKeyDown}
     >
       <header className="inspector-header">
@@ -258,5 +303,10 @@ export function TaskInspector({
     </aside>
   )
 
-  return mobile ? createPortal(inspector, document.body) : inspector
+  return (
+    <>
+      <div ref={desktopDockRef} className="task-inspector-desktop-dock" />
+      {createPortal(inspector, portalHost)}
+    </>
+  )
 }

@@ -47,6 +47,14 @@ export function TaskRow({ data, onToggleFocus }: TaskRowProps) {
   const { task } = data.item
   const focused = preferences.focusTaskIds.includes(task.id)
   const compared = state.compareSet.includes(task.id)
+  const detailFacts = [
+    task.waitingFor ? `等待 ${task.waitingFor.person}` : null,
+    task.waitingFor?.nextFollowUp ? `下次跟进：${task.waitingFor.nextFollowUp}` : null,
+    task.blockedPeople.length > 0 ? `阻塞人员：${task.blockedPeople.join('、')}` : null,
+    ...data.predecessors.map((predecessor) => `前置任务：${predecessor.title}`),
+    data.future && task.plannedStart ? `计划开始：${task.plannedStart}` : null,
+  ].filter((fact): fact is string => fact !== null)
+  const detailDescription = detailFacts.join('；') || data.availabilityDescription
 
   const openAction = (action: WorkspaceAction) => {
     selectTask(task.id, { inspector: true, action })
@@ -95,9 +103,15 @@ export function TaskRow({ data, onToggleFocus }: TaskRowProps) {
           {data.impactLabel && <><span aria-hidden="true"> · </span><span className="execution-impact">{data.impactLabel}</span></>}
         </small>
       </div>
-      <div className="execution-status-cell" title={data.availabilityDescription}>
+      <div className="execution-status-cell" title={detailDescription}>
         <span className={`availability-badge ${data.availability.status}`}>{data.statusLabel}</span>
-        <div className="execution-status-details">
+        <div
+          className="execution-status-details"
+          role={detailFacts.length > 0 ? 'region' : undefined}
+          aria-label={detailFacts.length > 0 ? `状态详情：${data.title}；${detailDescription}` : undefined}
+          title={detailFacts.length > 0 ? detailDescription : undefined}
+          tabIndex={detailFacts.length > 0 ? 0 : undefined}
+        >
           {task.waitingFor && <span>等待 {task.waitingFor.person}</span>}
           {task.waitingFor?.nextFollowUp && <small>下次跟进：{task.waitingFor.nextFollowUp}</small>}
           {task.blockedPeople.length > 0 && <span>阻塞人员：{task.blockedPeople.join('、')}</span>}

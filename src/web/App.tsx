@@ -93,6 +93,12 @@ function WorkspaceApp() {
   const keyboardTaskByView = useRef<Partial<Record<string, string>>>({})
   const taskNavigation = useRef<LogicalTaskNavigation | null>(null)
   const navigationSequence = useRef(0)
+  const pendingKeyboardReveal = useRef<{
+    view: WorkspaceView
+    taskId: string
+    sequence: number
+    promise: Promise<HTMLElement | null>
+  } | null>(null)
   const pendingKeyboardViewFocus = useRef(false)
   const viewHeadingRef = useRef<HTMLHeadingElement | null>(null)
   const scrollMemory = useRef<WorkspaceScrollMemory | null>(null)
@@ -120,6 +126,8 @@ function WorkspaceApp() {
     saveScrollMemory(memory)
   }, [])
   const changeView = useCallback((view: WorkspaceView) => {
+    navigationSequence.current += 1
+    pendingKeyboardReveal.current = null
     captureCurrentViewScroll()
     setView(view)
   }, [captureCurrentViewScroll, setView])
@@ -152,9 +160,16 @@ function WorkspaceApp() {
     }
     const target = await navigation.revealTask(taskId)
     if (sequence !== navigationSequence.current || inspectorOpenRef.current || !target?.isConnected) return null
+    if (taskNavigation.current !== navigation || !navigation.taskIds.includes(taskId)) return null
     target.focus({ preventScroll: true })
     target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     return target
+  }, [])
+
+  useEffect(() => () => {
+    navigationSequence.current += 1
+    pendingKeyboardReveal.current = null
+    taskNavigation.current = null
   }, [])
 
   useEffect(() => {
@@ -162,7 +177,10 @@ function WorkspaceApp() {
       if (!(event.target instanceof HTMLElement)) return
       const row = event.target.closest<HTMLElement>('[data-primary-task]')
       if (!row?.dataset.primaryTask) return
-      navigationSequence.current += 1
+      if (event.type === 'pointerdown' || !['j', 'k', 'Enter', 'x'].includes((event as KeyboardEvent).key)) {
+        navigationSequence.current += 1
+        pendingKeyboardReveal.current = null
+      }
       capturedInspectorOrigin.current = {
         taskId: row.dataset.primaryTask,
         element: event.target,
@@ -253,9 +271,16 @@ function WorkspaceApp() {
           window.scrollTo({ top: origin.scrollY, behavior: 'auto' })
         }
         if (!row && taskNavigation.current?.taskIds.includes(origin.taskId)) {
+          const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+          if (active && active !== document.body && active.isConnected) {
+            wasInspectorOpen.current = inspectorOpen
+            return
+          }
           wasInspectorOpen.current = inspectorOpen
           void focusRegisteredTask(origin.taskId).then((target) => {
             if (target) return
+            const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+            if (active && active !== document.body && active.isConnected) return
             focusWorkspaceDestination([
               ...getPrimaryTaskTargets(),
               viewHeadingRef.current,
@@ -291,6 +316,8 @@ function WorkspaceApp() {
     || JSON.stringify(state.filter) !== JSON.stringify(DEFAULT_FILTER_STATE)
 
   const openTask = useCallback((taskId: string) => {
+    navigationSequence.current += 1
+    pendingKeyboardReveal.current = null
     const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
     capturedInspectorOrigin.current = { taskId, element: activeElement, scrollY: window.scrollY }
     selectTask(taskId, { inspector: true, action: 'details' })
@@ -310,8 +337,13 @@ function WorkspaceApp() {
       const taskId = target?.dataset.primaryTask
       if (taskId) {
         keyboardTaskByView.current[state.view] = taskId
+        if (pendingKeyboardReveal.current?.taskId !== taskId) {
+          navigationSequence.current += 1
+          pendingKeyboardReveal.current = null
+        }
       } else {
         navigationSequence.current += 1
+        pendingKeyboardReveal.current = null
       }
     }
     document.addEventListener('focusin', trackPrimaryFocus)
@@ -399,7 +431,16 @@ function WorkspaceApp() {
           keyboardTaskByView.current[state.view] = taskId
           event.preventDefault()
           event.stopPropagation()
-          void focusRegisteredTask(taskId, true)
+          const promise = focusRegisteredTask(taskId, true)
+          pendingKeyboardReveal.current = {
+            view: state.view,
+            taskId,
+            sequence: navigationSequence.current,
+            promise,
+          }
+          void promise.then(() => {
+            if (pendingKeyboardReveal.current?.promise === promise) pendingKeyboardReveal.current = null
+          })
           return
         }
         const target = focusPrimaryTask(command.direction, {
@@ -411,20 +452,30 @@ function WorkspaceApp() {
         event.stopPropagation()
         return
       }
+      const pendingReveal = pendingKeyboardReveal.current?.view === state.view
+        ? pendingKeyboardReveal.current
+        : null
       const target = activePrimaryTaskTarget()
-      const taskId = target?.dataset.primaryTask
-      if (!target || !taskId) return
-      if (command.type === 'toggle-compare') {
-        event.preventDefault()
-        event.stopPropagation()
-        toggleCompareTask(taskId)
+      const taskId = pendingReveal?.taskId ?? target?.dataset.primaryTask
+      if (!taskId) return
+      if (command.type !== 'toggle-compare' && command.type !== 'open-inspector') return
+      if (command.type === 'open-inspector' && !pendingReveal && isNativeInteractiveTarget(event.target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      const runCommand = () => {
+        if (command.type === 'toggle-compare') toggleCompareTask(taskId)
+        else openTask(taskId)
+      }
+      if (!pendingReveal) {
+        runCommand()
         return
       }
-      if (command.type === 'open-inspector' && !isNativeInteractiveTarget(event.target)) {
-        event.preventDefault()
-        event.stopPropagation()
-        openTask(taskId)
-      }
+      const { sequence, view, promise } = pendingReveal
+      void promise.then((revealedTarget) => {
+        if (!revealedTarget || sequence !== navigationSequence.current || stateViewRef.current !== view) return
+        if (inspectorOpenRef.current || !taskNavigation.current?.taskIds.includes(taskId)) return
+        runCommand()
+      })
     }
     document.addEventListener('keydown', handleKeyboard, true)
     return () => document.removeEventListener('keydown', handleKeyboard, true)

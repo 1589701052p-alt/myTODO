@@ -1628,8 +1628,28 @@ button:disabled {
     min-height: 16px;
     overflow-x: auto;
     overflow-y: hidden;
-    scrollbar-width: none;
+    padding-inline-end: 1px;
+    scrollbar-color: #739dd2 #dfe9f8;
+    scrollbar-width: thin;
     white-space: nowrap;
+  }
+
+  .execution-status-details:focus-visible {
+    outline: 2px solid #739dd2;
+    outline-offset: -2px;
+  }
+
+  .execution-status-details::-webkit-scrollbar {
+    height: 4px;
+  }
+
+  .execution-status-details::-webkit-scrollbar-track {
+    background: #dfe9f8;
+  }
+
+  .execution-status-details::-webkit-scrollbar-thumb {
+    background: #739dd2;
+    border-radius: 2px;
   }
 
   .execution-status-details:empty {
@@ -1823,6 +1843,50 @@ button:disabled {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.gantt-view.has-large-critical-report {
+  padding-top: 8px;
+}
+
+.gantt-view.has-large-critical-report > .view-description {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.gantt-view.has-large-critical-report .gantt-toolbar {
+  margin-bottom: 8px;
+}
+
+.gantt-view.has-large-critical-report .gantt-critical-summary {
+  margin-bottom: 4px;
+}
+
+details.gantt-critical-summary {
+  display: block;
+  padding: 6px 12px;
+}
+
+.gantt-critical-disclosure > summary {
+  min-height: 20px;
+  cursor: pointer;
+}
+
+.gantt-critical-content {
+  max-height: 112px;
+  margin-top: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.gantt-critical-content ul {
+  display: flex;
 }
 
 .gantt-planning-scroll {
@@ -3276,6 +3340,13 @@ button:disabled {
   gap: 16px;
 }
 
+.task-inspector-desktop-dock,
+.task-inspector-portal-host {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .task-inspector {
   position: sticky;
   top: 12px;
@@ -3860,6 +3931,28 @@ button:disabled {
     bottom: -14px;
     padding-bottom: 14px;
   }
+}
+
+@media (max-width: 800px) {
+  .gantt-view.has-large-critical-report .view-description {
+    margin-bottom: 8px;
+  }
+
+  .gantt-critical-content {
+    max-height: 64px;
+  }
+}
+
+.task-inspector.is-mobile {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

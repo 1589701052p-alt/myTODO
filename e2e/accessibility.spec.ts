@@ -38,6 +38,10 @@ async function open(page: Page, width: number, height: number, path = '/', snaps
   await expect(page.getByText(`当前快照版本：${(snapshot ?? scaleSnapshot).revision}，共 ${(snapshot ?? scaleSnapshot).tasks.length} 项任务`)).toBeVisible()
 }
 
+async function attach(testInfo: TestInfo, name: string, value: unknown) {
+  await testInfo.attach(name, { body: JSON.stringify(value, null, 2), contentType: 'application/json' })
+}
+
 async function axe(page: Page, testInfo: TestInfo, name: string) {
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
   const serious = results.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))
@@ -140,11 +144,96 @@ test('contains the mobile Inspector as a modal and isolates background focus, sh
   await expect(page.locator('.workspace-background')).not.toHaveAttribute('inert')
 })
 
-test('uses actual CDP 200% page scale with reachable primary actions and no root horizontal scrolling', async ({ page }, testInfo) => {
+test('preserves exact dirty sectional and quick-action DOM state across live desktop/mobile transitions', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await open(page, 1440, 900, '/', responsiveSnapshot)
+  const firstRow = page.locator('.execution-row').first()
+  await firstRow.getByRole('button', { name: /^查看详情：/ }).click()
+  await page.getByLabel('任务标题').fill('跨断点浏览器详情草稿')
+  await page.getByLabel('完成条件 1').fill('跨断点浏览器条件')
+  await page.getByRole('textbox', { name: '清单项 1', exact: true }).fill('跨断点浏览器清单')
+  await page.evaluate(() => Object.assign(window, { liveEditorForm: document.querySelector('.task-inspector form.inspector-action-form') }))
+  const readDetails = () => page.evaluate(() => ({
+    title: (document.querySelector('.section-editor input[required]') as HTMLInputElement | null)?.value,
+    values: [...document.querySelectorAll<HTMLInputElement>('.section-editor input')].map((input) => ({ label: input.closest('label')?.textContent?.trim() ?? '', value: input.value })),
+    sameForm: (window as unknown as { liveEditorForm?: HTMLFormElement }).liveEditorForm === document.querySelector('.task-inspector form.inspector-action-form'),
+    role: document.querySelector('.task-inspector')?.getAttribute('role'),
+  }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('.task-inspector')).toHaveAttribute('role', 'dialog')
+  const detailsMobile = await readDetails()
+  await page.screenshot({ path: testInfo.outputPath('live-details-mobile-390x844.png') })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(page.locator('.task-inspector')).not.toHaveAttribute('role', 'dialog')
+  const detailsDesktop = await readDetails()
+  for (const state of [detailsMobile, detailsDesktop]) {
+    expect(state.sameForm).toBe(true)
+    expect(state.title).toBe('跨断点浏览器详情草稿')
+    expect(state.values.find((item) => item.label.startsWith('完成条件 1'))?.value).toBe('跨断点浏览器条件')
+    expect(state.values.find((item) => item.label.startsWith('清单项 1'))?.value).toBe('跨断点浏览器清单')
+  }
+  expect(detailsMobile.role).toBe('dialog')
+  expect(detailsDesktop.role).toBeNull()
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.reload()
+  await expect(page.locator('.execution-row').first()).toBeVisible()
+  await page.locator('.execution-row').first().getByRole('button', { name: /^添加证据：/ }).click()
+  await page.getByLabel('证据说明').fill('跨断点浏览器证据')
+  await page.getByLabel('证据来源').fill('CI 跨断点 #200')
+  await page.getByLabel('证据观察时间').fill('2030-01-02T03:04')
+  await page.evaluate(() => Object.assign(window, { liveEditorForm: document.querySelector('.task-inspector form.inspector-action-form') }))
+  const readEvidence = () => page.evaluate(() => ({
+    summary: document.querySelector<HTMLTextAreaElement>('.inspector-action-form textarea')?.value,
+    source: document.querySelector<HTMLInputElement>('.inspector-action-form input[required]:not([type="datetime-local"])')?.value,
+    observedAt: document.querySelector<HTMLInputElement>('.inspector-action-form input[type="datetime-local"]')?.value,
+    sameForm: (window as unknown as { liveEditorForm?: HTMLFormElement }).liveEditorForm === document.querySelector('.task-inspector form.inspector-action-form'),
+    role: document.querySelector('.task-inspector')?.getAttribute('role'),
+  }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('.task-inspector')).toHaveAttribute('role', 'dialog')
+  const evidenceMobile = await readEvidence()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(page.locator('.task-inspector')).not.toHaveAttribute('role', 'dialog')
+  const evidenceDesktop = await readEvidence()
+  await attach(testInfo, 'live-responsive-editor-state', { detailsMobile, detailsDesktop, evidenceMobile, evidenceDesktop })
+  for (const state of [evidenceMobile, evidenceDesktop]) {
+    expect(state).toMatchObject({
+      summary: '跨断点浏览器证据', source: 'CI 跨断点 #200', observedAt: '2030-01-02T03:04', sameForm: true,
+    })
+  }
+  expect(evidenceMobile.role).toBe('dialog')
+  expect(evidenceDesktop.role).toBeNull()
+  expect(pageErrors).toEqual([])
+})
+
+test('uses actual CDP 200% page scale with intersecting primary actions and no root horizontal scrolling', async ({ page }, testInfo) => {
   await open(page, 1440, 900)
   const session = await page.context().newCDPSession(page)
   await session.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 })
   await expect.poll(() => page.evaluate(() => visualViewport!.scale)).toBe(2)
+  const actionMeasurement = (selector: string) => page.locator(selector).evaluate((element) => {
+    const viewport = visualViewport!
+    const bounds = element.getBoundingClientRect()
+    const visibleLeft = viewport.offsetLeft
+    const visibleTop = viewport.offsetTop
+    const visibleRight = visibleLeft + viewport.width
+    const visibleBottom = visibleTop + viewport.height
+    return {
+      pageScale: viewport.scale,
+      visualWidth: viewport.width,
+      visualHeight: viewport.height,
+      layoutWidth: innerWidth,
+      rootWidth: document.documentElement.scrollWidth,
+      bodyWidth: document.body.scrollWidth,
+      rootScrollLeft: document.documentElement.scrollLeft,
+      bodyScrollLeft: document.body.scrollLeft,
+      bounds: { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom },
+      intersectsVisualViewport: bounds.right > visibleLeft && bounds.left < visibleRight && bounds.bottom > visibleTop && bounds.top < visibleBottom,
+      fullyInsideVisualViewport: bounds.left >= visibleLeft && bounds.right <= visibleRight && bounds.top >= visibleTop && bounds.bottom <= visibleBottom,
+    }
+  })
   const scale = await page.evaluate(() => {
     const viewport = visualViewport!
     return {
@@ -162,16 +251,40 @@ test('uses actual CDP 200% page scale with reachable primary actions and no root
   expect(scale.visualWidth).toBeLessThan(scale.layoutWidth)
   expect(scale.rootWidth).toBeLessThanOrEqual(1440)
   expect(scale.bodyWidth).toBeLessThanOrEqual(1440)
+  const searchBefore = await actionMeasurement('.workspace-search input')
   await page.keyboard.press('/')
   await page.getByLabel('搜索任务').fill('批量查询')
   await expect(page.locator('.workspace-view')).toHaveAttribute('data-result-count', '40')
   await page.locator('.execution-row').first().focus()
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: '关闭任务检查器' })).toBeVisible()
+  const inspector = page.locator('.task-inspector')
+  await expect(inspector).toBeVisible()
+  await expect(inspector).toHaveClass(/is-mobile/)
+  const close = page.getByRole('button', { name: '关闭任务检查器' })
+  const closeBefore = await actionMeasurement('.task-inspector .inspector-close')
   await axe(page, testInfo, 'page-scale-200')
   await page.screenshot({ path: testInfo.outputPath('execution-page-scale-200.png') })
-  await testInfo.attach('actual-page-scale', { body: JSON.stringify(scale, null, 2), contentType: 'application/json' })
+  await testInfo.attach('actual-page-scale', { body: JSON.stringify({ scale, searchBefore, closeBefore }, null, 2), contentType: 'application/json' })
+  expect(searchBefore.intersectsVisualViewport).toBe(true)
+  expect(closeBefore.intersectsVisualViewport).toBe(true)
+  expect(closeBefore.fullyInsideVisualViewport).toBe(true)
+  const closePoint = await close.evaluate((element) => {
+    const bounds = element.getBoundingClientRect()
+    const viewport = visualViewport!
+    return {
+      x: bounds.left + bounds.width / 2 - viewport.offsetLeft,
+      y: bounds.top + bounds.height / 2 - viewport.offsetTop,
+    }
+  })
+  await page.mouse.click(closePoint.x, closePoint.y)
+  await expect(inspector).toHaveCount(0)
+  const afterClose = await page.evaluate(() => ({
+    rootScrollLeft: document.documentElement.scrollLeft,
+    bodyScrollLeft: document.body.scrollLeft,
+    rootWidth: document.documentElement.scrollWidth,
+    bodyWidth: document.body.scrollWidth,
+  }))
+  expect(afterClose).toEqual({ rootScrollLeft: 0, bodyScrollLeft: 0, rootWidth: 1440, bodyWidth: 1440 })
   await session.send('Emulation.resetPageScaleFactor', {})
 })
 

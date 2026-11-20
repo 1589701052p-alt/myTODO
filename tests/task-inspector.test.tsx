@@ -35,6 +35,24 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+function liveMedia(initialMatches: boolean) {
+  let matches = initialMatches
+  const listeners = new Set<(event: MediaQueryListEvent) => void>()
+  const value = {
+    get matches() { return matches },
+    media: '(max-width: 800px)',
+    addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => listeners.delete(listener),
+  } as unknown as MediaQueryList
+  vi.stubGlobal('matchMedia', vi.fn(() => value))
+  return (nextMatches: boolean) => {
+    act(() => {
+      matches = nextMatches
+      for (const listener of listeners) listener({ matches } as MediaQueryListEvent)
+    })
+  }
+}
+
 function commandResponse(snapshot: WorkspaceSnapshot, changedTaskIds: string[]) {
   return {
     result: { revision: snapshot.revision, changeSetId: `change-set-${snapshot.revision}`, changedTaskIds },
@@ -155,7 +173,10 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   window.history.replaceState(null, '', '/')
+  document.body.style.overflow = ''
+  document.documentElement.style.overflow = ''
 })
 
 describe('truthful inspector reading and deep-linked sections', () => {
@@ -694,6 +715,124 @@ describe('round-one submission and navigation regressions', () => {
       { type: 'criterion.mark', taskId: task.id, criterionId: 'new-criterion', satisfied: true, source: 'human-report' },
       { type: 'checklist.upsert', taskId: task.id, item: { id: 'existing-item', text: '修改后的清单', done: true } },
       { type: 'checklist.upsert', taskId: task.id, item: { id: 'new-item', text: '新增清单', done: true } },
+    ], '编辑任务')
+  })
+})
+
+describe('live responsive editor continuity', () => {
+  it.each([
+    {
+      action: 'progress' as const,
+      edit: async () => {
+        await userEvent.selectOptions(screen.getByLabelText('汇报所达阶段'), 'review')
+        await userEvent.type(screen.getByLabelText('汇报说明'), '跨断点进展草稿')
+      },
+      assert: () => {
+        expect(screen.getByLabelText('汇报所达阶段')).toHaveValue('review')
+        expect(screen.getByLabelText('汇报说明')).toHaveValue('跨断点进展草稿')
+      },
+    },
+    {
+      action: 'evidence' as const,
+      edit: async () => {
+        await userEvent.type(screen.getByLabelText('证据说明'), '跨断点证据草稿')
+        await userEvent.type(screen.getByLabelText('证据来源'), 'CI 跨断点 #200')
+        fireEvent.change(screen.getByLabelText('证据观察时间'), { target: { value: '2030-01-02T03:04' } })
+      },
+      assert: () => {
+        expect(screen.getByLabelText('证据说明')).toHaveValue('跨断点证据草稿')
+        expect(screen.getByLabelText('证据来源')).toHaveValue('CI 跨断点 #200')
+        expect(screen.getByLabelText('证据观察时间')).toHaveValue('2030-01-02T03:04')
+      },
+    },
+    {
+      action: 'waiting' as const,
+      edit: async () => {
+        await userEvent.type(screen.getByLabelText('等待对象'), '跨断点检视人')
+        fireEvent.change(screen.getByLabelText('等待开始'), { target: { value: '2030-01-02' } })
+        await userEvent.type(screen.getByLabelText('等待说明'), '跨断点等待草稿')
+      },
+      assert: () => {
+        expect(screen.getByLabelText('等待对象')).toHaveValue('跨断点检视人')
+        expect(screen.getByLabelText('等待开始')).toHaveValue('2030-01-02')
+        expect(screen.getByLabelText('等待说明')).toHaveValue('跨断点等待草稿')
+      },
+    },
+  ])('keeps one mounted $action form and exact dirty values across desktop/mobile transitions', async ({ action, edit, assert }) => {
+    const setMobile = liveMedia(false)
+    renderInspector({ action })
+    const originalForm = document.querySelector('.task-inspector form.inspector-action-form')!
+    await edit()
+
+    setMobile(true)
+    expect(screen.getByRole('dialog', { name: /任务检查器/ })).toBeInTheDocument()
+    assert()
+    expect(document.querySelector('.task-inspector form.inspector-action-form')).toBe(originalForm)
+
+    setMobile(false)
+    expect(screen.getByRole('complementary', { name: /任务检查器/ })).toBeInTheDocument()
+    assert()
+    expect(document.querySelector('.task-inspector form.inspector-action-form')).toBe(originalForm)
+  })
+
+  it('preserves the opening baseline, criteria, checklist and pending identity across live transitions', async () => {
+    const setMobile = liveMedia(false)
+    const submission = deferred<boolean>()
+    const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
+      .mockReturnValue(submission.promise)
+    const onActionChange = vi.fn()
+    const user = userEvent.setup()
+    const view = renderInspector({ action: 'details', submitCommand, onActionChange })
+    const originalForm = document.querySelector('.task-inspector form.inspector-action-form')!
+    const title = screen.getByLabelText('任务标题')
+    await user.clear(title)
+    await user.type(title, '跨断点本地标题')
+    await user.clear(screen.getByLabelText('完成条件 1'))
+    await user.type(screen.getByLabelText('完成条件 1'), '跨断点完成条件')
+    await user.clear(screen.getByLabelText('清单项 1'))
+    await user.type(screen.getByLabelText('清单项 1'), '跨断点清单')
+
+    setMobile(true)
+    setMobile(false)
+    expect(document.querySelector('.task-inspector form.inspector-action-form')).toBe(originalForm)
+    expect(screen.getByLabelText('任务标题')).toHaveValue('跨断点本地标题')
+    expect(screen.getByLabelText('完成条件 1')).toHaveValue('跨断点完成条件')
+    expect(screen.getByLabelText('清单项 1')).toHaveValue('跨断点清单')
+
+    const refreshed = makeTask({
+      ...view.fixture.task,
+      title: '其他窗口标题',
+      outcome: '其他窗口结果',
+      revision: 8,
+    })
+    view.rerender(
+      <TaskInspector
+        task={refreshed}
+        snapshot={{ ...view.snapshot, revision: 8, tasks: view.snapshot.tasks.map((task) => task.id === refreshed.id ? refreshed : task) }}
+        activeAction="details"
+        submitCommand={submitCommand}
+        onActionChange={onActionChange}
+        onClose={vi.fn()}
+        onSelectTask={vi.fn()}
+        onShowHistory={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText('任务标题')).toHaveValue('跨断点本地标题')
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+    setMobile(true)
+    expect(screen.getByLabelText('任务标题')).toBeDisabled()
+    fireEvent.keyDown(screen.getByLabelText('任务标题'), { key: 's', ctrlKey: true })
+    setMobile(false)
+    fireEvent.keyDown(screen.getByLabelText('任务标题'), { key: 's', metaKey: true })
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+
+    await act(async () => { submission.resolve(true); await submission.promise })
+    await waitFor(() => expect(onActionChange).toHaveBeenCalledWith(null))
+    expect(onActionChange).toHaveBeenCalledTimes(1)
+    expect(submitCommand).toHaveBeenCalledWith([
+      { type: 'task.update', taskId: view.fixture.task.id, patch: { title: '跨断点本地标题' } },
+      { type: 'criterion.upsert', taskId: view.fixture.task.id, criterion: { id: 'criterion-required', text: '跨断点完成条件', required: true } },
+      { type: 'checklist.upsert', taskId: view.fixture.task.id, item: { id: 'checklist-test', text: '跨断点清单', done: false } },
     ], '编辑任务')
   })
 })

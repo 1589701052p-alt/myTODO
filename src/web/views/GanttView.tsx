@@ -209,7 +209,7 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
   } as CSSProperties
 
   return (
-    <section className="view-panel gantt-view" aria-label="甘特图内容">
+    <section className={`view-panel gantt-view${criticalTitles.length > 3 ? ' has-large-critical-report' : ''}`} aria-label="甘特图内容">
       <p className="view-description">
         仅使用明确的 YYYY-MM-DD 计划日期，按 UTC 日历日计算包含首尾日的时长；预估工作量不会生成或改写日期。阶段与执行状态不代表最终验收。
       </p>
@@ -232,15 +232,28 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
           <span>全域冲突 {projection.conflicts.length}</span>
         </div>
       </div>
-      <div className="gantt-critical-summary">
-        关键路径任务：{criticalTitles.length > 0 ? (
-          <ul aria-label="关键路径任务">
-            {criticalTitles.map((title, index) => (
-              <li key={projection.criticalPathTaskIds[index]}>{title}</li>
-            ))}
-          </ul>
-        ) : '暂无可计算的已排期无环路径'}
-      </div>
+      {criticalTitles.length > 3 ? (
+        <details className="gantt-critical-summary gantt-critical-disclosure">
+          <summary>关键路径任务（{criticalTitles.length}）</summary>
+          <div className="gantt-critical-content">
+            <ul aria-label="关键路径任务">
+              {criticalTitles.map((title, index) => (
+                <li key={projection.criticalPathTaskIds[index]}>{title}</li>
+              ))}
+            </ul>
+          </div>
+        </details>
+      ) : (
+        <div className="gantt-critical-summary">
+          关键路径任务：{criticalTitles.length > 0 ? (
+            <ul aria-label="关键路径任务">
+              {criticalTitles.map((title, index) => (
+                <li key={projection.criticalPathTaskIds[index]}>{title}</li>
+              ))}
+            </ul>
+          ) : '暂无可计算的已排期无环路径'}
+        </div>
+      )}
 
       <div
         ref={planningScrollRef}

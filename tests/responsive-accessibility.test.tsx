@@ -26,6 +26,7 @@ function fixture(): WorkspaceSnapshot {
       title: number === 1 ? '超长执行单元标题：鉴权、审计、灰度、回滚与真实证据验收完整路径' : `可访问任务 ${number}`,
       nextAction: number === 1 ? '完成包含全部上下文的下一行动并保留截断文本访问' : `行动 ${number}`,
       blockedPeople: number === 2 ? ['检视负责人'] : [],
+      waitingFor: number === 3 ? { person: '等待负责人', since: '2026-11-18', nextFollowUp: '2030-01-02', note: '保留完整跟进事实' } : null,
     })),
     dependencies: [],
     progressEntries: [],
@@ -128,5 +129,27 @@ describe('responsive accessibility and Inspector containment', () => {
     const longRow = screen.getByRole('article', { name: /执行项：超长执行单元标题/ })
     expect(longRow.querySelector('.execution-task-cell h4')?.getAttribute('title')).toMatch(/完整路径$/)
     expect(longRow.querySelector('.execution-next-cell > span')?.getAttribute('title')).toMatch(/截断文本访问$/)
+  })
+
+  it('exposes waiting follow-up facts through a named keyboard-scrollable status region', async () => {
+    media(false)
+    await renderApp()
+    const waitingRow = screen.getByRole('article', { name: '执行项：可访问任务 3' })
+    const details = waitingRow.querySelector<HTMLElement>('.execution-status-details')!
+    const status = waitingRow.querySelector<HTMLElement>('.execution-status-cell')!
+
+    expect({
+      role: details.getAttribute('role'),
+      tabIndex: details.getAttribute('tabindex'),
+      label: details.getAttribute('aria-label'),
+      title: details.getAttribute('title'),
+      statusTitle: status.getAttribute('title'),
+    }).toEqual({
+      role: 'region',
+      tabIndex: '0',
+      label: '状态详情：可访问任务 3；等待 等待负责人；下次跟进：2030-01-02',
+      title: '等待 等待负责人；下次跟进：2030-01-02',
+      statusTitle: '等待 等待负责人；下次跟进：2030-01-02',
+    })
   })
 })

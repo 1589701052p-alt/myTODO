@@ -123,6 +123,7 @@ export function GanttTimeline({
                 <button
                   type="button"
                   data-bar-task-id={task.id}
+                  data-primary-task={task.id}
                   className={`gantt-bar${scheduled.critical ? ' critical' : ''}${conflictTaskIds.has(task.id) ? ' has-conflict' : ''}${selectedTaskId === task.id ? ' is-selected' : ''}`}
                   style={{ left: bar.x, width: Math.max(44, bar.width) }}
                   aria-label={`打开任务条：${title}；${task.plannedStart} 至 ${task.plannedEnd}，${scheduled.durationDays} 天${scheduled.critical ? '，关键路径' : ''}`}
@@ -136,6 +137,7 @@ export function GanttTimeline({
                 <button
                   type="button"
                   className="gantt-unscheduled-open"
+                  data-primary-task={task.id}
                   aria-label={`查看未排期任务：${title}`}
                   onClick={() => onOpenTask?.(task.id)}
                 >

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { getAvailability } from '../src/shared/availability'
+import { buildAgenda } from '../src/shared/agenda'
+import type { Dependency, ProgressEntry, WorkspaceSnapshot } from '../src/shared/model'
 import { summarizeTaskProgress } from '../src/shared/progress-summary'
 import { getSnapshotPerformanceSelectors } from '../src/web/view-models/performance-selectors'
 import { scaleSnapshot } from '../e2e/seed-scale'
+import { makeTask } from './factories'
 
 // These tests fail if row rendering goes back to rebuilding agenda/descendant/evidence
 // projections independently, or if caching changes any task truth at snapshot boundaries.
@@ -47,18 +50,82 @@ describe('snapshot-level performance selectors', () => {
     expect(getSnapshotPerformanceSelectors(scaleSnapshot)).toBe(first)
   })
 
-  it('does not mutate full-domain references when a visible-row projection changes', () => {
-    const selectors = getSnapshotPerformanceSelectors(scaleSnapshot)
-    const originalDependencies = scaleSnapshot.dependencies
-    const originalProgress = scaleSnapshot.progressEntries
-    const visibleIds = new Set(['scale-task-120'])
-    const visibleRows = selectors.agenda.blocked.filter((item) => visibleIds.has(item.task.id))
+  it('matches all direct semantics for adversarial hierarchy, dependency, timestamp and cache-boundary fixtures', () => {
+    const tasks = [
+      makeTask({ id: 'root', title: '根容器', nextAction: '' }),
+      makeTask({ id: 'child', parentId: 'root', title: '中间容器', nextAction: '' }),
+      makeTask({ id: 'leaf', parentId: 'child', title: '叶任务', nextAction: '推进叶任务' }),
+      makeTask({ id: 'cycle-a', parentId: 'cycle-b', title: '循环 A', nextAction: '处理循环 A' }),
+      makeTask({ id: 'cycle-b', parentId: 'cycle-a', title: '循环 B', nextAction: '处理循环 B' }),
+      makeTask({ id: 'orphan', parentId: 'missing-parent', title: '缺失父任务', nextAction: '处理孤儿任务' }),
+      makeTask({ id: 'predecessor', title: '重复依赖前置', nextAction: '完成前置' }),
+    ]
+    const dependency = (id: string, predecessorId: string, successorId: string): Dependency => ({
+      id, predecessorId, successorId, kind: 'finish-to-start', source: 'human-report', revision: 0,
+    })
+    const dependencies = [
+      dependency('z-duplicate', 'predecessor', 'leaf'),
+      dependency('a-duplicate', 'predecessor', 'leaf'),
+      dependency('missing-predecessor', 'deleted-task', 'orphan'),
+    ]
+    const evidence = (
+      id: string,
+      observedAt: string,
+      createdAt: string,
+      taskId = 'leaf',
+    ): ProgressEntry => ({
+      id,
+      taskId,
+      kind: 'external-evidence',
+      summary: id,
+      observedStageId: 'implement',
+      externalRef: { kind: 'ci', label: id, externalId: id },
+      observedAt,
+      createdAt,
+      conflict: false,
+      revision: 0,
+    })
+    const progressEntries = [
+      evidence('tied-b', '2026-11-19T12:00:00.000Z', '2026-11-19T12:01:00.000Z'),
+      evidence('tied-a', '2026-11-19T12:00:00.000Z', '2026-11-19T12:01:00.000Z'),
+      evidence('invalid-observed', '2026-11-19T12:00:00', '2026-11-19T13:00:00.000Z'),
+      evidence('invalid-created', '2026-11-19T11:00:00.000Z', 'not-a-time'),
+      evidence('older-child', '2026-11-18T12:00:00.000Z', '2026-11-18T12:01:00.000Z', 'child'),
+    ]
+    const snapshot: WorkspaceSnapshot = { revision: 1, tasks, dependencies, progressEntries }
+    const expectParity = (input: WorkspaceSnapshot) => {
+      const selectors = getSnapshotPerformanceSelectors(input)
+      expect(selectors.agenda).toEqual(buildAgenda(input))
+      for (const task of input.tasks) {
+        expect(selectors.availabilityById.get(task.id), `availability ${task.id}`).toEqual(getAvailability(input, task.id))
+        expect(selectors.summaryById.get(task.id), `summary ${task.id}`).toEqual(summarizeTaskProgress(input, task.id))
+      }
+      return selectors
+    }
 
-    expect(visibleRows.map((item) => item.task.id)).toEqual(['scale-task-120'])
-    expect(selectors.agenda.blocked.length).toBeGreaterThan(1)
-    expect(scaleSnapshot.dependencies).toBe(originalDependencies)
-    expect(scaleSnapshot.progressEntries).toBe(originalProgress)
-    expect(scaleSnapshot.dependencies).toHaveLength(200)
-    expect(scaleSnapshot.progressEntries).toHaveLength(600)
+    const first = expectParity(snapshot)
+    expect(first.summaryById.get('root')?.latestEvidence?.id).toBe('tied-a')
+    expect(first.availabilityById.get('leaf')?.blockingDependencyIds).toEqual(['a-duplicate', 'z-duplicate'])
+    expect(first.summaryById.get('cycle-a')?.total).toBe(1)
+    expect(first.summaryById.get('orphan')?.total).toBe(1)
+
+    const evidenceChanged: WorkspaceSnapshot = {
+      ...snapshot,
+      revision: 2,
+      progressEntries: [...progressEntries, evidence('newest', '2026-11-20T12:00:00.000Z', '2026-11-20T12:01:00.000Z')],
+    }
+    const nextEvidence = expectParity(evidenceChanged)
+    expect(nextEvidence).not.toBe(first)
+    expect(nextEvidence.summaryById.get('root')?.latestEvidence?.id).toBe('newest')
+
+    const dependencyChanged: WorkspaceSnapshot = {
+      ...evidenceChanged,
+      revision: 3,
+      tasks: tasks.map((task) => task.id === 'predecessor' ? { ...task, lifecycle: 'done' as const } : task),
+      dependencies: dependencies.slice(1),
+    }
+    const nextDependency = expectParity(dependencyChanged)
+    expect(nextDependency.availabilityById.get('leaf')?.blockingDependencyIds).toEqual([])
+    expect(getSnapshotPerformanceSelectors(snapshot)).toBe(first)
   })
 })

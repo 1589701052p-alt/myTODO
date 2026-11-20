@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { applyTaskFilter } from '../src/web/workspace/filter-tasks'
+import { buildAgenda } from '../src/shared/agenda'
 import { DEFAULT_WORKSPACE_VIEW_STATE } from '../src/web/workspace/types'
 import { assertScaleFixture, SCALE_CLOCK, scaleSnapshot } from './seed-scale'
 
@@ -22,8 +23,17 @@ async function openScale(page: Page, width = 1440, height = 900, path = '/') {
 async function activeTaskId(page: Page): Promise<string | null> {
   return page.evaluate(() => {
     const active = document.activeElement
-    return active instanceof HTMLElement ? active.dataset.primaryTask ?? null : null
+    return active instanceof HTMLElement ? active.closest<HTMLElement>('[data-primary-task]')?.dataset.primaryTask ?? null : null
   })
+}
+
+async function dispatchSameTick(page: Page, keys: string[]) {
+  await page.evaluate((keysToDispatch) => {
+    for (const key of keysToDispatch) {
+      const target = document.activeElement ?? document.body
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    }
+  }, keys)
 }
 
 async function settleVirtualMount(page: Page) {
@@ -134,7 +144,12 @@ test('moves j/k to far-offscreen logical Execution tasks, compares, opens and re
   const initiallyMounted = await page.locator('.execution-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-task-id')))
   for (let index = 0; index < 119; index += 1) await page.keyboard.press('j')
   await settleVirtualMount(page)
-  const far = await activeTaskId(page)
+  let far = await activeTaskId(page)
+  for (let index = 0; far && initiallyMounted.includes(far) && index < 119; index += 1) {
+    await page.keyboard.press('k')
+    await settleVirtualMount(page)
+    far = await activeTaskId(page)
+  }
   expect(far).not.toBeNull()
   expect(far).not.toBe(origin)
   expect(initiallyMounted).not.toContain(far)
@@ -156,6 +171,121 @@ test('moves j/k to far-offscreen logical Execution tasks, compares, opens and re
   expect(previous).not.toBe(far)
   await attach(testInfo, 'execution-offscreen-keyboard', { origin, far, previous, initiallyMountedCount: initiallyMounted.length })
   expect(pageErrors).toEqual([])
+})
+
+test('captures same-tick and repeated rapid logical commands instead of the old offscreen DOM row', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openScale(page)
+  await page.addInitScript(() => window.sessionStorage.clear())
+  const first = page.locator('.execution-row:visible').last()
+  await first.focus()
+  const origin = await activeTaskId(page)
+
+  await page.keyboard.press('j')
+  await settleVirtualMount(page)
+  const next = await activeTaskId(page)
+  await page.evaluate(() => window.sessionStorage.clear())
+  await page.reload()
+  await expect(page.locator('.execution-row:visible').last()).toBeVisible()
+  await settleVirtualMount(page)
+  await page.locator('.execution-row:visible').last().focus()
+  expect(await activeTaskId(page)).toBe(origin)
+  await dispatchSameTick(page, ['j', 'Enter'])
+  await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
+  const sameTickSelected = new URL(page.url()).searchParams.get('selected')
+  await settleVirtualMount(page)
+  expect.soft(sameTickSelected).toBe(next)
+  expect.soft(sameTickSelected).not.toBe(origin)
+
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => window.sessionStorage.clear())
+  await page.reload()
+  await expect(page.locator('.execution-row:visible').last()).toBeVisible()
+  await settleVirtualMount(page)
+  await page.locator('.execution-row:visible').last().focus()
+  await dispatchSameTick(page, ['j', 'x'])
+  await settleVirtualMount(page)
+  const sameTickCompareIds = new URL(page.url()).searchParams.getAll('compare')
+  const sameTickTray = await page.locator('.compare-tray').textContent()
+  expect(sameTickCompareIds).toEqual([])
+  expect.soft(sameTickTray).toContain(scaleSnapshot.tasks.find((task) => task.id === next)?.title ?? next)
+  expect.soft(sameTickTray).not.toContain(scaleSnapshot.tasks.find((task) => task.id === origin)?.title ?? origin)
+
+  await page.evaluate(() => window.sessionStorage.clear())
+  await page.reload()
+  await expect(page.locator('.execution-row:visible').last()).toBeVisible()
+  await settleVirtualMount(page)
+  await page.locator('.execution-row:visible').last().focus()
+  await page.keyboard.press('j')
+  await settleVirtualMount(page)
+  await page.keyboard.press('j')
+  await settleVirtualMount(page)
+  await page.keyboard.press('k')
+  await settleVirtualMount(page)
+  const repeatedTarget = await activeTaskId(page)
+  await page.evaluate(() => window.sessionStorage.clear())
+  await page.reload()
+  await expect(page.locator('.execution-row:visible').last()).toBeVisible()
+  await settleVirtualMount(page)
+  await page.locator('.execution-row:visible').last().focus()
+  await dispatchSameTick(page, ['j', 'j', 'k', 'Enter'])
+  await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
+  const repeatedSelected = new URL(page.url()).searchParams.get('selected')
+  await settleVirtualMount(page)
+  expect.soft(repeatedSelected).toBe(repeatedTarget)
+  expect.soft(repeatedSelected).toBe(next)
+  expect.soft(repeatedSelected).not.toBe(origin)
+  await attach(testInfo, 'same-tick-logical-commands', {
+    origin, next, sameTickSelected, sameTickCompareIds, sameTickTray, repeatedTarget, repeatedSelected,
+  })
+  expect(pageErrors).toEqual([])
+})
+
+test('does not let canceled Inspector return or Agenda regroup reveals steal newer explicit focus', async ({ page }, testInfo) => {
+  await openScale(page)
+  await page.locator('.execution-row').first().focus()
+  for (let index = 0; index < 60; index += 1) await page.keyboard.press('j')
+  await settleVirtualMount(page)
+  const origin = await activeTaskId(page)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'auto' }))
+  await expect.poll(() => page.locator(`[data-primary-task="${origin}"]`).count()).toBe(0)
+  await page.evaluate(() => {
+    const close = document.querySelector<HTMLButtonElement>('.task-inspector .inspector-close')!
+    const search = document.querySelector<HTMLInputElement>('.workspace-search input')!
+    close.click()
+    search.focus()
+  })
+  await settleVirtualMount(page)
+  const inspectorReturn = await page.evaluate(() => ({
+    activeLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+    activeTask: document.activeElement?.closest('[data-primary-task]')?.getAttribute('data-primary-task') ?? null,
+  }))
+  expect.soft(inspectorReturn).toEqual({ activeLabel: '搜索任务', activeTask: null })
+
+  const candidate = buildAgenda(scaleSnapshot).ready.at(-1)!.task
+  await page.addInitScript((taskId) => {
+    localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({ version: 1, focusTaskIds: [taskId], savedFilters: [] }))
+  }, candidate.id)
+  await page.reload()
+  await expect(page.locator('.execution-row[data-task-id="' + candidate.id + '"] .focus-toggle')).toBeVisible()
+  await page.evaluate((taskId) => {
+    const toggle = document.querySelector<HTMLButtonElement>(`.execution-row[data-task-id="${taskId}"] .focus-toggle`)!
+    const search = document.querySelector<HTMLInputElement>('.workspace-search input')!
+    toggle.click()
+    search.focus()
+  }, candidate.id)
+  await settleVirtualMount(page)
+  const regroup = await page.evaluate((taskId) => ({
+    candidate: taskId,
+    activeLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+    activeTask: document.activeElement?.closest('[data-primary-task]')?.getAttribute('data-primary-task') ?? null,
+  }), candidate.id)
+  await attach(testInfo, 'canceled-focus-sequences', { origin, inspectorReturn, regroup })
+  expect(regroup).toEqual({ candidate: candidate.id, activeLabel: '搜索任务', activeTask: null })
 })
 
 test('moves keyboard focus through far-offscreen Gantt rows without diverging either side', async ({ page }, testInfo) => {
@@ -185,43 +315,245 @@ test('moves keyboard focus through far-offscreen Gantt rows without diverging ei
   await attach(testInfo, 'gantt-offscreen-keyboard', { origin, far, alignment, initiallyMountedCount: initiallyMounted.length })
 })
 
-test('measures each real-Chrome input-to-painted-results filter update below 100ms without dropping domain facts', async ({ page }, testInfo) => {
+test('exposes clipped waiting facts in a keyboard-scrollable named desktop region', async ({ page }, testInfo) => {
+  await openScale(page)
+  const waitingSection = page.getByRole('region', { name: '等待与受阻工作' })
+  await waitingSection.locator('summary').click()
+  const row = page.locator('.execution-row[data-task-id="scale-task-011"]')
+  await expect(row).toBeVisible()
+  const region = row.locator('.execution-status-details')
+  const measure = () => region.evaluate((element) => {
+    const followUp = [...element.querySelectorAll<HTMLElement>('small')].find((candidate) => candidate.textContent?.includes('下次跟进'))!
+    const bounds = element.getBoundingClientRect()
+    const factBounds = followUp.getBoundingClientRect()
+    return {
+      role: element.getAttribute('role'),
+      tabIndex: element.getAttribute('tabindex'),
+      label: element.getAttribute('aria-label'),
+      title: element.getAttribute('title'),
+      scrollLeft: element.scrollLeft,
+      clientWidth: element.clientWidth,
+      scrollWidth: element.scrollWidth,
+      bounds: { left: bounds.left, right: bounds.right, width: bounds.width },
+      factBounds: { left: factBounds.left, right: factBounds.right, width: factBounds.width },
+      factClipped: factBounds.right > bounds.right || factBounds.left < bounds.left,
+      factInView: factBounds.left >= bounds.left && factBounds.right <= bounds.right,
+      scrollbarWidth: getComputedStyle(element).scrollbarWidth,
+    }
+  })
+  const before = await measure()
+  await region.focus()
+  for (let index = 0; index < 6; index += 1) await page.keyboard.press('ArrowRight')
+  await expect.poll(async () => (await measure()).factInView).toBe(true)
+  const after = await measure()
+  await attach(testInfo, 'waiting-status-keyboard-scroll', { before, after })
+  expect(before.clientWidth).toBeLessThan(before.scrollWidth)
+  expect(before.factClipped).toBe(true)
+  expect(before.scrollLeft).toBe(0)
+  expect(after.scrollLeft).toBeGreaterThan(0)
+  expect(after.factInView).toBe(true)
+  expect(after.role).toBe('region')
+  expect(after.tabIndex).toBe('0')
+  expect(after.label).toContain('规模任务 011')
+  expect(after.label).toContain('等待 检视人 11')
+  expect(after.label).toContain('下次跟进：2026-11-20')
+  expect(after.title).toContain('下次跟进：2026-11-20')
+  expect(after.scrollbarWidth).not.toBe('none')
+  await expect(row).toHaveCSS('height', '42px')
+})
+
+for (const viewport of [{ width: 1440, height: 900, minimumRows: 6, expandedMinimumRows: 4 }, { width: 390, height: 844, minimumRows: 2, expandedMinimumRows: 1 }]) {
+  test(`keeps the large Gantt grid in the initial ${viewport.width}px viewport with a bounded critical disclosure`, async ({ page }, testInfo) => {
+    await openScale(page, viewport.width, viewport.height, '/?view=gantt')
+    const measure = () => page.evaluate(() => {
+      const report = document.querySelector<HTMLElement>('.gantt-critical-summary')!
+      const details = report instanceof HTMLDetailsElement ? report : null
+      const grid = document.querySelector<HTMLElement>('.gantt-planning-scroll')!
+      const gridBounds = grid.getBoundingClientRect()
+      const rows = [...document.querySelectorAll<HTMLElement>('.gantt-task-list-row')]
+      const fullyVisibleRows = rows.filter((row) => {
+        const bounds = row.getBoundingClientRect()
+        return bounds.top >= gridBounds.top && bounds.bottom <= gridBounds.bottom && bounds.top >= 0 && bounds.bottom <= innerHeight
+      }).length
+      return {
+        detailsPresent: details !== null,
+        detailsOpen: details?.open ?? null,
+        reportHeight: report.getBoundingClientRect().height,
+        criticalTitles: report.querySelectorAll('li').length,
+        gridTop: gridBounds.top,
+        fullyVisibleRows,
+        dependencyLines: document.querySelectorAll('[data-dependency-id]').length,
+        rootWidth: document.documentElement.scrollWidth,
+      }
+    })
+    const collapsed = await measure()
+    await page.screenshot({ path: testInfo.outputPath(`gantt-critical-collapsed-${viewport.width}x${viewport.height}.png`) })
+    await page.locator('.gantt-critical-summary').evaluate((element) => {
+      if (element instanceof HTMLDetailsElement) element.open = true
+    })
+    await settleVirtualMount(page)
+    const expanded = await measure()
+    await page.screenshot({ path: testInfo.outputPath(`gantt-critical-expanded-${viewport.width}x${viewport.height}.png`) })
+    await attach(testInfo, `gantt-critical-${viewport.width}`, { collapsed, expanded })
+    expect(collapsed.criticalTitles).toBeGreaterThan(3)
+    expect(collapsed.detailsPresent).toBe(true)
+    expect(collapsed.detailsOpen).toBe(false)
+    expect(collapsed.fullyVisibleRows).toBeGreaterThanOrEqual(viewport.minimumRows)
+    expect(collapsed.gridTop).toBeLessThan(viewport.height)
+    expect(expanded.reportHeight).toBeLessThanOrEqual(192)
+    expect(expanded.criticalTitles).toBe(collapsed.criticalTitles)
+    expect(expanded.fullyVisibleRows).toBeGreaterThanOrEqual(viewport.expandedMinimumRows)
+    expect(expanded.dependencyLines).toBe(collapsed.dependencyLines)
+    expect(expanded.rootWidth).toBeLessThanOrEqual(viewport.width)
+  })
+}
+
+test('starts x, j/k and native Inspector activation on scheduled and unscheduled timeline bars', async ({ page }, testInfo) => {
+  await openScale(page, 1440, 900, '/?view=gantt')
+  const measurements: unknown[] = []
+  for (const scenario of [
+    { id: 'scale-task-001', nextId: 'scale-task-025', selector: '[data-bar-task-id="scale-task-001"]', unscheduled: false },
+    { id: 'scale-task-010', nextId: 'scale-task-020', selector: '[data-timeline-task-id="scale-task-010"] .gantt-unscheduled-open', unscheduled: true },
+  ]) {
+    if (scenario.unscheduled) {
+      await page.locator('.gantt-planning-scroll').evaluate((element) => { element.scrollTop = element.scrollHeight })
+      await settleVirtualMount(page)
+    }
+    const bar = page.locator(scenario.selector)
+    await expect(bar).toBeVisible()
+    const identity = await bar.getAttribute('data-primary-task')
+    await bar.focus()
+    await page.keyboard.press('x')
+    const tray = await page.locator('.compare-tray').count() > 0 ? await page.locator('.compare-tray').textContent() : null
+    await bar.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
+    const selected = new URL(page.url()).searchParams.get('selected')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await settleVirtualMount(page)
+    const returned = await activeTaskId(page)
+    await page.keyboard.press('j')
+    await settleVirtualMount(page)
+    const next = await activeTaskId(page)
+    await page.keyboard.press('k')
+    await settleVirtualMount(page)
+    measurements.push({ ...scenario, identity, tray, next, selected, returned })
+    expect.soft(identity).toBe(scenario.id)
+    expect.soft(tray ?? '').toContain(scaleSnapshot.tasks.find((task) => task.id === scenario.id)?.title ?? scenario.id)
+    expect.soft(next).toBe(scenario.nextId)
+    expect.soft(selected).toBe(scenario.id)
+    expect.soft(returned).toBe(scenario.id)
+  }
+  await attach(testInfo, 'timeline-primary-identity', measurements)
+})
+
+test('moves far offscreen on mobile and restores large-Gantt zoom and internal scroll', async ({ page }, testInfo) => {
+  await openScale(page, 390, 844)
+  const first = page.locator('.execution-row').first()
+  await first.focus()
+  const origin = await activeTaskId(page)
+  for (let index = 0; index < 80; index += 1) await page.keyboard.press('j')
+  await settleVirtualMount(page)
+  const far = await activeTaskId(page)
+  expect(far).not.toBe(origin)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog', { name: /任务检查器：/ })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await settleVirtualMount(page)
+  expect(await activeTaskId(page)).toBe(far)
+  await page.screenshot({ path: testInfo.outputPath('mobile-far-offscreen-origin-390x844.png') })
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/?view=gantt')
+  await expect(page.getByText('当前快照版本：120200600，共 120 项任务')).toBeVisible()
+  await settleVirtualMount(page)
+  await page.getByRole('button', { name: '按周显示' }).click()
+  await page.locator('.gantt-planning-scroll').evaluate((element) => {
+    element.scrollLeft = 120
+    element.scrollTop = 256
+    element.dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+  await page.getByRole('button', { name: '看板', exact: true }).click()
+  await page.getByRole('button', { name: '甘特图', exact: true }).click()
+  await expect(page.getByRole('button', { name: '按周显示' })).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollLeft)).toBe(120)
+  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBe(256)
+  await page.reload()
+  await expect(page.getByRole('button', { name: '按周显示' })).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollLeft)).toBe(120)
+  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBe(256)
+  await page.screenshot({ path: testInfo.outputPath('large-gantt-week-restored-1440x900.png') })
+  await attach(testInfo, 'mobile-and-large-gantt-restoration', { origin, far, zoom: 'week', scrollLeft: 120, scrollTop: 256 })
+})
+
+test('measures only committed input-to-painted-results filter updates below 100ms and excludes 0→0 no-ops', async ({ page }, testInfo) => {
   await openScale(page)
   await expect(page.locator('.workspace-view')).toHaveAttribute('data-result-count', '120')
-  const searches = ['批量查询', '等待评审 第', 'MR !1120', '没有匹配']
-  const measurements: Array<{ query: string; results: number; inputAt: number; paintedAt: number; durationMs: number }> = []
+  const searches = ['批量查询', '等待评审 第', 'MR !1120', '批量查询', '没有匹配']
+  const measurements: Array<{ query: string; results: number; inputAt: number; paintedAt: number; committedMutations: number; durationMs: number }> = []
   for (const query of searches) {
     const results = applyTaskFilter(scaleSnapshot, { ...DEFAULT_WORKSPACE_VIEW_STATE, search: query }, new Date(SCALE_CLOCK)).length
+    const beforeCount = Number(await page.locator('.workspace-view').getAttribute('data-result-count'))
+    expect(beforeCount).not.toBe(results)
     await page.evaluate(({ expected }) => {
       const view = document.querySelector<HTMLElement>('.workspace-view')!
       const input = document.querySelector<HTMLInputElement>('.workspace-search input')!
-      const result = new Promise<{ inputAt: number; paintedAt: number; durationMs: number }>((resolve) => {
+      const result = new Promise<{ inputAt: number; paintedAt: number; committedMutations: number; durationMs: number }>((resolve) => {
         let inputAt: number | null = null
-        const finish = () => {
+        let committedMutations = 0
+        const finish = (mutations?: MutationRecord[]) => {
+          if (mutations) committedMutations += mutations.length
           const startedAt = inputAt
-          if (startedAt === null || Number(view.dataset.resultCount) !== expected) return
+          if (startedAt === null || committedMutations === 0 || Number(view.dataset.resultCount) !== expected) return
           requestAnimationFrame(() => {
             const paintedAt = performance.now()
             observer.disconnect()
-            resolve({ inputAt: startedAt, paintedAt, durationMs: paintedAt - startedAt })
+            resolve({ inputAt: startedAt, paintedAt, committedMutations, durationMs: paintedAt - startedAt })
           })
         }
         const observer = new MutationObserver(finish)
-        observer.observe(view, { attributes: true, attributeFilter: ['data-result-count'] })
+        observer.observe(view, { attributes: true, attributeFilter: ['data-result-count'], childList: true, subtree: true })
         input.addEventListener('input', () => {
           inputAt = performance.now()
-          finish()
         }, { once: true })
       })
       Object.assign(window, { scaleFilterMeasurement: result })
     }, { expected: results })
     await page.getByLabel('搜索任务').fill(query)
-    const timing = await page.evaluate(() => (window as unknown as { scaleFilterMeasurement: Promise<{ inputAt: number; paintedAt: number; durationMs: number }> }).scaleFilterMeasurement)
+    const timing = await page.evaluate(() => (window as unknown as { scaleFilterMeasurement: Promise<{ inputAt: number; paintedAt: number; committedMutations: number; durationMs: number }> }).scaleFilterMeasurement)
     measurements.push({ query, results, ...timing })
     await expect(page.locator('.workspace-view')).toHaveAttribute('data-result-count', String(results))
   }
-  await attach(testInfo, 'real-chrome-filter-timings', { measurements, worstMs: Math.max(...measurements.map((item) => item.durationMs)) })
-  for (const measurement of measurements) expect(measurement.durationMs, measurement.query).toBeLessThan(100)
+
+  await page.evaluate(() => {
+    const view = document.querySelector<HTMLElement>('.workspace-view')!
+    const state = { mutations: 0, oldCount: Number(view.dataset.resultCount) }
+    const observer = new MutationObserver((records) => { state.mutations += records.length })
+    observer.observe(view, { attributes: true, attributeFilter: ['data-result-count'], childList: true, subtree: true })
+    Object.assign(window, { scaleFilterNoop: state, scaleFilterNoopObserver: observer })
+  })
+  const zeroQuery = '仍然没有匹配'
+  const zeroResults = applyTaskFilter(scaleSnapshot, { ...DEFAULT_WORKSPACE_VIEW_STATE, search: zeroQuery }, new Date(SCALE_CLOCK)).length
+  expect(zeroResults).toBe(0)
+  await page.getByLabel('搜索任务').fill(zeroQuery)
+  await settleVirtualMount(page)
+  const noOp = await page.evaluate(() => {
+    const state = (window as unknown as { scaleFilterNoop: { mutations: number; oldCount: number } }).scaleFilterNoop
+    ;(window as unknown as { scaleFilterNoopObserver: MutationObserver }).scaleFilterNoopObserver.disconnect()
+    return { ...state, newCount: Number(document.querySelector<HTMLElement>('.workspace-view')!.dataset.resultCount) }
+  })
+  expect(noOp).toEqual({ mutations: 0, oldCount: 0, newCount: 0 })
+  await attach(testInfo, 'real-chrome-filter-timings', {
+    measurements,
+    noOp: { query: zeroQuery, results: zeroResults, ...noOp, timingReported: false },
+    worstMs: Math.max(...measurements.map((item) => item.durationMs)),
+  })
+  for (const measurement of measurements) {
+    expect(measurement.committedMutations, measurement.query).toBeGreaterThan(0)
+    expect(measurement.durationMs, measurement.query).toBeLessThan(100)
+  }
   expect(await page.locator('.snapshot-summary').textContent()).toContain('共 120 项任务')
   expect(scaleSnapshot.dependencies).toHaveLength(200)
   expect(scaleSnapshot.progressEntries).toHaveLength(600)

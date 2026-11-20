@@ -296,7 +296,7 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   expect(new URL(page.url()).searchParams.get('q')).toBeNull()
   await expect(page.getByRole('button', { name: '按周显示' })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('#task-comparison')).toHaveCount(0)
-  await expect(page.locator(`[data-primary-task="${inspectorOrigin}"]`)).toBeFocused()
+  await expect(page.locator(`[data-primary-task="${inspectorOrigin}"]`).first()).toBeFocused()
   expect(await page.evaluate(() => window.scrollY)).toBe(310)
 
   await page.keyboard.press('Enter')
@@ -599,6 +599,25 @@ test.describe('nested mobile history scroll locks', () => {
         await page.getByRole('button', { name: '关闭任务比较' }).click()
         await expect(page.locator('#task-comparison')).toHaveCount(0)
         await expect(page.getByRole('dialog', { name: /任务检查器/ })).toBeVisible()
+        const survivingFocus = await page.evaluate(() => ({
+          activeTag: document.activeElement?.tagName ?? null,
+          activeLabel: document.activeElement?.getAttribute('aria-label') ?? null,
+          insideInspector: document.querySelector('.task-inspector')?.contains(document.activeElement) ?? false,
+          bodyFocused: document.activeElement === document.body,
+        }))
+        await testInfo.attach('surviving-inspector-focus', { body: JSON.stringify(survivingFocus, null, 2), contentType: 'application/json' })
+        expect(survivingFocus).toMatchObject({ insideInspector: true, bodyFocused: false })
+        const inspector = page.getByRole('dialog', { name: /任务检查器/ })
+        const controls = inspector.locator('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex="0"]')
+        const first = controls.first()
+        const last = controls.last()
+        for (let cycle = 0; cycle < 2; cycle += 1) {
+          await last.focus()
+          await page.keyboard.press('Tab')
+          await expect(first).toBeFocused()
+          await page.keyboard.press('Shift+Tab')
+          await expect(last).toBeFocused()
+        }
       } else {
         await page.goBack()
         await expect(page.getByRole('dialog', { name: /任务检查器/ })).toHaveCount(0)

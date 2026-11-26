@@ -60,6 +60,42 @@ async function installRoutedWorkspace(page: Page) {
   return { commands, getSnapshot: () => snapshot }
 }
 
+async function installHistoryConfirmDecisions(page: Page) {
+  await page.addInitScript(() => {
+    const target = window as unknown as {
+      historyConfirmCalls: string[]
+      historyConfirmDecision: boolean
+    }
+    target.historyConfirmCalls = []
+    target.historyConfirmDecision = false
+    window.confirm = (message?: string) => {
+      target.historyConfirmCalls.push(String(message ?? ''))
+      return target.historyConfirmDecision
+    }
+  })
+}
+
+async function setHistoryConfirmDecision(page: Page, decision: boolean) {
+  await page.evaluate((value) => {
+    ;(window as unknown as { historyConfirmDecision: boolean }).historyConfirmDecision = value
+  }, decision)
+}
+
+async function historyDirtyState(page: Page) {
+  return page.evaluate(() => {
+    const input = document.querySelector<HTMLInputElement>('.task-inspector .inspector-action-form input')
+    return {
+      url: window.location.href,
+      historyLength: window.history.length,
+      confirmCalls: (window as unknown as { historyConfirmCalls: string[] }).historyConfirmCalls.length,
+      draft: input?.value ?? null,
+      editorMounted: input !== null,
+      selected: new URL(window.location.href).searchParams.get('selected'),
+      action: new URL(window.location.href).searchParams.get('action'),
+    }
+  })
+}
+
 async function attach(page: Page, testInfo: TestInfo, name: string) {
   const measurements = await page.evaluate(() => {
     const comparison = document.querySelector<HTMLElement>('.comparison-view')
@@ -391,6 +427,8 @@ test('keeps the populated comparison scannable at 390px with 44px actions and no
   expect(measurements.comparisonClose?.height).toBeGreaterThanOrEqual(44)
   expect(measurements.comparisonScroller?.scrollWidth).toBeGreaterThan(measurements.comparisonScroller?.clientWidth ?? 0)
   await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: '下一个比较任务' })).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(page.getByRole('region', { name: '任务比较横向滚动区' })).toBeFocused()
   await page.keyboard.press('ArrowRight')
   await expect.poll(() => page.locator('.comparison-scroller').evaluate((element) => element.scrollLeft)).toBeGreaterThan(0)
@@ -458,6 +496,137 @@ test('keeps the populated comparison scannable at 390px with 44px actions and no
   expect(pageErrors).toEqual([])
 })
 
+test('adds durable mobile comparison position, exact task navigation, and accessible focus containment', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await installRoutedWorkspace(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`/?compare=${comparedMrIds.join('&compare=')}`)
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+  await page.locator('.comparison-open').click()
+  const dialog = page.locator('#task-comparison')
+  const scroller = page.getByRole('region', { name: '任务比较横向滚动区' })
+  await expect(dialog).toBeVisible()
+  await expect(page.getByRole('button', { name: '关闭任务比较' })).toBeFocused()
+
+  // Native keyboard scrolling already works; it must also gain a durable position.
+  await scroller.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(() => scroller.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0)
+  console.log('mobile-comparison-native-scroll-before-navigation:', JSON.stringify({
+    scrollLeft: await scroller.evaluate((element) => element.scrollLeft),
+    navigationCount: await page.getByRole('navigation', { name: '比较任务位置' }).count(),
+  }))
+  await scroller.evaluate((element) => {
+    element.scrollLeft = 0
+    element.dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+
+  const navigation = page.getByRole('navigation', { name: '比较任务位置' })
+  const previous = page.getByRole('button', { name: '上一个比较任务' })
+  const next = page.getByRole('button', { name: '下一个比较任务' })
+  await expect(navigation).toBeVisible()
+  await expect(navigation).toContainText('第 1 / 3 项')
+  await expect(previous).toBeDisabled()
+  await expect(next).toBeEnabled()
+  await page.screenshot({ path: testInfo.outputPath('comparison-mobile-initial-390x844.png') })
+
+  const headerVisibility = (taskIndex: number) => page.evaluate((index) => {
+    const header = document.querySelector<HTMLElement>(`.comparison-table thead th:nth-child(${index + 2})`)!
+    const sticky = document.querySelector<HTMLElement>('.comparison-table thead th:first-child')!
+    const region = document.querySelector<HTMLElement>('.comparison-scroller')!
+    const headerBounds = header.getBoundingClientRect()
+    const stickyBounds = sticky.getBoundingClientRect()
+    const regionBounds = region.getBoundingClientRect()
+    return {
+      text: header.textContent?.trim() ?? '',
+      visibleWidth: Math.max(0, Math.min(headerBounds.right, regionBounds.right) - Math.max(headerBounds.left, stickyBounds.right)),
+      left: headerBounds.left,
+      stickyRight: stickyBounds.right,
+      regionRight: regionBounds.right,
+    }
+  }, taskIndex)
+
+  await next.click()
+  await expect(navigation).toContainText('第 2 / 3 项')
+  expect((await headerVisibility(1)).text).toContain('MR !102')
+  expect((await headerVisibility(1)).visibleWidth).toBeGreaterThan(80)
+  await page.screenshot({ path: testInfo.outputPath('comparison-mobile-middle-390x844.png') })
+
+  await next.click()
+  await expect(navigation).toContainText('第 3 / 3 项')
+  await expect(next).toBeDisabled()
+  expect((await headerVisibility(2)).text).toContain('MR !103')
+  expect((await headerVisibility(2)).visibleWidth).toBeGreaterThan(80)
+  await page.screenshot({ path: testInfo.outputPath('comparison-mobile-last-390x844.png') })
+
+  await previous.click()
+  await expect(navigation).toContainText('第 2 / 3 项')
+  expect((await headerVisibility(1)).text).toContain('MR !102')
+  await scroller.evaluate((element) => {
+    const lastHeader = element.querySelector<HTMLElement>('.comparison-table thead th:nth-child(4)')!
+    const sticky = element.querySelector<HTMLElement>('.comparison-table thead th:first-child')!
+    element.scrollLeft = lastHeader.offsetLeft - sticky.offsetWidth
+    element.dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+  await expect(navigation).toContainText('第 3 / 3 项')
+  await previous.click()
+  await expect(navigation).toContainText('第 2 / 3 项')
+  expect((await headerVisibility(1)).visibleWidth).toBeGreaterThan(80)
+
+  const close = page.getByRole('button', { name: '关闭任务比较' })
+  await close.focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(scroller).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(previous).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(next).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(scroller).toBeFocused()
+
+  const geometry = await page.evaluate(() => ({
+    rootWidth: document.documentElement.scrollWidth,
+    bodyWidth: document.body.scrollWidth,
+    targets: [...document.querySelectorAll<HTMLElement>('.comparison-close, .comparison-mobile-navigation button')].map((element) => {
+      const bounds = element.getBoundingClientRect()
+      return { name: element.getAttribute('aria-label') ?? element.textContent, width: bounds.width, height: bounds.height }
+    }),
+    compareIds: new URL(window.location.href).searchParams.getAll('compare'),
+  }))
+  await testInfo.attach('mobile-comparison-navigation-geometry', { body: JSON.stringify(geometry, null, 2), contentType: 'application/json' })
+  expect(geometry.rootWidth).toBeLessThanOrEqual(390)
+  expect(geometry.bodyWidth).toBeLessThanOrEqual(390)
+  expect(geometry.compareIds).toEqual([...comparedMrIds])
+  for (const target of geometry.targets) {
+    expect(target.width).toBeGreaterThanOrEqual(44)
+    expect(target.height).toBeGreaterThanOrEqual(44)
+  }
+  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(axe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('.comparison-open')).toBeFocused()
+
+  for (const count of [2, 4]) {
+    const ids = count === 4 ? [...comparedMrIds, 'layout-task-4'] : comparedMrIds.slice(0, count)
+    await page.goto(`/?compare=${ids.join('&compare=')}`)
+    await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+    await page.locator('.comparison-open').click()
+    const countNavigation = page.getByRole('navigation', { name: '比较任务位置' })
+    await expect(countNavigation).toContainText(`第 1 / ${count} 项`)
+    for (let position = 2; position <= count; position += 1) {
+      await page.getByRole('button', { name: '下一个比较任务' }).click()
+      await expect(countNavigation).toContainText(`第 ${position} / ${count} 项`)
+    }
+    await expect(page.getByRole('button', { name: '下一个比较任务' })).toBeDisabled()
+    await page.keyboard.press('Escape')
+  }
+  expect(pageErrors).toEqual([])
+})
+
 test('falls back to an enabled task instead of a disabled comparison invoker', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
@@ -521,6 +690,730 @@ test('preserves comparison exit focus and internal scroll across cross-view back
   await page.goForward()
   expect(new URL(page.url()).searchParams.get('view')).toBe('board')
   await expect.poll(() => page.locator('.board-stages').first().evaluate((element) => element.scrollLeft)).toBe(96)
+  expect(pageErrors).toEqual([])
+})
+
+test('guards a dirty Inspector across real Back cancellation and a later accepted Back', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  const { commands } = await installRoutedWorkspace(page)
+  await installHistoryConfirmDecisions(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+  const originalUrl = page.url()
+  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  const editorUrl = page.url()
+  const originalHistoryLength = await page.evaluate(() => window.history.length)
+  await page.getByLabel('任务标题').fill('MR !101：批量查询接口：Back 完整草稿')
+
+  await page.goBack()
+  await page.waitForFunction(({ original, editor }) => {
+    const calls = (window as unknown as { historyConfirmCalls: string[] }).historyConfirmCalls.length
+    return (calls > 0 && window.location.href === editor) || (calls === 0 && window.location.href === original)
+  }, { original: originalUrl, editor: editorUrl })
+  const canceled = await historyDirtyState(page)
+  console.log('dirty-back-canceled:', JSON.stringify(canceled))
+  await testInfo.attach('dirty-back-canceled', { body: JSON.stringify(canceled, null, 2), contentType: 'application/json' })
+  expect(canceled.confirmCalls).toBe(1)
+  expect(canceled).toMatchObject({
+    url: editorUrl,
+    historyLength: originalHistoryLength,
+    draft: 'MR !101：批量查询接口：Back 完整草稿',
+    editorMounted: true,
+    selected: comparedMrIds[0],
+    action: 'details',
+  })
+
+  await setHistoryConfirmDecision(page, true)
+  await page.goBack()
+  await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
+  expect(page.url()).toBe(originalUrl)
+  expect(await page.evaluate(() => window.history.length)).toBe(originalHistoryLength)
+  expect((await historyDirtyState(page)).confirmCalls).toBe(2)
+
+  await page.goForward()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  expect(page.url()).toBe(editorUrl)
+  expect((await historyDirtyState(page)).confirmCalls).toBe(2)
+  expect(await page.evaluate(() => window.history.length)).toBe(originalHistoryLength)
+  expect(commands).toHaveLength(0)
+  expect(pageErrors).toEqual([])
+})
+
+test('guards a dirty Inspector across real Forward cancellation and acceptance into another action and selection', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  const { commands } = await installRoutedWorkspace(page)
+  await installHistoryConfirmDecisions(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  const firstEditorUrl = page.url()
+  await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  await page.locator('.task-inspector').getByRole('button', { name: '添加证据', exact: true }).click()
+  await expect(page.getByLabel('证据来源')).toBeVisible()
+  const forwardUrl = page.url()
+  const originalHistoryLength = await page.evaluate(() => window.history.length)
+
+  await page.goBack()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  expect(page.url()).toBe(firstEditorUrl)
+  expect((await historyDirtyState(page)).confirmCalls).toBe(0)
+  await page.getByLabel('任务标题').fill('MR !101：批量查询接口：Forward 完整草稿')
+
+  await page.goForward()
+  await page.waitForFunction(({ first, forward }) => {
+    const calls = (window as unknown as { historyConfirmCalls: string[] }).historyConfirmCalls.length
+    return (calls > 0 && window.location.href === first) || (calls === 0 && window.location.href === forward)
+  }, { first: firstEditorUrl, forward: forwardUrl })
+  const canceled = await historyDirtyState(page)
+  console.log('dirty-forward-canceled:', JSON.stringify(canceled))
+  await testInfo.attach('dirty-forward-canceled', { body: JSON.stringify(canceled, null, 2), contentType: 'application/json' })
+  expect(canceled.confirmCalls).toBe(1)
+  expect(canceled).toMatchObject({
+    url: firstEditorUrl,
+    historyLength: originalHistoryLength,
+    draft: 'MR !101：批量查询接口：Forward 完整草稿',
+    editorMounted: true,
+    selected: comparedMrIds[0],
+    action: 'details',
+  })
+
+  await setHistoryConfirmDecision(page, true)
+  await page.goForward()
+  await expect(page.getByLabel('证据来源')).toBeVisible()
+  expect(page.url()).toBe(forwardUrl)
+  expect(new URL(page.url()).searchParams.get('selected')).toBe(comparedMrIds[1])
+  expect(new URL(page.url()).searchParams.get('action')).toBe('evidence')
+  expect((await historyDirtyState(page)).confirmCalls).toBe(2)
+  expect(await page.evaluate(() => window.history.length)).toBe(originalHistoryLength)
+  expect(commands).toHaveLength(0)
+  expect(pageErrors).toEqual([])
+})
+
+test('guards a dirty Inspector across real Back cancellation into a legacy non-indexed entry', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  const { commands } = await installRoutedWorkspace(page)
+  await installHistoryConfirmDecisions(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+  const originalUrl = page.url()
+  await page.evaluate(() => window.history.replaceState(null, '', window.location.href))
+  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  const editorUrl = page.url()
+  const originalHistoryLength = await page.evaluate(() => window.history.length)
+  await page.getByLabel('任务标题').fill('MR !101：legacy Back 完整草稿')
+
+  await page.goBack()
+  await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(1)
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  }))
+  const canceled = await historyDirtyState(page)
+  await testInfo.attach('dirty-legacy-back-canceled', { body: JSON.stringify(canceled, null, 2), contentType: 'application/json' })
+  expect(canceled).toMatchObject({
+    url: editorUrl,
+    historyLength: originalHistoryLength,
+    confirmCalls: 1,
+    draft: 'MR !101：legacy Back 完整草稿',
+    editorMounted: true,
+    selected: comparedMrIds[0],
+    action: 'details',
+  })
+
+  await setHistoryConfirmDecision(page, true)
+  await page.goBack()
+  await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
+  expect(page.url()).toBe(originalUrl)
+  expect(await page.evaluate(() => window.history.length)).toBe(originalHistoryLength)
+  expect(commands).toHaveLength(0)
+  expect(pageErrors).toEqual([])
+})
+
+test('guards a dirty Inspector across real Forward cancellation into a legacy non-indexed entry', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  const { commands } = await installRoutedWorkspace(page)
+  await installHistoryConfirmDecisions(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  const firstEditorUrl = page.url()
+  await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  await page.locator('.task-inspector').getByRole('button', { name: '添加证据', exact: true }).click()
+  await expect(page.getByLabel('证据来源')).toBeVisible()
+  const forwardUrl = page.url()
+  const originalHistoryLength = await page.evaluate(() => window.history.length)
+  await page.evaluate(() => window.history.replaceState(null, '', window.location.href))
+
+  await page.goBack()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  expect(page.url()).toBe(firstEditorUrl)
+  await page.getByLabel('任务标题').fill('MR !101：legacy Forward 完整草稿')
+  await page.goForward()
+  await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(1)
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  }))
+  const canceled = await historyDirtyState(page)
+  console.log('dirty-legacy-forward-canceled:', JSON.stringify(canceled))
+  await testInfo.attach('dirty-legacy-forward-canceled', { body: JSON.stringify(canceled, null, 2), contentType: 'application/json' })
+  expect(canceled).toMatchObject({
+    url: firstEditorUrl,
+    historyLength: originalHistoryLength,
+    confirmCalls: 1,
+    draft: 'MR !101：legacy Forward 完整草稿',
+    editorMounted: true,
+    selected: comparedMrIds[0],
+    action: 'details',
+  })
+
+  await setHistoryConfirmDecision(page, true)
+  await page.goForward()
+  await expect(page.getByLabel('证据来源')).toBeVisible()
+  expect(page.url()).toBe(forwardUrl)
+  expect(new URL(page.url()).searchParams.get('selected')).toBe(comparedMrIds[1])
+  expect(new URL(page.url()).searchParams.get('action')).toBe('evidence')
+  expect(await page.evaluate(() => window.history.length)).toBe(originalHistoryLength)
+  expect(commands).toHaveLength(0)
+  expect(pageErrors).toEqual([])
+})
+
+async function acceptLegacyEvidenceAndReplace(page: Page) {
+  await page.goto('/')
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  const firstEditorUrl = page.url()
+  await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  await page.locator('.task-inspector').getByRole('button', { name: '添加证据', exact: true }).click()
+  await expect(page.getByLabel('证据来源')).toBeVisible()
+  await page.evaluate(() => window.history.replaceState(null, '', window.location.href))
+
+  await page.goBack()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  expect(page.url()).toBe(firstEditorUrl)
+  await page.getByLabel('任务标题').fill('MR !101：接受 legacy 的临时草稿')
+  await setHistoryConfirmDecision(page, true)
+  await page.goForward()
+  await expect(page.getByLabel('证据来源')).toBeVisible()
+  await setHistoryConfirmDecision(page, false)
+  await page.getByLabel('搜索任务').fill('权限')
+  await expect(page.getByLabel('证据来源')).toBeVisible()
+  return {
+    firstEditorUrl,
+    evidenceUrl: page.url(),
+    historyLength: await page.evaluate(() => window.history.length),
+  }
+}
+
+for (const navigationApi of ['available', 'unavailable'] as const) {
+  for (const direction of ['Back', 'Forward'] as const) {
+    test(`guards dirty ${direction} after accepting a legacy entry and replacing its workspace state with Navigation API ${navigationApi}`, async ({ page }, testInfo) => {
+      const pageErrors: string[] = []
+      page.on('pageerror', (error) => pageErrors.push(error.message))
+      if (navigationApi === 'unavailable') {
+        await page.addInitScript(() => {
+          Object.defineProperty(window, 'navigation', { configurable: true, value: undefined })
+        })
+      }
+      const { commands } = await installRoutedWorkspace(page)
+    await installHistoryConfirmDecisions(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const scene = await acceptLegacyEvidenceAndReplace(page)
+
+    if (direction === 'Back') {
+      await page.getByLabel('证据来源').fill('CI legacy replace Back 完整草稿')
+    } else {
+      await page.goBack()
+      await expect(page.getByLabel('任务标题')).toBeVisible()
+      expect(page.url()).toBe(scene.firstEditorUrl)
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
+      await page.getByLabel('任务标题').fill('MR !101：legacy replace Forward 完整草稿')
+    }
+    const dirtyUrl = page.url()
+    const dirtyValue = direction === 'Back' ? 'CI legacy replace Back 完整草稿' : 'MR !101：legacy replace Forward 完整草稿'
+
+    if (direction === 'Back') await page.goBack()
+    else await page.goForward()
+    await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBeGreaterThanOrEqual(2)
+    await page.waitForFunction((expected) => window.location.href === expected, dirtyUrl)
+    const canceled = await historyDirtyState(page)
+    console.log(`dirty-legacy-replace-${direction.toLowerCase()}-canceled:`, JSON.stringify(canceled))
+    await testInfo.attach(`dirty-legacy-replace-${direction.toLowerCase()}-canceled`, { body: JSON.stringify(canceled, null, 2), contentType: 'application/json' })
+    expect(canceled).toMatchObject({
+      url: dirtyUrl,
+      historyLength: scene.historyLength,
+      confirmCalls: 2,
+      draft: dirtyValue,
+      editorMounted: true,
+      selected: direction === 'Back' ? comparedMrIds[1] : comparedMrIds[0],
+      action: direction === 'Back' ? 'evidence' : 'details',
+    })
+
+    await setHistoryConfirmDecision(page, true)
+    if (direction === 'Back') {
+      await page.goBack()
+      await expect(page.getByLabel('任务标题')).toBeVisible()
+      expect(page.url()).toBe(scene.firstEditorUrl)
+    } else {
+      await page.goForward()
+      await expect(page.getByLabel('证据来源')).toBeVisible()
+      expect(page.url()).toBe(scene.evidenceUrl)
+    }
+    expect(await page.evaluate(() => window.history.length)).toBe(scene.historyLength)
+    expect(commands).toHaveLength(0)
+      expect(pageErrors).toEqual([])
+    })
+  }
+}
+
+for (const scenario of ['duplicate', 'canonicalized'] as const) {
+  test(`guards dirty Forward into a ${scenario} legacy URL without Navigation API`, async ({ page }, testInfo) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'navigation', { configurable: true, value: undefined })
+    })
+    const { commands } = await installRoutedWorkspace(page)
+    await installHistoryConfirmDecisions(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+
+    await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+    await expect(page.getByLabel('任务标题')).toBeVisible()
+    await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+    await expect(page.getByLabel('任务标题')).toBeVisible()
+    const dirtyUrl = page.url()
+    const targetName = scenario === 'duplicate' ? '查看详情：MR !101：批量查询接口' : '补充下一行动：MR !103：受保护接口联调'
+    await page.getByRole('button', { name: targetName }).click()
+    await expect(page.getByLabel('任务标题')).toBeVisible()
+    const targetUrl = page.url()
+    const originalHistoryLength = await page.evaluate(() => window.history.length)
+    await page.evaluate((canonicalized) => {
+      const suffix = canonicalized ? '&compare=orphaned-legacy-id' : ''
+      window.history.replaceState(null, '', `${window.location.href}${suffix}`)
+    }, scenario === 'canonicalized')
+
+    await page.goBack()
+    await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+    expect(page.url()).toBe(dirtyUrl)
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }))
+    await page.getByLabel('任务标题').fill(`MR !102：${scenario} legacy Forward 完整草稿`)
+    await page.goForward()
+    await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(1)
+    await page.waitForFunction((expected) => window.location.href === expected, dirtyUrl)
+    const canceled = await historyDirtyState(page)
+    await testInfo.attach(`dirty-${scenario}-legacy-forward-canceled`, { body: JSON.stringify(canceled, null, 2), contentType: 'application/json' })
+    expect(canceled).toMatchObject({
+      url: dirtyUrl,
+      historyLength: originalHistoryLength,
+      confirmCalls: 1,
+      draft: `MR !102：${scenario} legacy Forward 完整草稿`,
+      editorMounted: true,
+      selected: comparedMrIds[1],
+      action: 'details',
+    })
+
+    await setHistoryConfirmDecision(page, true)
+    await page.goForward()
+    await expect(page.getByLabel('任务标题')).toBeVisible()
+    expect(page.url()).toBe(targetUrl)
+    expect(new URL(page.url()).searchParams.get('selected')).toBe(scenario === 'duplicate' ? comparedMrIds[0] : comparedMrIds[2])
+    expect((await historyDirtyState(page)).confirmCalls).toBe(2)
+    expect(await page.evaluate(() => window.history.length)).toBe(originalHistoryLength)
+
+    if (scenario === 'duplicate') {
+      await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+      const repeatedHistoryLength = await page.evaluate(() => window.history.length)
+      await page.goBack()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：批量查询接口')
+      await page.goForward()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
+      await page.getByLabel('任务标题').fill('MR !102：重复 legacy 后新 B4 完整草稿')
+      await setHistoryConfirmDecision(page, false)
+      await page.goBack()
+      await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(3)
+      await page.waitForFunction((expected) => window.location.href === expected, dirtyUrl)
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：重复 legacy 后新 B4 完整草稿')
+
+      await setHistoryConfirmDecision(page, true)
+      await page.goBack()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：批量查询接口')
+      await page.goBack()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+      expect((await historyDirtyState(page)).confirmCalls).toBe(4)
+      expect(await page.evaluate(() => window.history.length)).toBe(repeatedHistoryLength)
+    }
+
+    expect(commands).toHaveLength(0)
+    expect(pageErrors).toEqual([])
+  })
+}
+
+test('verifies an unknown duplicate source entry before completing dirty Forward compensation', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'navigation', { configurable: true, value: undefined })
+  })
+  const { commands } = await installRoutedWorkspace(page)
+  await installHistoryConfirmDecisions(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+
+  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  const dirtyUrl = page.url()
+  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  const duplicateUrl = page.url()
+  await page.evaluate(() => window.history.replaceState(null, '', window.location.href))
+  await page.goBack()
+  await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+  await page.getByLabel('任务标题').fill('MR !102：建立未知 A3 的临时草稿')
+  await page.goForward()
+  await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(1)
+  await page.waitForFunction((expected) => window.location.href === expected, dirtyUrl)
+  await setHistoryConfirmDecision(page, true)
+  await page.goForward()
+  await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：批量查询接口')
+
+  await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+  await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：批量查询接口')
+  const originalHistoryLength = await page.evaluate(() => window.history.length)
+  await page.goBack()
+  await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+  await page.goBack()
+  await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：批量查询接口')
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  }))
+  await page.getByLabel('任务标题').fill('MR !101：未知 A3 Forward 完整草稿')
+  const sourceState = await page.evaluate(() => window.history.state)
+
+  await setHistoryConfirmDecision(page, false)
+  await page.goForward()
+  await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(3)
+  await expect.poll(() => page.evaluate(({ url, state }) => (
+    window.location.href === url && JSON.stringify(window.history.state) === JSON.stringify(state)
+  ), { url: duplicateUrl, state: sourceState })).toBe(true)
+  await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：未知 A3 Forward 完整草稿')
+
+  await setHistoryConfirmDecision(page, true)
+  await page.goForward()
+  await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+  expect(page.url()).toBe(dirtyUrl)
+  expect((await historyDirtyState(page)).confirmCalls).toBe(4)
+  expect(await page.evaluate(() => window.history.length)).toBe(originalHistoryLength)
+  expect(commands).toHaveLength(0)
+  expect(pageErrors).toEqual([])
+})
+
+for (const direction of ['Forward', 'Back'] as const) {
+  test(`guards dirty multi-entry ${direction} with unknown indices and verifies the source entry`, async ({ page }) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'navigation', { configurable: true, value: undefined })
+    })
+    const { commands } = await installRoutedWorkspace(page)
+    await installHistoryConfirmDecisions(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+
+    await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+    await expect(page.getByLabel('任务标题')).toBeVisible()
+    await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+    await expect(page.getByLabel('任务标题')).toBeVisible()
+    const temporaryDirtyUrl = page.url()
+    await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+    await expect(page.getByLabel('任务标题')).toBeVisible()
+    await page.evaluate(() => window.history.replaceState(null, '', window.location.href))
+    await page.goBack()
+    await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }))
+    await page.getByLabel('任务标题').fill('MR !102：建立多条目未知索引的临时草稿')
+    await page.goForward()
+    await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(1)
+    await page.waitForFunction((expected) => window.location.href === expected, temporaryDirtyUrl)
+    await setHistoryConfirmDecision(page, true)
+    await page.goForward()
+    await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：批量查询接口')
+
+    await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+    await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+    await page.getByRole('button', { name: '补充下一行动：MR !103：受保护接口联调' }).click()
+    await expect(page.getByLabel('任务标题')).toHaveValue('MR !103：受保护接口联调')
+    const originalHistoryLength = await page.evaluate(() => window.history.length)
+    if (direction === 'Forward') {
+      await page.goBack()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+      await page.goBack()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：批量查询接口')
+    }
+    const sourceTitle = direction === 'Forward' ? 'MR !101：批量查询接口' : 'MR !103：受保护接口联调'
+    const destinationTitle = direction === 'Forward' ? 'MR !103：受保护接口联调' : 'MR !101：批量查询接口'
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }))
+    const draft = `${sourceTitle}：多条目 ${direction} 完整草稿`
+    await page.getByLabel('任务标题').fill(draft)
+    const sourceUrl = page.url()
+    const sourceState = await page.evaluate(() => window.history.state)
+    const delta = direction === 'Forward' ? 2 : -2
+
+    if (direction === 'Forward') {
+      await page.evaluate(() => {
+        const previousConfirm = window.confirm
+        window.confirm = (message?: string) => {
+          const decision = previousConfirm(message)
+          const calls = (window as unknown as { historyConfirmCalls: string[] }).historyConfirmCalls.length
+          if (calls === 3 && !decision) {
+            window.setTimeout(() => {
+              const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索任务"]')!
+              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+              setter.call(input, '权限')
+              input.dispatchEvent(new Event('input', { bubbles: true }))
+              input.dispatchEvent(new Event('change', { bubbles: true }))
+            }, 0)
+          }
+          return decision
+        }
+      })
+    }
+
+    await setHistoryConfirmDecision(page, false)
+    await page.evaluate((amount) => window.history.go(amount), delta)
+    await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(3)
+    await expect.poll(() => page.evaluate(({ url, state }) => (
+      window.location.href === url && JSON.stringify(window.history.state) === JSON.stringify(state)
+    ), { url: sourceUrl, state: sourceState })).toBe(true)
+    await expect(page.getByLabel('任务标题')).toHaveValue(draft)
+    if (direction === 'Forward') await expect(page.getByLabel('搜索任务')).toHaveValue('')
+
+    await setHistoryConfirmDecision(page, true)
+    await page.evaluate((amount) => window.history.go(amount), delta)
+    await expect(page.getByLabel('任务标题')).toHaveValue(destinationTitle)
+    if (direction === 'Forward') {
+      await page.getByLabel('搜索任务').fill('权限')
+      await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('权限')
+    }
+    expect((await historyDirtyState(page)).confirmCalls).toBe(4)
+    if (direction === 'Forward') {
+      await page.getByLabel('搜索任务').fill('')
+      await page.getByRole('button', { name: '查看详情：接口 09：实现批量查询' }).click()
+      await expect(page.getByLabel('任务标题')).toHaveValue('接口 09：实现批量查询')
+      await page.goBack()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !103：受保护接口联调')
+      await page.goBack()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+      await page.goBack()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：批量查询接口')
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
+      const secondDraft = 'MR !101：第二次用户 Back 打断补偿的完整草稿'
+      await page.getByLabel('任务标题').fill(secondDraft)
+      const secondSourceUrl = page.url()
+      const secondSourceState = await page.evaluate(() => window.history.state)
+      await page.evaluate(() => {
+        const previousConfirm = window.confirm
+        window.confirm = (message?: string) => {
+          const decision = previousConfirm(message)
+          const calls = (window as unknown as { historyConfirmCalls: string[] }).historyConfirmCalls.length
+          if (calls === 5 && !decision) window.setTimeout(() => window.history.back(), 0)
+          return decision
+        }
+      })
+      await setHistoryConfirmDecision(page, false)
+      await page.evaluate(() => window.history.go(3))
+      await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(5)
+      await expect.poll(() => page.evaluate(({ url, state }) => (
+        window.location.href === url && JSON.stringify(window.history.state) === JSON.stringify(state)
+      ), { url: secondSourceUrl, state: secondSourceState }), { timeout: 10000 }).toBe(true)
+      await expect(page.getByLabel('任务标题')).toHaveValue(secondDraft)
+
+      await setHistoryConfirmDecision(page, true)
+      await page.evaluate(() => window.history.go(3))
+      await expect(page.getByLabel('任务标题')).toHaveValue('接口 09：实现批量查询')
+      expect((await historyDirtyState(page)).confirmCalls).toBe(6)
+    }
+    expect((await historyDirtyState(page)).confirmCalls).toBe(direction === 'Forward' ? 6 : 4)
+    expect(await page.evaluate(() => window.history.length)).toBe(direction === 'Forward' ? originalHistoryLength + 1 : originalHistoryLength)
+    expect(commands).toHaveLength(0)
+    expect(pageErrors).toEqual([])
+  })
+}
+
+async function openAcceptedLegacySecondEditor(page: Page) {
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+  await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+  await page.evaluate(() => window.history.replaceState(null, '', window.location.href))
+  await page.goBack()
+  await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：批量查询接口')
+  await page.goForward()
+  await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+}
+
+for (const direction of ['Back', 'Forward'] as const) {
+  test(`prevents ${direction} compensation from unloading the dirty document at a document boundary`, async ({ page }) => {
+    const pageErrors: string[] = []
+    const dialogs: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+    page.on('dialog', async (dialog) => {
+      dialogs.push(dialog.type())
+      await dialog.dismiss()
+    })
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'navigation', { configurable: true, value: undefined })
+    })
+    await page.route('**/__previous-document', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Previous document</title><p>Previous document</p>' }))
+    await page.route('**/__next-document', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Next document</title><p>Next document</p>' }))
+    const { commands } = await installRoutedWorkspace(page)
+    await installHistoryConfirmDecisions(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    let destinationTitle: string | null = null
+    let rootUrl: string | null = null
+
+    if (direction === 'Back') {
+      await page.goto('/__previous-document')
+      await expect(page.getByText('Previous document')).toBeVisible()
+      await page.goto('/')
+      rootUrl = page.url()
+      await openAcceptedLegacySecondEditor(page)
+    } else {
+      await page.goto('/')
+      await openAcceptedLegacySecondEditor(page)
+      await page.getByRole('button', { name: '补充下一行动：MR !103：受保护接口联调' }).click()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !103：受保护接口联调')
+      await page.getByRole('button', { name: '查看详情：接口 09：实现批量查询' }).click()
+      await expect(page.getByLabel('任务标题')).toHaveValue('接口 09：实现批量查询')
+      destinationTitle = '接口 09：实现批量查询'
+      await page.goto('/__next-document')
+      await expect(page.getByText('Next document')).toBeVisible()
+      await page.goBack()
+      await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+      await expect(page.getByLabel('任务标题')).toHaveValue('接口 09：实现批量查询')
+      await page.goBack()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !103：受保护接口联调')
+      await page.goBack()
+      await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
+    }
+
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }))
+    const draft = `MR !102：文档边界 ${direction} 完整草稿`
+    await page.getByLabel('任务标题').fill(draft)
+    const sourceUrl = page.url()
+    const sourceState = await page.evaluate(() => window.history.state)
+    const originalHistoryLength = await page.evaluate(() => window.history.length)
+    const delta = direction === 'Back' ? -2 : 2
+    await page.evaluate((amount) => window.history.go(amount), delta)
+    await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(1)
+    await expect.poll(() => page.evaluate(({ url, state }) => (
+      window.location.href === url && JSON.stringify(window.history.state) === JSON.stringify(state)
+    ), { url: sourceUrl, state: sourceState }), { timeout: 10000 }).toBe(true)
+    await expect(page.getByLabel('任务标题')).toHaveValue(draft)
+    if (direction === 'Forward') expect(dialogs.length).toBeGreaterThan(0)
+
+    await setHistoryConfirmDecision(page, true)
+    await page.evaluate((amount) => window.history.go(amount), delta)
+    if (direction === 'Back') {
+      await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
+      expect(page.url()).toBe(rootUrl)
+    } else {
+      await expect(page.getByLabel('任务标题')).toHaveValue(destinationTitle!)
+    }
+    expect((await historyDirtyState(page)).confirmCalls).toBe(2)
+    expect(await page.evaluate(() => window.history.length)).toBe(originalHistoryLength)
+    const settledDialogCount = dialogs.length
+    await page.goto(direction === 'Back' ? '/__previous-document' : '/__next-document')
+    await expect(page.getByText(direction === 'Back' ? 'Previous document' : 'Next document')).toBeVisible()
+    expect(dialogs.length).toBe(settledDialogCount)
+    expect(commands).toHaveLength(0)
+    expect(dialogs.every((type) => type === 'beforeunload')).toBe(true)
+    expect(pageErrors).toEqual([])
+  })
+}
+
+test('keeps comparison navigation exact at every supported mobile width and scroll boundary', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await installRoutedWorkspace(page)
+
+  for (const width of [390, 600, 768, 800]) {
+    for (const count of [2, 3, 4]) {
+      const ids = count === 4 ? [...comparedMrIds, 'layout-task-4'] : comparedMrIds.slice(0, count)
+      await page.setViewportSize({ width, height: 844 })
+      await page.goto(`/?compare=${ids.join('&compare=')}`)
+      await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+      await page.locator('.comparison-open').click()
+      const navigation = page.getByRole('navigation', { name: '比较任务位置' })
+      const previous = page.getByRole('button', { name: '上一个比较任务' })
+      const next = page.getByRole('button', { name: '下一个比较任务' })
+      await expect(navigation).toContainText(`第 1 / ${count} 项`)
+      await expect(previous).toBeDisabled()
+
+      for (let position = 2; position <= count; position += 1) {
+        await next.click()
+        await expect(navigation).toContainText(`第 ${position} / ${count} 项`)
+        const visibleWidth = await page.locator(`[data-comparison-task-index="${position - 1}"]`).evaluate((header) => {
+          const sticky = document.querySelector<HTMLElement>('.comparison-table thead th:first-child')!
+          const region = document.querySelector<HTMLElement>('.comparison-scroller')!
+          const headerBounds = header.getBoundingClientRect()
+          const stickyBounds = sticky.getBoundingClientRect()
+          const regionBounds = region.getBoundingClientRect()
+          return Math.max(0, Math.min(headerBounds.right, regionBounds.right) - Math.max(headerBounds.left, stickyBounds.right))
+        })
+        expect(visibleWidth, `${width}px / ${count} items / position ${position}`).toBeGreaterThan(0)
+      }
+      await expect(next).toBeDisabled()
+      if (count === 3 && width >= 600) {
+        await page.screenshot({ path: testInfo.outputPath(`comparison-navigation-last-${width}x844.png`) })
+      }
+      for (let position = count - 1; position >= 1; position -= 1) {
+        await previous.click()
+        await expect(navigation).toContainText(`第 ${position} / ${count} 项`)
+      }
+      await expect(previous).toBeDisabled()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await page.keyboard.press('Escape')
+    }
+  }
   expect(pageErrors).toEqual([])
 })
 

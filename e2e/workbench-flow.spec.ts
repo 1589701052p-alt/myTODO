@@ -228,6 +228,7 @@ test.describe('real SQLite browser acceptance', () => {
 
   test('creates, edits, proves evidence, waits, unblocks, completes and undoes through the built app and real API', async ({ page, request }, testInfo) => {
     const errors = collectErrors(page)
+    await page.clock.install({ time: new Date('2026-11-20T12:00:00.000Z') })
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/')
     await expect(page.getByRole('status', { name: '工作区为空' })).toBeVisible()

@@ -681,3 +681,33 @@ describe('central keyboard workflow', () => {
     expect(window.location.search).not.toContain('panel')
   })
 })
+
+describe('dirty Inspector browser history', () => {
+  it('cancels and then accepts Back without losing the draft or growing history', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    await renderWorkspace(simpleFixture())
+    const originalUrl = window.location.href
+    await user.click(screen.getByRole('button', { name: '查看详情：任务 1' }))
+    const editorUrl = window.location.href
+    const originalHistoryLength = window.history.length
+    const title = screen.getByLabelText('任务标题')
+    await user.type(title, '：浏览器历史草稿')
+
+    await act(async () => { window.history.back() })
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    expect(window.location.href).toBe(editorUrl)
+    expect(window.history.length).toBe(originalHistoryLength)
+    expect(title).toHaveValue('任务 1：浏览器历史草稿')
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({
+      selectedTask: 'task-1', inspector: true, activeAction: 'details',
+    })
+
+    confirm.mockReturnValue(true)
+    await act(async () => { window.history.back() })
+    await waitFor(() => expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument())
+    expect(window.location.href).toBe(originalUrl)
+    expect(window.history.length).toBe(originalHistoryLength)
+    expect(confirm).toHaveBeenCalledTimes(2)
+  })
+})

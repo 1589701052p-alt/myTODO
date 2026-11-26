@@ -412,7 +412,7 @@ test('moves keyboard focus through far-offscreen Gantt rows without diverging ei
   await attach(testInfo, 'gantt-offscreen-keyboard', { origin, far, alignment, initiallyMountedCount: initiallyMounted.length })
 })
 
-test('exposes clipped waiting facts in a keyboard-scrollable named desktop region', async ({ page }, testInfo) => {
+test('keeps waiting facts visible in a named keyboard-focusable desktop region', async ({ page }, testInfo) => {
   await openScale(page)
   const waitingSection = page.getByRole('region', { name: '等待与受阻工作' })
   await waitingSection.locator('summary').click()
@@ -444,10 +444,12 @@ test('exposes clipped waiting facts in a keyboard-scrollable named desktop regio
   await expect.poll(async () => (await measure()).factInView).toBe(true)
   const after = await measure()
   await attach(testInfo, 'waiting-status-keyboard-scroll', { before, after })
-  expect(before.clientWidth).toBeLessThan(before.scrollWidth)
-  expect(before.factClipped).toBe(true)
+  // Representative facts now wrap into the row; the named region remains focusable and scrollable for extremes.
+  expect(before.clientWidth).toBe(before.scrollWidth)
+  expect(before.factClipped).toBe(false)
+  expect(before.factInView).toBe(true)
   expect(before.scrollLeft).toBe(0)
-  expect(after.scrollLeft).toBeGreaterThan(0)
+  expect(after.scrollLeft).toBe(before.scrollLeft)
   expect(after.factInView).toBe(true)
   expect(after.role).toBe('region')
   expect(after.tabIndex).toBe('0')

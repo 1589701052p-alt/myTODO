@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
 async function openWorkspace(
@@ -62,6 +63,67 @@ async function measureInspector(page: Page) {
       undersizedControls: controls.filter((control) => control.width < 44 || control.height < 44),
     }
   })
+}
+
+async function measureBoardFilterLayout(page: Page) {
+  return page.evaluate(() => {
+    const measure = (selector: string) => {
+      const element = document.querySelector<HTMLElement>(selector)!
+      const bounds = element.getBoundingClientRect()
+      const style = getComputedStyle(element)
+      const textNode = [...element.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())
+      const lineTops = new Set<number>()
+      if (textNode) {
+        const text = textNode.textContent ?? ''
+        for (let index = 0; index < text.length; index += 1) {
+          const range = document.createRange()
+          range.setStart(textNode, index)
+          range.setEnd(textNode, index + 1)
+          const rect = range.getBoundingClientRect()
+          if (rect.width > 0 && rect.height > 0) lineTops.add(Math.round(rect.top))
+        }
+      }
+      const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+      return {
+        text: element.textContent?.trim() ?? '',
+        width: bounds.width,
+        height: bounds.height,
+        clientWidth: element.clientWidth,
+        scrollWidth: element.scrollWidth,
+        clientHeight: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+        lineCount: Math.max(1, lineTops.size),
+        whiteSpace: style.whiteSpace,
+        pointerOperable: hit === element || element.contains(hit),
+      }
+    }
+    return {
+      viewport: window.innerWidth,
+      rootWidth: document.documentElement.scrollWidth,
+      bodyWidth: document.body.scrollWidth,
+      summary: measure('.saved-filters-menu > summary'),
+      search: measure('.workspace-search input'),
+      clear: measure('.clear-filter-button'),
+    }
+  })
+}
+
+async function expectUsableBoardFilters(page: Page) {
+  const layout = await measureBoardFilterLayout(page)
+  expect.soft(layout.rootWidth).toBeLessThanOrEqual(layout.viewport)
+  expect.soft(layout.bodyWidth).toBeLessThanOrEqual(layout.viewport)
+  for (const control of [layout.summary, layout.search, layout.clear]) {
+    expect.soft(control.pointerOperable, control.text).toBe(true)
+  }
+  expect.soft(layout.summary.width).toBeGreaterThanOrEqual(140)
+  expect.soft(layout.summary.height).toBeLessThanOrEqual(52)
+  expect.soft(layout.summary.lineCount).toBe(1)
+  expect.soft(layout.search.width).toBeGreaterThanOrEqual(160)
+  expect.soft(layout.search.height).toBeLessThanOrEqual(52)
+  expect.soft(layout.clear.width).toBeGreaterThanOrEqual(52)
+  expect.soft(layout.clear.height).toBeLessThanOrEqual(52)
+  expect.soft(layout.clear.lineCount).toBe(1)
+  return layout
 }
 
 test('docks a populated desktop inspector beside execution rows with an active progress form', async ({ page }, testInfo) => {
@@ -235,7 +297,29 @@ for (const scenario of [
     await attachMeasurements(testInfo, `${scenario.slug}-default-inspector-measurements`, { ...measurements, scrolling })
     if (scenario.slug === 'board') {
       await page.locator('.inspector-content').evaluate((content) => { content.scrollTop = 0 })
+      const boardFilters = await measureBoardFilterLayout(page)
+      await attachMeasurements(testInfo, 'board-docked-filter-layout-1100', boardFilters)
       await page.screenshot({ path: testInfo.outputPath('inspector-board-default-1100x900.png') })
+      const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect(axe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
+      await expectUsableBoardFilters(page)
+
+      const summary = page.locator('.saved-filters-menu > summary')
+      await summary.click()
+      await expect(page.locator('.saved-filter-popover')).toBeVisible()
+      await summary.click()
+      await expect(page.locator('.saved-filter-popover')).not.toBeVisible()
+      await page.getByLabel('搜索任务').fill('接口 01')
+      await expect(page.getByLabel('搜索任务')).toHaveValue('接口 01')
+      await page.locator('.clear-filter-button').click()
+      await expect(page.getByLabel('搜索任务')).toHaveValue('')
+
+      for (const width of [1099, 1101, 1440]) {
+        await page.setViewportSize({ width, height: 900 })
+        const boundaryLayout = await measureBoardFilterLayout(page)
+        await attachMeasurements(testInfo, `board-docked-filter-layout-${width}`, boundaryLayout)
+        await expectUsableBoardFilters(page)
+      }
     }
 
     expect.soft(measurements.rootWidth).toBeLessThanOrEqual(1100)

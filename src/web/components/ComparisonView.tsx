@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { ExternalRef, Task, WorkspaceSnapshot } from '../../shared/model'
 import { getAvailability } from '../../shared/availability'
 import { summarizeTaskProgress } from '../../shared/progress-summary'
@@ -9,6 +9,7 @@ import {
   formatTaskTitle,
 } from '../view-models/task-display'
 import { acquireScrollLock } from '../workspace/scroll-lock'
+import { useMediaQuery } from '../workspace/use-media-query'
 
 export interface ComparisonViewProps {
   snapshot: WorkspaceSnapshot
@@ -101,10 +102,46 @@ function buildRows(snapshot: WorkspaceSnapshot, tasks: Array<Task | null>): Comp
 
 export function ComparisonView({ snapshot, taskIds, onClose }: ComparisonViewProps) {
   const dialogRef = useRef<HTMLElement | null>(null)
+  const scrollerRef = useRef<HTMLDivElement | null>(null)
+  const mobile = useMediaQuery('(max-width: 800px)')
+  const [currentTaskIndex, setCurrentTaskIndex] = useState(0)
   const tasks = useMemo(() => taskIds.map((taskId) => snapshot.tasks.find((task) => task.id === taskId) ?? null), [snapshot, taskIds])
   const rows = useMemo(() => buildRows(snapshot, tasks), [snapshot, tasks])
+  const activeTaskIndex = Math.min(currentTaskIndex, Math.max(0, taskIds.length - 1))
 
   useLayoutEffect(() => acquireScrollLock({ documentElement: true }), [])
+
+  const updatePosition = () => {
+    const scroller = scrollerRef.current
+    if (!scroller) return
+    const sticky = scroller.querySelector<HTMLElement>('.comparison-table thead th:first-child')
+    if (!sticky) return
+    const headers = Array.from(scroller.querySelectorAll<HTMLElement>('[data-comparison-task-index]'))
+    const maximum = Math.max(0, scroller.scrollWidth - scroller.clientWidth)
+    let nearestIndex = 0
+    let nearestDistance = Number.POSITIVE_INFINITY
+    for (const header of headers) {
+      const index = Number(header.dataset.comparisonTaskIndex)
+      const reachableLeft = Math.max(0, Math.min(maximum, header.offsetLeft - sticky.offsetWidth))
+      const distance = Math.abs(reachableLeft - scroller.scrollLeft)
+      if (distance < nearestDistance) {
+        nearestDistance = distance
+        nearestIndex = index
+      }
+    }
+    setCurrentTaskIndex(nearestIndex)
+  }
+
+  const scrollToTask = (index: number) => {
+    const scroller = scrollerRef.current
+    const sticky = scroller?.querySelector<HTMLElement>('.comparison-table thead th:first-child')
+    const header = scroller?.querySelector<HTMLElement>(`[data-comparison-task-index="${index}"]`)
+    if (!scroller || !sticky || !header) return
+    const maximum = scroller.scrollWidth - scroller.clientWidth
+    const left = Math.max(0, Math.min(maximum, header.offsetLeft - sticky.offsetWidth))
+    scroller.scrollTo({ left, behavior: 'auto' })
+    setCurrentTaskIndex(index)
+  }
 
   const trapFocus = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Tab') return
@@ -140,14 +177,45 @@ export function ComparisonView({ snapshot, taskIds, onClose }: ComparisonViewPro
         </div>
         <button type="button" className="secondary-button comparison-close" aria-label="关闭任务比较" autoFocus onClick={onClose}>关闭</button>
       </header>
-      <div className="comparison-scroller" role="region" aria-label="任务比较横向滚动区" tabIndex={0}>
+      {mobile && (
+        <nav className="comparison-mobile-navigation" aria-label="比较任务位置" aria-controls="task-comparison-scroll-region">
+          <button
+            type="button"
+            className="secondary-button"
+            aria-label="上一个比较任务"
+            aria-controls="task-comparison-scroll-region"
+            disabled={activeTaskIndex === 0}
+            onClick={() => scrollToTask(activeTaskIndex - 1)}
+          >上一个比较任务</button>
+          <output className="comparison-mobile-position" aria-live="polite" aria-atomic="true">
+            第 {activeTaskIndex + 1} / {taskIds.length} 项
+          </output>
+          <button
+            type="button"
+            className="secondary-button"
+            aria-label="下一个比较任务"
+            aria-controls="task-comparison-scroll-region"
+            disabled={activeTaskIndex >= taskIds.length - 1}
+            onClick={() => scrollToTask(activeTaskIndex + 1)}
+          >下一个比较任务</button>
+        </nav>
+      )}
+      <div
+        ref={scrollerRef}
+        id="task-comparison-scroll-region"
+        className="comparison-scroller"
+        role="region"
+        aria-label="任务比较横向滚动区"
+        tabIndex={0}
+        onScroll={updatePosition}
+      >
         <table className="comparison-table" aria-label={`只读任务比较：${taskIds.length} 项`}>
           <caption>阶段、行动、证据和验收事实逐项对齐；缺失任务和未填写值均明确显示，不生成进度百分比。</caption>
           <thead>
             <tr>
               <th scope="col">比较项目</th>
               {tasks.map((task, index) => (
-                <th scope="col" key={taskIds[index]}>{task ? formatTaskTitle(task) : '未找到所选任务'}</th>
+                <th scope="col" key={taskIds[index]} data-comparison-task-index={index}>{task ? formatTaskTitle(task) : '未找到所选任务'}</th>
               ))}
             </tr>
           </thead>

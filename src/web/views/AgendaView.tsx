@@ -338,7 +338,7 @@ export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, o
       {showCompareTray && <CompareTray snapshot={snapshot} />}
       {rowCount > 0 && (
         <div className="execution-column-header" aria-hidden="true">
-          <span>现场</span><span>任务 / 目标</span><span>阶段</span><span>下一行动 / 验收</span>
+          <span>现场</span><span>任务 / 目标 / 阶段</span><span>下一行动 / 验收</span>
           <span>状态 / 等待</span><span>最近证据</span><span>截止</span><span>行动</span>
         </div>
       )}

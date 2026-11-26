@@ -108,6 +108,51 @@ describe('task search and filters', () => {
     expect(query(snapshot, '', { evidenceOlderThanDays: 4 }).map((task) => task.id)).toEqual(['none', 'human-only'])
   })
 
+  it.each([
+    ['无时区偏移的新鲜证据', '2026-11-19T11:00:00'],
+    ['仅有日期的新鲜证据', '2026-11-19'],
+    ['真实日历中不存在的新鲜证据', '2026-11-31T11:00:00.000Z'],
+    ['被 JavaScript 归一化的无效日历证据', '2026-02-30T11:00:00.000Z'],
+  ])('%s不能阻止任务出现在过期证据筛选中', (_label, observedAt) => {
+    const task = makeTask({ id: 'unreliable-fresh' })
+    const snapshot = makeSnapshot([task], [progress('unreliable-entry', task.id, observedAt)])
+
+    expect(query(snapshot, '', { evidenceOlderThanDays: 3 }).map((item) => item.id)).toEqual([task.id])
+  })
+
+  it('较新的无效证据不会掩盖较旧的有效证据', () => {
+    const task = makeTask({ id: 'mixed-evidence' })
+    const snapshot = makeSnapshot([task], [
+      progress('older-valid', task.id, '2026-11-14T11:00:00.000Z'),
+      progress('later-invalid', task.id, '2026-11-31T11:00:00.000Z'),
+    ])
+
+    expect(query(snapshot, '', { evidenceOlderThanDays: 3 }).map((item) => item.id)).toEqual([task.id])
+  })
+
+  it('UTC 与等价偏移证据的新鲜度和阈值边界保持时区无关', () => {
+    const utc = makeTask({ id: 'utc-fresh' })
+    const offset = makeTask({ id: 'offset-fresh' })
+    const exactThreshold = makeTask({ id: 'exact-threshold' })
+    const beyondThreshold = makeTask({ id: 'beyond-threshold' })
+    const missing = makeTask({ id: 'missing' })
+    const humanOnly = makeTask({ id: 'human-only' })
+    const snapshot = makeSnapshot(
+      [utc, offset, exactThreshold, beyondThreshold, missing, humanOnly],
+      [
+        progress('utc-entry', utc.id, '2026-11-19T11:00:00.000Z'),
+        progress('offset-entry', offset.id, '2026-11-19T19:00:00+08:00'),
+        progress('threshold-entry', exactThreshold.id, '2026-11-16T12:00:00.000Z'),
+        progress('beyond-entry', beyondThreshold.id, '2026-11-16T11:59:59.999Z'),
+        progress('human-entry', humanOnly.id, '2026-11-19T11:00:00.000Z', 'human-report'),
+      ],
+    )
+
+    expect(query(snapshot, '', { evidenceOlderThanDays: 3 }).map((item) => item.id)).toEqual([
+      'beyond-threshold', 'missing', 'human-only',
+    ])
+  })
+
   it('筛选缺下一行动、活动 MR 和等待超期', () => {
     const missing = makeTask({ id: 'missing', nextAction: '  ' })
     const mergeRequest = makeTask({ id: 'mr', nextAction: '评审', externalRefs: [{ kind: 'merge-request', label: 'MR 9' }] })

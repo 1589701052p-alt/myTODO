@@ -31,6 +31,93 @@ import {
 } from './types'
 
 const PREFERENCE_SAVE_ERROR = '偏好保存失败，当前修改仅在本次页面有效。请检查浏览器存储权限后重试。'
+const HISTORY_INDEX_KEY = '__workbenchHistoryIndex'
+const HISTORY_ENTRY_ID_KEY = '__workbenchHistoryEntryId'
+
+interface PendingHistoryCompensation {
+  destinationIndex: number | null
+  destinationEntryId: string | null
+  destinationUrl: string
+  direction: 1 | -1
+  attemptedDelta: number | null
+  attemptId: number
+  timeoutId: number | null
+}
+
+function readHistoryIndex(value: unknown): number | null {
+  if (typeof value !== 'object' || value === null) return null
+  const index = (value as Record<string, unknown>)[HISTORY_INDEX_KEY]
+  return typeof index === 'number' && Number.isInteger(index) && index >= 0 ? index : null
+}
+
+function readHistoryEntryId(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null) return null
+  const id = (value as Record<string, unknown>)[HISTORY_ENTRY_ID_KEY]
+  return typeof id === 'string' && id.length > 0 ? id : null
+}
+
+let generatedHistoryEntrySequence = 0
+
+function createHistoryEntryId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `entry-${globalThis.crypto.randomUUID()}`
+  }
+  generatedHistoryEntrySequence += 1
+  return `entry-${Date.now()}-${generatedHistoryEntrySequence}`
+}
+
+interface BrowserNavigation {
+  currentEntry: { index: number } | null
+}
+
+function readBrowserNavigationIndex(): number | null {
+  if (typeof window === 'undefined') return null
+  const navigation = (window as unknown as { navigation?: BrowserNavigation }).navigation
+  const index = navigation?.currentEntry?.index
+  return typeof index === 'number' && Number.isInteger(index) && index >= 0 ? index : null
+}
+
+function withHistoryIndex(index: number | null, value: unknown): Record<string, unknown> {
+  const current = typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {}
+  if (index === null) {
+    const { [HISTORY_INDEX_KEY]: _discarded, ...preserved } = current
+    return preserved
+  }
+  return { ...current, [HISTORY_INDEX_KEY]: index }
+}
+
+function withHistoryEntry(index: number | null, id: string, value: unknown): Record<string, unknown> {
+  return { ...withHistoryIndex(index, value), [HISTORY_ENTRY_ID_KEY]: id }
+}
+
+type HistoryUrlIndices = Map<string, number[]>
+
+function rememberHistoryUrl(registry: HistoryUrlIndices, url: string, index: number): void {
+  const indices = registry.get(url) ?? []
+  if (indices.includes(index)) return
+  registry.set(url, [...indices, index].sort((left, right) => left - right))
+}
+
+function registeredHistoryIndices(registry: HistoryUrlIndices, urls: string[]): number[] {
+  const indices = new Set<number>()
+  for (const url of new Set(urls)) {
+    for (const index of registry.get(url) ?? []) indices.add(index)
+  }
+  return [...indices].sort((left, right) => left - right)
+}
+
+function initialHistoryCompensationDelta(
+  registry: HistoryUrlIndices,
+  urls: string[],
+  currentIndex: number | null,
+): number {
+  if (currentIndex === null) return 1
+  return registeredHistoryIndices(registry, urls)
+    .map((index) => currentIndex - index)
+    .find((delta) => delta !== 0) ?? 1
+}
 
 type WorkspaceStateUpdate = Partial<WorkspaceViewState>
   | ((current: WorkspaceViewState) => WorkspaceViewState)
@@ -38,6 +125,14 @@ type WorkspaceStateUpdate = Partial<WorkspaceViewState>
 interface UpdateOptions {
   replace?: boolean
   guardSelection?: boolean
+}
+
+function replacesInspectorSelection(current: WorkspaceViewState, next: WorkspaceViewState): boolean {
+  return current.inspector && (
+    current.selectedTask !== next.selectedTask
+    || current.inspector !== next.inspector
+    || current.activeAction !== next.activeAction
+  )
 }
 
 export type WorkspaceSelectionGuard = (
@@ -129,15 +224,18 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
   const stateRef = useRef(state)
   const preferencesRef = useRef(preferences)
   const selectionGuardRef = useRef<WorkspaceSelectionGuard | null>(null)
+  const historyIndexRef = useRef<number | null>(null)
+  const historyEntryIdRef = useRef<string | null>(null)
+  const browserNavigationIndexRef = useRef<number | null>(null)
+  const currentHistoryUrlRef = useRef('')
+  const historyCompensationRef = useRef<PendingHistoryCompensation | null>(null)
+  const historyUrlIndicesRef = useRef<HistoryUrlIndices>(new Map())
 
   const updateState = useCallback((update: WorkspaceStateUpdate, options: UpdateOptions = {}) => {
+    if (historyCompensationRef.current) return
     const current = stateRef.current
     const next = typeof update === 'function' ? update(current) : { ...current, ...update }
-    const replacesSelection = current.inspector && (
-      current.selectedTask !== next.selectedTask
-      || current.inspector !== next.inspector
-      || current.activeAction !== next.activeAction
-    )
+    const replacesSelection = replacesInspectorSelection(current, next)
     if (options.guardSelection && replacesSelection && selectionGuardRef.current
       && !selectionGuardRef.current(next, current)) return
     stateRef.current = next
@@ -148,7 +246,21 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     const nextUrl = serializeWorkspaceUrl(next, currentUrl)
     if (nextUrl === currentUrl) return
     const method = options.replace ? 'replaceState' : 'pushState'
-    window.history[method](null, '', nextUrl)
+    const browserIndex = readBrowserNavigationIndex()
+    const nextIndex = options.replace
+      ? browserIndex ?? historyIndexRef.current
+      : browserIndex !== null
+        ? browserIndex + 1
+        : historyIndexRef.current === null ? null : historyIndexRef.current + 1
+    const nextEntryId = options.replace
+      ? historyEntryIdRef.current ?? readHistoryEntryId(window.history.state) ?? createHistoryEntryId()
+      : createHistoryEntryId()
+    window.history[method](withHistoryEntry(nextIndex, nextEntryId, method === 'replaceState' ? window.history.state : null), '', nextUrl)
+    historyIndexRef.current = nextIndex
+    historyEntryIdRef.current = nextEntryId
+    browserNavigationIndexRef.current = readBrowserNavigationIndex()
+    currentHistoryUrlRef.current = nextUrl
+    if (nextIndex !== null) rememberHistoryUrl(historyUrlIndicesRef.current, nextUrl, nextIndex)
   }, [])
 
   const registerSelectionGuard = useCallback((guard: WorkspaceSelectionGuard) => {
@@ -162,20 +274,134 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     if (typeof window === 'undefined') return
     const currentUrl = currentRelativeUrl()
     const canonicalUrl = serializeWorkspaceUrl(stateRef.current, currentUrl)
-    if (canonicalUrl !== currentUrl) window.history.replaceState(null, '', canonicalUrl)
+    const initialIndex = readHistoryIndex(window.history.state) ?? readBrowserNavigationIndex() ?? 0
+    const initialEntryId = readHistoryEntryId(window.history.state) ?? createHistoryEntryId()
+    historyIndexRef.current = initialIndex
+    historyEntryIdRef.current = initialEntryId
+    currentHistoryUrlRef.current = canonicalUrl
+    if (canonicalUrl !== currentUrl || readHistoryIndex(window.history.state) === null
+      || readHistoryEntryId(window.history.state) === null) {
+      window.history.replaceState(withHistoryEntry(initialIndex, initialEntryId, window.history.state), '', canonicalUrl)
+    }
+    browserNavigationIndexRef.current = readBrowserNavigationIndex()
+    rememberHistoryUrl(historyUrlIndicesRef.current, canonicalUrl, initialIndex)
 
-    const restoreFromUrl = () => {
+    const clearCompensationTimeout = (compensation: PendingHistoryCompensation) => {
+      if (compensation.timeoutId !== null) window.clearTimeout(compensation.timeoutId)
+      compensation.timeoutId = null
+    }
+
+    const preventCompensationUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+
+    const attemptCompensation = (compensation: PendingHistoryCompensation, delta: number = compensation.direction) => {
+      if (historyCompensationRef.current !== compensation) return
+      clearCompensationTimeout(compensation)
+      compensation.attemptedDelta = delta
+      const attemptId = ++compensation.attemptId
+      window.history.go(delta)
+      if (historyCompensationRef.current !== compensation) return
+      compensation.timeoutId = window.setTimeout(() => {
+        if (historyCompensationRef.current !== compensation || compensation.attemptId !== attemptId) return
+        compensation.direction = compensation.direction === 1 ? -1 : 1
+        attemptCompensation(compensation)
+      }, 80)
+    }
+
+    const restoreFromUrl = (event: PopStateEvent) => {
+      const restoredUrl = currentRelativeUrl()
+      const destinationIndex = readHistoryIndex(event.state)
+      const destinationEntryId = readHistoryEntryId(event.state)
+      const compensation = historyCompensationRef.current
+      if (compensation) {
+        clearCompensationTimeout(compensation)
+        const returnedToSource = restoredUrl === compensation.destinationUrl
+          && destinationEntryId !== null && destinationEntryId === compensation.destinationEntryId
+          && (compensation.destinationIndex === null || destinationIndex === compensation.destinationIndex)
+        if (returnedToSource) {
+          window.removeEventListener('beforeunload', preventCompensationUnload)
+          historyCompensationRef.current = null
+          const resolvedSourceIndex = destinationIndex ?? compensation.destinationIndex
+          historyIndexRef.current = resolvedSourceIndex
+          historyEntryIdRef.current = destinationEntryId ?? compensation.destinationEntryId
+          browserNavigationIndexRef.current = readBrowserNavigationIndex()
+          currentHistoryUrlRef.current = restoredUrl
+          setState({ ...stateRef.current })
+          if (resolvedSourceIndex !== null) {
+            rememberHistoryUrl(historyUrlIndicesRef.current, restoredUrl, resolvedSourceIndex)
+          }
+          return
+        }
+        if (compensation.attemptedDelta !== null) {
+          compensation.direction = compensation.attemptedDelta > 0 ? 1 : -1
+        }
+        attemptCompensation(compensation)
+        return
+      }
+
+      const current = stateRef.current
       const next = parseWorkspaceUrl(window.location.href)
+      const canonicalRestoredUrl = serializeWorkspaceUrl(next, restoredUrl)
+      const destinationUrls = [restoredUrl, canonicalRestoredUrl]
+      if (replacesInspectorSelection(current, next) && selectionGuardRef.current
+        && !selectionGuardRef.current(next, current)) {
+        const currentIndex = historyIndexRef.current
+        const currentBrowserIndex = browserNavigationIndexRef.current
+        const destinationBrowserIndex = readBrowserNavigationIndex()
+        const browserDelta = currentBrowserIndex !== null && destinationBrowserIndex !== null
+          ? currentBrowserIndex - destinationBrowserIndex
+          : null
+        const initialDelta = browserDelta !== null && browserDelta !== 0
+          ? browserDelta
+          : initialHistoryCompensationDelta(historyUrlIndicesRef.current, destinationUrls, currentIndex)
+        const pending: PendingHistoryCompensation = {
+          destinationIndex: currentIndex,
+          destinationEntryId: historyEntryIdRef.current,
+          destinationUrl: currentHistoryUrlRef.current,
+          direction: initialDelta > 0 ? 1 : -1,
+          attemptedDelta: null,
+          attemptId: 0,
+          timeoutId: null,
+        }
+        historyCompensationRef.current = pending
+        window.addEventListener('beforeunload', preventCompensationUnload)
+        attemptCompensation(pending, initialDelta)
+        return
+      }
+
+      const destinationBrowserIndex = readBrowserNavigationIndex()
+      const resolvedDestinationIndex = destinationIndex ?? destinationBrowserIndex
+      const resolvedEntryId = destinationEntryId ?? createHistoryEntryId()
+      historyIndexRef.current = resolvedDestinationIndex
+      historyEntryIdRef.current = resolvedEntryId
+      browserNavigationIndexRef.current = destinationBrowserIndex
+      if (resolvedDestinationIndex !== null) {
+        rememberHistoryUrl(historyUrlIndicesRef.current, restoredUrl, resolvedDestinationIndex)
+      }
       stateRef.current = next
       setState(next)
-      const restoredUrl = currentRelativeUrl()
-      const canonicalRestoredUrl = serializeWorkspaceUrl(next, restoredUrl)
-      if (canonicalRestoredUrl !== restoredUrl) {
-        window.history.replaceState(null, '', canonicalRestoredUrl)
+      if (canonicalRestoredUrl !== restoredUrl || destinationEntryId === null) {
+        window.history.replaceState(withHistoryEntry(
+          resolvedDestinationIndex,
+          resolvedEntryId,
+          window.history.state,
+        ), '', canonicalRestoredUrl)
+      }
+      currentHistoryUrlRef.current = canonicalRestoredUrl
+      if (resolvedDestinationIndex !== null) {
+        rememberHistoryUrl(historyUrlIndicesRef.current, canonicalRestoredUrl, resolvedDestinationIndex)
       }
     }
     window.addEventListener('popstate', restoreFromUrl)
-    return () => window.removeEventListener('popstate', restoreFromUrl)
+    return () => {
+      const compensation = historyCompensationRef.current
+      if (compensation) clearCompensationTimeout(compensation)
+      window.removeEventListener('beforeunload', preventCompensationUnload)
+      historyCompensationRef.current = null
+      window.removeEventListener('popstate', restoreFromUrl)
+    }
   }, [])
 
   const setView = useCallback((view: WorkspaceView) => {

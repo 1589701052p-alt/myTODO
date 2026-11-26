@@ -93,7 +93,9 @@ export function TaskRow({ data, onToggleFocus }: TaskRowProps) {
 
       <div className="execution-task-cell">
         <h4 title={data.title}>{data.title}</h4>
-        <span title={data.goalLabel}>{data.goalLabel}</span>
+        <span className="execution-task-context" title={`${data.goalLabel}；阶段：${data.stageLabel}`}>
+          {data.goalLabel} · <span className="execution-inline-stage">{data.stageLabel}</span>
+        </span>
       </div>
       <div className="execution-stage-cell" data-label="阶段">{data.stageLabel}</div>
       <div className={`execution-next-cell${data.needsClarification ? ' needs-clarification' : ''}`}>
@@ -130,9 +132,11 @@ export function TaskRow({ data, onToggleFocus }: TaskRowProps) {
         </div>
       </div>
       <div className="execution-evidence-cell" aria-label={data.evidenceDescription} title={data.evidenceDescription}>
-        {data.evidenceLabel}
+        <span>{data.evidenceLabel}</span>
       </div>
-      <div className="execution-due-cell" title={data.dueLabel}>{data.dueLabel}</div>
+      <div className="execution-due-cell" title={data.dueLabel}>
+        <span>{data.dueLabel}</span>
+      </div>
       <div className="execution-row-actions" aria-label={`快速行动：${data.title}`}>
         {!data.needsClarification && <QuickActionButton action="progress" title={data.title} onAction={openAction} />}
         <QuickActionButton action="evidence" title={data.title} onAction={openAction} />

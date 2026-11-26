@@ -1,4 +1,5 @@
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../../shared/model'
+import { parseStrictIsoTimestamp } from '../../shared/strict-timestamp'
 import type { FilterState, WorkspaceViewState } from './types'
 
 const DAY_MS = 86_400_000
@@ -55,8 +56,8 @@ function latestExternalEvidence(entries: ProgressEntry[]): Map<string, number> {
   const latest = new Map<string, number>()
   for (const entry of entries) {
     if (entry.kind !== 'external-evidence') continue
-    const observedAt = Date.parse(entry.observedAt)
-    if (!Number.isFinite(observedAt)) continue
+    const observedAt = parseStrictIsoTimestamp(entry.observedAt)
+    if (observedAt === null) continue
     latest.set(entry.taskId, Math.max(latest.get(entry.taskId) ?? Number.NEGATIVE_INFINITY, observedAt))
   }
   return latest

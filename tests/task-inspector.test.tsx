@@ -140,6 +140,7 @@ interface RenderInspectorOptions {
   onClose?: () => void
   onSelectTask?: (taskId: string) => void
   onShowHistory?: () => void
+  onRequestDelete?: (taskId: string) => void
 }
 
 function renderInspector(options: RenderInspectorOptions = {}) {
@@ -159,6 +160,7 @@ function renderInspector(options: RenderInspectorOptions = {}) {
       onClose={options.onClose ?? vi.fn()}
       onSelectTask={options.onSelectTask ?? vi.fn()}
       onShowHistory={options.onShowHistory ?? vi.fn()}
+      onRequestDelete={options.onRequestDelete}
     />,
   )
   return { ...utils, fixture, task, snapshot, submitCommand }
@@ -396,6 +398,77 @@ describe('quick action command payloads', () => {
     expect(submitCommand).toHaveBeenCalledWith([{
       type: 'task.complete', taskId: task!.id, overrideReason: '所有者接受剩余风险',
     }], '确认任务完成')
+  })
+})
+
+describe('lifecycle entry gating and shared dirty guard', () => {
+  it('renders no lifecycle entries when the delete callback is absent', () => {
+    renderInspector()
+
+    expect(screen.queryByRole('heading', { name: '生命周期' })).not.toBeInTheDocument()
+    for (const label of ['归档', '废弃', '恢复', '重开', '永久删除任务']) {
+      expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
+    }
+  })
+
+  it('keeps the completion override dirty after canceling a discard draft', async () => {
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderInspector({ onClose, onRequestDelete: vi.fn() })
+
+    await user.type(screen.getByLabelText('完成覆盖原因'), '尚未提交的覆盖原因')
+    await user.click(screen.getByRole('button', { name: '废弃' }))
+    await user.type(screen.getByLabelText('废弃原因（可选）'), '尚未确认的废弃原因')
+    await user.click(screen.getByRole('button', { name: '取消废弃' }))
+    expect(screen.queryByLabelText('废弃原因（可选）')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('完成覆盖原因')).toHaveValue('尚未提交的覆盖原因')
+
+    confirm.mockReturnValue(true)
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears lifecycle dirty state when a quick action replaces the non-edit view', async () => {
+    const onActionChange = vi.fn()
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    const view = renderInspector({ onActionChange, onClose, onRequestDelete: vi.fn() })
+
+    await user.click(screen.getByRole('button', { name: '废弃' }))
+    await user.type(screen.getByLabelText('废弃原因（可选）'), '切换行动前的草稿')
+    await user.click(screen.getByRole('button', { name: '记录进展' }))
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onActionChange).toHaveBeenCalledWith('progress')
+
+    const rerenderWithAction = (action: WorkspaceAction | null) => view.rerender(
+      <TaskInspector
+        task={view.task}
+        snapshot={view.snapshot}
+        activeAction={action}
+        submitCommand={view.submitCommand}
+        onActionChange={onActionChange}
+        onClose={onClose}
+        onSelectTask={vi.fn()}
+        onShowHistory={vi.fn()}
+        onRequestDelete={vi.fn()}
+      />,
+    )
+    rerenderWithAction('progress')
+    expect(screen.queryByRole('button', { name: '永久删除任务' })).not.toBeInTheDocument()
+    rerenderWithAction(null)
+    expect(screen.queryByLabelText('废弃原因（可选）')).not.toBeInTheDocument()
+
+    confirm.mockReturnValue(false)
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })
 

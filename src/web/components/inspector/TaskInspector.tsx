@@ -14,6 +14,7 @@ import { InspectorActivity } from './InspectorActivity'
 import { InspectorOverview } from './InspectorOverview'
 import { InspectorProgress } from './InspectorProgress'
 import { InspectorRelations } from './InspectorRelations'
+import { LifecycleActions } from './LifecycleActions'
 import { QuickActions } from './QuickActions'
 import { SectionEditor } from './SectionEditor'
 
@@ -31,6 +32,7 @@ export interface TaskInspectorProps {
   onShowHistory: () => void
   onCreateRelated?: CreateRelatedTask
   registerSelectionGuard?: (guard: WorkspaceSelectionGuard) => () => void
+  onRequestDelete?: (taskId: string) => void
 }
 
 const quickActions: Array<{ action: Exclude<WorkspaceAction, 'details'>; label: string }> = [
@@ -53,8 +55,10 @@ export function TaskInspector({
   onShowHistory,
   onCreateRelated,
   registerSelectionGuard,
+  onRequestDelete,
 }: TaskInspectorProps) {
   const [dirty, setDirty] = useState(false)
+  const [lifecycleDirty, setLifecycleDirty] = useState(false)
   const mobile = useMediaQuery('(max-width: 800px)')
   const [portalHost] = useState(() => document.createElement('div'))
   const [visualViewportStyle, setVisualViewportStyle] = useState<CSSProperties>({})
@@ -67,7 +71,7 @@ export function TaskInspector({
     taskId: null, action: null,
   })
   const previousActionRef = useRef<WorkspaceAction | null>(activeAction)
-  dirtyRef.current = dirty
+  dirtyRef.current = dirty || lifecycleDirty
   identityRef.current = { taskId: task?.id ?? null, action: activeAction }
   const title = task ? formatTaskTitle(task) : '任务检查器'
   const summary = useMemo(() => task ? summarizeTaskProgress(snapshot, task.id) : null, [snapshot, task])
@@ -131,6 +135,7 @@ export function TaskInspector({
 
   useEffect(() => {
     setDirty(false)
+    setLifecycleDirty(false)
   }, [activeAction, task?.id])
 
   useLayoutEffect(() => {
@@ -155,18 +160,20 @@ export function TaskInspector({
     return acquireScrollLock()
   }, [mobile])
 
-  const confirmDiscard = () => !dirty || window.confirm('当前操作有未保存修改，确定放弃吗？')
+  const confirmDiscard = () => !(dirty || lifecycleDirty) || window.confirm('当前操作有未保存修改，确定放弃吗？')
 
   const changeAction = (action: WorkspaceAction | null) => {
     if (action === activeAction) return
     if (!confirmDiscard()) return
     setDirty(false)
+    setLifecycleDirty(false)
     onActionChange(action)
   }
 
   const close = () => {
     if (!confirmDiscard()) return
     setDirty(false)
+    setLifecycleDirty(false)
     onClose()
   }
 
@@ -310,6 +317,16 @@ export function TaskInspector({
                   }}
                 />
                 <InspectorActivity task={task} entries={entries} onShowHistory={onShowHistory} />
+                {onRequestDelete && (
+                  <LifecycleActions
+                    key={task.id}
+                    task={task}
+                    submitting={submitting}
+                    submitCommand={submitCommand}
+                    onRequestDelete={onRequestDelete}
+                    onDirtyChange={setLifecycleDirty}
+                  />
+                )}
               </>
             )}
           </div>

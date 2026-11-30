@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/web/App'
 import { executeCommand, getChangeSets, getSnapshot } from '../src/web/api'
-import type { WorkspaceSnapshot } from '../src/shared/model'
+import type { Task, WorkspaceSnapshot } from '../src/shared/model'
+import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
 import { makeTask } from './factories'
 
 vi.mock('../src/web/api', async (importOriginal) => {
@@ -151,5 +154,97 @@ describe('responsive accessibility and Inspector containment', () => {
       title: '等待 等待负责人；下次跟进：2030-01-02',
       statusTitle: '等待 等待负责人；下次跟进：2030-01-02',
     })
+  })
+})
+
+describe('lifecycle and danger zone containment', () => {
+  function renderLifecycleInspector(onRequestDelete = vi.fn(), submitCommand = vi.fn().mockResolvedValue(true)) {
+    const task: Task = makeTask({ id: 'a11y-lifecycle', title: '生命周期可访问任务', lifecycle: 'active' })
+    const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }
+    render(
+      <TaskInspector
+        task={task}
+        snapshot={snapshot}
+        activeAction={null}
+        submitCommand={submitCommand}
+        onActionChange={vi.fn()}
+        onClose={vi.fn()}
+        onSelectTask={vi.fn()}
+        onShowHistory={vi.fn()}
+        onRequestDelete={onRequestDelete}
+      />,
+    )
+    return { task, onRequestDelete, submitCommand }
+  }
+
+  it('keeps lifecycle and danger controls inside the trapped mobile dialog', async () => {
+    media(true)
+    const user = userEvent.setup()
+    renderLifecycleInspector()
+
+    const dialog = screen.getByRole('dialog', { name: /任务检查器：生命周期可访问任务/ })
+    expect(within(dialog).getByRole('button', { name: '归档' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '废弃' })).toBeInTheDocument()
+    const danger = within(dialog).getByRole('region', { name: '危险操作' })
+    const deleteEntry = within(danger).getByRole('button', { name: '永久删除任务' })
+
+    const controls = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')]
+    expect(controls.at(-1)).toBe(deleteEntry)
+    deleteEntry.focus()
+    await user.tab()
+    expect(controls[0]).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(deleteEntry).toHaveFocus()
+  })
+
+  it('separates the danger region visually and structurally on desktop', () => {
+    media(false)
+    renderLifecycleInspector()
+
+    const inspector = screen.getByRole('complementary', { name: /任务检查器：生命周期可访问任务/ })
+    const lifecycle = within(inspector).getByRole('region', { name: '生命周期' })
+    const danger = within(inspector).getByRole('region', { name: '危险操作' })
+    expect(lifecycle).toHaveClass('inspector-lifecycle')
+    expect(danger).toHaveClass('inspector-danger-zone')
+    expect(lifecycle).not.toContainElement(danger)
+    expect(within(danger).getByRole('button', { name: '永久删除任务' })).toHaveClass('danger-button')
+    expect(document.querySelector('.inspector-lifecycle-actions')).toBeInTheDocument()
+  })
+
+  it('activates the danger entry by keyboard without submitting any command', async () => {
+    media(false)
+    const user = userEvent.setup()
+    const { task, onRequestDelete, submitCommand } = renderLifecycleInspector()
+
+    const deleteEntry = screen.getByRole('button', { name: '永久删除任务' })
+    deleteEntry.focus()
+    await user.keyboard('{Enter}')
+
+    expect(onRequestDelete).toHaveBeenCalledWith(task.id)
+    expect(submitCommand).not.toHaveBeenCalled()
+  })
+
+  it('guards mobile Escape with an unsaved discard reason and keeps the draft', async () => {
+    media(true)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderLifecycleInspector()
+
+    await user.click(screen.getByRole('button', { name: '废弃' }))
+    const reason = screen.getByLabelText('废弃原因（可选）')
+    await user.type(reason, '移动端未保存原因')
+    await user.keyboard('{Escape}')
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('dialog', { name: /任务检查器/ })).toBeInTheDocument()
+    expect(reason).toHaveValue('移动端未保存原因')
+  })
+
+  it('styles the new lifecycle and danger controls for mobile targets and focus visibility', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/web/styles.css'), 'utf8')
+    expect(css).toContain('.inspector-danger-zone')
+    expect(css).toContain('.inspector-lifecycle-actions button')
+    expect(css).toContain('.inspector-danger-zone button')
+    expect(css).toContain('.task-inspector button:focus-visible')
   })
 })

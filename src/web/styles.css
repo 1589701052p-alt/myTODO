@@ -4532,6 +4532,26 @@ details.gantt-critical-summary {
   border-radius: 6px;
 }
 
+.inspector-lifecycle-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inspector-danger-zone {
+  background: #fff7f5;
+  border-top: 1px solid #f1c1ba;
+}
+
+.inspector-danger-zone h3 {
+  color: #8b261f;
+}
+
+.inspector-danger-zone > .danger-button {
+  justify-self: start;
+}
+
 .task-inspector button:focus-visible,
 .task-inspector input:focus-visible,
 .task-inspector select:focus-visible,
@@ -4701,6 +4721,8 @@ details.gantt-critical-summary {
   .inspector-close,
   .inspector-quick-actions button,
   .inspector-form-actions button,
+  .inspector-lifecycle-actions button,
+  .inspector-danger-zone button,
   .inspector-section-heading button,
   .inspector-relation-link,
   .completion-panel button,

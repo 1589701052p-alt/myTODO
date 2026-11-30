@@ -369,6 +369,45 @@ describe('discard form accessibility', () => {
     const section = screen.getByRole('region', { name: '生命周期' })
     expect(section).toContainElement(document.activeElement as HTMLElement)
   })
+
+  it('returns focus to the discard toggle after canceling an open form', async () => {
+    const user = userEvent.setup()
+    renderLifecycle({ lifecycle: 'active' })
+
+    await user.click(screen.getByRole('button', { name: '废弃' }))
+    await user.type(screen.getByLabelText('废弃原因（可选）'), '取消前的草稿')
+    await user.click(screen.getByRole('button', { name: '取消废弃' }))
+
+    await waitFor(() => expect(screen.queryByLabelText('废弃原因（可选）')).not.toBeInTheDocument())
+    const toggle = screen.getByRole('button', { name: '废弃' })
+    expect(toggle).toHaveFocus()
+    const section = screen.getByRole('region', { name: '生命周期' })
+    expect(section).toContainElement(document.activeElement as HTMLElement)
+  })
+
+  it('restores focus to the section when an external state change collapses a focused form', async () => {
+    const user = userEvent.setup()
+    const view = renderLifecycle({ lifecycle: 'active' })
+
+    await user.click(screen.getByRole('button', { name: '废弃' }))
+    const reason = screen.getByLabelText('废弃原因（可选）')
+    await user.type(reason, '外部变更前的草稿')
+    expect(reason).toHaveFocus()
+
+    view.rerender(
+      <LifecycleActions
+        task={{ ...view.task, lifecycle: 'discarded' }}
+        submitting={false}
+        submitCommand={view.submitCommand}
+        onRequestDelete={view.onRequestDelete}
+        onDirtyChange={view.onDirtyChange}
+      />,
+    )
+
+    await waitFor(() => expect(screen.queryByLabelText('废弃原因（可选）')).not.toBeInTheDocument())
+    const section = screen.getByRole('region', { name: '生命周期' })
+    expect(section).toContainElement(document.activeElement as HTMLElement)
+  })
 })
 
 describe('inspector integration', () => {

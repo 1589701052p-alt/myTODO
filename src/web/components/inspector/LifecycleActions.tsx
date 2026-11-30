@@ -22,6 +22,7 @@ export function LifecycleActions({
   const dangerHeadingId = useId()
   const discardFormId = useId()
   const sectionRef = useRef<HTMLElement | null>(null)
+  const discardToggleRef = useRef<HTMLButtonElement | null>(null)
   const [discardOpen, setDiscardOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [notice, setNotice] = useState('')
@@ -39,10 +40,13 @@ export function LifecycleActions({
 
   useEffect(() => {
     if (!canDiscard) {
+      if (discardOpen && (document.activeElement === document.body || document.activeElement === null)) {
+        sectionRef.current?.focus({ preventScroll: true })
+      }
       setDiscardOpen(false)
       setReason('')
     }
-  }, [canDiscard])
+  }, [canDiscard, discardOpen])
 
   const run = async (operations: Operation[], commandReason: string, successNotice: string): Promise<boolean> => {
     setNotice('')
@@ -55,6 +59,7 @@ export function LifecycleActions({
     setDiscardOpen(false)
     setReason('')
     setNotice('')
+    discardToggleRef.current?.focus({ preventScroll: true })
   }
 
   const confirmDiscard = async (event: FormEvent) => {
@@ -103,6 +108,7 @@ export function LifecycleActions({
           )}
           {canDiscard && (
             <button
+              ref={discardToggleRef}
               type="button"
               className="secondary-button"
               disabled={disabled}

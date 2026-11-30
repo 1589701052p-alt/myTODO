@@ -55,7 +55,11 @@ function validationMessage(error: ValidationError): string {
   for (const issue of error.issues) {
     if (typeof issue !== 'object' || issue === null || !('path' in issue)) continue
     const path = (issue as { path: unknown }).path
-    if (!Array.isArray(path) || !path.includes('waitingFor')) continue
+    if (!Array.isArray(path)) continue
+    if (path.includes('operations') && path.includes('confirmation')) {
+      messages.push('请输入准确的确认文本“永久删除”。')
+    }
+    if (!path.includes('waitingFor')) continue
     const field = path.at(-1)
     if (field === 'person') messages.push('等待对象不能为空，请填写等待对象或清空所有等待字段。')
     if (field === 'since') messages.push('等待开始日期无效，请填写有效的 YYYY-MM-DD 日期。')

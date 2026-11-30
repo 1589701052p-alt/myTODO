@@ -27,6 +27,7 @@ export type Operation =
   | { type: 'task.discard'; taskId: string; reason?: string }
   | { type: 'task.restore'; taskId: string }
   | { type: 'task.reopen'; taskId: string }
+  | { type: 'task.delete'; taskId: string; confirmation: '永久删除' }
   | { type: 'task.stage.change'; taskId: string; stageId: string
       source: ProgressKind; summary: string }
   | { type: 'task.complete'; taskId: string; overrideReason?: string }
@@ -134,6 +135,10 @@ export const operationSchema = z.discriminatedUnion('type', [
   }).strict(),
   z.object({ type: z.literal('task.restore'), taskId: entityIdSchema }).strict(),
   z.object({ type: z.literal('task.reopen'), taskId: entityIdSchema }).strict(),
+  z.object({
+    type: z.literal('task.delete'), taskId: entityIdSchema,
+    confirmation: z.literal('永久删除'),
+  }).strict(),
   z.object({
     type: z.literal('task.stage.change'), taskId: entityIdSchema, stageId: entityIdSchema,
     source: progressKindSchema, summary: z.string(),

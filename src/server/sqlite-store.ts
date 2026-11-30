@@ -24,6 +24,7 @@ function entityTable(entityType: EntityChange['entityType']): string {
 
 export class SQLiteStore implements Store {
   private readonly db: DatabaseSync
+  private closed = false
 
   constructor(path = 'data/workbench.db') {
     if (path !== ':memory:') {
@@ -71,6 +72,12 @@ export class SQLiteStore implements Store {
       this.db.close()
       throw error
     }
+  }
+
+  close(): void {
+    if (this.closed) return
+    this.db.close()
+    this.closed = true
   }
 
   read(): WorkspaceSnapshot {

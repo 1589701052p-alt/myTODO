@@ -17,6 +17,7 @@ import {
   type ProgressEntry,
   type Task,
 } from '../shared/model'
+import { getTaskDeletionImpact } from '../shared/task-deletion'
 import { getStageRank, getWorkflow } from '../shared/workflows'
 import type { Store } from './store'
 import { buildUndoPlan } from './undo'
@@ -166,6 +167,16 @@ export class CommandService {
     if (!undoOperation && parsed.operations.some((operation) =>
       operation.type === 'changeset.undo')) {
       throw new ValidationError('changeset.undo must be the sole operation in its envelope')
+    }
+    const deleteOperation = parsed.operations.length === 1
+      && parsed.operations[0].type === 'task.delete'
+      ? parsed.operations[0]
+      : undefined
+    if (!deleteOperation && parsed.operations.some((operation) => operation.type === 'task.delete')) {
+      throw new ValidationError('task.delete 必须单独提交，不能与其他操作放在同一批次。')
+    }
+    if (deleteOperation && !isLocalOwner(actor)) {
+      throw new PermissionDenied('只有本地所有者可以永久删除任务。')
     }
 
     const snapshot = this.store.read()
@@ -669,6 +680,42 @@ export class CommandService {
           if (index < 0) throw new ValidationError(`Dependency not found: ${operation.dependencyId}`)
           const [dependency] = draft.dependencies.splice(index, 1)
           recordDependency(dependency.id, dependency, null)
+          break
+        }
+        case 'task.delete': {
+          const impact = getTaskDeletionImpact(snapshot, operation.taskId)
+          if (!impact) {
+            throw new ValidationError(`任务不存在：${operation.taskId}。请刷新后重新选择。`)
+          }
+          for (const task of impact.tasks) {
+            const index = draft.tasks.findIndex((candidate) => candidate.id === task.id)
+            if (index >= 0) draft.tasks.splice(index, 1)
+            taskChanges.set(task.id, {
+              entityType: 'task',
+              entityId: task.id,
+              before: clone(task),
+              after: null,
+            })
+          }
+          for (const dependency of impact.dependencies) {
+            const index = draft.dependencies.findIndex((candidate) => candidate.id === dependency.id)
+            if (index >= 0) draft.dependencies.splice(index, 1)
+            recordDependency(dependency.id, dependency, null)
+          }
+          for (const entry of impact.progressEntries) {
+            const index = draft.progressEntries.findIndex((candidate) => candidate.id === entry.id)
+            if (index >= 0) draft.progressEntries.splice(index, 1)
+            progressChanges.set(entry.id, {
+              entityType: 'progress-entry',
+              entityId: entry.id,
+              before: clone(entry),
+              after: null,
+            })
+          }
+          for (const originTask of impact.originTasksToDetach) {
+            const task = requireTask(originTask.id)
+            recordTask(task, (draftTask) => { draftTask.originTaskId = null })
+          }
           break
         }
         default:

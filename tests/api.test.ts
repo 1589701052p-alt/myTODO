@@ -250,6 +250,40 @@ describe('local workbench API', () => {
     expect(store.commitCount).toBe(0)
   })
 
+  it('returns an actionable Chinese error for inexact permanent-deletion confirmation without writing', async () => {
+    const root = makeTask({ id: 'root' })
+    const outside = makeTask({ id: 'outside' })
+    const { app, execute, store } = createApi([root, outside])
+    execute([
+      {
+        type: 'dependency.add', predecessorId: 'root', successorId: 'outside',
+        kind: 'related', source: 'human-report',
+      },
+      {
+        type: 'progress.add', taskId: 'root',
+        entry: { kind: 'human-report', summary: 'Root progress' },
+      },
+    ])
+    const before = store.read()
+    const history = store.listChangeSets()
+    const commitCount = store.commitCount
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      payload: {
+        expectedRevision: before.revision,
+        operations: [{ type: 'task.delete', taskId: 'root', confirmation: '永久删除 ' }],
+      },
+    })
+
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toEqual({ error: '请输入准确的确认文本“永久删除”。' })
+    expect(store.read()).toEqual(before)
+    expect(store.listChangeSets()).toEqual(history)
+    expect(store.commitCount).toBe(commitCount)
+  })
+
   it('maps malformed JSON to 400 without writing', async () => {
     const { app, store } = createApi()
 

@@ -257,4 +257,108 @@ describe('changeset undo', () => {
       }),
     ])
   })
+
+  it('restores a permanently deleted tree and detached origin while preserving a later unrelated edit', () => {
+    const harness = createCommandHarness()
+    harness.execute([
+      { type: 'task.create', input: { id: 'root', title: 'Root' } },
+      { type: 'task.create', input: { id: 'child', title: 'Child', parentId: 'root' } },
+      {
+        type: 'task.create',
+        input: { id: 'outside', title: 'Outside', originTaskId: 'child' },
+      },
+      { type: 'task.create', input: { id: 'unrelated', title: 'Unrelated before' } },
+      {
+        type: 'dependency.add', predecessorId: 'root', successorId: 'child',
+        source: 'human-report',
+      },
+      {
+        type: 'progress.add', taskId: 'root',
+        entry: { kind: 'human-report', summary: 'Root progress' },
+      },
+      {
+        type: 'progress.add', taskId: 'unrelated',
+        entry: { kind: 'human-report', summary: 'Unrelated progress' },
+      },
+    ])
+    const original = harness.store.read()
+    const deleted = harness.execute([
+      { type: 'task.delete', taskId: 'root', confirmation: '永久删除' },
+    ])
+    const deletionChangeSet = harness.store.getChangeSet(deleted.changeSetId)
+    harness.execute([
+      { type: 'task.update', taskId: 'unrelated', patch: { title: 'Later unrelated title' } },
+    ])
+
+    const undone = harness.execute([
+      { type: 'changeset.undo', changeSetId: deleted.changeSetId },
+    ])
+
+    const snapshot = harness.store.read()
+    expect(snapshot.revision).toBe(4)
+    expect(snapshot.tasks).toHaveLength(4)
+    for (const id of ['root', 'child', 'outside']) {
+      const originalTask = original.tasks.find((task) => task.id === id)!
+      expect(snapshot.tasks.find((task) => task.id === id)).toEqual({
+        ...originalTask, revision: 4, updatedAt: COMMAND_NOW,
+      })
+    }
+    expect(snapshot.tasks.find((task) => task.id === 'unrelated')).toEqual({
+      ...original.tasks[3], title: 'Later unrelated title', revision: 3, updatedAt: COMMAND_NOW,
+    })
+    expect(snapshot.dependencies).toEqual([{ ...original.dependencies[0], revision: 4 }])
+    expect(snapshot.progressEntries).toHaveLength(2)
+    expect(snapshot.progressEntries.find((entry) => entry.taskId === 'root')).toEqual({
+      ...original.progressEntries[0], revision: 4,
+    })
+    expect(snapshot.progressEntries.find((entry) => entry.taskId === 'unrelated'))
+      .toEqual(original.progressEntries[1])
+    expect(harness.store.getChangeSet(undone.changeSetId)).toMatchObject({
+      undoOf: deleted.changeSetId,
+      workspaceRevision: 4,
+    })
+    expect(harness.store.getChangeSet(deleted.changeSetId)).toEqual(deletionChangeSet)
+    expect(harness.store.listChangeSets()).toHaveLength(4)
+    expect(harness.store.commitCount).toBe(4)
+  })
+
+  it('rejects deletion undo after the detached origin changes, without partial restoration', () => {
+    const harness = createCommandHarness()
+    harness.execute([
+      { type: 'task.create', input: { id: 'root', title: 'Root' } },
+      { type: 'task.create', input: { id: 'child', title: 'Child', parentId: 'root' } },
+      {
+        type: 'task.create',
+        input: { id: 'outside', title: 'Outside before', originTaskId: 'child' },
+      },
+      {
+        type: 'dependency.add', predecessorId: 'root', successorId: 'child',
+        source: 'human-report',
+      },
+      {
+        type: 'progress.add', taskId: 'root',
+        entry: { kind: 'human-report', summary: 'Root progress' },
+      },
+    ])
+    const deleted = harness.execute([
+      { type: 'task.delete', taskId: 'root', confirmation: '永久删除' },
+    ])
+    harness.execute([
+      { type: 'task.update', taskId: 'outside', patch: { title: 'Outside changed later' } },
+    ])
+    const before = harness.store.read()
+    const history = harness.store.listChangeSets()
+
+    expect(() => harness.execute([
+      { type: 'changeset.undo', changeSetId: deleted.changeSetId },
+    ])).toThrow(UndoConflict)
+
+    expect(harness.store.read()).toEqual(before)
+    expect(harness.store.read().tasks.map((task) => task.id)).toEqual(['outside'])
+    expect(harness.store.read().tasks[0]).toMatchObject({
+      title: 'Outside changed later', originTaskId: null,
+    })
+    expect(harness.store.listChangeSets()).toEqual(history)
+    expect(harness.store.commitCount).toBe(3)
+  })
 })

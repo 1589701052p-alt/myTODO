@@ -5,7 +5,6 @@ import {
   buildTaskEditOperations,
   hasWaitingInput,
   makeEditorDraft,
-  validateWaitingDraft,
   type ChecklistDraft,
   type CriterionDraft,
   type EditorDraft,
@@ -41,8 +40,6 @@ export function SectionEditor({
   const [notice, setNotice] = useState('')
   const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
   const operations = buildTaskEditOperations(openingTask, draft, criteria, checklist)
-  const hasWaiting = hasWaitingInput(draft)
-  const waitingIncomplete = hasWaiting && (!draft.waitingPerson.trim() || !draft.waitingSince)
 
   useEffect(() => {
     onDirtyChange(operations.length > 0)
@@ -58,11 +55,6 @@ export function SectionEditor({
     event.preventDefault()
     setSaveError('')
     setNotice('')
-    const waitingError = validateWaitingDraft(draft)
-    if (waitingError) {
-      setSaveError(waitingError)
-      return
-    }
     if (operations.length === 0) {
       setNotice('没有需要保存的修改')
       return
@@ -84,7 +76,7 @@ export function SectionEditor({
     <section className="inspector-action-section section-editor" data-inspector-section="details" aria-label={`编辑任务：${task.title}`}>
       <h3 id="section-editor-heading">编辑任务详情</h3>
       <p className="inspector-field-help">仅保存相对打开时的本地修改；其他窗口更新的字段不会被顺带覆盖。</p>
-      <form ref={registerForm} className="inspector-action-form" noValidate={waitingIncomplete} onSubmit={(event) => { void save(event) }}>
+      <form ref={registerForm} className="inspector-action-form" onSubmit={(event) => { void save(event) }}>
         <fieldset disabled={pending}>
           <legend>基本信息</legend>
           <label>任务标题<input required autoFocus value={draft.title} onChange={(event) => updateDraft('title', event.target.value)} /></label>
@@ -115,11 +107,8 @@ export function SectionEditor({
           </div>
         </fieldset>
         <fieldset disabled={pending}>
-          <legend>等待与阻塞</legend>
-          <label>等待对象<input required={hasWaiting} value={draft.waitingPerson} onChange={(event) => updateDraft('waitingPerson', event.target.value)} /></label>
-          <label>等待开始<input type="date" required={hasWaiting} value={draft.waitingSince} onChange={(event) => updateDraft('waitingSince', event.target.value)} /></label>
-          <label>下次跟进<input type="date" value={draft.waitingNextFollowUp} onChange={(event) => updateDraft('waitingNextFollowUp', event.target.value)} /></label>
-          <label>等待说明<textarea value={draft.waitingNote} onChange={(event) => updateDraft('waitingNote', event.target.value)} /></label>
+          <legend>其他阻塞（可选）</legend>
+          <p className="inspector-field-help">外部等待请使用“设置等待”；系统内任务的先后顺序请使用依赖关系。</p>
           <label>阻塞的人或工作（每行一项）<textarea value={draft.blockedPeople} onChange={(event) => updateDraft('blockedPeople', event.target.value)} /></label>
         </fieldset>
         <fieldset disabled={pending}>

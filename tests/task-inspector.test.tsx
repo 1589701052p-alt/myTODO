@@ -197,8 +197,9 @@ describe('truthful inspector reading and deep-linked sections', () => {
     expect(inspector).toHaveTextContent('必需完成条件：0/1 项已满足')
     expect(inspector).toHaveTextContent('工作台交付目标')
     expect(inspector).toHaveTextContent('补齐联调记录')
-    expect(inspector).toHaveTextContent('已确认依赖')
-    expect(inspector).toHaveTextContent('AI 建议依赖')
+    expect(inspector).toHaveTextContent('该任务依赖于')
+    expect(inspector).toHaveTextContent('依赖于该任务')
+    expect(inspector).toHaveTextContent('AI 建议')
     expect(inspector).toHaveTextContent('完成鉴权开发')
     expect(inspector).toHaveTextContent('发布联调版本')
     expect(inspector).toHaveTextContent('MR !128：鉴权接口')
@@ -259,7 +260,7 @@ describe('truthful inspector reading and deep-linked sections', () => {
     const user = userEvent.setup()
     renderInspector({ onSelectTask, onShowHistory })
 
-    await user.click(screen.getByRole('button', { name: '前置任务：完成鉴权开发' }))
+    await user.click(screen.getByRole('button', { name: '该任务依赖于：完成鉴权开发' }))
     expect(onSelectTask).toHaveBeenCalledWith('predecessor')
     await user.click(screen.getByRole('button', { name: '查看完整修改历史' }))
     expect(onShowHistory).toHaveBeenCalledTimes(1)
@@ -381,6 +382,7 @@ describe('quick action command payloads', () => {
   })
 
   it('preserves owner completion override validation before completing', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const submitCommand = successfulSubmit()
     const user = userEvent.setup()
     const { task } = renderInspector({ submitCommand })
@@ -658,6 +660,7 @@ describe('round-one submission and navigation regressions', () => {
   })
 
   it('freezes the completion override and ignores duplicate completion while pending', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const submission = deferred<boolean>()
     const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
       .mockReturnValue(submission.promise)

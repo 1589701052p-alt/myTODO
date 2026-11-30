@@ -103,7 +103,7 @@ describe('task map projection', () => {
     const map = getTaskMap(snapshot([incomplete, complete, ordinaryRoot]))
 
     expect(map.find((node) => node.task.id === 'incomplete')?.badges).toEqual([
-      'missing-outcome', 'missing-next-action', 'missing-required-criteria', 'detached-origin',
+      'missing-next-action', 'missing-required-criteria', 'detached-origin',
     ])
     expect(map.find((node) => node.task.id === 'complete')?.badges).toEqual([])
     expect(map.find((node) => node.task.id === 'ordinary-root')?.badges).toEqual([])

@@ -96,6 +96,28 @@ describe('GanttView', () => {
     expect(screen.queryByRole('region', { name: '排期冲突' })).not.toBeInTheDocument()
   })
 
+  it('keeps related links out of directional Gantt dependencies and draws no dependency arrow for them', async () => {
+    const input = snapshot([
+      makeTask({ id: 'first', title: '露营任务', plannedStart: '2026-11-18', plannedEnd: '2026-11-18' }),
+      makeTask({ id: 'second', title: '后续任务', plannedStart: '2026-11-19', plannedEnd: '2026-11-19' }),
+      makeTask({ id: 'reference', title: '装备清单', plannedStart: '2026-11-18', plannedEnd: '2026-11-18' }),
+    ], [
+      dependency('confirmed-link', 'first', 'second'),
+      { id: 'related-link', predecessorId: 'first', successorId: 'reference', kind: 'related', role: 'manual', source: 'human-report', revision: 0 },
+    ])
+    const user = userEvent.setup()
+    render(<GanttView snapshot={input} />)
+
+    expect(document.querySelector('[data-dependency-id="related-link"]')).toBeNull()
+    await user.click(screen.getByText(/依赖与冲突导航/))
+    const related = screen.getByRole('region', { name: '关联关系' })
+    expect(related).toHaveTextContent('关联（不阻塞）')
+    expect(related).not.toHaveTextContent('已确认依赖')
+    expect(within(related).getByRole('button', { name: '打开关联任务：露营任务' })).toBeInTheDocument()
+    expect(within(related).getByRole('button', { name: '打开关联任务：装备清单' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '依赖关系' }).querySelectorAll('[data-dependency-reference]')).toHaveLength(1)
+  })
+
   it('collapses a large critical report by default and lists every tied and disconnected title on disclosure', async () => {
     const user = userEvent.setup()
     render(<GanttView snapshot={snapshot([

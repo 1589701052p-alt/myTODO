@@ -98,6 +98,65 @@ function expectContained(measurement: CellMeasurement, expectedText: string) {
   expect.soft(measurement.contained, JSON.stringify(measurement)).toBe(true)
 }
 
+async function measureWorkspaceChrome(page: Page) {
+  return page.evaluate(() => {
+    const measure = (selector: string) => {
+      const element = document.querySelector<HTMLElement>(selector)!
+      const bounds = element.getBoundingClientRect()
+      const style = getComputedStyle(element)
+      return {
+        display: style.display,
+        width: bounds.width,
+        height: bounds.height,
+        padding: style.padding,
+        marginBottom: style.marginBottom,
+        minHeight: style.minHeight,
+        columnGap: style.columnGap,
+        gridTemplateColumns: style.gridTemplateColumns,
+      }
+    }
+    const layout = (selector: string) => {
+      const style = getComputedStyle(document.querySelector<HTMLElement>(selector)!)
+      return {
+        display: style.display,
+        padding: style.padding,
+        columnGap: style.columnGap,
+        gridTemplateColumns: style.gridTemplateColumns,
+      }
+    }
+    const kicker = measure('.view-kicker')
+    return {
+      header: measure('.app-header'),
+      body: layout('.app-body'),
+      navigationWidth: measure('.app-nav').width,
+      heading: measure('.view-heading'),
+      kicker: { display: kicker.display, height: kicker.height, marginBottom: kicker.marginBottom },
+      filters: measure('.filter-bar'),
+      search: measure('.workspace-search input'),
+      savedFilters: measure('.saved-filters-menu > summary'),
+      clearFilters: measure('.clear-filter-button'),
+      advancedFilters: measure('.advanced-filters > summary'),
+    }
+  })
+}
+
+test('aligns the Execution desktop chrome with the other workspace tabs', async ({ page }, testInfo) => {
+  await routeSnapshot(page, populatedExecutionSnapshot, '2026-11-19T12:00:00.000Z')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByText('当前快照版本：42，共 19 项任务')).toBeVisible()
+  const execution = await measureWorkspaceChrome(page)
+  await page.screenshot({ path: testInfo.outputPath('execution-shared-chrome-1440x900.png') })
+
+  await page.getByRole('button', { name: '看板', exact: true }).click()
+  await expect(page.locator('.view-heading h2')).toHaveText('看板')
+  const board = await measureWorkspaceChrome(page)
+  await page.screenshot({ path: testInfo.outputPath('board-shared-chrome-1440x900.png') })
+  await attach(testInfo, 'workspace-shared-chrome', { execution, board })
+
+  expect(execution).toEqual(board)
+})
+
 for (const scenario of [
   { docked: false, slug: 'desktop' },
   { docked: true, slug: 'docked' },

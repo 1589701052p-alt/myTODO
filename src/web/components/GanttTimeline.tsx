@@ -39,7 +39,8 @@ export function GanttTimeline({
     .map((conflict) => JSON.stringify(conflict.taskIds)))
   const conflictTaskIds = new Set(conflicts.flatMap((conflict) => conflict.taskIds))
   const visibleDependencies = dependencies.filter((dependency) =>
-    bars.has(dependency.predecessorId)
+    dependency.kind === 'finish-to-start'
+    && bars.has(dependency.predecessorId)
     && bars.has(dependency.successorId)
     && entryIndexes.has(dependency.predecessorId)
     && entryIndexes.has(dependency.successorId))

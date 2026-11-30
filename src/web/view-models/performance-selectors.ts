@@ -1,5 +1,5 @@
 import { buildAgenda, type Agenda } from '../../shared/agenda'
-import type { AvailabilityInfo } from '../../shared/availability'
+import { getAvailability, type AvailabilityInfo } from '../../shared/availability'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../../shared/model'
 import type { ProgressSummary } from '../../shared/progress-summary'
 import { parseStrictIsoTimestamp } from '../../shared/strict-timestamp'
@@ -35,39 +35,7 @@ function createSelectors(snapshot: WorkspaceSnapshot): SnapshotPerformanceSelect
 
   const availabilityById = new Map<string, AvailabilityInfo>()
   for (const task of taskById.values()) {
-    if (task.lifecycle === 'done' || task.lifecycle === 'archived') {
-      availabilityById.set(task.id, {
-        status: 'inactive',
-        reasons: [task.lifecycle === 'done' ? '任务已完成' : '任务已归档'],
-        blockingDependencyIds: [],
-      })
-      continue
-    }
-    const blockingDependencies = snapshot.dependencies
-      .filter((dependency) => dependency.successorId === task.id
-        && dependency.kind === 'finish-to-start'
-        && dependency.source === 'human-report')
-      .map((dependency) => ({ dependency, predecessor: taskById.get(dependency.predecessorId) }))
-      .filter(({ predecessor }) => predecessor?.lifecycle !== 'done')
-      .sort((left, right) => compareIds(left.dependency.id, right.dependency.id))
-    const reasons = blockingDependencies.map(({ dependency, predecessor }) => {
-      if (!predecessor) return `前置任务 ${dependency.predecessorId} 缺失，请解决此冲突`
-      if (predecessor.lifecycle === 'archived') return `前置任务 ${predecessor.id} 已归档但未完成，请解决此冲突`
-      return `前置任务 ${predecessor.id} 尚未完成`
-    })
-    const blockingDependencyIds = blockingDependencies.map(({ dependency }) => dependency.id)
-    const waitingReason = task.waitingFor ? `等待 ${task.waitingFor.person}` : null
-    if (blockingDependencyIds.length > 0) {
-      availabilityById.set(task.id, {
-        status: 'blocked',
-        reasons: waitingReason ? [...reasons, waitingReason] : reasons,
-        blockingDependencyIds,
-      })
-    } else if (waitingReason) {
-      availabilityById.set(task.id, { status: 'waiting', reasons: [waitingReason], blockingDependencyIds: [] })
-    } else {
-      availabilityById.set(task.id, { status: 'ready', reasons: [], blockingDependencyIds: [] })
-    }
+    availabilityById.set(task.id, getAvailability(snapshot, task.id))
   }
 
   const agenda = buildAgenda(snapshot)

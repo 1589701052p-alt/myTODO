@@ -7,7 +7,6 @@ import type { Operation } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import App from '../src/web/App'
 import { ApiError, RevisionConflictError, executeCommand, getSnapshot } from '../src/web/api'
-import { TaskCreateButton } from '../src/web/components/TaskCreateButton'
 import { TaskEditor } from '../src/web/components/TaskEditor'
 import { makeTask } from './factories'
 
@@ -48,79 +47,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-})
-
-describe('task creation', () => {
-  it.each([
-    { workflow: '开发流程', templateId: 'development' },
-    { workflow: '简单流程', templateId: 'simple' },
-  ] as const)('creates a $templateId task through one command batch', async ({ workflow, templateId }) => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    render(<TaskCreateButton submitCommand={submitCommand} />)
-
-    await user.click(screen.getByRole('button', { name: '新建任务' }))
-    await user.selectOptions(screen.getByLabelText('工作流'), templateId)
-    expect(screen.getByLabelText('工作流')).toHaveTextContent(workflow)
-    await user.type(screen.getByLabelText('任务标题'), '迁移接口')
-    await user.click(screen.getByRole('button', { name: '保存修改' }))
-
-    expect(submittedOperations(submitCommand)).toEqual([{
-      type: 'task.create',
-      input: expect.objectContaining({ title: '迁移接口', templateId }),
-    }])
-    expect(await waitFor(() => screen.queryByRole('button', { name: '保存修改' }))).not.toBeInTheDocument()
-  })
-
-  it('creates all editable planning and waiting fields with native input conversion', async () => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    render(<TaskCreateButton submitCommand={submitCommand} />)
-
-    await user.click(screen.getByRole('button', { name: '新建任务' }))
-    await user.type(screen.getByLabelText('任务标题'), '完成迁移')
-    await user.type(screen.getByLabelText('期望结果'), '全部接口完成迁移')
-    await user.type(screen.getByLabelText('下一行动'), '整理接口清单')
-    await user.type(screen.getByLabelText('计划开始'), '2026-11-20')
-    await user.type(screen.getByLabelText('计划结束'), '2026-11-25')
-    await user.type(screen.getByLabelText('硬截止'), '2026-11-26')
-    await user.type(screen.getByLabelText('软提醒'), '2026-11-24')
-    await user.type(screen.getByLabelText('预估分钟'), '240')
-    await user.type(screen.getByLabelText('剩余分钟'), '120')
-    await user.selectOptions(screen.getByLabelText('进度获取方式'), 'hybrid')
-    await user.type(screen.getByLabelText('等待对象'), '检视人甲')
-    await user.type(screen.getByLabelText('等待开始'), '2026-11-18')
-    await user.type(screen.getByLabelText('下次跟进'), '2026-11-21')
-    await user.type(screen.getByLabelText('等待说明'), '等待代码检视')
-    await user.type(screen.getByLabelText('阻塞的人或工作（每行一项）'), '同事乙\n接口负责人丙')
-    await user.click(screen.getByRole('button', { name: '保存修改' }))
-
-    expect(submittedOperations(submitCommand)).toEqual([{
-      type: 'task.create',
-      input: {
-        title: '完成迁移',
-        templateId: 'simple',
-        description: '',
-        outcome: '全部接口完成迁移',
-        nextAction: '整理接口清单',
-        priority: 'normal',
-        plannedStart: '2026-11-20',
-        plannedEnd: '2026-11-25',
-        hardDue: '2026-11-26',
-        softDue: '2026-11-24',
-        estimateMinutes: 240,
-        remainingMinutes: 120,
-        progressMode: 'hybrid',
-        waitingFor: {
-          person: '检视人甲',
-          since: '2026-11-18',
-          nextFollowUp: '2026-11-21',
-          note: '等待代码检视',
-        },
-        blockedPeople: ['同事乙', '接口负责人丙'],
-      },
-    }])
-  })
 })
 
 describe('waiting validation', () => {

@@ -32,7 +32,9 @@ export interface Task {
 }
 export interface Dependency {
   id: string; predecessorId: string; successorId: string
-  kind: 'finish-to-start'; source: 'human-report' | 'ai-suggested'; revision: number
+  kind: 'finish-to-start' | 'related'
+  role?: 'sequence' | 'manual'
+  source: 'human-report' | 'ai-suggested'; revision: number
 }
 export interface ProgressEntry {
   id: string; taskId: string; kind: ProgressKind; summary: string

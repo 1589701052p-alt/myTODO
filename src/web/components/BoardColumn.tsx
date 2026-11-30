@@ -1,7 +1,7 @@
 import { useDroppable } from '@dnd-kit/core'
 import type { Task, WorkflowId, WorkspaceSnapshot } from '../../shared/model'
 import { getWorkflow } from '../../shared/workflows'
-import { BoardCard, type StageChange } from './BoardCard'
+import { BoardCard, type CreateRelatedTask, type StageChange } from './BoardCard'
 
 export interface BoardColumnProps {
   workflowId: WorkflowId
@@ -14,6 +14,7 @@ export interface BoardColumnProps {
   now: Date
   onStageChange: StageChange
   onEditTask?: (taskId: string) => void
+  onCreateRelated?: CreateRelatedTask
 }
 
 export function BoardColumn({
@@ -27,6 +28,7 @@ export function BoardColumn({
   now,
   onStageChange,
   onEditTask,
+  onCreateRelated,
 }: BoardColumnProps) {
   const workflow = getWorkflow(workflowId)
   const wip = tasks.filter((task) => task.lifecycle !== 'done' && task.lifecycle !== 'archived').length
@@ -59,6 +61,7 @@ export function BoardColumn({
             now={now}
             onStageChange={onStageChange}
             onEditTask={onEditTask}
+            onCreateRelated={onCreateRelated}
           />
         ))}
       </div>

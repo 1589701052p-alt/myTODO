@@ -186,7 +186,7 @@ describe('stage-correct board leaves and compact parent rollups', () => {
     expect(developmentColumn('待验收')).toHaveAttribute('data-wip-count', '0')
   })
 
-  it('keeps 120 siblings as bounded direct leaf cards and exposes a long title on demand', async () => {
+  it('keeps 120 siblings as bounded direct leaf cards and exposes a long title without duplicate details', async () => {
     const parent = task({ id: 'goal', title: '大目标', templateId: 'development', stageId: 'implement' })
     const longTitle = '这是一个用于验证看板长标题不会撑破列宽并且可以主动展开阅读完整内容的超长中文任务标题 MR !12345'
     const siblings = Array.from({ length: 120 }, (_, index) => task({
@@ -212,11 +212,8 @@ describe('stage-correct board leaves and compact parent rollups', () => {
     const longCard = container.querySelector<HTMLElement>('.board-card[data-task-id="sibling-1"]')!
     const heading = within(longCard).getByRole('heading', { name: longTitle })
     expect(heading).toHaveAttribute('title', longTitle)
-    const disclosure = within(longCard).getByText('完整信息').closest('details')!
-    expect(disclosure).not.toHaveAttribute('open')
-    await userEvent.click(within(longCard).getByText('完整信息'))
-    expect(disclosure).toHaveAttribute('open')
-    expect(within(disclosure).getByText(`完整标题：${longTitle}`)).toBeVisible()
+    expect(within(longCard).queryByText('完整信息')).not.toBeInTheDocument()
+    expect(heading).toHaveAttribute('title', longTitle)
   })
 
   it('hides and restores only empty stages while preserving leaf and WIP counts', async () => {
@@ -291,7 +288,7 @@ describe('stage-correct board leaves and compact parent rollups', () => {
     expect(developmentColumn('待验收')).toContainElement(card)
     expect(card).toHaveTextContent('目标：被筛掉的目标')
     expect(card).toHaveTextContent('已阻塞')
-    expect(card).toHaveTextContent('阻塞依赖：被筛掉的前置')
+    expect(card).toHaveTextContent('该任务依赖于：被筛掉的前置')
     expect(card).toHaveTextContent('CI full-domain-evidence')
     expect(screen.queryByRole('region', { name: '目标汇总：被筛掉的目标' })).not.toBeInTheDocument()
     expect(screen.queryByRole('article', { name: /被筛掉/ })).not.toBeInTheDocument()
@@ -314,20 +311,20 @@ describe('stage-correct board leaves and compact parent rollups', () => {
     const card = await screen.findByRole('article', { name: '任务卡片：独特子任务可见' })
     expect(container.querySelectorAll('.board-card')).toHaveLength(1)
     expect(card).toHaveTextContent('目标：完全过滤目标')
-    expect(card).toHaveTextContent('阻塞依赖：隐藏前置')
+    expect(card).toHaveTextContent('该任务依赖于：隐藏前置')
     expect(screen.queryByRole('article', { name: '任务卡片：完全过滤目标' })).not.toBeInTheDocument()
   })
 })
 
 describe('board goal ancestry integrity', () => {
-  it('labels an orphan as detached without naming itself while preserving independent-task labeling', () => {
+  it('labels an orphan as detached without adding a redundant independent-goal label', () => {
     const independent = task({ id: 'independent', title: '独立工作', templateId: 'development', stageId: 'implement' })
     const orphan = task({ id: 'orphan', parentId: 'missing-parent', title: '脱离工作', templateId: 'development', stageId: 'acceptance' })
     render(<BoardView snapshot={snapshot([independent, orphan])} submitCommand={successfulSubmit()} />)
 
     const independentGoal = screen.getByRole('article', { name: '任务卡片：独立工作' }).querySelector('.board-card-goal')
     const orphanGoal = screen.getByRole('article', { name: '任务卡片：脱离工作' }).querySelector('.board-card-goal')
-    expect(independentGoal).toHaveTextContent('目标：独立任务')
+    expect(independentGoal).toBeNull()
     expect(orphanGoal).toHaveTextContent('目标：父任务缺失（已脱离目标）')
     expect(orphanGoal).not.toHaveTextContent('脱离工作')
   })

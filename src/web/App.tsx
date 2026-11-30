@@ -3,14 +3,30 @@ import { AppHeader } from './components/AppHeader'
 import { FilterBar } from './components/FilterBar'
 import { StatusMessage } from './components/StatusMessage'
 import { TaskCreateButton } from './components/TaskCreateButton'
+import { GuidedCreateDialog } from './components/create/GuidedCreateDialog'
+import {
+  buildGuidedCreateOperations,
+  buildAppendGuidedStepsOperations,
+  type GuidedCreateInput,
+  type GuidedCreateRelations,
+  type GuidedCreateResult,
+  type GuidedRelationCreation,
+} from './components/create/create-operations'
 import { HistoryPanel } from './components/HistoryPanel'
 import { CompareTray } from './components/CompareTray'
 import { ComparisonView } from './components/ComparisonView'
+import { saveDependencyGraphScene } from './components/board/dependency-graph-storage'
 import { TaskInspector } from './components/inspector/TaskInspector'
 import { WORKSPACE_NAV_ITEMS, WorkspaceNav } from './components/WorkspaceNav'
 import { useWorkbench } from './useWorkbench'
+import type { WorkflowId } from '../shared/model'
 import { AgendaView } from './views/AgendaView'
 import { BoardView } from './views/BoardView'
+import {
+  DEFAULT_BOARD_LOCAL_FILTERS,
+  getBoardEligibleTaskIds,
+  type BoardLocalFilters,
+} from './views/board-filters'
 import { GanttView } from './views/GanttView'
 import { TaskMapView } from './views/TaskMapView'
 import { WorkspaceProvider, useWorkspace } from './workspace/WorkspaceContext'
@@ -72,6 +88,18 @@ function navigationFocusTargets(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>('.app-nav .nav-button'))
 }
 
+interface CreateRequest {
+  templateId: WorkflowId
+  preset?: Partial<GuidedCreateRelations>
+  appendToParentId?: string
+}
+
+interface CreationNotice {
+  result: GuidedCreateResult
+  title: string
+  hidden: boolean
+}
+
 function WorkspaceApp() {
   const workbench = useWorkbench()
   const {
@@ -88,6 +116,15 @@ function WorkspaceApp() {
   } = useWorkspace()
   const online = useOnlineStatus()
   const [comparisonOpen, setComparisonOpen] = useState(false)
+  const [executionControlsHost, setExecutionControlsHost] = useState<HTMLElement | null>(null)
+  const [createRequest, setCreateRequest] = useState<CreateRequest | null>(null)
+  const [pendingCreated, setPendingCreated] = useState<GuidedCreateResult | null>(null)
+  const [creationNotice, setCreationNotice] = useState<CreationNotice | null>(null)
+  const [boardSceneKey, setBoardSceneKey] = useState(0)
+  const [boardFilters, setBoardFilters] = useState<BoardLocalFilters>(DEFAULT_BOARD_LOCAL_FILTERS)
+  const [graphReveal, setGraphReveal] = useState<{ taskId: string; nonce: number } | null>(null)
+  const creationFocusTaskId = useRef<string | null>(null)
+  const creationRevealTaskId = useRef<string | null>(null)
   const comparisonInvoker = useRef<HTMLElement | null>(null)
   const wasComparisonOpen = useRef(false)
   const keyboardTaskByView = useRef<Partial<Record<string, string>>>({})
@@ -115,6 +152,7 @@ function WorkspaceApp() {
     : null
   const inspectorOpen = Boolean(state.inspector && state.selectedTask && workbench.snapshot)
   const mobileViewport = useMediaQuery('(max-width: 800px)')
+  const wideExecutionActions = useMediaQuery('(min-width: 1281px)')
   const mobileInspectorOpen = inspectorOpen && mobileViewport
   const inspectorOpenRef = useRef(false)
   inspectorOpenRef.current = inspectorOpen
@@ -199,6 +237,13 @@ function WorkspaceApp() {
   useLayoutEffect(() => {
     const memory = scrollMemory.current
     if (!snapshotReady || !memory) return
+    // Explicit creation navigation reveals the new card instead of restoring
+    // a stale Board offset immediately or in the deferred restoration frame.
+    if (state.view === 'board' && creationRevealTaskId.current !== null
+      && state.selectedTask === creationRevealTaskId.current) {
+      restoringScene.current = false
+      return
+    }
     const restored = restoreViewScroll(memory, state.view)
     restoringScene.current = restored
     let frame: number | null = null
@@ -310,6 +355,20 @@ function WorkspaceApp() {
     wasInspectorOpen.current = inspectorOpen
   }, [inspectorOpen, state.selectedTask, focusRegisteredTask])
 
+  useLayoutEffect(() => {
+    const rootTaskId = creationRevealTaskId.current
+    if (!rootTaskId) return
+    // The earlier scene-restoration effect and this effect share one commit;
+    // consume the intent so later ordinary navigation cannot replay the reveal.
+    creationRevealTaskId.current = null
+    if (createRequest || inspectorOpen) return
+    if (state.view !== 'board' || state.selectedTask !== rootTaskId) return
+    const createdCard = getPrimaryTaskTargets()
+      .find((candidate) => candidate.dataset.primaryTask === rootTaskId) ?? null
+    const focused = focusWorkspaceDestination([createdCard])
+    focused?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [createRequest, inspectorOpen, state.selectedTask, state.view])
+
   const visibleTasks = useMemo(() => {
     if (!workbench.snapshot) return []
     const now = new Date()
@@ -317,11 +376,82 @@ function WorkspaceApp() {
   }, [workbench.snapshot, state.search, state.filter])
 
   const visibleTaskIds = useMemo(() => new Set(visibleTasks.map((task) => task.id)), [visibleTasks])
+  const restoreCreationFocus = () => {
+    const taskId = creationFocusTaskId.current
+    creationFocusTaskId.current = null
+    queueMicrotask(() => {
+      const taskTarget = taskId
+        ? getPrimaryTaskTargets().find((candidate) => candidate.dataset.primaryTask === taskId) ?? null
+        : null
+      focusWorkspaceDestination([
+        taskTarget,
+        document.querySelector<HTMLElement>('.creation-feedback-actions button'),
+        document.querySelector<HTMLElement>('.task-create-menu-toggle'),
+        document.querySelector<HTMLElement>('.task-create-menu > .primary-button'),
+        viewHeadingRef.current,
+      ])
+    })
+  }
+  const submitGuidedCreate = async (input: GuidedCreateInput): Promise<boolean> => {
+    const snapshot = workbench.snapshot
+    if (!snapshot) return false
+    const appendToParentId = createRequest?.appendToParentId
+    const { operations, result } = appendToParentId
+      ? buildAppendGuidedStepsOperations(snapshot, appendToParentId, input, () => `task-${crypto.randomUUID()}`)
+      : buildGuidedCreateOperations(input, () => `task-${crypto.randomUUID()}`)
+    const succeeded = await workbench.submitCommand(operations, appendToParentId ? '继续拆解任务' : '引导创建任务', { throwOnError: true })
+    if (succeeded) {
+      creationFocusTaskId.current = result.rootTaskId
+      setCreationNotice(null)
+      setPendingCreated(result)
+    }
+    return succeeded
+  }
+
+  const createRelatedTask = (kind: GuidedRelationCreation, sourceTaskId: string) => {
+    const source = workbench.snapshot?.tasks.find((task) => task.id === sourceTaskId)
+    if (!source) return
+    creationFocusTaskId.current = sourceTaskId
+    const preset: Partial<GuidedCreateRelations> = kind === 'child'
+      ? { parentId: sourceTaskId }
+      : kind === 'predecessor'
+        ? { successorIds: [sourceTaskId] }
+        : kind === 'successor'
+          ? { dependsOnIds: [sourceTaskId] }
+          : { relatedIds: [sourceTaskId] }
+    setCreationNotice(null)
+    setCreateRequest({ templateId: source.templateId, preset })
+  }
+
+  useEffect(() => {
+    const pending = pendingCreated
+    const snapshot = workbench.snapshot
+    if (!pending || !snapshot) return
+    const root = snapshot.tasks.find((task) => task.id === pending.rootTaskId)
+    if (!root) return
+    const title = root.title.trim() || '未命名任务'
+    const visible = applyTaskFilter(snapshot, state, new Date()).some((task) => task.id === root.id)
+      && getBoardEligibleTaskIds(snapshot, boardFilters).has(root.id)
+    setCreationNotice({ result: pending, title, hidden: !visible })
+    setPendingCreated(null)
+    creationRevealTaskId.current = visible && !pending.hasChildren ? root.id : null
+    if (visible) {
+      updateState((current) => ({
+        ...current,
+        view: 'board',
+        selectedTask: root.id,
+        inspector: pending.hasChildren,
+        activeAction: null,
+      }))
+    }
+  }, [pendingCreated, workbench.snapshot, boardFilters])
+
   const mapFilterActive = state.search.trim().length > 0
     || state.appliedFilterId !== null
     || JSON.stringify(state.filter) !== JSON.stringify(DEFAULT_FILTER_STATE)
 
   const openTask = useCallback((taskId: string) => {
+    setCreationNotice(null)
     navigationSequence.current += 1
     pendingKeyboardReveal.current = null
     const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -358,6 +488,7 @@ function WorkspaceApp() {
 
   useEffect(() => {
     const handleKeyboard = (event: KeyboardEvent) => {
+      if (createRequest) return
       const command = resolveWorkspaceShortcut(event, {
         comparisonOpen,
         inspectorOpen: Boolean(state.inspector),
@@ -485,10 +616,10 @@ function WorkspaceApp() {
     }
     document.addEventListener('keydown', handleKeyboard, true)
     return () => document.removeEventListener('keydown', handleKeyboard, true)
-  }, [changeView, closeComparison, comparisonOpen, focusRegisteredTask, mobileInspectorOpen, openTask, state.activeAction, state.inspector, state.selectedTask, state.view, toggleCompareTask])
+  }, [changeView, closeComparison, comparisonOpen, createRequest, focusRegisteredTask, mobileInspectorOpen, openTask, state.activeAction, state.inspector, state.selectedTask, state.view, toggleCompareTask])
 
   useLayoutEffect(() => {
-    if (!workbench.snapshot || (inspectorOpen && !comparisonOpen) || (!comparisonOpen && wasComparisonOpen.current)) return
+    if (createRequest || !workbench.snapshot || (inspectorOpen && !comparisonOpen) || (!comparisonOpen && wasComparisonOpen.current)) return
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const preserveScroll = !pendingKeyboardViewFocus.current
     const shouldRestoreFocus = pendingKeyboardViewFocus.current
@@ -518,7 +649,7 @@ function WorkspaceApp() {
       selectedTaskId: state.selectedTask,
       currentTaskId: keyboardTaskByView.current[state.view],
     })
-  }, [state.view, workbench.snapshot, comparisonOpen, inspectorOpen, state.selectedTask, focusRegisteredTask])
+  }, [state.view, workbench.snapshot, comparisonOpen, createRequest, inspectorOpen, state.selectedTask, focusRegisteredTask])
 
   useEffect(() => {
     if (comparisonOpen && (state.compareSet.length < 2 || state.compareSet.length > 4)) {
@@ -560,12 +691,20 @@ function WorkspaceApp() {
       case 'board':
         return (
           <BoardView
+            key={boardSceneKey}
             snapshot={workbench.snapshot}
             visibleTaskIds={visibleTaskIds}
             submitCommand={workbench.submitCommand}
             submitting={workbench.submitting}
             selectedTaskId={state.selectedTask ?? undefined}
             onEditTask={openTask}
+            onCreateRelated={createRelatedTask}
+            onSelectTask={(taskId) => selectTask(taskId, { inspector: false })}
+            onClearFilters={clearFilters}
+            filters={boardFilters}
+            onFiltersChange={setBoardFilters}
+            revealRequest={graphReveal ?? undefined}
+            onRevealComplete={() => setGraphReveal(null)}
           />
         )
       case 'map':
@@ -599,13 +738,13 @@ function WorkspaceApp() {
           />
         )
       case 'execution':
-        return <AgendaView snapshot={workbench.snapshot} visibleTaskIds={visibleTaskIds} showCompareTray={false} onRegisterTaskNavigation={registerTaskNavigation} getNavigationSequence={getNavigationSequence} />
+        return <AgendaView snapshot={workbench.snapshot} visibleTaskIds={visibleTaskIds} showCompareTray={false} controlsHost={executionControlsHost} onRegisterTaskNavigation={registerTaskNavigation} getNavigationSequence={getNavigationSequence} />
     }
   }
 
   return (
     <div className={`app-shell${state.view === 'execution' ? ' execution-shell' : ''}${inspectorOpen ? ' inspector-open' : ''}`}>
-      <div className="workspace-background" inert={comparisonOpen || mobileInspectorOpen ? true : undefined}>
+      <div className="workspace-background" inert={createRequest !== null || comparisonOpen || mobileInspectorOpen ? true : undefined}>
         <AppHeader onRefresh={retry} />
         <div className="app-body">
         <WorkspaceNav onBeforeViewChange={captureCurrentViewScroll} />
@@ -619,7 +758,17 @@ function WorkspaceApp() {
                 </div>
                 {workbench.snapshot && (
                   <div className="view-actions">
-                    <TaskCreateButton submitCommand={workbench.submitCommand} submitting={workbench.submitting} />
+                    {state.view === 'execution' && wideExecutionActions && (
+                      <div className="execution-controls-host" ref={setExecutionControlsHost} />
+                    )}
+                    <TaskCreateButton
+                      submitting={workbench.submitting}
+                      onCreate={(templateId) => {
+                        creationFocusTaskId.current = null
+                        setCreationNotice(null)
+                        setCreateRequest({ templateId })
+                      }}
+                    />
                   </div>
                 )}
               </div>
@@ -638,6 +787,71 @@ function WorkspaceApp() {
                 {!online && <StatusMessage kind="offline" />}
                 {workbench.error && workbench.errorKind === 'read' && workbench.snapshot && (
                   <StatusMessage kind="stale" detail={workbench.error} onRetry={retry} />
+                )}
+                {creationNotice && (
+                  <div className="creation-feedback" role="status">
+                    <p>{creationNotice.hidden
+                      ? '已创建，但当前搜索或筛选隐藏了它'
+                      : `已创建“${creationNotice.title}”，已在看板中定位`}</p>
+                    <div className="creation-feedback-actions">
+                      {creationNotice.hidden ? (
+                        <>
+                          <button type="button" className="secondary-button" onClick={() => {
+                            setBoardFilters(DEFAULT_BOARD_LOCAL_FILTERS)
+                            const result = creationNotice.result
+                            updateState((current) => ({
+                              ...current,
+                              search: '',
+                              filter: { ...DEFAULT_FILTER_STATE },
+                              appliedFilterId: null,
+                              view: 'board',
+                              selectedTask: result.rootTaskId,
+                              inspector: result.hasChildren,
+                              activeAction: null,
+                            }))
+                            setCreationNotice(null)
+                          }}>清除筛选并查看</button>
+                          <button type="button" className="secondary-button" onClick={() => setCreationNotice(null)}>保留当前现场</button>
+                        </>
+                      ) : (
+                        <>
+                          <button type="button" className="secondary-button" onClick={() => {
+                            saveDependencyGraphScene({ mode: 'dependencies' })
+                            const rootTaskId = creationNotice.result.rootTaskId
+                            setGraphReveal((current) => ({ taskId: rootTaskId, nonce: (current?.nonce ?? 0) + 1 }))
+                            setBoardSceneKey((current) => current + 1)
+                            updateState((current) => ({
+                              ...current,
+                              view: 'board',
+                              selectedTask: creationNotice.result.rootTaskId,
+                              inspector: false,
+                              activeAction: null,
+                            }))
+                            setCreationNotice(null)
+                          }}>在依赖总览中查看</button>
+                          <button type="button" className="secondary-button" onClick={() => {
+                            const root = workbench.snapshot?.tasks.find((task) => task.id === creationNotice.result.rootTaskId)
+                            creationFocusTaskId.current = creationNotice.result.rootTaskId
+                            setCreateRequest({
+                              templateId: root?.templateId ?? 'simple',
+                              preset: { parentId: creationNotice.result.rootTaskId },
+                              appendToParentId: creationNotice.result.rootTaskId,
+                            })
+                            setCreationNotice(null)
+                          }}>继续拆解</button>
+                          <button type="button" className="secondary-button" onClick={() => {
+                            updateState((current) => ({
+                              ...current,
+                              selectedTask: creationNotice.result.rootTaskId,
+                              inspector: true,
+                              activeAction: null,
+                            }))
+                            setCreationNotice(null)
+                          }}>查看任务</button>
+                        </>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
 
@@ -666,7 +880,7 @@ function WorkspaceApp() {
                   }, { replace: true })
                 }}
                 onClose={closeInspector}
-                obscured={comparisonOpen}
+                obscured={comparisonOpen || createRequest !== null}
                 onSelectTask={(taskId) => selectTask(taskId, { inspector: true, action: null })}
                 onShowHistory={() => {
                   captureCurrentViewScroll()
@@ -674,12 +888,24 @@ function WorkspaceApp() {
                     ...current, view: 'history', inspector: false, activeAction: null,
                   }), { guardSelection: true })
                 }}
+                onCreateRelated={createRelatedTask}
               />
             )}
           </div>
         </main>
         </div>
       </div>
+      {createRequest && workbench.snapshot && (
+        <GuidedCreateDialog
+          snapshot={workbench.snapshot}
+          templateId={createRequest.templateId}
+          preset={createRequest.preset}
+          appendToParentId={createRequest.appendToParentId}
+          onSubmit={submitGuidedCreate}
+          onClose={() => setCreateRequest(null)}
+          onRestoreFocus={restoreCreationFocus}
+        />
+      )}
       {comparisonOpen && workbench.snapshot && (
         <ComparisonView snapshot={workbench.snapshot} taskIds={state.compareSet} onClose={closeComparison} />
       )}

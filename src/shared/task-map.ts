@@ -25,7 +25,6 @@ function compareIds(left: string, right: string): number {
 
 function getBadges(task: Task): TaskMapBadge[] {
   const badges: TaskMapBadge[] = []
-  if (!task.outcome.trim()) badges.push('missing-outcome')
   if (!task.nextAction.trim()) badges.push('missing-next-action')
   if (!task.criteria.some((criterion) => criterion.required)) {
     badges.push('missing-required-criteria')

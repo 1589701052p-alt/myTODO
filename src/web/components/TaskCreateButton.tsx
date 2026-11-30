@@ -1,38 +1,42 @@
 import { useState } from 'react'
-import type { Operation } from '../../shared/commands'
-import { TaskEditor } from './TaskEditor'
+import type { WorkflowId } from '../../shared/model'
 
 export interface TaskCreateButtonProps {
-  submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
+  onCreate: (templateId: WorkflowId) => void
   submitting?: boolean
-  onCreated?: () => void
 }
 
-export function TaskCreateButton({
-  submitCommand,
-  submitting = false,
-  onCreated,
-}: TaskCreateButtonProps) {
-  const [open, setOpen] = useState(false)
-
-  if (open) {
-    return (
-      <TaskEditor
-        task={null}
-        submitCommand={submitCommand}
-        submitting={submitting}
-        onCancel={() => setOpen(false)}
-        onSaved={() => {
-          setOpen(false)
-          onCreated?.()
-        }}
-      />
-    )
-  }
+export function TaskCreateButton({ onCreate, submitting = false }: TaskCreateButtonProps) {
+  const [menuOpen, setMenuOpen] = useState(false)
 
   return (
-    <button type="button" className="primary-button" onClick={() => setOpen(true)}>
-      新建任务
-    </button>
+    <div className="task-create-menu">
+      <button type="button" className="primary-button" disabled={submitting} onClick={() => onCreate('simple')}>
+        新建任务
+      </button>
+      <button
+        type="button"
+        className="secondary-button task-create-menu-toggle"
+        aria-label="更多：选择新建任务类型"
+        aria-expanded={menuOpen}
+        disabled={submitting}
+        onClick={() => setMenuOpen((current) => !current)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setMenuOpen(false)
+        }}
+      >更多</button>
+      {menuOpen && (
+        <div className="task-create-menu-popover" role="menu" aria-label="任务创建类型">
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false)
+              onCreate('development')
+            }}
+          >新建开发任务</button>
+        </div>
+      )}
+    </div>
   )
 }

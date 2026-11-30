@@ -1,0 +1,238 @@
+import { describe, expect, it } from 'vitest'
+import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
+import {
+  buildGuidedCreateOperations,
+  buildAppendGuidedStepsOperations,
+  buildSequenceReorderOperations,
+  type GuidedCreateInput,
+} from '../src/web/components/create/create-operations'
+import { makeTask } from './factories'
+
+function ids() {
+  let next = 0
+  return () => `generated-${++next}`
+}
+
+function input(overrides: Partial<GuidedCreateInput> = {}): GuidedCreateInput {
+  return {
+    title: '买牛奶', notes: '', templateId: 'simple', steps: [], sequential: true,
+    relations: { parentId: null, dependsOnIds: [], successorIds: [], relatedIds: [] },
+    ...overrides,
+  }
+}
+
+describe('guided creation operations', () => {
+  it('creates a single general task from a title without duplicate outcome or waiting inputs', () => {
+    const created = buildGuidedCreateOperations(input(), ids())
+
+    expect(created.result).toEqual({ rootTaskId: 'generated-1', hasChildren: false })
+    expect(created.operations).toEqual([{
+      type: 'task.create',
+      input: {
+        id: 'generated-1', title: '买牛奶', description: '', nextAction: '买牛奶',
+        templateId: 'simple', parentId: null,
+      },
+    }])
+    expect(created.operations[0]).not.toHaveProperty('input.outcome')
+    expect(created.operations[0]).not.toHaveProperty('input.waitingFor')
+  })
+
+  it('creates an inherited decomposition and only adjacent sequence dependencies', () => {
+    const created = buildGuidedCreateOperations(input({
+      title: '准备周末露营', notes: '自带装备', templateId: 'development',
+      steps: [
+        { id: 'confirm', title: '确认日期' },
+        { id: 'prepare', title: '准备装备' },
+        { id: 'buy', title: '采购食物' },
+      ],
+    }), ids())
+
+    expect(created.result).toEqual({ rootTaskId: 'generated-1', hasChildren: true })
+    expect(created.operations[0]).toEqual({
+      type: 'task.create',
+      input: {
+        id: 'generated-1', title: '准备周末露营', description: '自带装备', nextAction: '',
+        templateId: 'development', parentId: null,
+      },
+    })
+    expect(created.operations.slice(1, 4).map((operation) => operation.type === 'task.create' ? {
+      id: operation.input.id,
+      parentId: operation.input.parentId,
+      templateId: operation.input.templateId,
+      title: operation.input.title,
+      nextAction: operation.input.nextAction,
+    } : null)).toEqual([
+      { id: 'confirm', parentId: 'generated-1', templateId: 'development', title: '确认日期', nextAction: '确认日期' },
+      { id: 'prepare', parentId: 'generated-1', templateId: 'development', title: '准备装备', nextAction: '准备装备' },
+      { id: 'buy', parentId: 'generated-1', templateId: 'development', title: '采购食物', nextAction: '采购食物' },
+    ])
+    expect(created.operations.slice(4)).toEqual([
+      {
+        type: 'dependency.add', predecessorId: 'confirm', successorId: 'prepare',
+        kind: 'finish-to-start', role: 'sequence', source: 'human-report',
+      },
+      {
+        type: 'dependency.add', predecessorId: 'prepare', successorId: 'buy',
+        kind: 'finish-to-start', role: 'sequence', source: 'human-report',
+      },
+    ])
+  })
+
+  it('does not create dependencies between parallel steps', () => {
+    const created = buildGuidedCreateOperations(input({
+      steps: [{ id: 'a', title: '步骤 A' }, { id: 'b', title: '步骤 B' }], sequential: false,
+    }), ids())
+    expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([])
+  })
+
+  it('keeps predecessor, successor and related directions explicit', () => {
+    const created = buildGuidedCreateOperations(input({
+      relations: {
+        parentId: 'goal', dependsOnIds: ['before'], successorIds: ['after'], relatedIds: ['reference'],
+      },
+    }), ids())
+
+    expect(created.operations.slice(1)).toEqual([
+      {
+        type: 'dependency.add', predecessorId: 'before', successorId: 'generated-1',
+        kind: 'finish-to-start', role: 'manual', source: 'human-report',
+      },
+      {
+        type: 'dependency.add', predecessorId: 'generated-1', successorId: 'after',
+        kind: 'finish-to-start', role: 'manual', source: 'human-report',
+      },
+      {
+        type: 'dependency.add', predecessorId: 'generated-1', successorId: 'reference',
+        kind: 'related', role: 'manual', source: 'human-report',
+      },
+    ])
+    expect(created.operations[0]).toMatchObject({ input: { parentId: 'goal' } })
+  })
+
+  it('rejects empty user-facing fields with direct Chinese guidance', () => {
+    expect(() => buildGuidedCreateOperations(input({ title: '  ' }), ids())).toThrow('请输入要完成的事情')
+    expect(() => buildGuidedCreateOperations(input({
+      steps: [{ id: 'a', title: '有效步骤' }, { id: 'b', title: ' ' }],
+    }), ids())).toThrow('第 2 步需要填写内容')
+  })
+})
+
+describe('continued decomposition operations', () => {
+  const sequenceSnapshot = (): WorkspaceSnapshot => ({
+    revision: 1,
+    tasks: [
+      makeTask({ id: 'parent', title: '准备露营', templateId: 'development', stageId: 'clarify' }),
+      makeTask({ id: 'old-a', parentId: 'parent', title: '确认日期', templateId: 'development', stageId: 'clarify', order: 0 }),
+      makeTask({ id: 'old-b', parentId: 'parent', title: '准备装备', templateId: 'development', stageId: 'clarify', order: 1 }),
+    ],
+    dependencies: [{
+      id: 'old-sequence', predecessorId: 'old-a', successorId: 'old-b', kind: 'finish-to-start', role: 'sequence', source: 'human-report', revision: 1,
+    }],
+    progressEntries: [],
+  })
+
+  it('appends one direct step after the existing sequence tail', () => {
+    const created = buildAppendGuidedStepsOperations(sequenceSnapshot(), 'parent', input({
+      title: '采购食物', templateId: 'simple',
+    }), ids())
+
+    expect(created.result).toEqual({ rootTaskId: 'generated-1', hasChildren: false })
+    expect(created.operations).toEqual([
+      {
+        type: 'task.create',
+        input: {
+          id: 'generated-1', title: '采购食物', description: '', nextAction: '采购食物',
+          templateId: 'development', parentId: 'parent',
+        },
+      },
+      {
+        type: 'dependency.add', predecessorId: 'old-b', successorId: 'generated-1',
+        kind: 'finish-to-start', role: 'sequence', source: 'human-report',
+      },
+    ])
+  })
+
+  it('appends multiple flat steps and connects the old tail through every new step', () => {
+    const created = buildAppendGuidedStepsOperations(sequenceSnapshot(), 'parent', input({
+      title: '采购食物', steps: [{ id: 'load', title: '装车出发' }],
+    }), ids())
+
+    expect(created.operations.filter((operation) => operation.type === 'task.create').map((operation) =>
+      operation.type === 'task.create' ? operation.input : null)).toEqual([
+      { id: 'generated-1', title: '采购食物', description: '', nextAction: '采购食物', templateId: 'development', parentId: 'parent' },
+      { id: 'load', title: '装车出发', description: '', nextAction: '装车出发', templateId: 'development', parentId: 'parent' },
+    ])
+    expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([
+      { type: 'dependency.add', predecessorId: 'old-b', successorId: 'generated-1', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+      { type: 'dependency.add', predecessorId: 'generated-1', successorId: 'load', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+    ])
+    expect(created.operations.every((operation) => operation.type !== 'task.create' || operation.input.parentId === 'parent')).toBe(true)
+  })
+
+  it('adds direct parallel steps without introducing sequence edges', () => {
+    const snapshot = sequenceSnapshot()
+    snapshot.dependencies = []
+
+    const created = buildAppendGuidedStepsOperations(snapshot, 'parent', input({
+      title: '采购食物', steps: [{ id: 'load', title: '装车出发' }],
+    }), ids())
+
+    expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([])
+    expect(created.operations.filter((operation) => operation.type === 'task.create')).toHaveLength(2)
+  })
+})
+
+describe('sequence reorder operations', () => {
+  it('reorders parallel children without changing execution semantics', () => {
+    const snapshot: WorkspaceSnapshot = {
+      revision: 0,
+      tasks: [
+        makeTask({ id: 'parent' }),
+        makeTask({ id: 'a', parentId: 'parent', order: 0 }),
+        makeTask({ id: 'b', parentId: 'parent', order: 1 }),
+        makeTask({ id: 'c', parentId: 'parent', order: 2 }),
+      ],
+      dependencies: [],
+      progressEntries: [],
+    }
+
+    expect(buildSequenceReorderOperations(snapshot, 'parent', ['b', 'a', 'c'])).toEqual([
+      { type: 'task.move', taskId: 'b', parentId: 'parent', order: 0 },
+      { type: 'task.move', taskId: 'a', parentId: 'parent', order: 1 },
+    ])
+  })
+
+  it('rewires only generated sequence edges and preserves manual and related links', () => {
+    const tasks: Task[] = [
+      makeTask({ id: 'parent' }),
+      makeTask({ id: 'a', parentId: 'parent', order: 0 }),
+      makeTask({ id: 'b', parentId: 'parent', order: 1 }),
+      makeTask({ id: 'c', parentId: 'parent', order: 2 }),
+      makeTask({ id: 'outside', title: '手工前置' }),
+    ]
+    const dependencies: Dependency[] = [
+      { id: 'sequence-ab', predecessorId: 'a', successorId: 'b', kind: 'finish-to-start', role: 'sequence', source: 'human-report', revision: 0 },
+      { id: 'sequence-bc', predecessorId: 'b', successorId: 'c', kind: 'finish-to-start', role: 'sequence', source: 'human-report', revision: 0 },
+      { id: 'manual', predecessorId: 'outside', successorId: 'a', kind: 'finish-to-start', role: 'manual', source: 'human-report', revision: 0 },
+      { id: 'related', predecessorId: 'a', successorId: 'b', kind: 'related', role: 'manual', source: 'human-report', revision: 0 },
+    ]
+    const snapshot: WorkspaceSnapshot = { revision: 0, tasks, dependencies, progressEntries: [] }
+
+    const operations = buildSequenceReorderOperations(snapshot, 'parent', ['c', 'a', 'b'])
+
+    expect(operations.filter((operation) => operation.type === 'task.move')).toEqual([
+      { type: 'task.move', taskId: 'c', parentId: 'parent', order: 0 },
+      { type: 'task.move', taskId: 'a', parentId: 'parent', order: 1 },
+      { type: 'task.move', taskId: 'b', parentId: 'parent', order: 2 },
+    ])
+    expect(operations.filter((operation) => operation.type === 'dependency.remove')).toEqual([
+      { type: 'dependency.remove', dependencyId: 'sequence-bc' },
+    ])
+    expect(operations.filter((operation) => operation.type === 'dependency.add')).toEqual([
+      { type: 'dependency.add', predecessorId: 'c', successorId: 'a', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+    ])
+    expect(operations).not.toContainEqual({ type: 'dependency.remove', dependencyId: 'sequence-ab' })
+    expect(operations).not.toContainEqual({ type: 'dependency.remove', dependencyId: 'manual' })
+    expect(operations).not.toContainEqual({ type: 'dependency.remove', dependencyId: 'related' })
+  })
+})

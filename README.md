@@ -38,6 +38,14 @@ The migration acceptance scenario can also be run on its own:
 npm test -- tests/migration-scenario.test.ts
 ```
 
+## Guided task workflow
+
+- **新建任务** asks for what needs to be done first. Notes, decomposition, ordering, and relationships are optional. Use **更多 → 新建开发任务** only for the development workflow.
+- A sequential decomposition creates real child tasks and finish-to-start dependencies in one undoable batch. Related tasks are non-blocking links. A parent remains active until all leaf steps are complete and the owner explicitly confirms it.
+- **继续拆解** appends direct sibling steps. Sequential groups connect the former tail to the new steps; parallel groups remain non-blocking. A completed or archived parent must be explicitly reopened before accepting unfinished work.
+- The Board has **阶段看板** and **依赖总览** modes. In the graph, click a node to trace it, press Enter for details, use the wheel/trackpad, +/−/0, or the toolbar to zoom/fit, drag blank space or use arrow keys to pan, and use the minimap or relation list as equivalent navigation. Explicit creation reveal overrides an offscreen saved transform; ordinary refresh/Back restores it.
+- External waiting is available from a task's **设置等待** action; advanced planning fields remain in **编辑详情**.
+
 ## Database location and backup
 
 By default, data is stored in **`data/workbench.db`**, relative to the directory from which the server is started. Set **`WORKBENCH_DB_PATH`** to use another SQLite file. Parent directories are created automatically.

@@ -1,3 +1,4 @@
+import type { Operation } from '../../shared/commands'
 import type { Task, WorkspaceSnapshot } from '../../shared/model'
 import { summarizeTaskProgress } from '../../shared/progress-summary'
 import {
@@ -8,12 +9,17 @@ import {
   formatTaskStage,
   formatTaskTitle,
 } from '../view-models/task-display'
+import type { CreateRelatedTask } from './BoardCard'
+import { buildSequenceReorderOperations } from './create/create-operations'
 
 export interface ParentRollupProps {
   task: Task
   snapshot: WorkspaceSnapshot
   now: Date
+  submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
+  submitting?: boolean
   onEditTask?: (taskId: string) => void
+  onCreateRelated?: CreateRelatedTask
 }
 
 function descendantsOf(snapshot: WorkspaceSnapshot, rootId: string): Task[] {
@@ -30,10 +36,21 @@ function descendantsOf(snapshot: WorkspaceSnapshot, rootId: string): Task[] {
   return descendants
 }
 
-export function ParentRollup({ task, snapshot, now, onEditTask }: ParentRollupProps) {
+export function ParentRollup({
+  task,
+  snapshot,
+  now,
+  submitCommand,
+  submitting = false,
+  onEditTask,
+  onCreateRelated,
+}: ParentRollupProps) {
   const title = formatTaskTitle(task)
   const summary = summarizeTaskProgress(snapshot, task.id)
   const descendants = descendantsOf(snapshot, task.id)
+  const children = snapshot.tasks
+    .filter((candidate) => candidate.parentId === task.id)
+    .sort((left, right) => left.order - right.order || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
   const distribution = new Map<string, number>()
   for (const descendant of descendants) {
     const label = formatTaskStage(descendant)
@@ -44,20 +61,49 @@ export function ParentRollup({ task, snapshot, now, onEditTask }: ParentRollupPr
     ? snapshot.tasks.find((candidate) => candidate.id === summary.nextActionTaskId) ?? null
     : null
   const evidence = summary.latestEvidence
+  const leafSteps = descendants.filter((descendant) =>
+    !snapshot.tasks.some((candidate) => candidate.parentId === descendant.id))
+  const awaitingAcceptance = task.lifecycle !== 'done' && task.lifecycle !== 'archived'
+    && leafSteps.length > 0 && leafSteps.every((leaf) => leaf.lifecycle === 'done')
+  const parentInactive = task.lifecycle === 'done' || task.lifecycle === 'archived'
+
+  const moveStep = (index: number, direction: -1 | 1) => {
+    const target = index + direction
+    if (submitting || target < 0 || target >= children.length) return
+    const ordered = [...children]
+    ;[ordered[index], ordered[target]] = [ordered[target], ordered[index]]
+    void submitCommand(
+      buildSequenceReorderOperations(snapshot, task.id, ordered.map((child) => child.id)),
+      '调整步骤顺序',
+    )
+  }
 
   return (
     <section
       className="parent-rollup"
       aria-label={`目标汇总：${title}`}
       data-rollup-task-id={task.id}
+      data-primary-task={task.id}
+      tabIndex={0}
     >
       <div className="parent-rollup-heading">
         <h4 title={title}>{title}</h4>
-        {onEditTask && (
-          <button type="button" className="secondary-button" aria-label={`查看目标：${title}`} onClick={() => onEditTask(task.id)}>
-            查看目标
-          </button>
-        )}
+        <div className="parent-rollup-heading-actions">
+          {onCreateRelated && (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={submitting || parentInactive}
+              title={parentInactive ? '父任务已完成或已归档，请先明确重开' : undefined}
+              onClick={() => onCreateRelated('child', task.id)}
+            >新建子任务</button>
+          )}
+          {onEditTask && (
+            <button type="button" className="secondary-button" aria-label={`查看目标：${title}`} onClick={() => onEditTask(task.id)}>
+              查看目标
+            </button>
+          )}
+        </div>
       </div>
       <ul className="parent-rollup-stages" aria-label={`阶段分布：${title}`}>
         {[...distribution].map(([label, count]) => <li key={label}>{label}：{count}</li>)}
@@ -68,14 +114,34 @@ export function ParentRollup({ task, snapshot, now, onEditTask }: ParentRollupPr
         <li>等待中 {summary.waiting}</li>
         <li>已阻塞 {summary.blocked}</li>
       </ul>
-      <p>{formatCriteriaProgress(summary)}</p>
-      <p className="parent-rollup-evidence">
-        最近外部证据：{evidence ? `${evidence.externalRef?.label.trim() || '未注明来源'} · ${formatEvidenceAge(evidence.observedAt, now)}` : '暂无外部证据'}
-      </p>
+      {summary.criteriaRequired > 0 && <p>{formatCriteriaProgress(summary)}</p>}
+      {evidence && (
+        <p className="parent-rollup-evidence">
+          最近外部证据：{evidence.externalRef?.label.trim() || '未注明来源'} · {formatEvidenceAge(evidence.observedAt, now)}
+        </p>
+      )}
       {evidence?.conflict && <p className="board-card-alert">证据存在冲突，需人工核对</p>}
+      {children.length > 0 && (
+        <details className="parent-rollup-step-order">
+          <summary>步骤顺序（{children.length} 项）</summary>
+          <ol className="parent-rollup-steps" aria-label={`步骤顺序：${title}`}>
+          {children.map((child, index) => (
+            <li key={child.id}>
+              {onEditTask ? (
+                <button type="button" className="parent-rollup-step-link" onClick={() => onEditTask(child.id)}>{formatTaskTitle(child)}</button>
+              ) : <span>{formatTaskTitle(child)}</span>}
+              <div className="parent-rollup-step-actions">
+                <button type="button" className="secondary-button" aria-label={`上移步骤：${formatTaskTitle(child)}`} disabled={submitting || index === 0} onClick={() => moveStep(index, -1)}>上移</button>
+                <button type="button" className="secondary-button" aria-label={`下移步骤：${formatTaskTitle(child)}`} disabled={submitting || index === children.length - 1} onClick={() => moveStep(index, 1)}>下移</button>
+              </div>
+            </li>
+          ))}
+          </ol>
+        </details>
+      )}
       {nextTask ? (
         <div className="parent-rollup-next">
-          <p title={formatNextAction(nextTask)}>{formatNextAction(nextTask)}</p>
+          {formatNextAction(nextTask) !== `下一行动：${formatTaskTitle(nextTask)}` && <p title={formatNextAction(nextTask)}>{formatNextAction(nextTask)}</p>}
           <span>{formatTaskTitle(nextTask)}</span>
           {onEditTask && (
             <button type="button" className="secondary-button" aria-label={`打开下一行动：${formatTaskTitle(nextTask)}`} onClick={() => onEditTask(nextTask.id)}>
@@ -83,11 +149,15 @@ export function ParentRollup({ task, snapshot, now, onEditTask }: ParentRollupPr
             </button>
           )}
         </div>
+      ) : awaitingAcceptance ? (
+        <p className="parent-rollup-awaiting">所有步骤已完成，待确认完成</p>
       ) : <p>下一行动：暂无可推进子任务</p>}
-      <details className="parent-rollup-details">
-        <summary>汇总详情</summary>
-        <p>{formatLatestEvidence(evidence, now)}</p>
-      </details>
+      {evidence && (
+        <details className="parent-rollup-details">
+          <summary>证据详情</summary>
+          <p>{formatLatestEvidence(evidence, now)}</p>
+        </details>
+      )}
     </section>
   )
 }

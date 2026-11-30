@@ -70,6 +70,7 @@ function copyDependency(dependency: Dependency): Dependency {
     predecessorId: dependency.predecessorId,
     successorId: dependency.successorId,
     kind: dependency.kind,
+    ...(dependency.role ? { role: dependency.role } : {}),
     source: dependency.source,
     revision: dependency.revision,
   }
@@ -150,13 +151,27 @@ export function exportMarkdown(snapshot: WorkspaceSnapshot): string {
   const tasks = snapshot.tasks.map(copyTask)
   const dependencies = snapshot.dependencies.map(copyDependency)
   const dependenciesBySuccessor = new Map<string, Dependency[]>()
+  const relatedByTask = new Map<string, Dependency[]>()
+  const addRelated = (taskId: string, dependency: Dependency) => {
+    const taskRelations = relatedByTask.get(taskId) ?? []
+    taskRelations.push(dependency)
+    relatedByTask.set(taskId, taskRelations)
+  }
   for (const dependency of dependencies) {
+    if (dependency.kind === 'related') {
+      addRelated(dependency.predecessorId, dependency)
+      addRelated(dependency.successorId, dependency)
+      continue
+    }
     const taskDependencies = dependenciesBySuccessor.get(dependency.successorId) ?? []
     taskDependencies.push(dependency)
     dependenciesBySuccessor.set(dependency.successorId, taskDependencies)
   }
   for (const taskDependencies of dependenciesBySuccessor.values()) {
     taskDependencies.sort((left, right) => compareIds(left.id, right.id))
+  }
+  for (const taskRelations of relatedByTask.values()) {
+    taskRelations.sort((left, right) => compareIds(left.id, right.id))
   }
 
   const lines = ['# Local Workbench Export', '', `- Revision: ${snapshot.revision}`, '']
@@ -174,6 +189,10 @@ export function exportMarkdown(snapshot: WorkspaceSnapshot): string {
     }
     for (const dependency of dependenciesBySuccessor.get(task.id) ?? []) {
       lines.push(`- Depends on: ${escapeMarkdown(dependency.predecessorId)}`)
+    }
+    for (const dependency of relatedByTask.get(task.id) ?? []) {
+      const relatedId = dependency.predecessorId === task.id ? dependency.successorId : dependency.predecessorId
+      lines.push(`- Related to: ${escapeMarkdown(relatedId)}`)
     }
     if (task.criteria.length > 0) {
       lines.push('', '**Completion criteria**')

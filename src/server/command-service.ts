@@ -70,9 +70,30 @@ function requiredCriteriaSatisfied(task: Task): boolean {
   return task.criteria.every((criterion) => !criterion.required || criterion.satisfied)
 }
 
-function assertAcyclicDependencies(dependencies: Dependency[]): void {
+function assertAllLeafStepsComplete(tasks: Task[], task: Task): void {
+  const pending = tasks.filter((candidate) => candidate.parentId === task.id).map((candidate) => candidate.id)
+  const visited = new Set<string>([task.id])
+  while (pending.length > 0) {
+    const currentId = pending.pop()!
+    if (visited.has(currentId)) continue
+    visited.add(currentId)
+    const children = tasks.filter((candidate) => candidate.parentId === currentId)
+    if (children.length > 0) {
+      pending.push(...children.map((candidate) => candidate.id))
+      continue
+    }
+    const leaf = tasks.find((candidate) => candidate.id === currentId)
+    if (leaf && leaf.lifecycle !== 'done') {
+      throw new ValidationError('A parent task cannot be completed while leaf steps are unfinished')
+    }
+  }
+}
+
+function assertAcyclicDependencies(dependencies: Dependency[], tasks: Task[]): void {
+  const taskLabel = (taskId: string) => tasks.find((task) => task.id === taskId)?.title.trim() || taskId
   const successors = new Map<string, string[]>()
   for (const dependency of dependencies) {
+    if (dependency.kind === 'related') continue
     const taskSuccessors = successors.get(dependency.predecessorId) ?? []
     taskSuccessors.push(dependency.successorId)
     successors.set(dependency.predecessorId, taskSuccessors)
@@ -80,11 +101,18 @@ function assertAcyclicDependencies(dependencies: Dependency[]): void {
 
   const visiting = new Set<string>()
   const visited = new Set<string>()
+  const path: string[] = []
   const visit = (taskId: string): void => {
-    if (visiting.has(taskId)) throw new ValidationError('Dependencies cannot contain a cycle')
+    if (visiting.has(taskId)) {
+      const start = path.indexOf(taskId)
+      const cycle = [...path.slice(Math.max(0, start)), taskId]
+      throw new ValidationError(`依赖会形成循环：${cycle.map(taskLabel).join(' → ')}。请移除其中一条关系后重试。`)
+    }
     if (visited.has(taskId)) return
     visiting.add(taskId)
+    path.push(taskId)
     for (const successorId of successors.get(taskId) ?? []) visit(successorId)
+    path.pop()
     visiting.delete(taskId)
     visited.add(taskId)
   }
@@ -274,7 +302,10 @@ export class CommandService {
       }
       if (input.parentId === id) throw new ValidationError('A task cannot parent itself')
       if (input.originTaskId === id) throw new ValidationError('A task cannot originate from itself')
-      if (input.parentId != null) requireTask(input.parentId)
+      const parent = input.parentId != null ? requireTask(input.parentId) : null
+      if (parent && (parent.lifecycle === 'done' || parent.lifecycle === 'archived')) {
+        throw new ValidationError(`父任务“${parent.title.trim() || parent.id}”已完成或已归档；请先明确重开父任务，再添加未完成步骤。`)
+      }
       if (input.originTaskId != null) requireTask(input.originTaskId)
 
       const {
@@ -344,6 +375,13 @@ export class CommandService {
         visited.add(ancestorId)
         ancestorId = requireTask(ancestorId).parentId
       }
+      if (operation.parentId !== null && operation.parentId !== task.parentId
+        && task.lifecycle !== 'done' && task.lifecycle !== 'archived') {
+        const parent = requireTask(operation.parentId)
+        if (parent.lifecycle === 'done' || parent.lifecycle === 'archived') {
+          throw new ValidationError(`父任务“${parent.title.trim() || parent.id}”已完成或已归档；请先明确重开父任务，再移入未完成工作。`)
+        }
+      }
       recordTask(task, (draftTask) => {
         draftTask.parentId = operation.parentId
         draftTask.order = operation.order
@@ -405,6 +443,7 @@ export class CommandService {
             throw new PermissionDenied('Only the local owner may complete a task')
           }
           const task = requireTask(operation.taskId)
+          assertAllLeafStepsComplete(draft.tasks, task)
           const currentStage = getWorkflow(task.templateId).stages.find(
             (stage) => stage.id === task.stageId,
           )
@@ -508,21 +547,46 @@ export class CommandService {
           break
         }
         case 'dependency.add': {
-          requireTask(operation.predecessorId)
-          requireTask(operation.successorId)
-          if (operation.predecessorId === operation.successorId) {
-            throw new ValidationError('A task cannot depend on itself')
+          const predecessor = draft.tasks.find((task) => task.id === operation.predecessorId)
+          const successor = draft.tasks.find((task) => task.id === operation.successorId)
+          if (!predecessor || !successor) {
+            const missingId = predecessor ? operation.successorId : operation.predecessorId
+            throw new ValidationError(`所选关系任务已不存在：${missingId}。请刷新后重新选择。`)
           }
-          if (draft.dependencies.some((dependency) =>
-            dependency.predecessorId === operation.predecessorId
-            && dependency.successorId === operation.successorId)) {
-            throw new ValidationError('Dependency already exists')
+          const predecessorTitle = predecessor.title.trim() || predecessor.id
+          const successorTitle = successor.title.trim() || successor.id
+          if (operation.predecessorId === operation.successorId) {
+            throw new ValidationError(`任务“${predecessorTitle}”不能依赖或关联自身，请移除这条关系。`)
+          }
+          const kind = operation.kind ?? 'finish-to-start'
+          if (kind === 'related' && operation.role === 'sequence') {
+            throw new ValidationError('A related link cannot be a sequence edge')
+          }
+          if (draft.dependencies.some((dependency) => {
+            if (dependency.kind !== kind) return false
+            if (kind === 'related') {
+              return (dependency.predecessorId === operation.predecessorId
+                  && dependency.successorId === operation.successorId)
+                || (dependency.predecessorId === operation.successorId
+                  && dependency.successorId === operation.predecessorId)
+            }
+            return dependency.predecessorId === operation.predecessorId
+              && dependency.successorId === operation.successorId
+          })) {
+            if (kind === 'related') {
+              const titles = [predecessor, successor]
+                .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+                .map((task) => task.title.trim() || task.id)
+              throw new ValidationError(`任务“${titles[0]}”与“${titles[1]}”已经关联，请移除重复选择。`)
+            }
+            throw new ValidationError(`依赖关系“${successorTitle} 依赖于 ${predecessorTitle}”已经存在，请移除重复选择。`)
           }
           const dependency: Dependency = {
             id: this.createId('dependency'),
             predecessorId: operation.predecessorId,
             successorId: operation.successorId,
-            kind: 'finish-to-start',
+            kind,
+            ...(operation.role ? { role: operation.role } : {}),
             source: operation.source,
             revision,
           }
@@ -530,7 +594,7 @@ export class CommandService {
             throw new ValidationError(`Dependency already exists: ${dependency.id}`)
           }
           draft.dependencies.push(dependency)
-          assertAcyclicDependencies(draft.dependencies)
+          assertAcyclicDependencies(draft.dependencies, draft.tasks)
           recordDependency(dependency.id, null, dependency)
           break
         }

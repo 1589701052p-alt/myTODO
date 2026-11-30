@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import type { Operation } from '../../../shared/commands'
 import type { ExternalRef, Task } from '../../../shared/model'
-import { getWorkflow } from '../../../shared/workflows'
+import { getStageRank, getWorkflow } from '../../../shared/workflows'
 import type { WorkspaceAction } from '../../workspace/types'
+import { confirmBlockedException } from '../../confirm-blocked-action'
 import {
   buildEvidenceOperation,
   buildProgressOperation,
@@ -19,6 +20,7 @@ export interface QuickActionsProps {
   action: Exclude<WorkspaceAction, 'details'>
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
   submitting: boolean
+  blocked?: boolean
   onCancel: () => void
   onSaved: () => void
   onDirtyChange: (dirty: boolean) => void
@@ -34,7 +36,7 @@ function StageOptions({ task }: { task: Task }) {
 }
 
 function ProgressForm(props: ActionFormProps) {
-  const { task, submitCommand, submitting, onDirtyChange, registerForm, headingId } = props
+  const { task, submitCommand, submitting, blocked = false, onDirtyChange, registerForm, headingId } = props
   const [summary, setSummary] = useState('')
   const [stageId, setStageId] = useState(task.stageId)
   const [stageTouched, setStageTouched] = useState(false)
@@ -60,6 +62,9 @@ function ProgressForm(props: ActionFormProps) {
       setError('汇报说明不能为空。')
       return
     }
+    if (moveToStage
+      && getStageRank(task.templateId, stageId) > getStageRank(task.templateId, task.stageId)
+      && !confirmBlockedException('推进', blocked)) return
     const operation = buildProgressOperation(task.id, { summary, stageId, moveToStage })
     if (await submit([operation], '提交人工阶段汇报')) {
       setSummary('')
@@ -102,13 +107,18 @@ function ProgressForm(props: ActionFormProps) {
   )
 }
 
+function localDateInput(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
 function localDateTimeInput(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 function EvidenceForm(props: ActionFormProps) {
-  const { task, submitCommand, submitting, onDirtyChange, registerForm } = props
+  const { task, submitCommand, submitting, blocked = false, onDirtyChange, registerForm } = props
   const [summary, setSummary] = useState('')
   const [label, setLabel] = useState('')
   const [kind, setKind] = useState<ExternalRef['kind']>('ci')
@@ -159,6 +169,9 @@ function EvidenceForm(props: ActionFormProps) {
       setError('证据观察时间无效，请填写有效时间。')
       return
     }
+    if (moveToStage
+      && getStageRank(task.templateId, stageId) > getStageRank(task.templateId, task.stageId)
+      && !confirmBlockedException('推进', blocked)) return
     if (await submit([operation], '提交外部证据')) {
       setSummary('')
       setLabel('')
@@ -201,7 +214,12 @@ function EvidenceForm(props: ActionFormProps) {
 function WaitingForm(props: ActionFormProps) {
   const { task, submitCommand, submitting, onDirtyChange, registerForm } = props
   const [openingTask, setOpeningTask] = useState(() => structuredClone(task))
-  const [draft, setDraft] = useState<EditorDraft>(() => makeEditorDraft(task))
+  const [draft, setDraft] = useState<EditorDraft>(() => {
+    const initial = makeEditorDraft(task)
+    if (!task.waitingFor) initial.waitingSince = localDateInput(new Date())
+    return initial
+  })
+  const initialDraft = useRef(structuredClone(draft))
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
@@ -210,8 +228,8 @@ function WaitingForm(props: ActionFormProps) {
   const hasWaiting = hasWaitingInput(draft)
 
   useEffect(() => {
-    onDirtyChange(operations.length > 0)
-  }, [operations.length, onDirtyChange])
+    onDirtyChange(JSON.stringify(draft) !== JSON.stringify(initialDraft.current))
+  }, [draft, onDirtyChange])
 
   const update = (key: keyof Pick<EditorDraft, 'waitingPerson' | 'waitingSince' | 'waitingNextFollowUp' | 'waitingNote'>, value: string) => {
     setDraft((current) => ({ ...current, [key]: value }))
@@ -237,6 +255,8 @@ function WaitingForm(props: ActionFormProps) {
       const update = operations.find((operation) => operation.type === 'task.update')
       if (update?.type === 'task.update') Object.assign(nextOpening, update.patch)
       setOpeningTask(nextOpening)
+      initialDraft.current = structuredClone(draft)
+      onDirtyChange(false)
       setNotice('等待与跟进已更新。')
       props.onSaved()
     }
@@ -244,10 +264,12 @@ function WaitingForm(props: ActionFormProps) {
 
   return (
     <form ref={registerForm} className="inspector-action-form" noValidate={hasWaiting} onSubmit={(event) => { void save(event) }}>
-      <label>等待对象<input required={hasWaiting} autoFocus disabled={controlsDisabled} value={draft.waitingPerson} onChange={(event) => update('waitingPerson', event.target.value)} /></label>
+      <p className="inspector-field-help">只用于等待系统外的人或事，例如等待客户回复或物品送达；系统内任务请建立依赖。</p>
+      <label>等待对象<input required={hasWaiting} autoFocus disabled={controlsDisabled} value={draft.waitingPerson} onChange={(event) => update('waitingPerson', event.target.value)} placeholder="等待谁或什么" /></label>
       <label>等待开始<input type="date" required={hasWaiting} disabled={controlsDisabled} value={draft.waitingSince} onChange={(event) => update('waitingSince', event.target.value)} /></label>
       <label>下次跟进<input type="date" disabled={controlsDisabled} value={draft.waitingNextFollowUp} onChange={(event) => update('waitingNextFollowUp', event.target.value)} /></label>
-      <label>等待说明<textarea disabled={controlsDisabled} value={draft.waitingNote} onChange={(event) => update('waitingNote', event.target.value)} /></label>
+      <p className="inspector-field-help">下次跟进用于提醒你再次确认，不会自动完成任务。</p>
+      <label>等待说明（可选）<textarea aria-label="等待说明" disabled={controlsDisabled} value={draft.waitingNote} onChange={(event) => update('waitingNote', event.target.value)} /></label>
       <p className="inspector-field-help">清空全部等待字段后保存，即可解除外部等待。</p>
       {error && <p className="field-error" role="alert">{error}</p>}
       {notice && <p className="inspector-notice" role="status">{notice}</p>}

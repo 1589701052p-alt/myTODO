@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { Operation } from '../../../shared/commands'
+import { getAvailability } from '../../../shared/availability'
 import type { Task, WorkspaceSnapshot } from '../../../shared/model'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
 import { formatTaskTitle } from '../../view-models/task-display'
@@ -8,6 +9,7 @@ import type { WorkspaceAction } from '../../workspace/types'
 import type { WorkspaceSelectionGuard } from '../../workspace/WorkspaceContext'
 import { acquireScrollLock } from '../../workspace/scroll-lock'
 import { useMediaQuery } from '../../workspace/use-media-query'
+import type { CreateRelatedTask } from '../BoardCard'
 import { InspectorActivity } from './InspectorActivity'
 import { InspectorOverview } from './InspectorOverview'
 import { InspectorProgress } from './InspectorProgress'
@@ -27,6 +29,7 @@ export interface TaskInspectorProps {
   obscured?: boolean
   onSelectTask: (taskId: string) => void
   onShowHistory: () => void
+  onCreateRelated?: CreateRelatedTask
   registerSelectionGuard?: (guard: WorkspaceSelectionGuard) => () => void
 }
 
@@ -48,6 +51,7 @@ export function TaskInspector({
   obscured = false,
   onSelectTask,
   onShowHistory,
+  onCreateRelated,
   registerSelectionGuard,
 }: TaskInspectorProps) {
   const [dirty, setDirty] = useState(false)
@@ -265,6 +269,7 @@ export function TaskInspector({
                 action={activeAction}
                 submitCommand={submitCommand}
                 submitting={submitting}
+                blocked={getAvailability(snapshot, task.id).status === 'blocked'}
                 onCancel={() => changeAction(null)}
                 onSaved={() => handleSaved(task.id, activeAction)}
                 onDirtyChange={setDirty}
@@ -291,9 +296,19 @@ export function TaskInspector({
                   summary={summary}
                   submitCommand={submitCommand}
                   submitting={submitting}
+                  blocked={getAvailability(snapshot, task.id).status === 'blocked'}
                   onDirtyChange={setDirty}
                 />
-                <InspectorRelations snapshot={snapshot} task={task} onSelectTask={onSelectTask} />
+                <InspectorRelations
+                  snapshot={snapshot}
+                  task={task}
+                  onSelectTask={onSelectTask}
+                  onCreateRelated={onCreateRelated}
+                  submitting={submitting}
+                  onRemoveRelation={(dependencyId) => {
+                    void submitCommand([{ type: 'dependency.remove', dependencyId }], '移除任务关系')
+                  }}
+                />
                 <InspectorActivity task={task} entries={entries} onShowHistory={onShowHistory} />
               </>
             )}

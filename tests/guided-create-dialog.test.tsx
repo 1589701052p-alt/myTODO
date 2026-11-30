@@ -1,0 +1,451 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import App from '../src/web/App'
+import { executeCommand, getChangeSets, getSnapshot } from '../src/web/api'
+import { GuidedCreateDialog } from '../src/web/components/create/GuidedCreateDialog'
+import { CommandService } from '../src/server/command-service'
+import { HUMAN_ACTOR, type WorkspaceSnapshot } from '../src/shared/model'
+import { getAvailability } from '../src/shared/availability'
+import { makeTask } from './factories'
+import { MemoryStore } from './harness'
+
+vi.mock('../src/web/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/web/api')>()
+  return { ...actual, getSnapshot: vi.fn(), executeCommand: vi.fn(), getChangeSets: vi.fn() }
+})
+
+const getSnapshotMock = vi.mocked(getSnapshot)
+const executeCommandMock = vi.mocked(executeCommand)
+const getChangeSetsMock = vi.mocked(getChangeSets)
+const emptySnapshot: WorkspaceSnapshot = { revision: 0, tasks: [], dependencies: [], progressEntries: [] }
+
+function dialog(onSubmit = vi.fn().mockResolvedValue(true), onClose = vi.fn()) {
+  return {
+    onSubmit,
+    onClose,
+    ...render(<GuidedCreateDialog
+      snapshot={emptySnapshot}
+      templateId="simple"
+      onSubmit={onSubmit}
+      onClose={onClose}
+    />),
+  }
+}
+
+beforeEach(() => {
+  getSnapshotMock.mockReset()
+  executeCommandMock.mockReset()
+  getChangeSetsMock.mockReset().mockResolvedValue([])
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  window.history.replaceState(null, '', '/')
+})
+
+describe('GuidedCreateDialog', () => {
+  it('asks only for the task initially and focuses the name without legacy fields', () => {
+    dialog()
+
+    expect(screen.getByRole('dialog', { name: '新建任务' })).toBeInTheDocument()
+    expect(screen.getByLabelText('要做什么？')).toHaveFocus()
+    expect(screen.queryByLabelText('期待结果')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('下一行动')).not.toBeInTheDocument()
+    expect(screen.queryByText('外部等待')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('工作流')).not.toBeInTheDocument()
+  })
+
+  it('guides decomposition and supports keyboard-accessible step reordering', async () => {
+    const user = userEvent.setup()
+    dialog()
+
+    await user.click(screen.getByRole('button', { name: '拆解这个任务' }))
+    await user.type(screen.getByLabelText('第 1 步内容'), '确认日期')
+    await user.click(screen.getByRole('button', { name: '添加一步' }))
+    await user.type(screen.getByLabelText('第 2 步内容'), '准备装备')
+    await user.click(screen.getByRole('button', { name: '上移第 2 步' }))
+
+    expect(screen.getByLabelText('第 1 步内容')).toHaveValue('准备装备')
+    expect(screen.getByLabelText('第 2 步内容')).toHaveValue('确认日期')
+    expect(screen.getByLabelText('按顺序执行')).toBeChecked()
+  })
+
+  it('protects a dirty draft on cancel and keeps it after a failed submit', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const onSubmit = vi.fn().mockResolvedValue(false)
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    dialog(onSubmit, onClose)
+
+    await user.type(screen.getByLabelText('要做什么？'), '准备露营')
+    await user.type(screen.getByLabelText('补充说明（可选）'), '和朋友一起')
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(onClose).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('创建失败，已保留当前内容')
+    expect(screen.getByLabelText('要做什么？')).toHaveValue('准备露营')
+    expect(screen.getByLabelText('补充说明（可选）')).toHaveValue('和朋友一起')
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(confirm).toHaveBeenCalledTimes(2)
+  })
+
+  it('inherits the workflow whenever a parent is selected manually', async () => {
+    const parent = makeTask({ id: 'development-parent', title: '开发目标', templateId: 'development', stageId: 'clarify' })
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const user = userEvent.setup()
+    render(<GuidedCreateDialog
+      snapshot={{ ...emptySnapshot, tasks: [parent] }}
+      templateId="simple"
+      onSubmit={onSubmit}
+      onClose={vi.fn()}
+    />)
+
+    await user.click(screen.getByRole('button', { name: '连接其他任务' }))
+    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), parent.id)
+    await user.type(screen.getByLabelText('要做什么？'), '实现接口')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      templateId: 'development', relations: expect.objectContaining({ parentId: parent.id }),
+    }))
+  })
+
+  it('traps Tab, supports Escape/backdrop dismissal and ignores composing Escape', async () => {
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    dialog(vi.fn().mockResolvedValue(true), onClose)
+    const close = screen.getByRole('button', { name: '关闭新建任务' })
+    const submit = screen.getByRole('button', { name: '创建并查看' })
+
+    submit.focus()
+    await user.tab()
+    expect(close).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(submit).toHaveFocus()
+    fireEvent.keyDown(screen.getByLabelText('要做什么？'), { key: 'Escape', isComposing: true })
+    expect(onClose).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+    await user.click(document.querySelector('.guided-create-backdrop')!)
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('restores the pre-modal trigger focus on unmount', async () => {
+    const trigger = document.createElement('button')
+    trigger.textContent = '新建触发器'
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const view = render(<GuidedCreateDialog
+      snapshot={emptySnapshot}
+      templateId="simple"
+      onSubmit={vi.fn().mockResolvedValue(true)}
+      onClose={vi.fn()}
+    />)
+    expect(screen.getByLabelText('要做什么？')).toHaveFocus()
+
+    view.unmount()
+    expect(trigger).toHaveFocus()
+    trigger.remove()
+  })
+
+  it('freezes title, steps and relations while submission is pending', async () => {
+    let settle!: (value: boolean) => void
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => { settle = resolve }))
+    const onClose = vi.fn()
+    const existing = makeTask({ id: 'existing', title: '已有任务' })
+    const user = userEvent.setup()
+    render(<GuidedCreateDialog
+      snapshot={{ ...emptySnapshot, tasks: [existing] }}
+      templateId="simple"
+      onSubmit={onSubmit}
+      onClose={onClose}
+    />)
+    await user.type(screen.getByLabelText('要做什么？'), '提交时标题')
+    await user.click(screen.getByRole('button', { name: '拆解这个任务' }))
+    await user.type(screen.getByLabelText('第 1 步内容'), '提交时步骤')
+    await user.click(screen.getByRole('button', { name: '连接其他任务' }))
+    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'existing')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+
+    const title = screen.getByLabelText('要做什么？')
+    const step = screen.getByLabelText('第 1 步内容')
+    const relation = screen.getByLabelText('该任务依赖于')
+    expect(title).toBeDisabled()
+    expect(step).toBeDisabled()
+    expect(relation).toBeDisabled()
+    expect(screen.getByRole('button', { name: '添加一步' })).toBeDisabled()
+    await user.type(title, '不应被丢弃的后续编辑')
+    expect(title).toHaveValue('提交时标题')
+    settle(true)
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+  })
+
+  it('suppresses a duplicate submit while the first creation is pending', async () => {
+    let settle: ((value: boolean) => void) | undefined
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => { settle = resolve }))
+    const user = userEvent.setup()
+    dialog(onSubmit)
+    await user.type(screen.getByLabelText('要做什么？'), '只创建一次')
+
+    const submit = screen.getByRole('button', { name: '创建并查看' })
+    await user.click(submit)
+    expect(submit).toBeDisabled()
+    await user.click(submit)
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    settle!(false)
+    await waitFor(() => expect(submit).toBeEnabled())
+  })
+})
+
+describe('guided creation in App', () => {
+  function appWith(tasks = [] as ReturnType<typeof makeTask>[]) {
+    const store = new MemoryStore(tasks)
+    const service = new CommandService(store)
+    getSnapshotMock.mockImplementation(async () => store.read())
+    executeCommandMock.mockImplementation(async (envelope) => {
+      const result = service.execute(HUMAN_ACTOR, envelope)
+      return { result, snapshot: store.read() }
+    })
+    return store
+  }
+
+  it('creates a general task through the real command path and locates it on the board', async () => {
+    const store = appWith()
+    const user = userEvent.setup()
+    render(<App />)
+    const actions = document.querySelector<HTMLElement>('.view-actions')
+    await screen.findByText('当前快照版本：0，共 0 项任务')
+    const initialHeight = actions?.getBoundingClientRect().height
+
+    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await user.type(screen.getByLabelText('要做什么？'), '买牛奶')
+    expect(actions?.getBoundingClientRect().height).toBe(initialHeight)
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+
+    expect(await screen.findByRole('heading', { name: '看板', level: 2 })).toBeInTheDocument()
+    expect(store.read().tasks).toHaveLength(1)
+    expect(store.read().tasks[0]).toMatchObject({ title: '买牛奶', templateId: 'simple', nextAction: '买牛奶' })
+    await waitFor(() => expect(document.querySelector('.board-card.is-selected')).toHaveAttribute('data-task-id', store.read().tasks[0].id))
+    expect(screen.getByText('已创建“买牛奶”，已在看板中定位')).toBeInTheDocument()
+  })
+
+  it('keeps the development entry and creates sequential children in one atomic changeset', async () => {
+    const store = appWith()
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 0 项任务')
+
+    await user.click(screen.getByRole('button', { name: /选择新建任务类型/ }))
+    await user.click(screen.getByRole('menuitem', { name: '新建开发任务' }))
+    await user.type(screen.getByLabelText('要做什么？'), '准备周末露营')
+    await user.click(screen.getByRole('button', { name: '拆解这个任务' }))
+    await user.type(screen.getByLabelText('第 1 步内容'), '确认日期')
+    await user.click(screen.getByRole('button', { name: '添加一步' }))
+    await user.type(screen.getByLabelText('第 2 步内容'), '准备装备')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+
+    await screen.findByRole('heading', { name: '看板', level: 2 })
+    await waitFor(() => expect(store.read().tasks).toHaveLength(3))
+    expect(store.read().tasks.every((task) => task.templateId === 'development')).toBe(true)
+    expect(store.read().dependencies).toHaveLength(1)
+    expect(store.read().dependencies[0]).toMatchObject({ kind: 'finish-to-start', role: 'sequence' })
+    const snapshot = store.read()
+    const parent = snapshot.tasks.find((task) => task.parentId === null)!
+    const children = snapshot.tasks.filter((task) => task.parentId === parent.id)
+    expect(getAvailability(snapshot, children[0].id).status).toBe('ready')
+    expect(getAvailability(snapshot, children[1].id).status).toBe('blocked')
+    expect(store.listChangeSets()).toHaveLength(1)
+    expect(await screen.findByRole('complementary', { name: `任务检查器：${parent.title}` })).toBeInTheDocument()
+  })
+
+  it('treats Board workflow filters as creation visibility and clears them only on request', async () => {
+    const existing = makeTask({ id: 'development-existing', title: '既有开发任务', templateId: 'development', stageId: 'clarify' })
+    const store = appWith([existing])
+    window.history.replaceState(null, '', '/?view=board')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 1 项任务')
+    await user.selectOptions(screen.getByLabelText('按工作流筛选'), 'development')
+
+    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await user.type(screen.getByLabelText('要做什么？'), '普通生活任务')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+
+    expect(await screen.findByText('已创建，但当前搜索或筛选隐藏了它')).toBeInTheDocument()
+    expect(screen.getByLabelText('按工作流筛选')).toHaveValue('development')
+    expect(screen.queryByRole('article', { name: '任务卡片：普通生活任务' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '清除筛选并查看' }))
+    expect(screen.getByLabelText('按工作流筛选')).toHaveValue('all')
+    expect(await screen.findByRole('article', { name: '任务卡片：普通生活任务' })).toBeInTheDocument()
+    expect(store.read().tasks).toHaveLength(2)
+  })
+
+  it('treats a Board target filter as creation visibility and restores it explicitly', async () => {
+    const parent = makeTask({ id: 'goal', title: '唯一目标' })
+    const child = makeTask({ id: 'goal-child', parentId: 'goal', title: '目标内步骤' })
+    const store = appWith([parent, child])
+    window.history.replaceState(null, '', '/?view=board')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 2 项任务')
+    await user.selectOptions(screen.getByLabelText('按目标筛选'), 'goal')
+
+    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await user.type(screen.getByLabelText('要做什么？'), '目标外任务')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+
+    expect(await screen.findByText('已创建，但当前搜索或筛选隐藏了它')).toBeInTheDocument()
+    expect(screen.getByLabelText('按目标筛选')).toHaveValue('goal')
+    await user.click(screen.getByRole('button', { name: '清除筛选并查看' }))
+    expect(screen.getByLabelText('按目标筛选')).toHaveValue('all')
+    expect(await screen.findByRole('article', { name: '任务卡片：目标外任务' })).toBeInTheDocument()
+    expect(store.read().tasks).toHaveLength(3)
+  })
+
+  it('continues decomposition as flat sequential steps in one real command batch', async () => {
+    const store = appWith()
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 0 项任务')
+    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await user.type(screen.getByLabelText('要做什么？'), '准备周末露营')
+    await user.click(screen.getByRole('button', { name: '拆解这个任务' }))
+    await user.type(screen.getByLabelText('第 1 步内容'), '确认日期')
+    await user.click(screen.getByRole('button', { name: '添加一步' }))
+    await user.type(screen.getByLabelText('第 2 步内容'), '准备装备')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+    await screen.findByText(/已创建“准备周末露营”/)
+
+    const beforeContinuation = store.listChangeSets().length
+    await user.click(screen.getByRole('button', { name: '继续拆解' }))
+    const continuation = screen.getByRole('dialog', { name: /继续拆解/ })
+    await user.type(within(continuation).getByLabelText('要做什么？'), '采购食物')
+    await user.click(within(continuation).getByRole('button', { name: '再添加后续步骤' }))
+    await user.type(within(continuation).getByLabelText('第 1 步内容'), '装车出发')
+    await user.click(within(continuation).getByRole('button', { name: '追加步骤' }))
+
+    await waitFor(() => expect(store.read().tasks).toHaveLength(5))
+    const current = store.read()
+    const parent = current.tasks.find((task) => task.title === '准备周末露营')!
+    const oldTail = current.tasks.find((task) => task.title === '准备装备')!
+    const firstNew = current.tasks.find((task) => task.title === '采购食物')!
+    const secondNew = current.tasks.find((task) => task.title === '装车出发')!
+    expect([firstNew, secondNew].every((task) => task.parentId === parent.id)).toBe(true)
+    expect(current.dependencies).toEqual(expect.arrayContaining([
+      expect.objectContaining({ predecessorId: oldTail.id, successorId: firstNew.id, role: 'sequence' }),
+      expect.objectContaining({ predecessorId: firstNew.id, successorId: secondNew.id, role: 'sequence' }),
+    ]))
+    expect(current.dependencies).toHaveLength(3)
+    expect(store.listChangeSets()).toHaveLength(beforeContinuation + 1)
+  })
+
+  it('shows the real task-level cycle error inside the modal and preserves the draft atomically', async () => {
+    const a = makeTask({ id: 'a', title: '确认日期' })
+    const b = makeTask({ id: 'b', title: '准备装备' })
+    const store = appWith([a, b])
+    new CommandService(store).execute(HUMAN_ACTOR, {
+      expectedRevision: 0,
+      operations: [{ type: 'dependency.add', predecessorId: 'a', successorId: 'b', kind: 'finish-to-start', source: 'human-report' }],
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：1，共 2 项任务')
+
+    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await user.type(screen.getByLabelText('要做什么？'), '采购食物')
+    await user.click(screen.getByRole('button', { name: '连接其他任务' }))
+    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'b')
+    await user.selectOptions(screen.getByLabelText('另一任务依赖于该任务'), 'a')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+
+    const alert = await within(screen.getByRole('dialog', { name: '新建任务' })).findByRole('alert')
+    expect(alert).toHaveTextContent('循环')
+    expect(alert).toHaveTextContent('确认日期')
+    expect(alert).toHaveTextContent('准备装备')
+    expect(alert).toHaveTextContent('移除')
+    expect(alert).not.toHaveTextContent('请检查反馈后重试')
+    expect(screen.getByLabelText('要做什么？')).toHaveValue('采购食物')
+    expect(store.read().tasks).toHaveLength(2)
+    expect(store.read().dependencies).toHaveLength(1)
+  })
+
+  it('restores the stable menu toggle after cancelling a development-menu creation', async () => {
+    appWith()
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 0 项任务')
+    const toggle = screen.getByRole('button', { name: /选择新建任务类型/ })
+
+    await user.click(toggle)
+    await user.click(screen.getByRole('menuitem', { name: '新建开发任务' }))
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(toggle).toHaveFocus()
+  })
+
+  it('returns to the logical parent when a continued-decomposition invoker disappears', async () => {
+    const store = appWith()
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 0 项任务')
+    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await user.type(screen.getByLabelText('要做什么？'), '焦点父任务')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+    await screen.findByText(/已创建“焦点父任务”/)
+    const parentId = store.read().tasks[0].id
+
+    await user.click(screen.getByRole('button', { name: '继续拆解' }))
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.querySelector(`[data-primary-task="${parentId}"]`)).toHaveFocus()
+  })
+
+  it('focuses the created successor when an Inspector invoker is unmounted after success', async () => {
+    const original = makeTask({ id: 'original', title: '原任务' })
+    const store = appWith([original])
+    window.history.replaceState(null, '', '/?view=board')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 1 项任务')
+    await user.click(screen.getByRole('button', { name: '打开任务：原任务' }))
+    await user.click(screen.getByRole('button', { name: '取消编辑' }))
+    const inspector = screen.getByRole('complementary', { name: '任务检查器：原任务' })
+    await user.click(within(inspector).getByRole('button', { name: '新建后续任务' }))
+    await user.type(screen.getByLabelText('要做什么？'), '新后续')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+
+    await waitFor(() => expect(store.read().tasks).toHaveLength(2))
+    const created = store.read().tasks.find((task) => task.title === '新后续')!
+    const card = await screen.findByRole('article', { name: '任务卡片：新后续' })
+    expect(card).toHaveAttribute('data-primary-task', created.id)
+    await waitFor(() => expect(card).toHaveFocus())
+  })
+
+  it('preserves filters when a new task is hidden and clears them only on request', async () => {
+    const existing = makeTask({ id: 'existing', title: '已有任务' })
+    const store = appWith([existing])
+    window.history.replaceState(null, '', '/?q=完全不存在')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 1 项任务')
+
+    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await user.type(screen.getByLabelText('要做什么？'), '新任务')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+
+    expect(await screen.findByText('已创建，但当前搜索或筛选隐藏了它')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '执行清单', level: 2 })).toBeInTheDocument()
+    expect(new URL(window.location.href).searchParams.get('q')).toBe('完全不存在')
+    await user.click(screen.getByRole('button', { name: '清除筛选并查看' }))
+    expect(await screen.findByRole('heading', { name: '看板', level: 2 })).toBeInTheDocument()
+    expect(new URL(window.location.href).searchParams.get('q')).toBeNull()
+    expect(store.read().tasks).toHaveLength(2)
+  })
+})

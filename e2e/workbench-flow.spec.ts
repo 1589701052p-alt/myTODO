@@ -48,21 +48,29 @@ async function createThroughUi(page: Page, input: {
   plannedStart: string
   plannedEnd: string
 }): Promise<void> {
-  await page.getByRole('button', { name: '新建任务', exact: true }).click()
-  const editor = page.getByRole('region', { name: '新建任务编辑器' })
-  await expect(editor).toBeVisible()
-  await editor.getByLabel('任务标题').fill(input.title)
-  await editor.getByLabel('工作流').selectOption('development')
-  await editor.getByLabel('任务描述').fill('由真实系统 Chrome 创建并通过 HTTP CommandService 持久化。')
-  await editor.getByLabel('期望结果').fill('真实任务、依赖、证据、历史和撤销在刷新后保持一致。')
-  await editor.getByLabel('下一行动', { exact: true }).fill(input.nextAction)
-  await editor.getByLabel('计划开始', { exact: true }).fill(input.plannedStart)
-  await editor.getByLabel('计划结束', { exact: true }).fill(input.plannedEnd)
+  await page.getByRole('button', { name: /选择新建任务类型/ }).click()
+  await page.getByRole('menuitem', { name: '新建开发任务' }).click()
+  const dialog = page.getByRole('dialog', { name: '新建开发任务' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel('要做什么？').fill(input.title)
+  await dialog.getByLabel('补充说明（可选）').fill('由真实系统 Chrome 创建并通过 HTTP CommandService 持久化。')
   const saved = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
-  await editor.getByRole('button', { name: '保存修改', exact: true }).click()
+  await dialog.getByRole('button', { name: '创建并查看', exact: true }).click()
   const response = await saved
   expect(response.ok(), await response.text()).toBe(true)
-  await expect(page.getByRole('button', { name: '新建任务', exact: true })).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+
+  await page.getByRole('button', { name: '查看任务', exact: true }).click()
+  await page.getByRole('button', { name: '编辑详情', exact: true }).click()
+  await page.getByLabel('期望结果').fill('真实任务、依赖、证据、历史和撤销在刷新后保持一致。')
+  await page.getByRole('textbox', { name: '下一行动', exact: true }).fill(input.nextAction)
+  await page.getByLabel('计划开始', { exact: true }).fill(input.plannedStart)
+  await page.getByLabel('计划结束', { exact: true }).fill(input.plannedEnd)
+  const edited = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+  await page.getByRole('button', { name: '保存修改', exact: true }).click()
+  expect((await edited).ok()).toBe(true)
+  await expect(page.locator('.inspector-action-form')).toHaveCount(0)
+  await page.getByRole('button', { name: '关闭任务检查器', exact: true }).click()
 }
 
 async function submitActiveForm(page: Page, buttonName: string): Promise<CommandResponse> {
@@ -244,7 +252,7 @@ test.describe('real SQLite browser acceptance', () => {
     }
 
     let current = await snapshot(request)
-    expect(current.revision).toBe(4)
+    expect(current.revision).toBe(8)
     const parent = taskByTitle(current, parentTitle)
     const mr1 = taskByTitle(current, mr1Title)
     const mr2 = taskByTitle(current, mr2Title)
@@ -471,7 +479,7 @@ test.describe('real SQLite browser acceptance', () => {
     }
     await page.goto(`/?selected=${mr3.id}&inspector=1`)
     await expect(page.getByRole('dialog', { name: `任务检查器：${mr3Title}` })).toBeVisible()
-    await expect(page.locator('.inspector-relations')).toContainText('AI 建议依赖')
+    await expect(page.locator('.inspector-relations')).toContainText('AI 建议')
     await expect(page.locator('.inspector-relations')).toContainText(mr1Title)
     await capture(page, testInfo, '12-real-inspector-mobile-390x844.png', false)
     await page.getByRole('button', { name: '关闭任务检查器', exact: true }).click()

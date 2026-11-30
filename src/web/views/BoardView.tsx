@@ -1,13 +1,23 @@
 import { DndContext, type DragEndEvent } from '@dnd-kit/core'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { getAvailability } from '../../shared/availability'
 import type { Operation } from '../../shared/commands'
 import type { Task, WorkflowId, WorkspaceSnapshot } from '../../shared/model'
 import { getTaskMap } from '../../shared/task-map'
-import { WORKFLOWS, getWorkflow } from '../../shared/workflows'
+import { WORKFLOWS, getStageRank, getWorkflow } from '../../shared/workflows'
 import { BoardColumn } from '../components/BoardColumn'
-import type { StageChange } from '../components/BoardCard'
+import type { CreateRelatedTask, StageChange } from '../components/BoardCard'
 import { ParentRollup } from '../components/ParentRollup'
+import { DependencyGraph } from '../components/board/DependencyGraph'
+import { loadDependencyGraphScene, saveDependencyGraphScene } from '../components/board/dependency-graph-storage'
+import { buildDependencyGraph } from '../view-models/dependency-graph'
 import { formatTaskTitle } from '../view-models/task-display'
+import { confirmBlockedException } from '../confirm-blocked-action'
+import {
+  DEFAULT_BOARD_LOCAL_FILTERS,
+  getBoardEligibleTaskIds,
+  type BoardLocalFilters,
+} from './board-filters'
 
 export interface BoardViewProps {
   snapshot: WorkspaceSnapshot
@@ -16,20 +26,13 @@ export interface BoardViewProps {
   submitting?: boolean
   selectedTaskId?: string
   onEditTask?: (taskId: string) => void
-}
-
-function subtreeTaskIds(snapshot: WorkspaceSnapshot, rootId: string): Set<string> {
-  const ids = new Set<string>()
-  const pending = [rootId]
-  while (pending.length > 0) {
-    const taskId = pending.pop()
-    if (!taskId || ids.has(taskId)) continue
-    ids.add(taskId)
-    for (const task of snapshot.tasks) {
-      if (task.parentId === taskId) pending.push(task.id)
-    }
-  }
-  return ids
+  onCreateRelated?: CreateRelatedTask
+  onSelectTask?: (taskId: string) => void
+  onClearFilters?: () => void
+  filters?: BoardLocalFilters
+  onFiltersChange?: (filters: BoardLocalFilters) => void
+  revealRequest?: { taskId: string; nonce: number }
+  onRevealComplete?: () => void
 }
 
 export function BoardView({
@@ -39,24 +42,44 @@ export function BoardView({
   submitting = false,
   selectedTaskId,
   onEditTask,
+  onCreateRelated,
+  onSelectTask,
+  onClearFilters,
+  filters,
+  onFiltersChange,
+  revealRequest,
+  onRevealComplete,
 }: BoardViewProps) {
-  const [rootFilter, setRootFilter] = useState('all')
-  const [templateFilter, setTemplateFilter] = useState<'all' | WorkflowId>('all')
+  const [internalFilters, setInternalFilters] = useState<BoardLocalFilters>(DEFAULT_BOARD_LOCAL_FILTERS)
+  const activeFilters = filters ?? internalFilters
+  const rootFilter = activeFilters.rootId
+  const templateFilter = activeFilters.templateId
+  const updateFilters = (patch: Partial<BoardLocalFilters>) => {
+    if (filters) onFiltersChange?.({ ...filters, ...patch })
+    else setInternalFilters((current) => ({ ...current, ...patch }))
+  }
   const [hideEmpty, setHideEmpty] = useState(false)
+  const [mode, setMode] = useState<'stages' | 'dependencies'>(() => loadDependencyGraphScene()?.mode ?? 'stages')
   const now = useMemo(() => new Date(), [snapshot])
   const allRoots = getTaskMap(snapshot).map((node) => node.task)
   const selectedRoot = allRoots.some((task) => task.id === rootFilter) ? rootFilter : 'all'
   const containerIds = useMemo(() => new Set(
     snapshot.tasks.flatMap((task) => task.parentId ? [task.parentId] : []),
   ), [snapshot.tasks])
-  const rootIds = selectedRoot === 'all'
-    ? new Set(snapshot.tasks.map((task) => task.id))
-    : subtreeTaskIds(snapshot, selectedRoot)
-  const eligible = (task: Task) => rootIds.has(task.id)
-    && (templateFilter === 'all' || task.templateId === templateFilter)
+  const boardEligibleIds = useMemo(
+    () => getBoardEligibleTaskIds(snapshot, { rootId: rootFilter, templateId: templateFilter }),
+    [snapshot, rootFilter, templateFilter],
+  )
+  const eligible = (task: Task) => boardEligibleIds.has(task.id)
     && (!visibleTaskIds || visibleTaskIds.has(task.id))
   const visibleLeaves = snapshot.tasks.filter((task) => !containerIds.has(task.id) && eligible(task))
   const visibleParents = snapshot.tasks.filter((task) => containerIds.has(task.id) && eligible(task))
+  const graphModel = useMemo(() => {
+    const graphTaskIds = new Set(snapshot.tasks.filter((task) => eligible(task)).map((task) => task.id))
+    return buildDependencyGraph(snapshot, graphTaskIds)
+  }, [snapshot, rootFilter, templateFilter, visibleTaskIds])
+
+  useEffect(() => saveDependencyGraphScene({ mode }), [mode])
 
   const changeStage: StageChange = (taskId, templateId, stageId) => {
     if (submitting) return
@@ -64,6 +87,8 @@ export function BoardView({
     const stage = getWorkflow(templateId).stages.find((candidate) => candidate.id === stageId)
     if (!task || containerIds.has(taskId) || task.templateId !== templateId || !stage || task.stageId === stageId
       || task.lifecycle === 'done' || task.lifecycle === 'archived') return
+    if (getStageRank(templateId, stageId) > getStageRank(templateId, task.stageId)
+      && !confirmBlockedException('推进', getAvailability(snapshot, taskId).status === 'blocked')) return
     void submitCommand([{
       type: 'task.stage.change',
       taskId,
@@ -87,10 +112,14 @@ export function BoardView({
 
   return (
     <div className="board-view">
+      <div className="board-mode-tabs" role="tablist" aria-label="看板模式">
+        <button type="button" role="tab" aria-selected={mode === 'stages'} className={mode === 'stages' ? 'active' : ''} onClick={() => setMode('stages')}>阶段看板</button>
+        <button type="button" role="tab" aria-selected={mode === 'dependencies'} className={mode === 'dependencies' ? 'active' : ''} onClick={() => setMode('dependencies')}>依赖总览</button>
+      </div>
       <div className="board-filters" aria-label="看板筛选">
         <label>
           按目标筛选
-          <select value={selectedRoot} onChange={(event) => setRootFilter(event.target.value)}>
+          <select aria-label="按目标筛选" value={selectedRoot} onChange={(event) => updateFilters({ rootId: event.target.value })}>
             <option value="all">全部目标</option>
             {allRoots.map((task) => (
               <option key={task.id} value={task.id}>{formatTaskTitle(task)}</option>
@@ -100,8 +129,9 @@ export function BoardView({
         <label>
           按工作流筛选
           <select
+            aria-label="按工作流筛选"
             value={templateFilter}
-            onChange={(event) => setTemplateFilter(event.target.value as 'all' | WorkflowId)}
+            onChange={(event) => updateFilters({ templateId: event.target.value as 'all' | WorkflowId })}
           >
             <option value="all">全部工作流</option>
             <option value="development">开发流程</option>
@@ -113,8 +143,25 @@ export function BoardView({
           隐藏空阶段
         </label>
       </div>
-      <p className="view-description">每张叶子任务/MR 只按自己的阶段出现；目标汇总不参与列计数。拖动卡片或使用阶段菜单提交人工阶段变更。</p>
+      <p className="view-description">{mode === 'stages'
+        ? '每张可执行任务只按自己的阶段出现；父任务仅汇总真实子项。拖动卡片或使用阶段菜单提交人工阶段变更。'
+        : '实线箭头表示完成先后，虚线表示不阻塞的关联；父子分组来自真实层级。'}</p>
 
+      {mode === 'dependencies' ? (
+        <DependencyGraph
+          model={graphModel}
+          selectedTaskId={selectedTaskId}
+          onSelectTask={onSelectTask}
+          onEditTask={onEditTask}
+          revealRequest={revealRequest}
+          onRevealComplete={onRevealComplete}
+          onClearFilters={() => {
+            updateFilters(DEFAULT_BOARD_LOCAL_FILTERS)
+            onClearFilters?.()
+          }}
+        />
+      ) : (
+        <>
       {visibleParents.length > 0 && (
         <section className="board-parent-rollups" aria-label="目标汇总">
           <div className="board-section-heading">
@@ -123,7 +170,16 @@ export function BoardView({
           </div>
           <div className="parent-rollup-grid">
             {visibleParents.map((task) => (
-              <ParentRollup key={task.id} task={task} snapshot={snapshot} now={now} onEditTask={onEditTask} />
+              <ParentRollup
+                key={task.id}
+                task={task}
+                snapshot={snapshot}
+                now={now}
+                submitCommand={submitCommand}
+                submitting={submitting}
+                onEditTask={onEditTask}
+                onCreateRelated={onCreateRelated}
+              />
             ))}
           </div>
         </section>
@@ -154,6 +210,7 @@ export function BoardView({
                         now={now}
                         onStageChange={changeStage}
                         onEditTask={onEditTask}
+                        onCreateRelated={onCreateRelated}
                       />
                     )
                   })}
@@ -162,6 +219,8 @@ export function BoardView({
             )
           })}
       </DndContext>
+        </>
+      )}
     </div>
   )
 }

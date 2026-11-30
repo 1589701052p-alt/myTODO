@@ -84,7 +84,7 @@ describe('task map view', () => {
 
     const rootItem = screen.getByRole('listitem', { name: '任务：发布工作台' })
     const childItem = within(rootItem).getByRole('listitem', { name: '任务：MR 42' })
-    expect(within(childItem).getByText('缺少期望结果')).toBeInTheDocument()
+    expect(within(childItem).queryByText('缺少期望结果')).not.toBeInTheDocument()
     expect(within(childItem).getByText('缺少下一行动')).toBeInTheDocument()
     expect(within(childItem).getByText('缺少必需完成条件')).toBeInTheDocument()
     expect(within(screen.getByRole('listitem', { name: '任务：脱离来源的任务' })).getByText('脱离来源层级')).toBeInTheDocument()
@@ -174,7 +174,7 @@ describe('draggable board view', () => {
 
     const card = screen.getByRole('article', { name: '任务卡片：MR 42' })
     expect(screen.getByRole('region', { name: '开发流程：实现' })).toContainElement(card)
-    expect(within(card).getByText('阻塞依赖：前置任务')).toBeInTheDocument()
+    expect(within(card).getByText('该任务依赖于：前置任务')).toBeInTheDocument()
     expect(within(card).getByText('阻塞人员：发布负责人')).toBeInTheDocument()
     expect(within(card).getAllByText(/等待对象：检视人甲；等待时长：10 天（自 2026-11-08）/)[0]).toBeVisible()
     expect(within(card).getByText('最近证据：CI · 10 天前')).toBeInTheDocument()

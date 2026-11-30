@@ -18,7 +18,7 @@ export interface GanttViewProps {
 
 interface TaskLinkProps {
   task: Task | undefined
-  kind: '前置' | '后续' | '冲突'
+  kind: '前置' | '后续' | '冲突' | '关联'
   onOpenTask?: (taskId: string) => void
 }
 
@@ -60,15 +60,17 @@ interface RelationshipNavigatorProps {
 
 function RelationshipNavigator({ snapshot, conflicts, onOpenTask }: RelationshipNavigatorProps) {
   const taskById = new Map(snapshot.tasks.map((task) => [task.id, task]))
+  const dependencies = snapshot.dependencies.filter((dependency) => dependency.kind === 'finish-to-start')
+  const related = snapshot.dependencies.filter((dependency) => dependency.kind === 'related')
   return (
     <details className="gantt-relationship-navigator">
-      <summary>依赖与冲突导航（{snapshot.dependencies.length} 条依赖，{conflicts.length} 项冲突）</summary>
+      <summary>依赖与冲突导航（{dependencies.length} 条依赖，{related.length} 条关联，{conflicts.length} 项冲突）</summary>
       <div className="gantt-relationship-content">
         <section className="gantt-dependency-references" aria-label="依赖关系">
-          <h3>依赖关系（{snapshot.dependencies.length}）</h3>
-          {snapshot.dependencies.length === 0 ? <p>暂无依赖关系。</p> : (
+          <h3>依赖关系（{dependencies.length}）</h3>
+          {dependencies.length === 0 ? <p>暂无依赖关系。</p> : (
             <ul>
-              {snapshot.dependencies.map((dependency: Dependency) => (
+              {dependencies.map((dependency: Dependency) => (
                 <li key={dependency.id} data-dependency-reference={dependency.id}>
                   <span className="gantt-dependency-source">
                     {dependency.source === 'ai-suggested' ? 'AI 建议依赖（不阻塞）' : '已确认依赖'}
@@ -81,6 +83,21 @@ function RelationshipNavigator({ snapshot, conflicts, onOpenTask }: Relationship
             </ul>
           )}
         </section>
+        {related.length > 0 && (
+          <section className="gantt-related-references" aria-label="关联关系">
+            <h3>关联关系（{related.length}）</h3>
+            <ul>
+              {related.map((dependency) => (
+                <li key={dependency.id} data-related-reference={dependency.id}>
+                  <span className="gantt-dependency-source">关联（不阻塞）</span>
+                  <TaskLink task={taskById.get(dependency.predecessorId)} kind="关联" onOpenTask={onOpenTask} />
+                  <span aria-hidden="true">↔</span>
+                  <TaskLink task={taskById.get(dependency.successorId)} kind="关联" onOpenTask={onOpenTask} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {conflicts.length > 0 && (
           <section className="gantt-conflicts" aria-label="排期冲突">
             <h3>排期冲突（{conflicts.length}）</h3>

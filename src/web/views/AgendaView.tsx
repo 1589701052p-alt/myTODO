@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { AgendaItem } from '../../shared/agenda'
 import type { Task, WorkspaceSnapshot } from '../../shared/model'
 import { parseStrictIsoTimestamp } from '../../shared/strict-timestamp'
@@ -24,6 +25,7 @@ export interface AgendaViewProps {
   snapshot: WorkspaceSnapshot
   visibleTaskIds?: ReadonlySet<string>
   showCompareTray?: boolean
+  controlsHost?: HTMLElement | null
   onRegisterTaskNavigation?: RegisterTaskNavigation
   getNavigationSequence?: () => number
 }
@@ -174,6 +176,7 @@ interface ExecutionSectionProps {
   onOpenChange?: (open: boolean) => void
   explanation?: string
   longScene?: boolean
+  headingHidden?: boolean
 }
 
 function ExecutionSection({
@@ -187,6 +190,7 @@ function ExecutionSection({
   onOpenChange,
   explanation,
   longScene = false,
+  headingHidden = false,
 }: ExecutionSectionProps) {
   if (rows.length === 0) return null
   const explanationId = `execution-section-${regionLabel}`
@@ -202,15 +206,23 @@ function ExecutionSection({
           {list}
         </details>
       ) : (
-        <><h3>{title}（{rows.length}）</h3>{list}</>
+        <><h3 className={headingHidden ? 'visually-hidden' : undefined}>{title}（{rows.length}）</h3>{list}</>
       )}
     </section>
   )
 }
 
 const SECTION_ORDER = ['focus', 'intervention', 'clarification', 'ready', 'waitingBlocked', 'future'] as const
+const SECTION_TITLES: Record<keyof ExecutionSections, string> = {
+  focus: '当前聚焦',
+  intervention: '需要干预',
+  clarification: '需要澄清',
+  ready: '可推进',
+  waitingBlocked: '等待与受阻',
+  future: '未来工作',
+}
 
-export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, onRegisterTaskNavigation, getNavigationSequence }: AgendaViewProps) {
+export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, controlsHost, onRegisterTaskNavigation, getNavigationSequence }: AgendaViewProps) {
   const { preferences, setTaskFocused } = useWorkspace()
   const viewRef = useRef<HTMLElement>(null)
   const pendingFocusTaskId = useRef<string | null>(null)
@@ -312,24 +324,29 @@ export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, o
   }
 
   const rowCount = visibleRows.length
+  const firstSection = SECTION_ORDER.find((key) => sections[key].length > 0) ?? null
+  const mergedHeading = firstSection !== 'waitingBlocked' && firstSection !== 'future' ? firstSection : null
+  const controls = (
+    <div className="agenda-controls">
+      <strong>当前聚焦 {sections.focus.length} 项</strong>
+      <label>
+        <span>WIP 上限</span>
+        <input
+          type="number"
+          min="1"
+          step="1"
+          value={wipLimit}
+          onChange={changeWipLimit}
+          aria-label="WIP 上限"
+        />
+      </label>
+      <p>聚焦仅保存在此浏览器；WIP 只提醒，不隐藏非聚焦工作。</p>
+    </div>
+  )
   return (
     <section ref={viewRef} className="view-panel agenda-view" aria-label="执行清单内容" data-logical-count={rowCount}>
       <p className="view-description">先处理聚焦与干预，再推进就绪行动。聚焦行或按行内 x 键可加入比较；等待与未来工作默认收起。</p>
-      <div className="agenda-controls">
-        <strong>当前聚焦 {sections.focus.length} 项</strong>
-        <label>
-          <span>WIP 上限</span>
-          <input
-            type="number"
-            min="1"
-            step="1"
-            value={wipLimit}
-            onChange={changeWipLimit}
-            aria-label="WIP 上限"
-          />
-        </label>
-        <p>聚焦仅保存在此浏览器；WIP 只提醒，不隐藏非聚焦工作。</p>
-      </div>
+      {controlsHost ? createPortal(controls, controlsHost) : controls}
       {sections.focus.length > wipLimit && (
         <p className="wip-warning" role="alert">
           当前聚焦为 {sections.focus.length} 项，超过 WIP 上限 {wipLimit} 项；请减少并行，其他工作仍保留在下方清单中。
@@ -338,17 +355,17 @@ export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, o
       {showCompareTray && <CompareTray snapshot={snapshot} />}
       {rowCount > 0 && (
         <div className="execution-column-header" aria-hidden="true">
-          <span>现场</span><span>任务 / 目标 / 阶段</span><span>下一行动 / 验收</span>
+          <span>{mergedHeading ? `${SECTION_TITLES[mergedHeading]}（${sections[mergedHeading].length}）` : '现场'}</span><span>任务 / 目标 / 阶段</span><span>下一行动 / 验收</span>
           <span>状态 / 等待</span><span>最近证据</span><span>截止</span><span>行动</span>
         </div>
       )}
       <div className="agenda-sections">
-        <ExecutionSection title="当前聚焦" regionLabel="当前聚焦工作" rows={sections.focus} onToggleFocus={toggleFocus} longScene={rowCount > 24} listRef={(handle) => { listRefs.current.focus = handle }} />
-        <ExecutionSection title="需要干预" regionLabel="需要干预的工作" rows={sections.intervention} onToggleFocus={toggleFocus} longScene={rowCount > 24} listRef={(handle) => { listRefs.current.intervention = handle }} explanation="需要干预包括依赖阻塞、等待或截止跟进到期、证据过期或冲突，以及排期冲突；分组原因在每行状态和完整说明中提供。" />
-        <ExecutionSection title="需要澄清" regionLabel="需要澄清的工作" rows={sections.clarification} onToggleFocus={toggleFocus} longScene={rowCount > 24} listRef={(handle) => { listRefs.current.clarification = handle }} />
-        <ExecutionSection title="可推进" regionLabel="可推进工作" rows={sections.ready} onToggleFocus={toggleFocus} longScene={rowCount > 24} listRef={(handle) => { listRefs.current.ready = handle }} />
-        <ExecutionSection title="等待与受阻" regionLabel="等待与受阻工作" rows={sections.waitingBlocked} onToggleFocus={toggleFocus} longScene={rowCount > 24} listRef={(handle) => { listRefs.current.waitingBlocked = handle }} collapsible open={openSections.waitingBlocked} onOpenChange={(open) => setOpenSections((current) => ({ ...current, waitingBlocked: open }))} />
-        <ExecutionSection title="未来工作" regionLabel="未来工作" rows={sections.future} onToggleFocus={toggleFocus} longScene={rowCount > 24} listRef={(handle) => { listRefs.current.future = handle }} collapsible open={openSections.future} onOpenChange={(open) => setOpenSections((current) => ({ ...current, future: open }))} />
+        <ExecutionSection title={SECTION_TITLES.focus} regionLabel="当前聚焦工作" rows={sections.focus} onToggleFocus={toggleFocus} longScene={rowCount > 24} headingHidden={mergedHeading === 'focus'} listRef={(handle) => { listRefs.current.focus = handle }} />
+        <ExecutionSection title={SECTION_TITLES.intervention} regionLabel="需要干预的工作" rows={sections.intervention} onToggleFocus={toggleFocus} longScene={rowCount > 24} headingHidden={mergedHeading === 'intervention'} listRef={(handle) => { listRefs.current.intervention = handle }} explanation="需要干预包括依赖阻塞、等待或截止跟进到期、证据过期或冲突，以及排期冲突；分组原因在每行状态和完整说明中提供。" />
+        <ExecutionSection title={SECTION_TITLES.clarification} regionLabel="需要澄清的工作" rows={sections.clarification} onToggleFocus={toggleFocus} longScene={rowCount > 24} headingHidden={mergedHeading === 'clarification'} listRef={(handle) => { listRefs.current.clarification = handle }} />
+        <ExecutionSection title={SECTION_TITLES.ready} regionLabel="可推进工作" rows={sections.ready} onToggleFocus={toggleFocus} longScene={rowCount > 24} headingHidden={mergedHeading === 'ready'} listRef={(handle) => { listRefs.current.ready = handle }} />
+        <ExecutionSection title={SECTION_TITLES.waitingBlocked} regionLabel="等待与受阻工作" rows={sections.waitingBlocked} onToggleFocus={toggleFocus} longScene={rowCount > 24} listRef={(handle) => { listRefs.current.waitingBlocked = handle }} collapsible open={openSections.waitingBlocked} onOpenChange={(open) => setOpenSections((current) => ({ ...current, waitingBlocked: open }))} />
+        <ExecutionSection title={SECTION_TITLES.future} regionLabel="未来工作" rows={sections.future} onToggleFocus={toggleFocus} longScene={rowCount > 24} listRef={(handle) => { listRefs.current.future = handle }} collapsible open={openSections.future} onOpenChange={(open) => setOpenSections((current) => ({ ...current, future: open }))} />
       </div>
       {rowCount === 0 && <p className="agenda-empty">当前范围内没有可执行的叶子任务。</p>}
     </section>

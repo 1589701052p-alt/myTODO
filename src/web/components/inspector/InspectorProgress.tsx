@@ -3,6 +3,7 @@ import type { Operation } from '../../../shared/commands'
 import type { Task } from '../../../shared/model'
 import type { ProgressSummary } from '../../../shared/progress-summary'
 import { formatEvidenceAge, formatLatestEvidence } from '../../view-models/task-display'
+import { confirmBlockedException } from '../../confirm-blocked-action'
 import {
   buildChecklistToggleOperation,
   buildCompletionOperation,
@@ -14,6 +15,7 @@ export interface InspectorProgressProps {
   summary: ProgressSummary
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
   submitting: boolean
+  blocked?: boolean
   onDirtyChange: (dirty: boolean) => void
 }
 
@@ -22,6 +24,7 @@ export function InspectorProgress({
   summary,
   submitCommand,
   submitting,
+  blocked = false,
   onDirtyChange,
 }: InspectorProgressProps) {
   const [pending, setPending] = useState(false)
@@ -66,6 +69,7 @@ export function InspectorProgress({
       return
     }
     setCompletionError('')
+    if (!confirmBlockedException('完成', blocked)) return
     if (await run([buildCompletionOperation(task.id, needsOverride, overrideReason)], '确认任务完成')) {
       setOverrideReason('')
       setNotice('任务已由所有者确认完成')

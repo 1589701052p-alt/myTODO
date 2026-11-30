@@ -50,6 +50,28 @@ describe('snapshot-level performance selectors', () => {
     expect(getSnapshotPerformanceSelectors(scaleSnapshot)).toBe(first)
   })
 
+  it('inherits blocking dependencies from parents and grandparents exactly like the shared projection', () => {
+    const tasks = [
+      makeTask({ id: 'root', title: '总目标' }),
+      makeTask({ id: 'parent', parentId: 'root', title: '父任务' }),
+      makeTask({ id: 'leaf', parentId: 'parent', title: '叶子步骤' }),
+      makeTask({ id: 'before-parent', title: '父任务前置' }),
+      makeTask({ id: 'before-root', title: '祖父任务前置' }),
+    ]
+    const dependencies: Dependency[] = [
+      { id: 'block-parent', predecessorId: 'before-parent', successorId: 'parent', kind: 'finish-to-start', source: 'human-report', revision: 0 },
+      { id: 'block-root', predecessorId: 'before-root', successorId: 'root', kind: 'finish-to-start', source: 'human-report', revision: 0 },
+    ]
+    const input: WorkspaceSnapshot = { revision: 1, tasks, dependencies, progressEntries: [] }
+
+    const selectors = getSnapshotPerformanceSelectors(input)
+
+    expect(selectors.availabilityById.get('leaf')).toEqual(getAvailability(input, 'leaf'))
+    expect(selectors.availabilityById.get('leaf')?.status).toBe('blocked')
+    expect(selectors.availabilityById.get('leaf')?.blockingDependencyIds).toEqual(['block-parent', 'block-root'])
+    expect(selectors.agenda).toEqual(buildAgenda(input))
+  })
+
   it('matches all direct semantics for adversarial hierarchy, dependency, timestamp and cache-boundary fixtures', () => {
     const tasks = [
       makeTask({ id: 'root', title: '根容器', nextAction: '' }),

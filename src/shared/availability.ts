@@ -1,4 +1,4 @@
-import type { WorkspaceSnapshot } from './model'
+import type { Task, WorkspaceSnapshot } from './model'
 
 export type Availability = 'ready' | 'waiting' | 'blocked' | 'inactive'
 
@@ -21,8 +21,16 @@ export function getAvailability(snapshot: WorkspaceSnapshot, taskId: string): Av
     }
   }
 
+  const dependencyTargets = new Set<string>()
+  let current: Task | undefined = task
+  while (current?.parentId && !dependencyTargets.has(current.id)) {
+    dependencyTargets.add(current.id)
+    current = snapshot.tasks.find((candidate) => candidate.id === current?.parentId)
+  }
+  if (current && !dependencyTargets.has(current.id)) dependencyTargets.add(current.id)
+
   const blockingDependencies = snapshot.dependencies
-    .filter((dependency) => dependency.successorId === taskId
+    .filter((dependency) => dependencyTargets.has(dependency.successorId)
       && dependency.kind === 'finish-to-start'
       && dependency.source === 'human-report')
     .map((dependency) => ({

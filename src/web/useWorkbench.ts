@@ -13,6 +13,10 @@ export const REVISION_CONFLICT_MESSAGE = '数据已被其他窗口更新，请�
 
 export type WorkbenchErrorKind = 'read' | 'command'
 
+export interface WorkbenchSubmitOptions {
+  throwOnError?: boolean
+}
+
 export interface Workbench {
   snapshot: WorkspaceSnapshot | null
   loading: boolean
@@ -20,7 +24,7 @@ export interface Workbench {
   error: string | null
   errorKind: WorkbenchErrorKind | null
   refresh: () => Promise<void>
-  submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
+  submitCommand: (operations: Operation[], reason?: string, options?: WorkbenchSubmitOptions) => Promise<boolean>
 }
 
 function messageFor(error: unknown, fallback: string): string {
@@ -106,6 +110,7 @@ export function useWorkbench(): Workbench {
   const submitCommand = useCallback(async (
     operations: Operation[],
     reason?: string,
+    options: WorkbenchSubmitOptions = {},
   ): Promise<boolean> => {
     const current = snapshotRef.current
     if (!current) {
@@ -128,14 +133,19 @@ export function useWorkbench(): Workbench {
       await refreshSnapshot(true)
       return true
     } catch (commandError) {
+      let message: string
       if (commandError instanceof RevisionConflictError) {
-        showError('command', REVISION_CONFLICT_MESSAGE)
+        message = REVISION_CONFLICT_MESSAGE
+        showError('command', message)
         await refreshSnapshot(true)
       } else if (commandError instanceof ApiError && commandError.status === 409) {
-        showError('command', UNDO_CONFLICT_MESSAGE)
+        message = UNDO_CONFLICT_MESSAGE
+        showError('command', message)
       } else {
-        showError('command', messageFor(commandError, '命令提交失败，请稍后重试'))
+        message = messageFor(commandError, '命令提交失败，请稍后重试')
+        showError('command', message)
       }
+      if (options.throwOnError) throw new Error(message)
       return false
     } finally {
       submittingRef.current = false

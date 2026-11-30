@@ -32,7 +32,7 @@ function makeExportSnapshot(): WorkspaceSnapshot {
     ],
     dependencies: [{
       id: 'dependency-parent-child', predecessorId: 'parent', successorId: 'child',
-      kind: 'finish-to-start', source: 'human-report', revision: 3,
+      kind: 'finish-to-start', role: 'sequence', source: 'human-report', revision: 3,
     }],
     progressEntries: [{
       id: 'progress-child', taskId: 'child', kind: 'external-evidence',
@@ -97,6 +97,20 @@ describe('versioned exports', () => {
     expect(markdown).not.toContain('\n# Child heading')
     expect(exportMarkdown(snapshot)).toBe(markdown)
     expect(snapshot).toEqual(before)
+  })
+
+  it('keeps related links non-directional in Markdown instead of calling them dependencies', () => {
+    const snapshot = makeExportSnapshot()
+    snapshot.dependencies.push({
+      id: 'related-reference', predecessorId: 'sibling', successorId: 'child',
+      kind: 'related', role: 'manual', source: 'human-report', revision: 4,
+    })
+
+    const markdown = exportMarkdown(snapshot)
+
+    expect(markdown).toContain('- Related to: sibling')
+    expect(markdown).not.toContain('- Depends on: sibling')
+    expect(markdown).toContain('- Depends on: parent')
   })
 
   it('omits database paths, credential configuration, and audit internals', () => {

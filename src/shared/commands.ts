@@ -36,6 +36,7 @@ export type Operation =
       item: { id?: string; text: string; done: boolean } }
   | { type: 'checklist.remove'; taskId: string; itemId: string }
   | { type: 'dependency.add'; predecessorId: string; successorId: string
+      kind?: 'finish-to-start' | 'related'; role?: 'sequence' | 'manual'
       source: 'human-report' | 'ai-suggested' }
   | { type: 'dependency.remove'; dependencyId: string }
   | { type: 'progress.add'; taskId: string; moveToStage?: boolean
@@ -156,7 +157,9 @@ export const operationSchema = z.discriminatedUnion('type', [
   }).strict(),
   z.object({
     type: z.literal('dependency.add'), predecessorId: entityIdSchema,
-    successorId: entityIdSchema, source: z.enum(['human-report', 'ai-suggested']),
+    successorId: entityIdSchema, kind: z.enum(['finish-to-start', 'related']).optional(),
+    role: z.enum(['sequence', 'manual']).optional(),
+    source: z.enum(['human-report', 'ai-suggested']),
   }).strict(),
   z.object({
     type: z.literal('dependency.remove'), dependencyId: entityIdSchema,

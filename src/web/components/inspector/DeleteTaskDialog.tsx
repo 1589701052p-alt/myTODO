@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { TaskDeletionImpact } from '../../../shared/task-deletion'
 import { formatTaskTitle } from '../../view-models/task-display'
 import { acquireScrollLock } from '../../workspace/scroll-lock'
@@ -60,6 +60,27 @@ export function DeleteTaskDialog({
   }, [step])
 
   useEffect(() => {
+    if (!busy) return
+    const dialog = dialogRef.current
+    if (!dialog) return
+    dialog.focus({ preventScroll: true })
+    const containPendingKeyboard = (event: KeyboardEvent) => {
+      if (event.isComposing) return
+      if (event.key === 'Escape' || event.key === 'Esc') {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      if (event.key !== 'Tab') return
+      event.preventDefault()
+      event.stopPropagation()
+      dialog.focus({ preventScroll: true })
+    }
+    document.addEventListener('keydown', containPendingKeyboard, true)
+    return () => document.removeEventListener('keydown', containPendingKeyboard, true)
+  }, [busy])
+
+  useEffect(() => {
     const release = acquireScrollLock({ documentElement: true })
     return () => {
       release()
@@ -75,7 +96,7 @@ export function DeleteTaskDialog({
     onClose()
   }
 
-  const handleKeyboard = (event: KeyboardEvent<HTMLElement>) => {
+  const handleKeyboard = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing) return
     if (event.key === 'Escape' || event.key === 'Esc') {
       event.preventDefault()
@@ -97,10 +118,11 @@ export function DeleteTaskDialog({
       return
     }
     const active = document.activeElement
-    if (event.shiftKey && (active === first || !dialog.contains(active))) {
+    const focusOutsideControls = active === dialog || !dialog.contains(active)
+    if (event.shiftKey && (active === first || focusOutsideControls)) {
       event.preventDefault()
       last.focus({ preventScroll: true })
-    } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+    } else if (!event.shiftKey && (active === last || focusOutsideControls)) {
       event.preventDefault()
       first.focus({ preventScroll: true })
     }

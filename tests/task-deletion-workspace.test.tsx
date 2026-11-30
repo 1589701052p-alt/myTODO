@@ -112,6 +112,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   window.localStorage.clear()
   window.sessionStorage.clear()
   window.history.replaceState(null, '', '/')
@@ -235,6 +236,40 @@ describe('task deletion in App', () => {
     expect(await screen.findByText('当前快照版本：3，共 2 项任务')).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: '永久删除任务' })).not.toBeInTheDocument()
     expect(executeCommandMock).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('restores the original danger trigger after revision conflict and cancel (mobile inspector: %s)', async (mobile) => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: mobile && query === '(max-width: 800px)', media: query,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }) as unknown as MediaQueryList))
+    const initial: WorkspaceSnapshot = {
+      revision: 4,
+      tasks: [makeTask({ id: 'root', title: '冲突焦点任务', revision: 4 }), makeTask({ id: 'survivor', title: '幸存任务', revision: 4 })],
+      dependencies: [], progressEntries: [],
+    }
+    const refreshed: WorkspaceSnapshot = {
+      ...initial, revision: 5,
+      tasks: [makeTask({ id: 'root', title: '冲突焦点任务', revision: 5 }), { ...initial.tasks[1], revision: 5 }],
+    }
+    getSnapshotMock.mockResolvedValueOnce(initial).mockResolvedValueOnce(refreshed)
+    executeCommandMock.mockRejectedValue(new RevisionConflictError(4, 5))
+    window.history.replaceState(null, '', '/?view=board&selected=root&inspector=1')
+    const user = userEvent.setup()
+    render(<App />)
+    const inspector = await screen.findByRole(mobile ? 'dialog' : 'complementary', { name: '任务检查器：冲突焦点任务' })
+    const trigger = within(inspector).getByRole('button', { name: '永久删除任务' })
+    await user.click(trigger)
+    await confirmDeletion(user)
+
+    await screen.findByText('当前快照版本：5，共 2 项任务')
+    const dialog = screen.getByRole('dialog', { name: '永久删除任务' })
+    expect(screen.getByRole('button', { name: '继续' })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(screen.queryByRole('dialog', { name: '永久删除任务' })).not.toBeInTheDocument()
+    expect(executeCommandMock).toHaveBeenCalledTimes(1)
   })
 
   it('resets to review after a revision conflict and never automatically posts the deletion again', async () => {

@@ -132,6 +132,7 @@ function WorkspaceApp() {
   const creationFocusTaskId = useRef<string | null>(null)
   const creationRevealTaskId = useRef<string | null>(null)
   const deletedFocusTaskIds = useRef<ReadonlySet<string>>(new Set())
+  const deletionInvoker = useRef<HTMLElement | null>(null)
   const deletionAttempt = useRef(0)
   const appMounted = useRef(false)
   const comparisonInvoker = useRef<HTMLElement | null>(null)
@@ -423,6 +424,7 @@ function WorkspaceApp() {
 
   const requestTaskDeletion = (taskId: string) => {
     deletionAttempt.current += 1
+    deletionInvoker.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     deletedFocusTaskIds.current = new Set()
     setDeleteTaskId(taskId)
     setDeleteError(null)
@@ -444,6 +446,7 @@ function WorkspaceApp() {
         return Boolean(taskId && !deletedIds.has(taskId))
       }) ?? null
       focusWorkspaceDestination([
+        deletionInvoker.current,
         survivor,
         viewHeadingRef.current,
         ...navigationFocusTargets(),

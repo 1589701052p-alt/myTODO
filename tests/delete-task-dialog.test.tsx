@@ -248,6 +248,42 @@ describe('DeleteTaskDialog submission boundaries', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
+  it('contains Tab and Shift+Tab during an actual pending submission', async () => {
+    const submission = deferred<boolean>()
+    const onConfirm = vi.fn().mockReturnValue(submission.promise)
+    const user = userEvent.setup()
+    renderDialog({ onConfirm })
+    await reachConfirmation(user)
+    const dialog = screen.getByRole('dialog', { name: '永久删除任务' })
+    const finalButton = screen.getByRole('button', { name: '永久删除' })
+    finalButton.focus()
+
+    fireEvent.click(finalButton)
+    await waitFor(() => expect(dialog).toHaveFocus())
+    await user.tab()
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    expect(document.activeElement).not.toBe(document.body)
+    await user.tab({ shift: true })
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    expect(document.activeElement).not.toBe(document.body)
+
+    await act(async () => { submission.resolve(false); await submission.promise })
+  })
+
+  it('contains Tab and Shift+Tab when mounted with external submission already pending', async () => {
+    const user = userEvent.setup()
+    renderDialog({ submitting: true })
+    const dialog = screen.getByRole('dialog', { name: '永久删除任务' })
+
+    await waitFor(() => expect(dialog).toHaveFocus())
+    await user.tab()
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    expect(document.activeElement).not.toBe(document.body)
+    await user.tab({ shift: true })
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
   it('blocks external-submitting close and reentry paths', async () => {
     const onConfirm = vi.fn().mockResolvedValue(true)
     const onClose = vi.fn()

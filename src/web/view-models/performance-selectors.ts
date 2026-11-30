@@ -71,6 +71,8 @@ function createSelectors(snapshot: WorkspaceSnapshot): SnapshotPerformanceSelect
     const workItemIds = new Set(workItems.map((item) => item.id))
     const stageCounts = new Map<string, number>()
     let done = 0
+    let discarded = 0
+    let archived = 0
     let ready = 0
     let waiting = 0
     let blocked = 0
@@ -79,6 +81,8 @@ function createSelectors(snapshot: WorkspaceSnapshot): SnapshotPerformanceSelect
     for (const item of workItems) {
       stageCounts.set(item.stageId, (stageCounts.get(item.stageId) ?? 0) + 1)
       if (item.lifecycle === 'done') done += 1
+      if (item.lifecycle === 'discarded') discarded += 1
+      if (item.lifecycle === 'archived') archived += 1
       const status = availabilityById.get(item.id)?.status
       if (status === 'ready') ready += 1
       else if (status === 'waiting') waiting += 1
@@ -98,6 +102,8 @@ function createSelectors(snapshot: WorkspaceSnapshot): SnapshotPerformanceSelect
     summaryById.set(task.id, {
       total: workItems.length,
       done,
+      discarded,
+      archived,
       stageCounts: Object.fromEntries([...stageCounts].sort(([left], [right]) => compareIds(left, right))),
       ready,
       waiting,

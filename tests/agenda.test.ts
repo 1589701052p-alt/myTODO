@@ -34,9 +34,10 @@ describe('buildAgenda eligibility', () => {
     })
     const done = makeTask({ id: 'done', lifecycle: 'done' })
     const archived = makeTask({ id: 'archived', lifecycle: 'archived' })
+    const discarded = makeTask({ id: 'discarded', lifecycle: 'discarded' })
 
     const agenda = buildAgenda(snapshot(
-      [parent, child, predecessor, blocked, suggested, waiting, done, archived],
+      [parent, child, predecessor, blocked, suggested, waiting, done, archived, discarded],
       [
         dependency('confirmed', 'predecessor', 'blocked'),
         dependency('suggestion', 'predecessor', 'suggested', 'ai-suggested'),
@@ -53,7 +54,7 @@ describe('buildAgenda eligibility', () => {
     expect([...agenda.ready, ...agenda.waiting, ...agenda.blocked].map((item) => item.task.id))
       .not.toContain('parent')
     expect([...agenda.ready, ...agenda.waiting, ...agenda.blocked].map((item) => item.task.id))
-      .not.toEqual(expect.arrayContaining(['done', 'archived']))
+      .not.toEqual(expect.arrayContaining(['done', 'archived', 'discarded']))
   })
 })
 
@@ -95,6 +96,29 @@ describe('buildAgenda ordering and explanations', () => {
       .not.toContain('完成后可解锁 2 项工作')
     expect(agenda.blocked.find((item) => item.task.id === 'c')?.reasons)
       .toContain('前置任务 b 已归档但未完成，请解决此冲突')
+  })
+
+  it('does not treat discarded predecessors as satisfied converging links', () => {
+    const first = makeTask({ id: 'a', title: 'A', nextAction: '完成 A' })
+    const direct = makeTask({ id: 'd', title: 'D', nextAction: '完成 D' })
+    const discarded = makeTask({ id: 'b', title: 'B', lifecycle: 'discarded' })
+    const converging = makeTask({ id: 'c', title: 'C', nextAction: '完成 C' })
+
+    const agenda = buildAgenda(snapshot([first, direct, discarded, converging], [
+      dependency('a-d', 'a', 'd'),
+      dependency('a-b', 'a', 'b'),
+      dependency('b-c', 'b', 'c'),
+      dependency('d-c', 'd', 'c'),
+    ]))
+
+    expect(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
+      .toContain('完成后可解锁 1 项工作')
+    expect(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
+      .not.toContain('完成后可解锁 2 项工作')
+    expect(agenda.blocked.find((item) => item.task.id === 'c')?.reasons)
+      .toContain('前置任务 b 已废弃但未完成，请解决此冲突')
+    expect([...agenda.ready, ...agenda.waiting, ...agenda.blocked].map((item) => item.task.id))
+      .not.toContain('b')
   })
 
   it('keeps blank next actions out of ready and surfaces them for clarification', () => {

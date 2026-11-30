@@ -86,7 +86,7 @@ export function BoardView({
     const task = snapshot.tasks.find((candidate) => candidate.id === taskId)
     const stage = getWorkflow(templateId).stages.find((candidate) => candidate.id === stageId)
     if (!task || containerIds.has(taskId) || task.templateId !== templateId || !stage || task.stageId === stageId
-      || task.lifecycle === 'done' || task.lifecycle === 'archived') return
+      || task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived') return
     if (getStageRank(templateId, stageId) > getStageRank(templateId, task.stageId)
       && !confirmBlockedException('推进', getAvailability(snapshot, taskId).status === 'blocked')) return
     void submitCommand([{

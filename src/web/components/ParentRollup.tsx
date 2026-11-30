@@ -56,16 +56,15 @@ export function ParentRollup({
     const label = formatTaskStage(descendant)
     distribution.set(label, (distribution.get(label) ?? 0) + 1)
   }
-  const archived = summary.total - summary.done - summary.ready - summary.waiting - summary.blocked
   const nextTask = summary.nextActionTaskId
     ? snapshot.tasks.find((candidate) => candidate.id === summary.nextActionTaskId) ?? null
     : null
   const evidence = summary.latestEvidence
   const leafSteps = descendants.filter((descendant) =>
     !snapshot.tasks.some((candidate) => candidate.parentId === descendant.id))
-  const awaitingAcceptance = task.lifecycle !== 'done' && task.lifecycle !== 'archived'
+  const awaitingAcceptance = task.lifecycle !== 'done' && task.lifecycle !== 'archived' && task.lifecycle !== 'discarded'
     && leafSteps.length > 0 && leafSteps.every((leaf) => leaf.lifecycle === 'done')
-  const parentInactive = task.lifecycle === 'done' || task.lifecycle === 'archived'
+  const parentInactive = task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived'
 
   const moveStep = (index: number, direction: -1 | 1) => {
     const target = index + direction
@@ -94,7 +93,7 @@ export function ParentRollup({
               type="button"
               className="secondary-button"
               disabled={submitting || parentInactive}
-              title={parentInactive ? '父任务已完成或已归档，请先明确重开' : undefined}
+              title={parentInactive ? '父任务已完成、已废弃或已归档，请先明确重开或恢复' : undefined}
               onClick={() => onCreateRelated('child', task.id)}
             >新建子任务</button>
           )}
@@ -108,7 +107,7 @@ export function ParentRollup({
       <ul className="parent-rollup-stages" aria-label={`阶段分布：${title}`}>
         {[...distribution].map(([label, count]) => <li key={label}>{label}：{count}</li>)}
       </ul>
-      <p className="parent-rollup-total">总计 {summary.total} 项 · 完成 {summary.done} 项 · 已归档 {archived} 项</p>
+      <p className="parent-rollup-total">总计 {summary.total} 项 · 完成 {summary.done} 项 · 已废弃 {summary.discarded} 项 · 已归档 {summary.archived} 项</p>
       <ul className="parent-rollup-availability">
         <li>可推进 {summary.ready}</li>
         <li>等待中 {summary.waiting}</li>

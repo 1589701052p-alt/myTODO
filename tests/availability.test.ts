@@ -30,16 +30,18 @@ describe('Chinese availability reasons', () => {
     expectNoRawEnglishReason(availability)
   })
 
-  it('explains unfinished, archived, and missing predecessors in Chinese', () => {
+  it('explains unfinished, archived, discarded, and missing predecessors in Chinese', () => {
     const unfinished = makeTask({ id: 'unfinished' })
     const archived = makeTask({ id: 'archived', lifecycle: 'archived' })
+    const discarded = makeTask({ id: 'discarded', lifecycle: 'discarded' })
     const successor = makeTask({ id: 'successor' })
 
     const availability = getAvailability(snapshot(
-      [unfinished, archived, successor],
+      [unfinished, archived, discarded, successor],
       [
         dependency('unfinished-edge', unfinished.id),
         dependency('archived-edge', archived.id),
+        dependency('discarded-edge', discarded.id),
         dependency('missing-edge', 'absent'),
       ],
     ), successor.id)
@@ -48,10 +50,11 @@ describe('Chinese availability reasons', () => {
       status: 'blocked',
       reasons: [
         '前置任务 archived 已归档但未完成，请解决此冲突',
+        '前置任务 discarded 已废弃但未完成，请解决此冲突',
         '前置任务 absent 缺失，请解决此冲突',
         '前置任务 unfinished 尚未完成',
       ],
-      blockingDependencyIds: ['archived-edge', 'missing-edge', 'unfinished-edge'],
+      blockingDependencyIds: ['archived-edge', 'discarded-edge', 'missing-edge', 'unfinished-edge'],
     })
     expect(availability.reasons.every((reason) => reason.includes('前置任务'))).toBe(true)
     expectNoRawEnglishReason(availability)
@@ -60,12 +63,16 @@ describe('Chinese availability reasons', () => {
   it('localizes inactive and missing-task reasons while preserving their status', () => {
     const done = makeTask({ id: 'done', lifecycle: 'done' })
     const archived = makeTask({ id: 'archived', lifecycle: 'archived' })
+    const discarded = makeTask({ id: 'discarded', lifecycle: 'discarded' })
 
     expect(getAvailability(snapshot([done]), done.id)).toEqual({
       status: 'inactive', reasons: ['任务已完成'], blockingDependencyIds: [],
     })
     expect(getAvailability(snapshot([archived]), archived.id)).toEqual({
       status: 'inactive', reasons: ['任务已归档'], blockingDependencyIds: [],
+    })
+    expect(getAvailability(snapshot([discarded]), discarded.id)).toEqual({
+      status: 'inactive', reasons: ['任务已废弃'], blockingDependencyIds: [],
     })
     expect(getAvailability(snapshot([]), 'absent')).toEqual({
       status: 'inactive', reasons: ['未找到任务：absent'], blockingDependencyIds: [],

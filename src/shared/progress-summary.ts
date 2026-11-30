@@ -6,6 +6,8 @@ import { parseStrictIsoTimestamp } from './strict-timestamp'
 export interface ProgressSummary {
   total: number
   done: number
+  discarded: number
+  archived: number
   stageCounts: Record<string, number>
   ready: number
   waiting: number
@@ -64,6 +66,8 @@ export function summarizeTaskProgress(snapshot: WorkspaceSnapshot, taskId: strin
   const workItemIds = new Set(workItems.map((item) => item.id))
   const stageCounts = new Map<string, number>()
   let done = 0
+  let discarded = 0
+  let archived = 0
   let ready = 0
   let waiting = 0
   let blocked = 0
@@ -73,6 +77,8 @@ export function summarizeTaskProgress(snapshot: WorkspaceSnapshot, taskId: strin
   for (const item of workItems) {
     stageCounts.set(item.stageId, (stageCounts.get(item.stageId) ?? 0) + 1)
     if (item.lifecycle === 'done') done += 1
+    if (item.lifecycle === 'discarded') discarded += 1
+    if (item.lifecycle === 'archived') archived += 1
     const availability = getAvailability(snapshot, item.id)
     if (availability.status === 'ready') ready += 1
     if (availability.status === 'waiting') waiting += 1
@@ -95,6 +101,8 @@ export function summarizeTaskProgress(snapshot: WorkspaceSnapshot, taskId: strin
   return {
     total: workItems.length,
     done,
+    discarded,
+    archived,
     stageCounts: Object.fromEntries(
       [...stageCounts].sort(([left], [right]) => compareIds(left, right)),
     ),

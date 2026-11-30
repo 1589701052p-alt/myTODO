@@ -268,6 +268,31 @@ describe('change history', () => {
     expect(within(kind).getByText('修改后：无')).toBeInTheDocument()
   })
 
+  it('labels a discard lifecycle change with the Chinese discarded state', async () => {
+    const discardChangeSet: ChangeSet = {
+      id: 'change-discard',
+      workspaceRevision: 2,
+      actor: HUMAN_ACTOR,
+      reason: '废弃重复任务',
+      operations: [{ type: 'task.discard', taskId: 'task-1' }],
+      changes: [{
+        entityType: 'task',
+        entityId: 'task-1',
+        before: makeTask({ id: 'task-1', title: '待废弃任务', revision: 1 }),
+        after: makeTask({ id: 'task-1', title: '待废弃任务', lifecycle: 'discarded', revision: 2 }),
+      }],
+      createdAt: '2026-02-01T12:00:00.000Z',
+    }
+    getChangeSetsMock.mockResolvedValue([discardChangeSet])
+    render(<HistoryPanel submitCommand={vi.fn()} workspaceRevision={2} />)
+
+    const entry = await waitFor(() => entryWithReason('废弃重复任务'))
+    const section = entitySection(entry, '任务「待废弃任务」')
+    const lifecycle = fieldRow(section, '生命周期')
+    expect(within(lifecycle).getByText('修改前：进行中')).toBeInTheDocument()
+    expect(within(lifecycle).getByText('修改后：已废弃')).toBeInTheDocument()
+  })
+
   it('labels an original changeset as undone through a later undoOf reference', async () => {
     getChangeSetsMock.mockResolvedValue([humanChangeSet, undoChangeSet])
     render(<HistoryPanel submitCommand={vi.fn()} workspaceRevision={1} />)

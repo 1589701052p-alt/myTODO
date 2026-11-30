@@ -129,7 +129,8 @@ export function applyTaskFilter(
   const resolveGoal = createGoalResolver(snapshot.tasks)
 
   return snapshot.tasks.filter((task) => {
-    if (!filter.includeCompleted && (task.lifecycle === 'done' || task.lifecycle === 'archived')) return false
+    if (!filter.includeCompleted
+      && (task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived')) return false
     const goal = resolveGoal(task)
     if (filter.goalId !== null && goal.id !== filter.goalId) return false
     if (filter.missingNextAction && task.nextAction.trim()) return false

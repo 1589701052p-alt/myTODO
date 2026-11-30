@@ -51,7 +51,10 @@ function compareAgendaItems(left: RankedAgendaItem, right: RankedAgendaItem): nu
 }
 
 function unfinished(task: Task | undefined): task is Task {
-  return task !== undefined && task.lifecycle !== 'done' && task.lifecycle !== 'archived'
+  return task !== undefined
+    && task.lifecycle !== 'done'
+    && task.lifecycle !== 'archived'
+    && task.lifecycle !== 'discarded'
 }
 
 export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {

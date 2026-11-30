@@ -31,7 +31,8 @@ export function BoardColumn({
   onCreateRelated,
 }: BoardColumnProps) {
   const workflow = getWorkflow(workflowId)
-  const wip = tasks.filter((task) => task.lifecycle !== 'done' && task.lifecycle !== 'archived').length
+  const wip = tasks.filter((task) =>
+    task.lifecycle !== 'done' && task.lifecycle !== 'discarded' && task.lifecycle !== 'archived').length
   const { setNodeRef, isOver } = useDroppable({
     id: `${workflowId}:${stageId}`,
     data: { templateId: workflowId, stageId },

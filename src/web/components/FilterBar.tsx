@@ -112,7 +112,7 @@ export function FilterBar({ tasks }: FilterBarProps) {
                 checked={state.filter.includeCompleted}
                 onChange={(event) => setFilter({ includeCompleted: event.target.checked })}
               />
-              包含已完成和归档
+              包含已完成、已废弃和归档
             </label>
           </div>
         </div>

@@ -139,6 +139,9 @@ describe('stage-correct board leaves and compact parent rollups', () => {
     const archived = task({
       id: 'archived', parentId: parent.id, title: '已归档工作', templateId: 'development', stageId: 'acceptance', lifecycle: 'archived',
     })
+    const discarded = task({
+      id: 'discarded', parentId: parent.id, title: '已废弃工作', templateId: 'development', stageId: 'acceptance', lifecycle: 'discarded',
+    })
     const waiting = task({
       id: 'waiting', parentId: parent.id, title: '等待检视', templateId: 'development', stageId: 'review',
       waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: null, note: '' },
@@ -153,7 +156,7 @@ describe('stage-correct board leaves and compact parent rollups', () => {
     const onEditTask = vi.fn()
     render(<BoardView
       snapshot={snapshot(
-        [parent, done, archived, waiting, blocked, ready],
+        [parent, done, archived, discarded, waiting, blocked, ready],
         [dependency('blocker', waiting.id, blocked.id)],
         [
           evidence('older', ready.id, '2026-11-17T08:00:00.000Z'),
@@ -165,13 +168,14 @@ describe('stage-correct board leaves and compact parent rollups', () => {
     />)
 
     const rollup = screen.getByRole('region', { name: '目标汇总：综合目标' })
-    expect(rollup).toHaveTextContent('总计 5 项')
+    expect(rollup).toHaveTextContent('总计 6 项')
     expect(rollup).toHaveTextContent('完成 1 项')
+    expect(rollup).toHaveTextContent('已废弃 1 项')
     expect(rollup).toHaveTextContent('已归档 1 项')
     expect(rollup).toHaveTextContent('可推进 1')
     expect(rollup).toHaveTextContent('等待中 1')
     expect(rollup).toHaveTextContent('已阻塞 1')
-    expect(rollup).toHaveTextContent('必需完成条件：1/5 项已满足')
+    expect(rollup).toHaveTextContent('必需完成条件：1/6 项已满足')
     expect(rollup).toHaveTextContent('CI newest')
     expect(rollup).toHaveTextContent('证据存在冲突')
     expect(rollup).toHaveTextContent('下一行动：提交真实 MR')
@@ -181,8 +185,8 @@ describe('stage-correct board leaves and compact parent rollups', () => {
     expect(onEditTask).toHaveBeenLastCalledWith('ready')
     fireEvent.click(within(rollup).getByRole('button', { name: '查看目标：综合目标' }))
     expect(onEditTask).toHaveBeenLastCalledWith('goal')
-    expect(screen.getAllByRole('article')).toHaveLength(5)
-    expect(developmentColumn('待验收')).toHaveAttribute('data-leaf-count', '2')
+    expect(screen.getAllByRole('article')).toHaveLength(6)
+    expect(developmentColumn('待验收')).toHaveAttribute('data-leaf-count', '3')
     expect(developmentColumn('待验收')).toHaveAttribute('data-wip-count', '0')
   })
 
@@ -376,7 +380,7 @@ describe('board command and inactive-control contracts', () => {
     expect(developmentColumn('他人检视')).not.toContainElement(card)
   })
 
-  it.each(['done', 'archived'] as const)('disables %s leaf stage and drag controls and ignores synthetic drops', async (lifecycle) => {
+  it.each(['done', 'archived', 'discarded'] as const)('disables %s leaf stage and drag controls and ignores synthetic drops', async (lifecycle) => {
     const current = task({ id: lifecycle, title: `${lifecycle}任务`, lifecycle, stageId: 'acceptance' })
     const submitCommand = successfulSubmit()
     render(<BoardView snapshot={snapshot([current])} submitCommand={submitCommand} />)

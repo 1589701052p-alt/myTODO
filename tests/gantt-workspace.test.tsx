@@ -235,4 +235,23 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     await user.click(screen.getByRole('button', { name: '打开前置任务：鉴权前置 MR' }))
     expect(await screen.findByRole('complementary', { name: '任务检查器：鉴权前置 MR' })).toBeVisible()
   })
+
+  it('hides discarded rows by default and reveals them through the include-completed filter', async () => {
+    const input = snapshot([
+      scheduled('gantt-active', '活动排期', '2026-11-18', '2026-11-19'),
+      scheduled('gantt-discarded', '废弃排期', '2026-11-18', '2026-11-19', { lifecycle: 'discarded' }),
+    ])
+    getSnapshotMock.mockResolvedValue(input)
+    window.history.replaceState(null, '', '/?view=gantt')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：9，共 2 项任务')
+
+    expect(screen.getByRole('listitem', { name: '甘特任务：活动排期' })).toBeInTheDocument()
+    expect(screen.queryByRole('listitem', { name: '甘特任务：废弃排期' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByText('更多筛选'))
+    await user.click(screen.getByRole('checkbox', { name: '包含已完成、已废弃和归档' }))
+    expect(await screen.findByRole('listitem', { name: '甘特任务：废弃排期' })).toBeInTheDocument()
+  })
 })

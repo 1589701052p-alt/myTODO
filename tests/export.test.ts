@@ -113,6 +113,22 @@ describe('versioned exports', () => {
     expect(markdown).toContain('- Depends on: parent')
   })
 
+  it('preserves the discarded lifecycle in JSON and Markdown without adding copies', () => {
+    const snapshot = makeExportSnapshot()
+    snapshot.tasks.push(makeTask({ id: 'discarded', order: 2, title: 'Discarded', lifecycle: 'discarded' }))
+    const before = structuredClone(snapshot)
+
+    const document = JSON.parse(exportJson(snapshot))
+    expect(document.tasks).toEqual(snapshot.tasks)
+    expect(document.tasks.find((task: { id: string }) => task.id === 'discarded'))
+      .toMatchObject({ id: 'discarded', lifecycle: 'discarded' })
+
+    const markdown = exportMarkdown(snapshot)
+    expect(markdown).toContain('## Discarded (`discarded`)')
+    expect(markdown).toContain('- Lifecycle: discarded')
+    expect(snapshot).toEqual(before)
+  })
+
   it('omits database paths, credential configuration, and audit internals', () => {
     const snapshot = Object.assign(makeExportSnapshot(), {
       databasePath: 'C:/private/workbench.db',

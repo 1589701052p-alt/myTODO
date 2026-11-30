@@ -124,7 +124,7 @@ export function InspectorProgress({
       <p className="inspector-permission-note">
         完成只能由本地所有者确认；AI 自动推进中间阶段：{task.allowAiStageAdvance ? '已允许' : '未允许'}。
       </p>
-      {task.stageId === 'acceptance' && task.lifecycle !== 'done' && (
+      {task.stageId === 'acceptance' && task.lifecycle !== 'done' && task.lifecycle !== 'discarded' && (
         <section className="completion-panel" aria-label="所有者验收">
           <h4>所有者验收</h4>
           {needsOverride && (

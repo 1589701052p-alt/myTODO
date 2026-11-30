@@ -74,7 +74,7 @@ export function BoardCard({
 }: BoardCardProps) {
   const title = formatTaskTitle(task)
   const workflow = getWorkflow(task.templateId)
-  const inactive = task.lifecycle === 'done' || task.lifecycle === 'archived'
+  const inactive = task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived'
   const availability = getAvailability(snapshot, task.id)
   const summary = summarizeTaskProgress(snapshot, task.id)
   const latestEvidence = summary.latestEvidence
@@ -152,6 +152,7 @@ export function BoardCard({
           执行状态：{formatAvailabilityStatus(availability.status)}
         </span>
         {task.lifecycle === 'done' && <span className="board-lifecycle">已完成</span>}
+        {task.lifecycle === 'discarded' && <span className="board-lifecycle">已废弃</span>}
         {task.lifecycle === 'archived' && <span className="board-lifecycle">已归档</span>}
       </div>
       {nextAction && nextAction !== title && <p className="board-card-next" title={nextAction}>{formatNextAction(task)}</p>}

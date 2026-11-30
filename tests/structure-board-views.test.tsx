@@ -278,7 +278,7 @@ describe('draggable board view', () => {
     expect(screen.getByLabelText('调整阶段：MR 42')).toHaveValue('implement')
   })
 
-  it.each(['done', 'archived'] as const)('disables stage controls and drops for %s tasks', async (lifecycle) => {
+  it.each(['done', 'archived', 'discarded'] as const)('disables stage controls and drops for %s tasks', async (lifecycle) => {
     const current = task({ id: lifecycle, title: `${lifecycle}任务`, lifecycle, stageId: 'acceptance' })
     const submitCommand = successfulSubmit()
     render(<BoardView snapshot={snapshot([current])} submitCommand={submitCommand} />)

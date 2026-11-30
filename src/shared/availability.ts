@@ -13,10 +13,10 @@ export function getAvailability(snapshot: WorkspaceSnapshot, taskId: string): Av
   if (!task) {
     return { status: 'inactive', reasons: [`未找到任务：${taskId}`], blockingDependencyIds: [] }
   }
-  if (task.lifecycle === 'done' || task.lifecycle === 'archived') {
+  if (task.lifecycle === 'done' || task.lifecycle === 'archived' || task.lifecycle === 'discarded') {
     return {
       status: 'inactive',
-      reasons: [task.lifecycle === 'done' ? '任务已完成' : '任务已归档'],
+      reasons: [task.lifecycle === 'done' ? '任务已完成' : task.lifecycle === 'archived' ? '任务已归档' : '任务已废弃'],
       blockingDependencyIds: [],
     }
   }
@@ -44,6 +44,9 @@ export function getAvailability(snapshot: WorkspaceSnapshot, taskId: string): Av
     if (!predecessor) return `前置任务 ${dependency.predecessorId} 缺失，请解决此冲突`
     if (predecessor.lifecycle === 'archived') {
       return `前置任务 ${predecessor.id} 已归档但未完成，请解决此冲突`
+    }
+    if (predecessor.lifecycle === 'discarded') {
+      return `前置任务 ${predecessor.id} 已废弃但未完成，请解决此冲突`
     }
     return `前置任务 ${predecessor.id} 尚未完成`
   })

@@ -295,13 +295,17 @@ export function GuidedCreateDialog({
                   onChange={(event) => setRelations((current) => ({ ...current, parentId: event.target.value || null }))}
                 >
                   <option value="">不属于其他任务</option>
-                  {snapshot.tasks.map((task) => (
-                    <option
-                      key={task.id}
-                      value={task.id}
-                      disabled={task.lifecycle === 'done' || task.lifecycle === 'archived'}
-                    >{formatTaskTitle(task)}{task.lifecycle === 'done' || task.lifecycle === 'archived' ? '（需先重开）' : ''}</option>
-                  ))}
+                  {snapshot.tasks.map((task) => {
+                    const closed = task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived'
+                    const remedy = task.lifecycle === 'discarded' ? '（需先恢复）' : closed ? '（需先重开）' : ''
+                    return (
+                      <option
+                        key={task.id}
+                        value={task.id}
+                        disabled={closed}
+                      >{formatTaskTitle(task)}{remedy}</option>
+                    )
+                  })}
                 </select>
               </label>
               <RelationPicker label="该任务依赖于" tasks={snapshot.tasks} selectedIds={relations.dependsOnIds} onChange={(ids) => updateRelations('dependsOnIds', ids)} />

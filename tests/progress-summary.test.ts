@@ -52,6 +52,8 @@ function progress(
 const emptySummary = {
   total: 0,
   done: 0,
+  discarded: 0,
+  archived: 0,
   stageCounts: {},
   ready: 0,
   waiting: 0,
@@ -109,6 +111,8 @@ describe('summarizeTaskProgress', () => {
     expect(summary).toEqual({
       total: 3,
       done: 0,
+      discarded: 0,
+      archived: 0,
       stageCounts: { acceptance: 1, review: 1, verify: 1 },
       ready: 1,
       waiting: 1,
@@ -237,22 +241,28 @@ describe('summarizeTaskProgress', () => {
     expect(summarizeTaskProgress(snapshot([orphan]), 'missing')).toEqual(emptySummary)
   })
 
-  it('counts done and archived descendants in total but never as actionable work', () => {
+  it('counts done, discarded, and archived descendants in total but never as actionable work', () => {
     const parent = makeTask({ id: 'parent' })
     const done = makeTask({
       id: 'done', parentId: 'parent', lifecycle: 'done', stageId: 'acceptance',
       order: 0, nextAction: '已完成行动',
     })
+    const discarded = makeTask({
+      id: 'discarded', parentId: 'parent', lifecycle: 'discarded', order: 1,
+      nextAction: '已废弃行动',
+    })
     const archived = makeTask({
-      id: 'archived', parentId: 'parent', lifecycle: 'archived', order: 1,
+      id: 'archived', parentId: 'parent', lifecycle: 'archived', order: 2,
       nextAction: '已归档行动',
     })
 
-    expect(summarizeTaskProgress(snapshot([parent, done, archived]), 'parent')).toEqual({
+    expect(summarizeTaskProgress(snapshot([parent, done, discarded, archived]), 'parent')).toEqual({
       ...emptySummary,
-      total: 2,
+      total: 3,
       done: 1,
-      stageCounts: { acceptance: 1, work: 1 },
+      discarded: 1,
+      archived: 1,
+      stageCounts: { acceptance: 1, work: 2 },
     })
   })
 

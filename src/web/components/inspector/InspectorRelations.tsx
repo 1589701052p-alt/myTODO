@@ -82,8 +82,8 @@ export function InspectorRelations({
           <button
             type="button"
             className="secondary-button"
-            disabled={submitting || task.lifecycle === 'done' || task.lifecycle === 'archived'}
-            title={task.lifecycle === 'done' || task.lifecycle === 'archived' ? '父任务已完成或已归档，请先明确重开' : undefined}
+            disabled={submitting || task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived'}
+            title={task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived' ? '父任务已完成、已废弃或已归档，请先明确重开或恢复' : undefined}
             onClick={() => onCreateRelated('child', task.id)}
           >新建子任务</button>
           <button type="button" className="secondary-button" disabled={submitting} onClick={() => onCreateRelated('predecessor', task.id)}>新建前置任务</button>

@@ -361,6 +361,23 @@ describe('goal map workspace integration', () => {
     expect(toggle('支付接口组', true)).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('hides discarded tasks by default and reveals them through the include-completed filter', async () => {
+    const visible = task({ id: 'map-visible', title: '可见任务', order: 0 })
+    const discarded = task({ id: 'map-discarded', title: '废弃任务', order: 1, lifecycle: 'discarded' })
+    getSnapshotMock.mockResolvedValue(snapshot([visible, discarded]))
+    window.history.replaceState(null, '', '/?view=map')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：8，共 2 项任务')
+
+    expect(screen.getByRole('listitem', { name: '任务：可见任务' })).toBeVisible()
+    expect(screen.queryByRole('listitem', { name: '任务：废弃任务' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByText('更多筛选'))
+    await user.click(screen.getByRole('checkbox', { name: '包含已完成、已废弃和归档' }))
+    expect(await screen.findByRole('listitem', { name: '任务：废弃任务' })).toBeVisible()
+  })
+
   it('reveals shared collapsed ancestors after accepted selection changes between siblings', async () => {
     const goal = task({ id: 'shared-goal', title: '共享目标', order: 0 })
     const branch = task({ id: 'shared-branch', parentId: goal.id, title: '共享分支', order: 0 })

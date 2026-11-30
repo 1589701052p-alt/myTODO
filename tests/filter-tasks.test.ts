@@ -165,14 +165,17 @@ describe('task search and filters', () => {
     expect(query(snapshot, '', { waitingOverdue: true }).map((task) => task.id)).toEqual(['waiting'])
   })
 
-  it('默认排除完成和归档任务，显式选择后恢复', () => {
+  it('默认排除完成、废弃和归档任务，保留收集箱，显式选择后恢复', () => {
+    const inbox = makeTask({ id: 'inbox', lifecycle: 'inbox' })
     const active = makeTask({ id: 'active' })
     const done = makeTask({ id: 'done', lifecycle: 'done' })
+    const discarded = makeTask({ id: 'discarded', lifecycle: 'discarded' })
     const archived = makeTask({ id: 'archived', lifecycle: 'archived' })
-    const snapshot = makeSnapshot([active, done, archived])
+    const snapshot = makeSnapshot([inbox, active, done, discarded, archived])
 
-    expect(query(snapshot, '').map((task) => task.id)).toEqual(['active'])
-    expect(query(snapshot, '', { includeCompleted: true }).map((task) => task.id)).toEqual(['active', 'done', 'archived'])
+    expect(query(snapshot, '').map((task) => task.id)).toEqual(['inbox', 'active'])
+    expect(query(snapshot, '', { includeCompleted: true }).map((task) => task.id))
+      .toEqual(['inbox', 'active', 'done', 'discarded', 'archived'])
   })
 
   it('内置预设可以组合当前搜索并产生对应结果', () => {

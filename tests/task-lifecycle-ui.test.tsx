@@ -385,6 +385,30 @@ describe('discard form accessibility', () => {
     expect(section).toContainElement(document.activeElement as HTMLElement)
   })
 
+  it('focuses the lifecycle section when external submission disables the cancel focus target', async () => {
+    const user = userEvent.setup()
+    const view = renderLifecycle({ lifecycle: 'active' })
+
+    await user.click(screen.getByRole('button', { name: '废弃' }))
+    await user.type(screen.getByLabelText('废弃原因（可选）'), '取消时外部提交已开始')
+    view.rerender(
+      <LifecycleActions
+        task={view.task}
+        submitting={true}
+        submitCommand={view.submitCommand}
+        onRequestDelete={view.onRequestDelete}
+        onDirtyChange={view.onDirtyChange}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: '取消废弃' }))
+
+    await waitFor(() => expect(screen.queryByLabelText('废弃原因（可选）')).not.toBeInTheDocument())
+    const toggle = screen.getByRole('button', { name: '废弃' })
+    expect(toggle).toBeDisabled()
+    expect(screen.getByRole('region', { name: '生命周期' })).toHaveFocus()
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
   it('restores focus to the section when an external state change collapses a focused form', async () => {
     const user = userEvent.setup()
     const view = renderLifecycle({ lifecycle: 'active' })

@@ -59,7 +59,9 @@ export function LifecycleActions({
     setDiscardOpen(false)
     setReason('')
     setNotice('')
-    discardToggleRef.current?.focus({ preventScroll: true })
+    const toggle = discardToggleRef.current
+    if (toggle && !toggle.disabled) toggle.focus({ preventScroll: true })
+    else sectionRef.current?.focus({ preventScroll: true })
   }
 
   const confirmDiscard = async (event: FormEvent) => {

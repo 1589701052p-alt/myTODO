@@ -165,6 +165,7 @@ export interface WorkspaceContextValue {
   setCompareSet: (taskIds: string[]) => void
   toggleCompareTask: (taskId: string) => void
   setTaskFocused: (taskId: string, focused: boolean) => boolean
+  removeDeletedTasksFromWorkspace: (taskIds: readonly string[]) => void
   applySavedFilter: (id: string) => void
   saveCurrentFilter: (name: string) => SaveCurrentFilterResult
   renameSavedFilter: (id: string, name: string) => boolean
@@ -475,6 +476,30 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     return commitPreferences((current) => setTaskFocusedInPreferences(current, taskId, focused))
   }, [commitPreferences])
 
+  const removeDeletedTasksFromWorkspace = useCallback((taskIds: readonly string[]) => {
+    const deletedIds = new Set(taskIds.map((taskId) => taskId.trim()).filter(Boolean))
+    if (deletedIds.size === 0) return
+    updateState((current) => {
+      const selectionDeleted = current.selectedTask !== null && deletedIds.has(current.selectedTask)
+      const targetFilterDeleted = current.filter.goalId !== null && deletedIds.has(current.filter.goalId)
+      return {
+        ...current,
+        selectedTask: selectionDeleted ? null : current.selectedTask,
+        inspector: selectionDeleted ? false : current.inspector,
+        activeAction: selectionDeleted ? null : current.activeAction,
+        compareSet: current.compareSet.filter((taskId) => !deletedIds.has(taskId)),
+        filter: targetFilterDeleted ? { ...current.filter, goalId: null } : current.filter,
+        appliedFilterId: targetFilterDeleted ? null : current.appliedFilterId,
+      }
+    }, { replace: true })
+    if (preferencesRef.current.focusTaskIds.some((taskId) => deletedIds.has(taskId))) {
+      commitPreferences((current) => ({
+        ...current,
+        focusTaskIds: current.focusTaskIds.filter((taskId) => !deletedIds.has(taskId)),
+      }))
+    }
+  }, [commitPreferences, updateState])
+
   const applySavedFilter = useCallback((id: string) => {
     const savedFilter = preferencesRef.current.savedFilters.find((filter) => filter.id === id)
     if (!savedFilter) throw new Error('保存的筛选不存在')
@@ -527,6 +552,7 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     setCompareSet,
     toggleCompareTask,
     setTaskFocused,
+    removeDeletedTasksFromWorkspace,
     applySavedFilter,
     saveCurrentFilter,
     renameSavedFilter,
@@ -548,6 +574,7 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     setCompareSet,
     toggleCompareTask,
     setTaskFocused,
+    removeDeletedTasksFromWorkspace,
     applySavedFilter,
     saveCurrentFilter,
     renameSavedFilter,

@@ -14,7 +14,7 @@ const priorityLabels: Record<Task['priority'], string> = {
 }
 
 const lifecycleLabels: Record<Task['lifecycle'], string> = {
-  inbox: '收集箱', active: '进行中', done: '已完成', archived: '已归档',
+  inbox: '收集箱', active: '进行中', done: '已完成', archived: '已归档', discarded: '已废弃',
 }
 
 function dateValue(value: string | null): string {

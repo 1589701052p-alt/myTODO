@@ -1,5 +1,5 @@
 export type WorkflowId = 'development' | 'simple'
-export type Lifecycle = 'inbox' | 'active' | 'done' | 'archived'
+export type Lifecycle = 'inbox' | 'active' | 'done' | 'archived' | 'discarded'
 export type ProgressMode = 'human-report' | 'ai-verify' | 'hybrid'
 export type Priority = 'low' | 'normal' | 'high' | 'urgent'
 export type ProgressKind = 'human-report' | 'ai-note' | 'external-evidence'

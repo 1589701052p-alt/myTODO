@@ -3,35 +3,56 @@ import { makeTask } from './factories'
 import { createCommandHarness } from './harness'
 
 describe('completed parent command rules', () => {
-  it.each(['done', 'archived'] as const)('rejects a new unfinished child beneath a %s parent with actionable Chinese feedback', (lifecycle) => {
+  it.each([
+    { lifecycle: 'done', pattern: /已结束的目标.*已完成.*明确重开/ },
+    { lifecycle: 'archived', pattern: /已结束的目标.*已归档.*恢复/ },
+    { lifecycle: 'discarded', pattern: /已结束的目标.*已废弃.*恢复/ },
+  ] as const)('rejects a new unfinished child beneath a $lifecycle parent with actionable Chinese feedback', ({ lifecycle, pattern }) => {
     const parent = makeTask({ id: 'parent', title: '已结束的目标', lifecycle })
     const harness = createCommandHarness([parent])
     const before = harness.store.read()
 
     expect(() => harness.execute([{
       type: 'task.create', input: { id: 'child', parentId: 'parent', title: '新的未完成步骤' },
-    }])).toThrow(/已结束的目标.*已完成或已归档.*重开/)
+    }])).toThrow(pattern)
     expect(harness.store.read()).toEqual(before)
     expect(harness.store.listChangeSets()).toHaveLength(0)
   })
 
-  it('rejects moving unfinished work into a completed parent but still allows display-only sibling reordering', () => {
-    const doneParent = makeTask({ id: 'done-parent', title: '已经验收', lifecycle: 'done' })
+  it.each([
+    { lifecycle: 'done', title: '已经验收', pattern: /已经验收.*已完成.*明确重开/ },
+    { lifecycle: 'archived', title: '已经收起', pattern: /已经收起.*已归档.*恢复/ },
+    { lifecycle: 'discarded', title: '已经放弃', pattern: /已经放弃.*已废弃.*恢复/ },
+  ] as const)('rejects moving unfinished work into a $lifecycle parent but still allows display-only sibling reordering', ({ lifecycle, title, pattern }) => {
+    const closedParent = makeTask({ id: 'closed-parent', title, lifecycle })
     const activeParent = makeTask({ id: 'active-parent', title: '活动目标' })
-    const first = makeTask({ id: 'first', parentId: 'done-parent', title: '既有步骤一', order: 0 })
-    const second = makeTask({ id: 'second', parentId: 'done-parent', title: '既有步骤二', order: 1 })
+    const first = makeTask({ id: 'first', parentId: 'closed-parent', title: '既有步骤一', order: 0 })
+    const second = makeTask({ id: 'second', parentId: 'closed-parent', title: '既有步骤二', order: 1 })
     const outside = makeTask({ id: 'outside', parentId: 'active-parent', title: '待移入工作' })
-    const harness = createCommandHarness([doneParent, activeParent, first, second, outside])
+    const harness = createCommandHarness([closedParent, activeParent, first, second, outside])
     const before = harness.store.read()
 
     expect(() => harness.execute([{
-      type: 'task.move', taskId: 'outside', parentId: 'done-parent', order: 2,
-    }])).toThrow(/已经验收.*重开/)
+      type: 'task.move', taskId: 'outside', parentId: 'closed-parent', order: 2,
+    }])).toThrow(pattern)
     expect(harness.store.read()).toEqual(before)
 
     expect(() => harness.execute([{
-      type: 'task.move', taskId: 'second', parentId: 'done-parent', order: 0,
+      type: 'task.move', taskId: 'second', parentId: 'closed-parent', order: 0,
     }])).not.toThrow()
+  })
+
+  it.each(['done', 'archived', 'discarded'] as const)('allows display-only re-parenting of a %s task itself', (lifecycle) => {
+    const closed = makeTask({ id: 'closed', title: '已结束任务', lifecycle })
+    const target = makeTask({ id: 'target', title: '活动目标' })
+    const harness = createCommandHarness([closed, target])
+
+    expect(() => harness.execute([{
+      type: 'task.move', taskId: 'closed', parentId: 'target', order: 0,
+    }])).not.toThrow()
+    expect(harness.store.read().tasks.find((task) => task.id === 'closed')).toMatchObject({
+      parentId: 'target', lifecycle,
+    })
   })
 })
 

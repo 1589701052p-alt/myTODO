@@ -24,6 +24,9 @@ export type Operation =
   | { type: 'task.update'; taskId: string; patch: TaskPatch }
   | { type: 'task.move'; taskId: string; parentId: string | null; order: number }
   | { type: 'task.archive'; taskId: string }
+  | { type: 'task.discard'; taskId: string; reason?: string }
+  | { type: 'task.restore'; taskId: string }
+  | { type: 'task.reopen'; taskId: string }
   | { type: 'task.stage.change'; taskId: string; stageId: string
       source: ProgressKind; summary: string }
   | { type: 'task.complete'; taskId: string; overrideReason?: string }
@@ -125,6 +128,12 @@ export const operationSchema = z.discriminatedUnion('type', [
     parentId: entityIdSchema.nullable(), order: z.number().int().nonnegative(),
   }).strict(),
   z.object({ type: z.literal('task.archive'), taskId: entityIdSchema }).strict(),
+  z.object({
+    type: z.literal('task.discard'), taskId: entityIdSchema,
+    reason: z.string().optional(),
+  }).strict(),
+  z.object({ type: z.literal('task.restore'), taskId: entityIdSchema }).strict(),
+  z.object({ type: z.literal('task.reopen'), taskId: entityIdSchema }).strict(),
   z.object({
     type: z.literal('task.stage.change'), taskId: entityIdSchema, stageId: entityIdSchema,
     source: progressKindSchema, summary: z.string(),

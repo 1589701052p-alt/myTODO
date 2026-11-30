@@ -13,6 +13,7 @@ import {
   HUMAN_ACTOR,
   type Actor,
   type Dependency,
+  type Lifecycle,
   type ProgressEntry,
   type Task,
 } from '../shared/model'
@@ -64,6 +65,18 @@ function assertProgressPolicyAllowed(actor: Actor, patch: TaskPatch): void {
   if (setsProgressPolicy(patch) && !isLocalOwner(actor)) {
     throw new PermissionDenied()
   }
+}
+
+type ClosedLifecycle = 'done' | 'archived' | 'discarded'
+
+const closedLifecycleCopy: Record<ClosedLifecycle, { state: string; remedy: string }> = {
+  done: { state: '已完成', remedy: '明确重开' },
+  archived: { state: '已归档', remedy: '恢复' },
+  discarded: { state: '已废弃', remedy: '恢复' },
+}
+
+function isClosedLifecycle(lifecycle: Lifecycle): lifecycle is ClosedLifecycle {
+  return lifecycle === 'done' || lifecycle === 'archived' || lifecycle === 'discarded'
 }
 
 function requiredCriteriaSatisfied(task: Task): boolean {
@@ -269,8 +282,9 @@ export class CommandService {
         recordProgress(task, { ...input, observedStageId: stageId }, true)
         return
       }
-      if (movesStage && (task.lifecycle === 'done' || task.lifecycle === 'archived')) {
-        throw new ValidationError('已完成或已归档的任务不能变更阶段')
+      if (movesStage && isClosedLifecycle(task.lifecycle)) {
+        const copy = closedLifecycleCopy[task.lifecycle]
+        throw new ValidationError(`${copy.state}的任务不能变更阶段；请先${copy.remedy}。`)
       }
 
       if (movesStage && targetStage.requiresOwnerCompletion
@@ -303,8 +317,9 @@ export class CommandService {
       if (input.parentId === id) throw new ValidationError('A task cannot parent itself')
       if (input.originTaskId === id) throw new ValidationError('A task cannot originate from itself')
       const parent = input.parentId != null ? requireTask(input.parentId) : null
-      if (parent && (parent.lifecycle === 'done' || parent.lifecycle === 'archived')) {
-        throw new ValidationError(`父任务“${parent.title.trim() || parent.id}”已完成或已归档；请先明确重开父任务，再添加未完成步骤。`)
+      if (parent && isClosedLifecycle(parent.lifecycle)) {
+        const copy = closedLifecycleCopy[parent.lifecycle]
+        throw new ValidationError(`父任务“${parent.title.trim() || parent.id}”${copy.state}；请先${copy.remedy}父任务，再添加未完成步骤。`)
       }
       if (input.originTaskId != null) requireTask(input.originTaskId)
 
@@ -376,10 +391,11 @@ export class CommandService {
         ancestorId = requireTask(ancestorId).parentId
       }
       if (operation.parentId !== null && operation.parentId !== task.parentId
-        && task.lifecycle !== 'done' && task.lifecycle !== 'archived') {
+        && !isClosedLifecycle(task.lifecycle)) {
         const parent = requireTask(operation.parentId)
-        if (parent.lifecycle === 'done' || parent.lifecycle === 'archived') {
-          throw new ValidationError(`父任务“${parent.title.trim() || parent.id}”已完成或已归档；请先明确重开父任务，再移入未完成工作。`)
+        if (isClosedLifecycle(parent.lifecycle)) {
+          const copy = closedLifecycleCopy[parent.lifecycle]
+          throw new ValidationError(`父任务“${parent.title.trim() || parent.id}”${copy.state}；请先${copy.remedy}父任务，再移入未完成工作。`)
         }
       }
       recordTask(task, (draftTask) => {
@@ -407,7 +423,52 @@ export class CommandService {
           break
         case 'task.archive': {
           const task = requireTask(operation.taskId)
+          if (task.lifecycle === 'done') {
+            throw new ValidationError('已完成的任务不能直接归档；请先明确重开。')
+          }
+          if (task.lifecycle === 'archived') {
+            throw new ValidationError('任务已归档，无需重复归档。')
+          }
+          if (task.lifecycle === 'discarded') {
+            throw new ValidationError('已废弃的任务不能归档；请先恢复。')
+          }
           recordTask(task, (draftTask) => { draftTask.lifecycle = 'archived' })
+          break
+        }
+        case 'task.discard': {
+          const task = requireTask(operation.taskId)
+          if (task.lifecycle === 'done') {
+            throw new ValidationError('已完成的任务不能直接废弃；请先明确重开，再废弃。')
+          }
+          if (task.lifecycle === 'discarded') {
+            throw new ValidationError('任务已废弃，无需重复废弃。')
+          }
+          recordTask(task, (draftTask) => { draftTask.lifecycle = 'discarded' })
+          break
+        }
+        case 'task.restore': {
+          const task = requireTask(operation.taskId)
+          if (task.lifecycle === 'done') {
+            throw new ValidationError('已完成的任务不能恢复；请改用重开。')
+          }
+          if (task.lifecycle !== 'discarded' && task.lifecycle !== 'archived') {
+            throw new ValidationError('任务未处于已废弃或已归档状态，无需恢复。')
+          }
+          recordTask(task, (draftTask) => { draftTask.lifecycle = 'active' })
+          break
+        }
+        case 'task.reopen': {
+          const task = requireTask(operation.taskId)
+          if (task.lifecycle === 'discarded') {
+            throw new ValidationError('已废弃的任务不能重开；请改用恢复。')
+          }
+          if (task.lifecycle === 'archived') {
+            throw new ValidationError('已归档的任务不能重开；请改用恢复。')
+          }
+          if (task.lifecycle !== 'done') {
+            throw new ValidationError('任务尚未完成，无需重开。')
+          }
+          recordTask(task, (draftTask) => { draftTask.lifecycle = 'active' })
           break
         }
         case 'task.stage.change': {
@@ -443,6 +504,9 @@ export class CommandService {
             throw new PermissionDenied('Only the local owner may complete a task')
           }
           const task = requireTask(operation.taskId)
+          if (task.lifecycle === 'discarded') {
+            throw new ValidationError('已废弃的任务不能直接完成；请先恢复，再重新验收。')
+          }
           assertAllLeafStepsComplete(draft.tasks, task)
           const currentStage = getWorkflow(task.templateId).stages.find(
             (stage) => stage.id === task.stageId,

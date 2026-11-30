@@ -55,6 +55,7 @@ const valueLabels: Record<string, string> = {
   active: '进行中',
   done: '已完成',
   archived: '已归档',
+  discarded: '已废弃',
   low: '低',
   normal: '普通',
   high: '高',

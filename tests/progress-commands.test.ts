@@ -313,7 +313,7 @@ describe('CommandService truthful progress and owner completion', () => {
     expect(harness.store.listChangeSets()).toEqual([])
   })
 
-  it.each(['done', 'archived'] as const)('records backward conflict evidence for %s tasks without moving', (lifecycle) => {
+  it.each(['done', 'archived', 'discarded'] as const)('records backward conflict evidence for %s tasks without moving', (lifecycle) => {
     const task = makeTask({ templateId: 'development', stageId: 'verify', lifecycle })
     const harness = createCommandHarness([task])
 
@@ -341,7 +341,7 @@ describe('CommandService truthful progress and owner completion', () => {
     expect(harness.store.getChangeSet(result.changeSetId)?.changes).toHaveLength(1)
   })
 
-  it.each(['done', 'archived'] as const)('rejects stage changes for %s tasks without writing', (lifecycle) => {
+  it.each(['done', 'archived', 'discarded'] as const)('rejects stage changes for %s tasks without writing', (lifecycle) => {
     const task = makeTask({ lifecycle, stageId: 'acceptance' })
     const harness = createCommandHarness([task])
     const operations: Operation[] = [

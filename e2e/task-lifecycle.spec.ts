@@ -10,6 +10,7 @@ const rootTitle = '生命周期闭环目标'
 const lifecycleTitle = '废弃归档完成重开步骤'
 const progressTitle = '保留进展的子步骤'
 const relatedTitle = '树外关联任务'
+const sourceTitle = '树外来源任务'
 const discardReason = '需求已取消，保留审计记录'
 const progressSummary = '生命周期闭环的真实进展记录'
 
@@ -147,6 +148,26 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     expect(relatedLink).toBeDefined()
     expect(getAvailability(current, related.id).status).toBe('ready')
 
+    // A real SQLite source task outside the tree points back at the root and must only be detached on delete.
+    const beforeSource = await snapshot(request)
+    const sourceResponse = await request.post('/api/commands', {
+      data: {
+        expectedRevision: beforeSource.revision,
+        reason: '创建树外来源任务',
+        operations: [{ type: 'task.create', input: { title: sourceTitle, parentId: null, originTaskId: root.id } }],
+      },
+    })
+    expect(sourceResponse.ok(), await sourceResponse.text()).toBe(true)
+    const sourceCommand = await sourceResponse.json() as CommandResponse
+    const source = taskByTitle(sourceCommand.snapshot, sourceTitle)
+    expect(sourceCommand.result.changedTaskIds).toEqual([source.id])
+    current = await snapshot(request)
+    expect(taskByTitle(current, sourceTitle)).toEqual(source)
+    expect(source.originTaskId).toBe(root.id)
+    expect(source.parentId).toBeNull()
+    await page.getByRole('button', { name: '立即同步', exact: true }).click()
+    await expect(page.getByText(`当前快照版本：${current.revision}，共 ${current.tasks.length} 项任务`)).toBeVisible()
+
     // A real progress record belongs to a child and must cascade with its tree.
     await openLeaf(page, progressTitle)
     await page.getByRole('button', { name: '记录进展', exact: true }).click()
@@ -221,6 +242,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     const treeIds = new Set([root.id, lifecycle.id, progress.id])
     const impactedDependencies = beforeDelete.dependencies.filter((dependency) => treeIds.has(dependency.predecessorId) || treeIds.has(dependency.successorId))
     const impactedProgress = beforeDelete.progressEntries.filter((entry) => treeIds.has(entry.taskId))
+    expect(beforeDelete.tasks).toHaveLength(5)
     expect(beforeDelete.tasks.filter((task) => task.parentId === root.id)).toHaveLength(2)
     expect(impactedDependencies.length).toBeGreaterThanOrEqual(2)
     expect(impactedProgress.length).toBeGreaterThanOrEqual(1)
@@ -235,6 +257,10 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect(impactList.getByRole('listitem')).toHaveCount(3)
     for (const title of [rootTitle, lifecycleTitle, progressTitle]) await expect(impactList).toContainText(title)
     await expect(impactList).not.toContainText(relatedTitle)
+    await expect(impactList).not.toContainText(sourceTitle)
+    const detachList = deleteDialog.getByRole('list', { name: '将解除来源关联的树外任务' })
+    await expect(detachList.getByRole('listitem')).toHaveCount(1)
+    await expect(detachList).toContainText(sourceTitle)
     const impactSummary = deleteDialog.getByLabel('删除影响汇总')
     await expect(impactSummary).toContainText('共 3 项任务')
     await expect(impactSummary).toContainText(`依赖关系：${impactedDependencies.length} 条`)
@@ -242,7 +268,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await capture(page, testInfo, 'lifecycle-delete-review-1440x900.png')
     await deleteDialog.getByRole('button', { name: '取消', exact: true }).click()
     await expect(deleteDialog).toHaveCount(0)
-    await page.waitForTimeout(300)
+    await expect.poll(() => commandBodies.length).toBe(noCommandBaseline)
     expect(commandBodies).toHaveLength(noCommandBaseline)
     expect((await snapshot(request)).revision).toBe(beforeDelete.revision)
     expect(await changesets(request)).toHaveLength(beforeHistory.length)
@@ -256,7 +282,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     const finalButton = deleteDialog.getByRole('button', { name: '永久删除', exact: true })
     await expect(finalButton).toBeDisabled()
     await confirmationInput.press('Enter')
-    await page.waitForTimeout(300)
+    await expect.poll(() => commandBodies.length).toBe(noCommandBaseline)
     expect(commandBodies).toHaveLength(noCommandBaseline)
     expect((await snapshot(request)).revision).toBe(beforeDelete.revision)
     await expect(deleteDialog).toBeVisible()
@@ -269,8 +295,8 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     const deleteResponse = await submitCommand(page, () => finalButton.click())
     await expect(deleteDialog).toHaveCount(0)
     await expect(page.getByText('已永久删除 3 项任务，可在修改历史中撤销')).toBeVisible()
-    expect(deleteResponse.result.changedTaskIds).toHaveLength(3)
-    expect(deleteResponse.result.changedTaskIds).toEqual(expect.arrayContaining([root.id, lifecycle.id, progress.id]))
+    expect(deleteResponse.result.changedTaskIds).toHaveLength(4)
+    expect(deleteResponse.result.changedTaskIds).toEqual(expect.arrayContaining([root.id, lifecycle.id, progress.id, source.id]))
     expect(deleteResponse.result.changedTaskIds).not.toContain(related.id)
     const deleteBody = JSON.parse(commandBodies[commandBodies.length - 1] ?? '{}') as {
       expectedRevision: number
@@ -282,10 +308,14 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     expect(deleteBody.operations).toEqual([{ type: 'task.delete', taskId: root.id, confirmation: '永久删除' }])
     const afterDelete = await snapshot(request)
     expect(afterDelete.revision).toBeGreaterThan(beforeDelete.revision)
-    expect(afterDelete.tasks.map((task) => task.title)).toEqual([relatedTitle])
+    expect(afterDelete.tasks).toHaveLength(2)
+    expect(afterDelete.tasks.map((task) => task.title)).toEqual(expect.arrayContaining([relatedTitle, sourceTitle]))
+    expect(taskByTitle(afterDelete, sourceTitle).originTaskId).toBeNull()
+    expect(taskByTitle(afterDelete, relatedTitle).parentId).toBeNull()
     expect(afterDelete.dependencies).toEqual([])
     expect(afterDelete.progressEntries).toEqual([])
     await expect(page.getByRole('article', { name: `任务卡片：${relatedTitle}` })).toBeVisible()
+    await expect(page.getByRole('article', { name: `任务卡片：${sourceTitle}` })).toBeVisible()
     await capture(page, testInfo, 'lifecycle-deleted-state-1440x900.png')
 
     // The delete reason, complete before-records and all earlier audit entries remain available.
@@ -308,8 +338,14 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     const deletedTaskTitles = deleteChangeSet.changes
       .filter((change) => change.entityType === 'task' && change.before !== null && change.after === null)
       .map((change) => (change.before as Task).title)
+    expect(deletedTaskTitles).toHaveLength(3)
     expect(deletedTaskTitles).toEqual(expect.arrayContaining([rootTitle, lifecycleTitle, progressTitle]))
     expect(deletedTaskTitles).not.toContain(relatedTitle)
+    expect(deletedTaskTitles).not.toContain(sourceTitle)
+    const detachChange = deleteChangeSet.changes.find((change) => change.entityType === 'task' && change.entityId === source.id)
+    expect(detachChange).toBeDefined()
+    expect(detachChange?.before).toEqual(expect.objectContaining({ originTaskId: root.id }))
+    expect(detachChange?.after).toEqual(expect.objectContaining({ originTaskId: null }))
     expect(deleteChangeSet.changes.some((change) => change.entityType === 'dependency' && change.before !== null && change.after === null)).toBe(true)
     expect(deleteChangeSet.changes.some((change) => change.entityType === 'progress-entry' && change.before !== null && change.after === null)).toBe(true)
     await capture(page, testInfo, 'lifecycle-history-audit-1440x900.png')
@@ -324,19 +360,24 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
       progressEntries: ProgressEntry[]
     }
     expect(exported.schemaVersion).toBe(1)
-    expect(exported.tasks.map((task) => task.title)).toEqual([relatedTitle])
+    expect(exported.tasks).toHaveLength(2)
+    expect(exported.tasks.map((task) => task.title)).toEqual(expect.arrayContaining([relatedTitle, sourceTitle]))
+    expect(exported.tasks.find((task) => task.title === sourceTitle)?.originTaskId).toBeNull()
     expect(exported.dependencies).toEqual([])
     expect(exported.progressEntries).toEqual([])
     const markdownResponse = await request.get('/api/export/markdown')
     expect(markdownResponse.ok()).toBe(true)
     const markdown = await markdownResponse.text()
     expect(markdown).toContain(relatedTitle)
+    expect(markdown).toContain(sourceTitle)
     for (const title of [rootTitle, lifecycleTitle, progressTitle]) expect(markdown).not.toContain(title)
 
     // Undo goes through the real HTTP command API and restores the tree plus both kinds of relation.
     await submitCommand(page, () => deleteEntry.getByRole('button', { name: '撤销此变更' }).click())
+    expect(commandBodies).toHaveLength(noCommandBaseline + 2)
     await expect.poll(async () => (await snapshot(request)).tasks.length).toBe(beforeDelete.tasks.length)
     const restored = await snapshot(request)
+    expect(restored.tasks).toHaveLength(beforeDelete.tasks.length)
     expect(restored.tasks.map((task) => task.title).sort()).toEqual(beforeDelete.tasks.map((task) => task.title).sort())
     const restoredChildren = restored.tasks
       .filter((task) => task.parentId === root.id)
@@ -352,6 +393,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     expect(taskByTitle(restored, lifecycleTitle).lifecycle).toBe('active')
     expect(taskByTitle(restored, lifecycleTitle).stageId).toBe('acceptance')
     expect(taskByTitle(restored, relatedTitle).parentId).toBeNull()
+    expect(taskByTitle(restored, sourceTitle).originTaskId).toBe(root.id)
     expect(restored.dependencies).toHaveLength(beforeDelete.dependencies.length)
     expect(restored.dependencies).toContainEqual(expect.objectContaining({
       predecessorId: lifecycle.id, successorId: progress.id, kind: 'finish-to-start', role: 'sequence',

@@ -245,6 +245,17 @@ describe('stage-correct board leaves and compact parent rollups', () => {
     expect(screen.getAllByRole('article')).toHaveLength(3)
   })
 
+  it('defaults to focused stages when defaultHideEmpty is set', async () => {
+    const active = task({ id: 'active', title: '活动任务', templateId: 'development', stageId: 'implement' })
+    const user = userEvent.setup()
+    render(<BoardView snapshot={snapshot([active])} submitCommand={successfulSubmit()} defaultHideEmpty />)
+    expect(screen.queryByRole('region', { name: '开发流程：明确目标与拆分' })).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: '隐藏空阶段' })).toBeChecked()
+    expect(developmentColumn('实现')).toHaveAttribute('data-leaf-count', '1')
+    await user.click(screen.getByRole('checkbox', { name: '隐藏空阶段' }))
+    expect(developmentColumn('明确目标与拆分')).toHaveAttribute('data-leaf-count', '0')
+  })
+
   it('opens a child by its own ID and makes shared selection visible on that card', async () => {
     const parent = task({ id: 'goal', title: '目标', templateId: 'development', stageId: 'implement' })
     const child = task({ id: 'child', parentId: parent.id, title: '子任务', templateId: 'development', stageId: 'acceptance' })

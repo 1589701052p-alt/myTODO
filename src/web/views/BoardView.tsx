@@ -1,5 +1,5 @@
 import { DndContext, type DragEndEvent } from '@dnd-kit/core'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { getAvailability } from '../../shared/availability'
 import type { Operation } from '../../shared/commands'
 import { isClosedLifecycle, type Task, type WorkflowId, type WorkspaceSnapshot } from '../../shared/model'
@@ -33,6 +33,7 @@ export interface BoardViewProps {
   onFiltersChange?: (filters: BoardLocalFilters) => void
   revealRequest?: { taskId: string; nonce: number }
   onRevealComplete?: () => void
+  defaultHideEmpty?: boolean
 }
 
 export function BoardView({
@@ -49,6 +50,7 @@ export function BoardView({
   onFiltersChange,
   revealRequest,
   onRevealComplete,
+  defaultHideEmpty = false,
 }: BoardViewProps) {
   const [internalFilters, setInternalFilters] = useState<BoardLocalFilters>(DEFAULT_BOARD_LOCAL_FILTERS)
   const activeFilters = filters ?? internalFilters
@@ -58,7 +60,8 @@ export function BoardView({
     if (filters) onFiltersChange?.({ ...filters, ...patch })
     else setInternalFilters((current) => ({ ...current, ...patch }))
   }
-  const [hideEmpty, setHideEmpty] = useState(false)
+  const [hideEmpty, setHideEmpty] = useState(defaultHideEmpty)
+  const [overflowWorkflows, setOverflowWorkflows] = useState<ReadonlySet<string>>(new Set())
   const [mode, setMode] = useState<'stages' | 'dependencies'>(() => loadDependencyGraphScene()?.mode ?? 'stages')
   const now = useMemo(() => new Date(), [snapshot])
   const allRoots = getTaskMap(snapshot).map((node) => node.task)
@@ -80,6 +83,15 @@ export function BoardView({
   }, [snapshot, rootFilter, templateFilter, visibleTaskIds])
 
   useEffect(() => saveDependencyGraphScene({ mode }), [mode])
+
+  useLayoutEffect(() => {
+    const next = new Set<string>()
+    document.querySelectorAll<HTMLElement>('.board-stages').forEach((el) => {
+      const workflowId = el.getAttribute('data-workspace-scroller')?.split(':')[1]
+      if (workflowId && el.scrollWidth > el.clientWidth) next.add(workflowId)
+    })
+    setOverflowWorkflows(next)
+  }, [snapshot, mode, hideEmpty, templateFilter])
 
   const changeStage: StageChange = (taskId, templateId, stageId) => {
     if (submitting) return
@@ -215,6 +227,19 @@ export function BoardView({
                     )
                   })}
                 </div>
+                {overflowWorkflows.has(workflowId) && (
+                  <div className="board-stage-nav" aria-label={`${workflow.label}阶段定位`}>
+                    {workflow.stages.map((stage) => (
+                      <button
+                        key={stage.id}
+                        type="button"
+                        onClick={() => document
+                          .querySelector(`[data-workspace-scroller="board-stages:${workflowId}"] [aria-label="${workflow.label}：${stage.label}"]`)
+                          ?.scrollIntoView({ inline: 'start', block: 'nearest' })}
+                      >{stage.label}</button>
+                    ))}
+                  </div>
+                )}
               </section>
             )
           })}

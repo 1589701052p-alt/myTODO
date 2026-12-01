@@ -125,6 +125,11 @@ for (const scenario of [
     const pageErrors: string[] = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
     await openBoard(page, scenario.width, scenario.height)
+    await page.locator('.board-empty-toggle').click()
+    await page.locator('.board-workflow[aria-label="开发流程看板"] .board-stages').evaluate((scroller) => {
+      scroller.scrollLeft = scroller.scrollWidth
+    })
+    await page.evaluate(() => window.scrollTo(0, 180))
     if (scenario.name === 'mobile') await showDecisiveChild(page)
 
     const measurements = await measureBoard(page)
@@ -163,18 +168,20 @@ test('keeps the mobile empty-stage label and checkbox at least 44px and reverses
   const checkbox = page.getByRole('checkbox', { name: '隐藏空阶段' })
   const emptyStage = page.getByRole('region', { name: '开发流程：明确目标与拆分', exact: true })
   const populatedStage = page.getByRole('region', { name: '开发流程：待验收', exact: true })
-  await expect(emptyStage).toHaveCount(1)
-  await page.screenshot({ path: resolve(evidenceDirectory, 'task-7-round-1-mobile-empty-stage-390x844.png') })
-
-  await toggleLabel.click()
   await expect(checkbox).toBeChecked()
   await expect(emptyStage).toHaveCount(0)
   await expect(populatedStage).toHaveCount(1)
   await page.screenshot({ path: resolve(evidenceDirectory, 'task-7-round-1-mobile-empty-stage-hidden-390x844.png') })
 
-  await checkbox.click()
+  await toggleLabel.click()
   await expect(checkbox).not.toBeChecked()
   await expect(emptyStage).toHaveCount(1)
+  await expect(populatedStage).toHaveCount(1)
+  await page.screenshot({ path: resolve(evidenceDirectory, 'task-7-round-1-mobile-empty-stage-390x844.png') })
+
+  await checkbox.click()
+  await expect(checkbox).toBeChecked()
+  await expect(emptyStage).toHaveCount(0)
   await expect(populatedStage).toHaveCount(1)
 
   expect.soft(target.associated).toBe(true)

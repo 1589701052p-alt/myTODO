@@ -804,6 +804,7 @@ function WorkspaceApp() {
             onFiltersChange={setBoardFilters}
             revealRequest={graphReveal ?? undefined}
             onRevealComplete={() => setGraphReveal(null)}
+            defaultHideEmpty
           />
         )
       case 'map':

@@ -1107,7 +1107,7 @@ button:disabled {
 }
 
 .board-stages {
-  grid-auto-columns: minmax(250px, 280px);
+  grid-auto-columns: minmax(250px, 1fr);
   max-width: 100%;
   overscroll-behavior-x: contain;
 }
@@ -1240,6 +1240,22 @@ button:disabled {
 .board-card-more > summary {
   cursor: pointer;
   color: var(--text-3);
+}
+
+.board-stage-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.board-stage-nav button {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11px;
 }
 
 .board-card-facts {

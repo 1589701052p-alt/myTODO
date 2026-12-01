@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import type { Task, WorkflowId, WorkspaceSnapshot } from '../../../shared/model'
+import { isClosedLifecycle, type Task, type WorkflowId, type WorkspaceSnapshot } from '../../../shared/model'
 import { formatTaskTitle } from '../../view-models/task-display'
 import { acquireScrollLock } from '../../workspace/scroll-lock'
 import type { GuidedCreateInput, GuidedCreateRelations, GuidedCreateStep } from './create-operations'
@@ -296,7 +296,7 @@ export function GuidedCreateDialog({
                 >
                   <option value="">不属于其他任务</option>
                   {snapshot.tasks.map((task) => {
-                    const closed = task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived'
+                    const closed = isClosedLifecycle(task.lifecycle)
                     const remedy = task.lifecycle === 'done' ? '（需先重开）' : closed ? '（需先恢复）' : ''
                     return (
                       <option

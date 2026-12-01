@@ -2,7 +2,7 @@ import { DndContext, type DragEndEvent } from '@dnd-kit/core'
 import { useEffect, useMemo, useState } from 'react'
 import { getAvailability } from '../../shared/availability'
 import type { Operation } from '../../shared/commands'
-import type { Task, WorkflowId, WorkspaceSnapshot } from '../../shared/model'
+import { isClosedLifecycle, type Task, type WorkflowId, type WorkspaceSnapshot } from '../../shared/model'
 import { getTaskMap } from '../../shared/task-map'
 import { WORKFLOWS, getStageRank, getWorkflow } from '../../shared/workflows'
 import { BoardColumn } from '../components/BoardColumn'
@@ -86,7 +86,7 @@ export function BoardView({
     const task = snapshot.tasks.find((candidate) => candidate.id === taskId)
     const stage = getWorkflow(templateId).stages.find((candidate) => candidate.id === stageId)
     if (!task || containerIds.has(taskId) || task.templateId !== templateId || !stage || task.stageId === stageId
-      || task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived') return
+      || isClosedLifecycle(task.lifecycle)) return
     if (getStageRank(templateId, stageId) > getStageRank(templateId, task.stageId)
       && !confirmBlockedException('推进', getAvailability(snapshot, taskId).status === 'blocked')) return
     void submitCommand([{

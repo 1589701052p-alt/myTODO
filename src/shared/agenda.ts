@@ -1,5 +1,5 @@
 import { getAvailability } from './availability'
-import type { Priority, Task, WorkspaceSnapshot } from './model'
+import { isClosedLifecycle, type Priority, type Task, type WorkspaceSnapshot } from './model'
 
 export interface AgendaItem {
   task: Task
@@ -51,10 +51,7 @@ function compareAgendaItems(left: RankedAgendaItem, right: RankedAgendaItem): nu
 }
 
 function unfinished(task: Task | undefined): task is Task {
-  return task !== undefined
-    && task.lifecycle !== 'done'
-    && task.lifecycle !== 'archived'
-    && task.lifecycle !== 'discarded'
+  return task !== undefined && !isClosedLifecycle(task.lifecycle)
 }
 
 export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {

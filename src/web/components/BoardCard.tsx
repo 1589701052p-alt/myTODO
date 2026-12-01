@@ -1,7 +1,7 @@
 import { useDraggable } from '@dnd-kit/core'
 import type { CSSProperties } from 'react'
 import { getAvailability } from '../../shared/availability'
-import type { Dependency, Task, WorkflowId, WorkspaceSnapshot } from '../../shared/model'
+import { isClosedLifecycle, type Dependency, type Task, type WorkflowId, type WorkspaceSnapshot } from '../../shared/model'
 import { summarizeTaskProgress } from '../../shared/progress-summary'
 import { getWorkflow } from '../../shared/workflows'
 import {
@@ -74,7 +74,7 @@ export function BoardCard({
 }: BoardCardProps) {
   const title = formatTaskTitle(task)
   const workflow = getWorkflow(task.templateId)
-  const inactive = task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived'
+  const inactive = isClosedLifecycle(task.lifecycle)
   const availability = getAvailability(snapshot, task.id)
   const summary = summarizeTaskProgress(snapshot, task.id)
   const latestEvidence = summary.latestEvidence

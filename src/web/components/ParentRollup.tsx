@@ -1,5 +1,5 @@
 import type { Operation } from '../../shared/commands'
-import type { Task, WorkspaceSnapshot } from '../../shared/model'
+import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../shared/model'
 import { summarizeTaskProgress } from '../../shared/progress-summary'
 import {
   formatCriteriaProgress,
@@ -62,9 +62,9 @@ export function ParentRollup({
   const evidence = summary.latestEvidence
   const leafSteps = descendants.filter((descendant) =>
     !snapshot.tasks.some((candidate) => candidate.parentId === descendant.id))
-  const awaitingAcceptance = task.lifecycle !== 'done' && task.lifecycle !== 'archived' && task.lifecycle !== 'discarded'
+  const awaitingAcceptance = !isClosedLifecycle(task.lifecycle)
     && leafSteps.length > 0 && leafSteps.every((leaf) => leaf.lifecycle === 'done')
-  const parentInactive = task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived'
+  const parentInactive = isClosedLifecycle(task.lifecycle)
 
   const moveStep = (index: number, direction: -1 | 1) => {
     const target = index + direction

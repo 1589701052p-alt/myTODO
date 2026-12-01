@@ -1,4 +1,4 @@
-import type { Task, WorkspaceSnapshot } from './model'
+import { isClosedLifecycle, type ClosedLifecycle, type Task, type WorkspaceSnapshot } from './model'
 
 export type Availability = 'ready' | 'waiting' | 'blocked' | 'inactive'
 
@@ -8,15 +8,21 @@ export interface AvailabilityInfo {
   blockingDependencyIds: string[]
 }
 
+const closedLifecycleReason: Record<ClosedLifecycle, string> = {
+  done: '任务已完成',
+  archived: '任务已归档',
+  discarded: '任务已废弃',
+}
+
 export function getAvailability(snapshot: WorkspaceSnapshot, taskId: string): AvailabilityInfo {
   const task = snapshot.tasks.find((candidate) => candidate.id === taskId)
   if (!task) {
     return { status: 'inactive', reasons: [`未找到任务：${taskId}`], blockingDependencyIds: [] }
   }
-  if (task.lifecycle === 'done' || task.lifecycle === 'archived' || task.lifecycle === 'discarded') {
+  if (isClosedLifecycle(task.lifecycle)) {
     return {
       status: 'inactive',
-      reasons: [task.lifecycle === 'done' ? '任务已完成' : task.lifecycle === 'archived' ? '任务已归档' : '任务已废弃'],
+      reasons: [closedLifecycleReason[task.lifecycle]],
       blockingDependencyIds: [],
     }
   }

@@ -1,5 +1,10 @@
 export type WorkflowId = 'development' | 'simple'
 export type Lifecycle = 'inbox' | 'active' | 'done' | 'archived' | 'discarded'
+export type ClosedLifecycle = 'done' | 'archived' | 'discarded'
+
+export function isClosedLifecycle(lifecycle: Lifecycle): lifecycle is ClosedLifecycle {
+  return lifecycle === 'done' || lifecycle === 'archived' || lifecycle === 'discarded'
+}
 export type ProgressMode = 'human-report' | 'ai-verify' | 'hybrid'
 export type Priority = 'low' | 'normal' | 'high' | 'urgent'
 export type ProgressKind = 'human-report' | 'ai-note' | 'external-evidence'

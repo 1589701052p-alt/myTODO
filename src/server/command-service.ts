@@ -11,9 +11,10 @@ import {
 } from '../shared/commands'
 import {
   HUMAN_ACTOR,
+  isClosedLifecycle,
   type Actor,
+  type ClosedLifecycle,
   type Dependency,
-  type Lifecycle,
   type ProgressEntry,
   type Task,
 } from '../shared/model'
@@ -68,16 +69,10 @@ function assertProgressPolicyAllowed(actor: Actor, patch: TaskPatch): void {
   }
 }
 
-type ClosedLifecycle = 'done' | 'archived' | 'discarded'
-
 const closedLifecycleCopy: Record<ClosedLifecycle, { state: string; remedy: string }> = {
   done: { state: '已完成', remedy: '明确重开' },
   archived: { state: '已归档', remedy: '恢复' },
   discarded: { state: '已废弃', remedy: '恢复' },
-}
-
-function isClosedLifecycle(lifecycle: Lifecycle): lifecycle is ClosedLifecycle {
-  return lifecycle === 'done' || lifecycle === 'archived' || lifecycle === 'discarded'
 }
 
 function requiredCriteriaSatisfied(task: Task): boolean {

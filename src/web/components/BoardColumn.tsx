@@ -1,5 +1,5 @@
 import { useDroppable } from '@dnd-kit/core'
-import type { Task, WorkflowId, WorkspaceSnapshot } from '../../shared/model'
+import { isClosedLifecycle, type Task, type WorkflowId, type WorkspaceSnapshot } from '../../shared/model'
 import { getWorkflow } from '../../shared/workflows'
 import { BoardCard, type CreateRelatedTask, type StageChange } from './BoardCard'
 
@@ -31,8 +31,7 @@ export function BoardColumn({
   onCreateRelated,
 }: BoardColumnProps) {
   const workflow = getWorkflow(workflowId)
-  const wip = tasks.filter((task) =>
-    task.lifecycle !== 'done' && task.lifecycle !== 'discarded' && task.lifecycle !== 'archived').length
+  const wip = tasks.filter((task) => !isClosedLifecycle(task.lifecycle)).length
   const { setNodeRef, isOver } = useDroppable({
     id: `${workflowId}:${stageId}`,
     data: { templateId: workflowId, stageId },

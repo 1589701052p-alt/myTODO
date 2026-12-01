@@ -1,4 +1,4 @@
-import type { ProgressEntry, Task, WorkspaceSnapshot } from '../../shared/model'
+import { isClosedLifecycle, type ProgressEntry, type Task, type WorkspaceSnapshot } from '../../shared/model'
 import { parseStrictIsoTimestamp } from '../../shared/strict-timestamp'
 import type { FilterState, WorkspaceViewState } from './types'
 
@@ -130,7 +130,7 @@ export function applyTaskFilter(
 
   return snapshot.tasks.filter((task) => {
     if (!filter.includeCompleted
-      && (task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived')) return false
+      && isClosedLifecycle(task.lifecycle)) return false
     const goal = resolveGoal(task)
     if (filter.goalId !== null && goal.id !== filter.goalId) return false
     if (filter.missingNextAction && task.nextAction.trim()) return false

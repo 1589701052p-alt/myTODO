@@ -238,8 +238,8 @@ export function BoardView({
                   ))}
                 </div>
                 {overflowWorkflows.has(workflowId) && (
-                  <div className="board-stage-nav" aria-label={`${workflow.label}阶段定位`}>
-                    {workflow.stages.map((stage) => (
+                  <div className="board-stage-nav" role="navigation" aria-label={`${workflow.label}阶段定位`}>
+                    {visibleStages.map(({ stage }) => (
                       <button
                         key={stage.id}
                         type="button"

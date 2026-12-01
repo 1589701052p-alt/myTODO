@@ -192,6 +192,32 @@ test('keeps the mobile empty-stage label and checkbox at least 44px and reverses
   expect(pageErrors).toEqual([])
 })
 
+test('stage navigator lists only visible columns and jumps without writing', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  let commandCount = 0
+  await page.route('**/api/commands', async (route) => {
+    commandCount += 1
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ result: { revision: 42, changeSetId: 'nav', changedTaskIds: [] }, snapshot: populatedBoardSnapshot }),
+    })
+  })
+  await openBoard(page, 1440, 900)
+  await page.locator('.board-empty-toggle').click()
+  const scroller = page.locator('.board-workflow[aria-label="开发流程看板"] .board-stages')
+  const nav = page.locator('.board-workflow[aria-label="开发流程看板"] .board-stage-nav')
+  await expect(nav).toBeVisible()
+  const columnCount = await scroller.locator('.board-column').count()
+  await expect(nav.getByRole('button')).toHaveCount(columnCount)
+  await scroller.evaluate((element) => { element.scrollLeft = element.scrollWidth })
+  const before = await scroller.evaluate((element) => element.scrollLeft)
+  await nav.getByRole('button', { name: '明确目标与拆分', exact: true }).click()
+  await expect.poll(() => scroller.evaluate((element) => element.scrollLeft)).toBeLessThan(before)
+  expect(commandCount).toBe(0)
+  expect(pageErrors).toEqual([])
+})
+
 test('submits the exact stage command from a keyboard-operated mobile stage menu through a routed response', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))

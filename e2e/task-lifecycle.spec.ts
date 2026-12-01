@@ -14,6 +14,8 @@ const sourceTitle = '树外来源任务'
 const discardReason = '需求已取消，保留审计记录'
 const progressSummary = '生命周期闭环的真实进展记录'
 
+type IntendedBrowserCommands = { count: number }
+
 async function snapshot(request: APIRequestContext): Promise<WorkspaceSnapshot> {
   const response = await request.get('/api/snapshot')
   expect(response.ok()).toBe(true)
@@ -32,15 +34,25 @@ function taskByTitle(current: WorkspaceSnapshot, title: string): Task {
   return task
 }
 
-async function submitCommand(page: Page, action: () => Promise<void>): Promise<CommandResponse> {
+async function submitCommand(
+  page: Page,
+  intendedBrowserCommands: IntendedBrowserCommands,
+  action: () => Promise<void>,
+): Promise<CommandResponse> {
   const pending = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
   await action()
   const response = await pending
   expect(response.ok(), await response.text()).toBe(true)
+  intendedBrowserCommands.count += 1
   return await response.json() as CommandResponse
 }
 
-async function createThroughUi(page: Page, title: string, steps: string[] = []): Promise<CommandResult> {
+async function createThroughUi(
+  page: Page,
+  intendedBrowserCommands: IntendedBrowserCommands,
+  title: string,
+  steps: string[] = [],
+): Promise<CommandResult> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
@@ -54,7 +66,7 @@ async function createThroughUi(page: Page, title: string, steps: string[] = []):
     }
     await expect(dialog.getByLabel('按顺序执行')).toBeChecked()
   }
-  const response = await submitCommand(page, () => dialog.getByRole('button', { name: '创建并查看' }).click())
+  const response = await submitCommand(page, intendedBrowserCommands, () => dialog.getByRole('button', { name: '创建并查看' }).click())
   await expect(dialog).toHaveCount(0)
   return response.result
 }
@@ -109,6 +121,8 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
   test('discards, restores, archives, completes, deletes, exports and undoes a real task tree', async ({ page, request }, testInfo) => {
     const errors: string[] = []
     const commandBodies: string[] = []
+    // Counts each intended page-initiated command; APIRequestContext.post is not a page request.
+    const intendedBrowserCommands: IntendedBrowserCommands = { count: 0 }
     page.on('pageerror', (error) => errors.push(error.message))
     page.on('request', (browserRequest) => {
       if (browserRequest.url().endsWith('/api/commands') && browserRequest.method() === 'POST') {
@@ -120,7 +134,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
 
     // A real goal, two children and their sequence edge are created through the built UI.
-    await createThroughUi(page, rootTitle, [lifecycleTitle, progressTitle])
+    await createThroughUi(page, intendedBrowserCommands, rootTitle, [lifecycleTitle, progressTitle])
     let current = await snapshot(request)
     const root = taskByTitle(current, rootTitle)
     const lifecycle = taskByTitle(current, lifecycleTitle)
@@ -137,7 +151,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await inspector(page, rootTitle).getByRole('button', { name: '新建关联任务', exact: true }).click()
     const relatedDialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await relatedDialog.getByLabel('要做什么？').fill(relatedTitle)
-    await submitCommand(page, () => relatedDialog.getByRole('button', { name: '创建并查看' }).click())
+    await submitCommand(page, intendedBrowserCommands, () => relatedDialog.getByRole('button', { name: '创建并查看' }).click())
     await expect(relatedDialog).toHaveCount(0)
     current = await snapshot(request)
     const related = taskByTitle(current, relatedTitle)
@@ -172,7 +186,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await openLeaf(page, progressTitle)
     await page.getByRole('button', { name: '记录进展', exact: true }).click()
     await page.getByLabel('汇报说明').fill(progressSummary)
-    await submitCommand(page, () => page.getByRole('button', { name: '提交人工汇报' }).click())
+    await submitCommand(page, intendedBrowserCommands, () => page.getByRole('button', { name: '提交人工汇报' }).click())
     await expect(page.getByText('人工汇报已提交，任务数据将按最新快照更新。')).toBeVisible()
     await closeInspector(page)
     current = await snapshot(request)
@@ -182,7 +196,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await openLeaf(page, lifecycleTitle)
     await inspector(page, lifecycleTitle).getByRole('button', { name: '废弃', exact: true }).click()
     await inspector(page, lifecycleTitle).getByLabel('废弃原因（可选）').fill(discardReason)
-    await submitCommand(page, () => inspector(page, lifecycleTitle).getByRole('button', { name: '确认废弃', exact: true }).click())
+    await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '确认废弃', exact: true }).click())
     await expect(inspector(page, lifecycleTitle).getByText('任务已废弃，内容已保留。')).toBeVisible()
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('discarded')
     const discardChangeSet = (await changesets(request)).find((changeSet) => changeSet.operations.some((operation) => operation.type === 'task.discard'))
@@ -199,7 +213,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect(lifecycleCard.getByText('已废弃', { exact: true })).toBeVisible()
     await capture(page, testInfo, 'lifecycle-filter-restore-1440x900.png')
     await openLeaf(page, lifecycleTitle)
-    await submitCommand(page, () => inspector(page, lifecycleTitle).getByRole('button', { name: '恢复', exact: true }).click())
+    await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '恢复', exact: true }).click())
     await expect(inspector(page, lifecycleTitle).getByText('任务已恢复为进行中。')).toBeVisible()
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('active')
     await closeInspector(page)
@@ -208,7 +222,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
 
     // Archive/restore and owner completion/reopen use the same real command pipeline.
     await openLeaf(page, lifecycleTitle)
-    await submitCommand(page, () => inspector(page, lifecycleTitle).getByRole('button', { name: '归档', exact: true }).click())
+    await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '归档', exact: true }).click())
     await expect(inspector(page, lifecycleTitle).getByText('任务已归档。')).toBeVisible()
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('archived')
     await closeInspector(page)
@@ -217,7 +231,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect(lifecycleCard).toBeVisible()
     await expect(lifecycleCard.getByText('已归档', { exact: true })).toBeVisible()
     await openLeaf(page, lifecycleTitle)
-    await submitCommand(page, () => inspector(page, lifecycleTitle).getByRole('button', { name: '恢复', exact: true }).click())
+    await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '恢复', exact: true }).click())
     await expect(inspector(page, lifecycleTitle).getByText('任务已恢复为进行中。')).toBeVisible()
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('active')
     await closeInspector(page)
@@ -226,12 +240,12 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
 
     const stage = page.getByLabel(`调整阶段：${lifecycleTitle}`, { exact: true })
     await expect(stage).toBeVisible()
-    await submitCommand(page, async () => { await stage.selectOption('acceptance') })
+    await submitCommand(page, intendedBrowserCommands, async () => { await stage.selectOption('acceptance') })
     await openLeaf(page, lifecycleTitle)
-    await submitCommand(page, () => inspector(page, lifecycleTitle).getByRole('button', { name: '确认完成', exact: true }).click())
+    await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '确认完成', exact: true }).click())
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('done')
     await expect(inspector(page, lifecycleTitle).getByText('任务已由所有者确认完成')).toBeVisible()
-    await submitCommand(page, () => inspector(page, lifecycleTitle).getByRole('button', { name: '重开', exact: true }).click())
+    await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '重开', exact: true }).click())
     await expect(inspector(page, lifecycleTitle).getByText('任务已重开为进行中。')).toBeVisible()
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('active')
     await closeInspector(page)
@@ -292,7 +306,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     // The exact confirmation sends one owner-only delete command and removes only the tree.
     await confirmationInput.fill('永久删除')
     await expect(finalButton).toBeEnabled()
-    const deleteResponse = await submitCommand(page, () => finalButton.click())
+    const deleteResponse = await submitCommand(page, intendedBrowserCommands, () => finalButton.click())
     await expect(deleteDialog).toHaveCount(0)
     await expect(page.getByText('已永久删除 3 项任务，可在修改历史中撤销')).toBeVisible()
     expect(deleteResponse.result.changedTaskIds).toHaveLength(4)
@@ -373,8 +387,8 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     for (const title of [rootTitle, lifecycleTitle, progressTitle]) expect(markdown).not.toContain(title)
 
     // Undo goes through the real HTTP command API and restores the tree plus both kinds of relation.
-    await submitCommand(page, () => deleteEntry.getByRole('button', { name: '撤销此变更' }).click())
-    expect(commandBodies).toHaveLength(noCommandBaseline + 2)
+    await submitCommand(page, intendedBrowserCommands, () => deleteEntry.getByRole('button', { name: '撤销此变更' }).click())
+    expect(commandBodies).toHaveLength(intendedBrowserCommands.count)
     await expect.poll(async () => (await snapshot(request)).tasks.length).toBe(beforeDelete.tasks.length)
     const restored = await snapshot(request)
     expect(restored.tasks).toHaveLength(beforeDelete.tasks.length)
@@ -412,6 +426,9 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect(page.getByRole('button', { name: `查看目标：${rootTitle}`, exact: true })).toBeVisible()
     await expect(page.getByRole('article', { name: `任务卡片：${relatedTitle}` })).toBeVisible()
     await capture(page, testInfo, 'lifecycle-restored-board-1440x900.png')
+    // Final aggregate check: only intended page commands increment the counter, so any stray POST
+    // anywhere in the journey (including after undo and board restoration) makes the totals differ.
+    expect(commandBodies).toHaveLength(intendedBrowserCommands.count)
     expect(errors).toEqual([])
   })
 })

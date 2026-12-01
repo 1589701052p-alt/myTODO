@@ -182,6 +182,18 @@ afterEach(() => {
 })
 
 describe('truthful inspector reading and deep-linked sections', () => {
+  it('omits unset facts from the overview while keeping real values', () => {
+    const bare = makeTask({ id: 'bare', title: '空任务', nextAction: '推进' })
+    const snap: WorkspaceSnapshot = { revision: 1, tasks: [bare], dependencies: [], progressEntries: [] }
+    const view = renderInspector({ task: bare, snapshot: snap })
+    expect(screen.queryByText('未设置')).not.toBeInTheDocument()
+    view.unmount()
+    const full = makeTask({ id: 'full', title: '满任务', hardDue: '2026-12-01', estimateMinutes: 60, nextAction: '推进' })
+    renderInspector({ task: full, snapshot: { revision: 1, tasks: [full], dependencies: [], progressEntries: [] } })
+    expect(screen.getByText('2026-12-01')).toBeInTheDocument()
+    expect(screen.getByText('60 分钟')).toBeInTheDocument()
+  })
+
   it('shows a legacy outcome read-only only when present', () => {
     const task = makeTask({ id: 'legacy', title: '旧任务', outcome: '旧期望结果', nextAction: '旧行动' })
     const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }

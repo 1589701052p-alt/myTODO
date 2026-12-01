@@ -40,12 +40,12 @@ export function InspectorOverview({ snapshot, task }: { snapshot: WorkspaceSnaps
       {task.description.trim() && <p>{task.description}</p>}
       <dl className="inspector-facts">
         <div><dt>优先级</dt><dd>{priorityLabels[task.priority]}</dd></div>
-        <div><dt>计划开始</dt><dd>{dateValue(task.plannedStart)}</dd></div>
-        <div><dt>计划结束</dt><dd>{dateValue(task.plannedEnd)}</dd></div>
-        <div><dt>硬截止</dt><dd>{dateValue(task.hardDue)}</dd></div>
-        <div><dt>软提醒</dt><dd>{dateValue(task.softDue)}</dd></div>
-        <div><dt>预估工作量</dt><dd>{task.estimateMinutes === null ? '未设置' : `${task.estimateMinutes} 分钟`}</dd></div>
-        <div><dt>剩余工作量</dt><dd>{task.remainingMinutes === null ? '未设置' : `剩余 ${task.remainingMinutes} 分钟`}</dd></div>
+        {task.plannedStart && <div><dt>计划开始</dt><dd>{task.plannedStart}</dd></div>}
+        {task.plannedEnd && <div><dt>计划结束</dt><dd>{task.plannedEnd}</dd></div>}
+        {task.hardDue && <div><dt>硬截止</dt><dd>{task.hardDue}</dd></div>}
+        {task.softDue && <div><dt>软提醒</dt><dd>{task.softDue}</dd></div>}
+        {task.estimateMinutes !== null && <div><dt>预估工作量</dt><dd>{task.estimateMinutes} 分钟</dd></div>}
+        {task.remainingMinutes !== null && <div><dt>剩余工作量</dt><dd>剩余 {task.remainingMinutes} 分钟</dd></div>}
         <div><dt>必需验收</dt><dd>{formatCriteriaProgress({
           criteriaRequired: task.criteria.filter((criterion) => criterion.required).length,
           criteriaSatisfied: task.criteria.filter((criterion) => criterion.required && criterion.satisfied).length,

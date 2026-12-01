@@ -55,6 +55,10 @@ afterEach(() => {
 })
 
 describe('integrated Gantt task rows and truthful schedule states', () => {
+  it('keeps gantt guidance screen-reader available but visually hidden', () => {
+    render(<GanttView snapshot={snapshot([makeTask({ id: 'g', title: '甘特任务' })])} />)
+    expect(screen.getByText(/仅使用明确的 YYYY-MM-DD/)).toHaveClass('visually-hidden')
+  })
   it('renders one integrated row per task without legacy duplicate cards or invented unscheduled bars', () => {
     // Catches reintroducing the static card list and fabricating bars for invalid/missing dates.
     const input = snapshot([

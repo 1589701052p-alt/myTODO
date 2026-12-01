@@ -227,7 +227,7 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
 
   return (
     <section className={`view-panel gantt-view${criticalTitles.length > 3 ? ' has-large-critical-report' : ''}`} aria-label="甘特图内容">
-      <p className="view-description">
+      <p className="visually-hidden">
         仅使用明确的 YYYY-MM-DD 计划日期，按 UTC 日历日计算包含首尾日的时长；预估工作量不会生成或改写日期。阶段与执行状态不代表最终验收。
       </p>
       <div className="gantt-toolbar">

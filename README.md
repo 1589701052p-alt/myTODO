@@ -46,6 +46,16 @@ npm test -- tests/migration-scenario.test.ts
 - The Board has **阶段看板** and **依赖总览** modes. In the graph, click a node to trace it, press Enter for details, use the wheel/trackpad, +/−/0, or the toolbar to zoom/fit, drag blank space or use arrow keys to pan, and use the minimap or relation list as equivalent navigation. Explicit creation reveal overrides an offscreen saved transform; ordinary refresh/Back restores it.
 - External waiting is available from a task's **设置等待** action; advanced planning fields remain in **编辑详情**.
 
+## Task lifecycle and permanent deletion
+
+In the task inspector, active tasks can be **归档** or **废弃** (with an optional reason); completed tasks can be **重开**, and archived or discarded tasks can be **恢复** to active. `done`, `discarded` and `archived` tasks are hidden from everyday views by default; **更多筛选 → 包含已完成、已废弃和归档** reveals them while preserving their distinct lifecycle labels and history.
+
+**危险操作 → 永久删除任务** uses two cancellable steps: the first lists the target, every descendant, and the dependency/progress counts, plus any outside task whose `originTaskId` will be detached; the second requires typing exactly `永久删除` before the final button becomes enabled. Deleting removes the selected task and its entire descendant tree, deletes dependencies with either endpoint in that tree and their progress entries, and clears outside source references. It does **not** delete an outside task merely related to the tree.
+
+`task.delete` accepts only the exact confirmation text and only the local owner; the browser API always acts as that owner, while AI or a non-owner actor cannot delete even with the right text. If the workspace changes after confirmation, the command fails with a version conflict: the dialog returns to step 1, clears the confirmation, and requires the owner to re-confirm against the latest snapshot; it never retries automatically.
+
+**永久删除 is not audit erasure.** It removes tasks from the current workspace, ordinary queries and JSON/Markdown exports, but the delete reason, complete before-record snapshots and earlier history remain in **修改历史** / `/api/changesets`. Clicking **撤销此变更** on that entry restores the full tree, dependencies, progress records and detached source references through `changeset.undo`. `npm run e2e:real` includes the real-browser lifecycle/deletion/undo acceptance scenario.
+
 ## Database location and backup
 
 By default, data is stored in **`data/workbench.db`**, relative to the directory from which the server is started. Set **`WORKBENCH_DB_PATH`** to use another SQLite file. Parent directories are created automatically.

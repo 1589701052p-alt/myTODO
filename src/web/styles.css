@@ -2903,6 +2903,10 @@ details.gantt-critical-summary {
 }
 
 .deletion-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 12px 14px;
   color: #245b36;
   background: #edf8f0;
@@ -4102,7 +4106,8 @@ details.gantt-critical-summary {
     grid-column: 2;
   }
 
-  .creation-feedback {
+  .creation-feedback,
+  .deletion-feedback {
     align-items: flex-start;
     flex-direction: column;
   }

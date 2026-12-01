@@ -230,6 +230,7 @@ function WorkspaceApp() {
   useEffect(() => {
     if (deleteTaskId === null || deleteImpact !== null || !workbench.snapshot || workbench.submitting) return
     deletionAttempt.current += 1
+    setDeletionNotice('该任务已在其他窗口被删除，删除确认已关闭')
     setDeleteTaskId(null)
     setDeleteError(null)
   }, [deleteImpact, deleteTaskId, workbench.snapshot, workbench.submitting])
@@ -887,7 +888,10 @@ function WorkspaceApp() {
                   <StatusMessage kind="stale" detail={workbench.error} onRetry={retry} />
                 )}
                 {deletionNotice && (
-                  <div className="deletion-feedback" role="status"><p>{deletionNotice}</p></div>
+                  <div className="deletion-feedback" role="status">
+                    <p>{deletionNotice}</p>
+                    <button type="button" className="secondary-button" aria-label="关闭删除提示" onClick={() => setDeletionNotice(null)}>关闭</button>
+                  </div>
                 )}
                 {creationNotice && (
                   <div className="creation-feedback" role="status">

@@ -195,6 +195,22 @@ describe('task deletion in App', () => {
     expect(document.querySelector('.workspace-background')).not.toHaveAttribute('inert')
   })
 
+  it('dismisses the deletion notice after a successful delete', async () => {
+    appWith([makeTask({ id: 'root', title: '删除后关闭提示' })])
+    window.history.replaceState(null, '', '/?view=board&selected=root&inspector=1')
+    const user = userEvent.setup()
+    render(<App />)
+    await requestDeletion(user, '删除后关闭提示')
+    await confirmDeletion(user)
+
+    const notice = '已永久删除 1 项任务，可在修改历史中撤销'
+    expect(await screen.findByText(notice)).toBeInTheDocument()
+    const dismiss = screen.getByRole('button', { name: '关闭删除提示' })
+    await user.click(dismiss)
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '关闭删除提示' })).not.toBeInTheDocument()
+  })
+
   it('blocks global workspace shortcuts while deletion is open and cancels without writes', async () => {
     appWith([makeTask({ id: 'root', title: '不可误删任务' }), makeTask({ id: 'survivor', title: '保留任务' })])
     window.history.replaceState(null, '', '/?view=board&selected=root&inspector=1')
@@ -231,6 +247,7 @@ describe('task deletion in App', () => {
     await act(async () => { window.dispatchEvent(new Event('focus')) })
     expect(await screen.findByText('当前快照版本：2，共 1 项任务')).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: '永久删除任务' })).not.toBeInTheDocument()
+    expect(await screen.findByText('该任务已在其他窗口被删除，删除确认已关闭')).toBeInTheDocument()
 
     await act(async () => { window.dispatchEvent(new Event('focus')) })
     expect(await screen.findByText('当前快照版本：3，共 2 项任务')).toBeInTheDocument()

@@ -201,13 +201,14 @@ describe('discarded inspector and creation projections', () => {
     expect(screen.queryByRole('button', { name: '确认完成' })).not.toBeInTheDocument()
   })
 
-  it('disables a discarded parent option in guided creation and asks to restore it', async () => {
+  it('labels closed parents in guided creation with the restore or reopen remedy they need', async () => {
     const discardedParent = makeTask({ id: 'discarded-parent', title: '废弃目标', lifecycle: 'discarded' })
+    const archivedParent = makeTask({ id: 'archived-parent', title: '归档目标', lifecycle: 'archived' })
     const doneParent = makeTask({ id: 'done-parent', title: '完成目标', lifecycle: 'done' })
     const activeParent = makeTask({ id: 'active-parent', title: '活动目标' })
     const user = userEvent.setup()
     render(<GuidedCreateDialog
-      snapshot={snapshot([discardedParent, doneParent, activeParent])}
+      snapshot={snapshot([discardedParent, archivedParent, doneParent, activeParent])}
       templateId="simple"
       onSubmit={successfulSubmit()}
       onClose={vi.fn()}
@@ -216,6 +217,10 @@ describe('discarded inspector and creation projections', () => {
     await user.click(screen.getByRole('button', { name: '连接其他任务' }))
     const picker = screen.getByLabelText('属于某个上级任务')
     expect(within(picker).getByRole('option', { name: '废弃目标（需先恢复）' })).toBeDisabled()
+    const archivedOption = within(picker).getByRole('option', { name: /归档目标/ })
+    expect(archivedOption).toBeDisabled()
+    expect(archivedOption).toHaveTextContent('归档目标（需先恢复）')
+    expect(archivedOption).not.toHaveTextContent('重开')
     expect(within(picker).getByRole('option', { name: '完成目标（需先重开）' })).toBeDisabled()
     expect(within(picker).getByRole('option', { name: '活动目标' })).toBeEnabled()
   })

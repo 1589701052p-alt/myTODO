@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { StrictMode } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TaskDeletionImpact } from '../src/shared/task-deletion'
@@ -52,6 +52,13 @@ async function reachConfirmation(user: ReturnType<typeof userEvent.setup>, confi
   const input = screen.getByLabelText('确认文字')
   if (confirmation) await user.type(input, confirmation)
   return input
+}
+
+function backdropMouseDownPrevented(): boolean {
+  const backdrop = document.querySelector('.delete-task-backdrop')!
+  const event = createEvent.mouseDown(backdrop, { cancelable: true })
+  fireEvent(backdrop, event)
+  return event.defaultPrevented
 }
 
 afterEach(() => {
@@ -188,6 +195,19 @@ describe('DeleteTaskDialog dismissal and focus', () => {
     expect(onRestoreFocus).toHaveBeenCalledTimes(1)
   })
 
+  it('uses the restore-focus fallback when body was the previous focus instead of focusing body', () => {
+    const onRestoreFocus = vi.fn()
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    expect(document.activeElement).toBe(document.body)
+    const bodyFocus = vi.spyOn(document.body, 'focus')
+    const view = renderDialog({ onRestoreFocus })
+
+    view.unmount()
+
+    expect(onRestoreFocus).toHaveBeenCalledTimes(1)
+    expect(bodyFocus).not.toHaveBeenCalled()
+  })
+
   it('owns and releases the nested mobile scroll lock under StrictMode', () => {
     document.body.style.overflow = 'clip'
     document.documentElement.style.overflow = 'auto'
@@ -282,6 +302,27 @@ describe('DeleteTaskDialog submission boundaries', () => {
     await user.tab({ shift: true })
     expect(dialog).toContainElement(document.activeElement as HTMLElement)
     expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it('prevents the backdrop mousedown default while a deletion is pending', async () => {
+    const submission = deferred<boolean>()
+    const onConfirm = vi.fn().mockReturnValue(submission.promise)
+    const user = userEvent.setup()
+    renderDialog({ onConfirm })
+    await reachConfirmation(user)
+    const finalButton = screen.getByRole('button', { name: '永久删除' })
+    fireEvent.click(finalButton)
+    await waitFor(() => expect(finalButton).toBeDisabled())
+
+    expect(backdropMouseDownPrevented()).toBe(true)
+
+    await act(async () => { submission.resolve(false); await submission.promise })
+  })
+
+  it('prevents the backdrop mousedown default while the workspace is already submitting', () => {
+    renderDialog({ submitting: true })
+
+    expect(backdropMouseDownPrevented()).toBe(true)
   })
 
   it('blocks external-submitting close and reentry paths', async () => {

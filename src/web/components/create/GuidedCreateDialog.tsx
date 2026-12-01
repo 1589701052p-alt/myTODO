@@ -297,7 +297,7 @@ export function GuidedCreateDialog({
                   <option value="">不属于其他任务</option>
                   {snapshot.tasks.map((task) => {
                     const closed = task.lifecycle === 'done' || task.lifecycle === 'discarded' || task.lifecycle === 'archived'
-                    const remedy = task.lifecycle === 'discarded' ? '（需先恢复）' : closed ? '（需先重开）' : ''
+                    const remedy = task.lifecycle === 'done' ? '（需先重开）' : closed ? '（需先恢复）' : ''
                     return (
                       <option
                         key={task.id}

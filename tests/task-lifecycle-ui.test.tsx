@@ -306,6 +306,20 @@ describe('danger entry boundary', () => {
     expect(submitCommand).not.toHaveBeenCalled()
   })
 
+  it('focuses the delete trigger itself when a mouse click does not pre-focus it', () => {
+    const onRequestDelete = vi.fn()
+    const { task } = renderLifecycle({ lifecycle: 'active', onRequestDelete })
+    const danger = screen.getByRole('button', { name: '永久删除任务' })
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    expect(document.activeElement).toBe(document.body)
+
+    fireEvent.click(danger)
+
+    expect(danger).toHaveFocus()
+    expect(onRequestDelete).toHaveBeenCalledTimes(1)
+    expect(onRequestDelete).toHaveBeenCalledWith(task.id)
+  })
+
   it('offers no keyboard shortcut that submits a deletion', async () => {
     const submitCommand = successfulSubmit()
     const onRequestDelete = vi.fn()

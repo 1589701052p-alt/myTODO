@@ -154,7 +154,7 @@ export function LifecycleActions({
           type="button"
           className="secondary-button danger-button"
           disabled={disabled}
-          onClick={() => onRequestDelete(task.id)}
+          onClick={(event) => { event.currentTarget.focus(); onRequestDelete(task.id) }}
         >永久删除任务</button>
       </section>
     </>

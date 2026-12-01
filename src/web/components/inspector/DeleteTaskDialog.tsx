@@ -84,7 +84,7 @@ export function DeleteTaskDialog({
     const release = acquireScrollLock({ documentElement: true })
     return () => {
       release()
-      const operable = previousFocus?.isConnected && !previousFocus.matches(':disabled')
+      const operable = previousFocus?.isConnected && previousFocus !== document.body && !previousFocus.matches(':disabled')
         && !previousFocus.closest('[inert], [hidden], [aria-hidden="true"]')
       if (operable) previousFocus.focus({ preventScroll: true })
       else restoreFocusRef.current()
@@ -153,7 +153,10 @@ export function DeleteTaskDialog({
     <div
       className="delete-task-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) requestClose()
+        if (event.target === event.currentTarget) {
+          if (busy) event.preventDefault()
+          requestClose()
+        }
       }}
     >
       <section

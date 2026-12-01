@@ -12,6 +12,7 @@ function uniqueById<T extends { id: string }>(
   entities: readonly T[],
   isIncluded: (entity: T) => boolean,
 ): T[] {
+  // First included occurrence per ID wins, in snapshot order.
   const seen = new Set<string>()
   return entities.filter((entity) => {
     if (seen.has(entity.id) || !isIncluded(entity)) return false

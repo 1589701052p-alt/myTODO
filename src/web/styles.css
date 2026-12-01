@@ -4,6 +4,19 @@
   font-family: Inter, "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --border: #e6e9f0;
+  --text: #1f2937;
+  --text-2: #6b7280;
+  --text-3: #9ca3af;
+  --accent: #4f46e5;
+  --ok: #22c55e;
+  --warn: #f59e0b;
+  --info: #3b82f6;
+  --alert: #ef4444;
+  --muted: #d1d5db;
+  --radius: 12px;
 }
 
 * {
@@ -1204,6 +1217,29 @@ button:disabled {
 .board-card-status-line .availability-badge.ready {
   color: #245b36;
   background: #e7f3eb;
+}
+
+.board-card-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--info);
+  flex: none;
+}
+
+.board-card-dot.ready { background: var(--ok); }
+.board-card-dot.waiting { background: var(--warn); }
+.board-card-dot.blocked { background: var(--alert); }
+.board-card-dot.inactive { background: var(--muted); }
+
+.board-card-more {
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.board-card-more > summary {
+  cursor: pointer;
+  color: var(--text-3);
 }
 
 .board-card-facts {

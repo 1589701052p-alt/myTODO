@@ -39,6 +39,8 @@ describe('quiet general task cards', () => {
     expect(within(card).queryByText('完成条件：0/0')).not.toBeInTheDocument()
     expect(within(card).queryByText('执行', { selector: '.board-stage-badge' })).not.toBeInTheDocument()
     expect(within(card).getByLabelText('调整阶段：买牛奶')).toHaveValue('work')
+    expect(within(card).queryByText('拖动')).not.toBeInTheDocument()
+    expect(card.querySelector('.board-card-dot')).not.toBeNull()
   })
 
   it('offers a single useful prompt when no first action exists', () => {
@@ -77,7 +79,8 @@ describe('quiet general task cards', () => {
     />)
 
     const card = screen.getByRole('article', { name: '任务卡片：准备装备' })
-    expect(within(card).getByText('下一行动：检查帐篷')).toBeInTheDocument()
+    expect(within(card).getByText('检查帐篷')).toBeInTheDocument()
+    expect(within(card).queryByText('下一行动：检查帐篷')).not.toBeInTheDocument()
     expect(within(card).getByText(/硬截止：2026-12-01/)).toBeInTheDocument()
     expect(within(card).getByText(/等待对象：同行伙伴/)).toBeInTheDocument()
     expect(within(card).getByText('证据存在冲突，需人工核对')).toBeInTheDocument()
@@ -101,7 +104,8 @@ describe('quiet general task cards', () => {
     />)
 
     const card = screen.getByRole('article', { name: '任务卡片：准备装备' })
-    expect(card).toHaveTextContent('执行状态：可推进')
+    expect(card).toHaveTextContent('可推进')
+    expect(card).not.toHaveTextContent('执行状态：')
     expect(within(card).getByRole('button', { name: 'AI 建议前置任务：确认日期（不阻塞）' })).toBeInTheDocument()
     expect(within(card).queryByText('该任务依赖于：确认日期')).not.toBeInTheDocument()
   })

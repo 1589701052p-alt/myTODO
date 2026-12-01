@@ -9,7 +9,6 @@ import {
   formatCriteriaProgress,
   formatEvidenceAge,
   formatLatestEvidence,
-  formatNextAction,
   formatTaskReference,
   formatTaskTitle,
 } from '../view-models/task-display'
@@ -98,10 +97,6 @@ export function BoardCard({
   const goal = goalLabel(snapshot, task)
   const nextAction = task.nextAction.trim()
   const evidenceDescription = latestEvidence ? formatLatestEvidence(latestEvidence, now) : null
-  const facts = [
-    summary.criteriaRequired > 0 ? formatCriteriaProgress(summary) : null,
-    dueLabel(task),
-  ].filter((fact): fact is string => fact !== null)
   const relationships = snapshot.dependencies
     .filter((dependency) => dependency.predecessorId === task.id || dependency.successorId === task.id)
     .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
@@ -117,6 +112,9 @@ export function BoardCard({
       ? `该任务依赖于：${formatTaskTitle(related)}`
       : `${formatTaskTitle(related)} 依赖于该任务`
   }
+
+  const hasMore = summary.criteriaRequired > 0 || Boolean(latestEvidence)
+    || relationships.length > 0 || task.checklist.length > 0 || Boolean(onCreateRelated)
 
   return (
     <article
@@ -143,69 +141,74 @@ export function BoardCard({
           {...listeners}
           {...attributes}
         >
-          拖动
+          ⠿
         </button>
       </div>
 
       <div className="board-card-status-line">
+        <span className={`board-card-dot ${availability.status}`} aria-hidden="true" />
         <span className={`availability-badge ${availability.status}`}>
-          执行状态：{formatAvailabilityStatus(availability.status)}
+          {formatAvailabilityStatus(availability.status)}
         </span>
         {task.lifecycle === 'done' && <span className="board-lifecycle">已完成</span>}
         {task.lifecycle === 'discarded' && <span className="board-lifecycle">已废弃</span>}
         {task.lifecycle === 'archived' && <span className="board-lifecycle">已归档</span>}
       </div>
-      {nextAction && nextAction !== title && <p className="board-card-next" title={nextAction}>{formatNextAction(task)}</p>}
+      {nextAction && nextAction !== title && <p className="board-card-next" title={nextAction}>{nextAction}</p>}
       {!nextAction && onEditTask && (
         <button type="button" className="secondary-button board-card-plan" aria-label={`规划第一步：${title}`} onClick={() => onEditTask(task.id)}>
           规划第一步
         </button>
       )}
-      {facts.length > 0 && <p className="board-card-facts">{facts.join(' · ')}</p>}
-      {latestEvidence && evidenceLabel && (
-        <p className="board-card-evidence" title={evidenceDescription ?? undefined}>最近证据：{evidenceLabel}</p>
-      )}
+      {dueLabel(task) && <p className="board-card-facts">{dueLabel(task)}</p>}
       {latestEvidence?.conflict && <p className="board-card-alert">证据存在冲突，需人工核对</p>}
       {task.waitingFor && <p className="board-card-alert">等待对象：{task.waitingFor.person}；{waiting}</p>}
       {task.blockedPeople.length > 0 && (
         <p className="board-card-alert">阻塞人员：{task.blockedPeople.join('、')}</p>
       )}
 
-      {relationships.length > 0 && (
-        <ul className="board-card-relations" aria-label={`任务关系：${title}`}>
-          {relationships.map((dependency) => {
-            const related = snapshot.tasks.find((candidate) => candidate.id === relatedTaskId(dependency, task.id))
-            if (!related) return <li key={dependency.id}>关系任务不可用</li>
-            const label = relationshipLabel(dependency, related)
-            return (
-              <li key={dependency.id}>
-                {onEditTask ? (
-                  <button type="button" className="board-card-relation-link" aria-label={label} onClick={() => onEditTask(related.id)}>{label}</button>
-                ) : label}
-              </li>
-            )
-          })}
-        </ul>
-      )}
-
-      {task.checklist.length > 0 && (
-        <details className="board-checklist">
-          <summary>执行清单（{checklistDone}/{task.checklist.length} 项完成）</summary>
-          <ul>
-            {task.checklist.map((item) => (
-              <li key={item.id}>{item.done ? '已完成' : '未完成'}：{item.text}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-
-      {onCreateRelated && (
-        <details className="board-card-add-relations">
-          <summary>添加关系</summary>
-          <div className="board-card-add-relation-actions">
-            <button type="button" className="secondary-button" onClick={() => onCreateRelated('successor', task.id)}>新建后续任务</button>
-            <button type="button" className="secondary-button" onClick={() => onCreateRelated('related', task.id)}>新建关联任务</button>
-          </div>
+      {hasMore && (
+        <details className="board-card-more">
+          <summary>更多</summary>
+          {summary.criteriaRequired > 0 && <p className="board-card-facts">{formatCriteriaProgress(summary)}</p>}
+          {latestEvidence && evidenceLabel && (
+            <p className="board-card-evidence" title={evidenceDescription ?? undefined}>最近证据：{evidenceLabel}</p>
+          )}
+          {relationships.length > 0 && (
+            <ul className="board-card-relations" aria-label={`任务关系：${title}`}>
+              {relationships.map((dependency) => {
+                const related = snapshot.tasks.find((candidate) => candidate.id === relatedTaskId(dependency, task.id))
+                if (!related) return <li key={dependency.id}>关系任务不可用</li>
+                const label = relationshipLabel(dependency, related)
+                return (
+                  <li key={dependency.id}>
+                    {onEditTask ? (
+                      <button type="button" className="board-card-relation-link" aria-label={label} onClick={() => onEditTask(related.id)}>{label}</button>
+                    ) : label}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {task.checklist.length > 0 && (
+            <details className="board-checklist">
+              <summary>执行清单（{checklistDone}/{task.checklist.length} 项完成）</summary>
+              <ul>
+                {task.checklist.map((item) => (
+                  <li key={item.id}>{item.done ? '已完成' : '未完成'}：{item.text}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {onCreateRelated && (
+            <details className="board-card-add-relations">
+              <summary>添加关系</summary>
+              <div className="board-card-add-relation-actions">
+                <button type="button" className="secondary-button" onClick={() => onCreateRelated('successor', task.id)}>新建后续任务</button>
+                <button type="button" className="secondary-button" onClick={() => onCreateRelated('related', task.id)}>新建关联任务</button>
+              </div>
+            </details>
+          )}
         </details>
       )}
 

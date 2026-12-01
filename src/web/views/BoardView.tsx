@@ -155,7 +155,7 @@ export function BoardView({
           隐藏空阶段
         </label>
       </div>
-      <p className="view-description">{mode === 'stages'
+      <p className="visually-hidden">{mode === 'stages'
         ? '每张可执行任务只按自己的阶段出现；父任务仅汇总真实子项。拖动卡片或使用阶段菜单提交人工阶段变更。'
         : '实线箭头表示完成先后，虚线表示不阻塞的关联；父子分组来自真实层级。'}</p>
 
@@ -178,7 +178,7 @@ export function BoardView({
         <section className="board-parent-rollups" aria-label="目标汇总">
           <div className="board-section-heading">
             <h3>目标汇总</h3>
-            <p>仅汇总真实子项，不推断父任务阶段。</p>
+            <p className="visually-hidden">仅汇总真实子项，不推断父任务阶段。</p>
           </div>
           <div className="parent-rollup-grid">
             {visibleParents.map((task) => (

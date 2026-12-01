@@ -104,21 +104,25 @@ export function ParentRollup({
           )}
         </div>
       </div>
-      <ul className="parent-rollup-stages" aria-label={`阶段分布：${title}`}>
-        {[...distribution].map(([label, count]) => <li key={label}>{label}：{count}</li>)}
-      </ul>
-      <p className="parent-rollup-total">总计 {summary.total} 项 · 完成 {summary.done} 项 · 已废弃 {summary.discarded} 项 · 已归档 {summary.archived} 项</p>
-      <ul className="parent-rollup-availability">
-        <li>可推进 {summary.ready}</li>
-        <li>等待中 {summary.waiting}</li>
-        <li>已阻塞 {summary.blocked}</li>
-      </ul>
-      {summary.criteriaRequired > 0 && <p>{formatCriteriaProgress(summary)}</p>}
-      {evidence && (
-        <p className="parent-rollup-evidence">
-          最近外部证据：{evidence.externalRef?.label.trim() || '未注明来源'} · {formatEvidenceAge(evidence.observedAt, now)}
-        </p>
-      )}
+      <p className="parent-rollup-progress">{summary.done}/{summary.total} 完成 · {summary.ready} 可推进</p>
+      <details className="parent-rollup-more">
+        <summary>明细</summary>
+        <ul className="parent-rollup-stages" aria-label={`阶段分布：${title}`}>
+          {[...distribution].map(([label, count]) => <li key={label}>{label}：{count}</li>)}
+        </ul>
+        <p className="parent-rollup-total">总计 {summary.total} 项 · 完成 {summary.done} 项 · 已废弃 {summary.discarded} 项 · 已归档 {summary.archived} 项</p>
+        <ul className="parent-rollup-availability">
+          <li>可推进 {summary.ready}</li>
+          <li>等待中 {summary.waiting}</li>
+          <li>已阻塞 {summary.blocked}</li>
+        </ul>
+        {summary.criteriaRequired > 0 && <p>{formatCriteriaProgress(summary)}</p>}
+        {evidence && (
+          <p className="parent-rollup-evidence">
+            最近外部证据：{evidence.externalRef?.label.trim() || '未注明来源'} · {formatEvidenceAge(evidence.observedAt, now)}
+          </p>
+        )}
+      </details>
       {evidence?.conflict && <p className="board-card-alert">证据存在冲突，需人工核对</p>}
       {children.length > 0 && (
         <details className="parent-rollup-step-order">

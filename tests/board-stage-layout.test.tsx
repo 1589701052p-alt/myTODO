@@ -128,6 +128,17 @@ describe('stage-correct board leaves and compact parent rollups', () => {
     expect(developmentColumn('实现')).toHaveAttribute('data-wip-count', '0')
   })
 
+  it('compacts the goal rollup to a progress line with details collapsed', () => {
+    const parent = task({ id: 'goal', title: '紧凑目标', templateId: 'development', stageId: 'implement' })
+    const child = task({ id: 'child', parentId: parent.id, title: '子任务', templateId: 'development', stageId: 'acceptance' })
+    render(<BoardView snapshot={snapshot([parent, child])} submitCommand={successfulSubmit()} />)
+    const rollup = screen.getByRole('region', { name: '目标汇总：紧凑目标' })
+    expect(rollup.querySelector('.parent-rollup-progress')).not.toBeNull()
+    const details = rollup.querySelector('details.parent-rollup-more')
+    expect(details).not.toBeNull()
+    expect(details!.textContent).toContain('总计 1 项')
+  })
+
   it('uses full descendants for lifecycle, availability, evidence, criteria, and a genuine next action', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-11-19T12:00:00.000Z'))

@@ -326,6 +326,7 @@ test('retains real keyboard scrolling for extreme unbroken waiting facts', async
   expect(before.scrollWidth).toBeGreaterThan(before.clientWidth)
   await region.focus()
   for (let index = 0; index < 8; index += 1) await page.keyboard.press('ArrowRight')
+  await attach(testInfo, 'execution-extreme-waiting-keyboard-scroll-before', { before })
   await expect.poll(() => region.evaluate((element) => element.scrollLeft)).toBeGreaterThan(before.scrollLeft)
   const after = await region.evaluate((element) => ({ scrollLeft: element.scrollLeft }))
   await attach(testInfo, 'execution-extreme-waiting-keyboard-scroll', { before, after })

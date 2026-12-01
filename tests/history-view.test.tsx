@@ -143,6 +143,7 @@ afterEach(() => {
 
 describe('change history', () => {
   it('keeps history guidance screen-reader available but visually hidden', () => {
+    getChangeSetsMock.mockResolvedValue([])
     render(<HistoryPanel submitCommand={vi.fn()} workspaceRevision={1} />)
     expect(screen.getByText(/每次原子提交显示为一条变更记录/)).toHaveClass('visually-hidden')
   })

@@ -278,6 +278,15 @@ describe('collapsible goal map', () => {
     const leaf = task({ id: 'plain-mr', title: '普通 MR', templateId: 'development', stageId: 'implement' })
     render(<TaskMapView snapshot={snapshot([leaf])} onEditTask={vi.fn()} />)
     expect(screen.queryByText(/暂无外部证据/)).not.toBeInTheDocument()
+    expect(screen.getByText(/默认展开当前目标/)).toHaveClass('visually-hidden')
+  })
+
+  it('keeps real evidence and conflict visible on map leaf nodes', () => {
+    const leaf = task({ id: 'ev-mr', title: '证据 MR', templateId: 'development', stageId: 'implement' })
+    const entry = evidence({ id: 'ev', taskId: leaf.id, conflict: true, externalRef: { kind: 'ci', label: 'CI 叶 #7' } })
+    render(<TaskMapView snapshot={snapshot([leaf], [], [entry])} onEditTask={vi.fn()} />)
+    expect(screen.getByText(/最近外部证据：CI 叶 #7/)).toBeInTheDocument()
+    expect(screen.getByText('证据存在冲突，需人工核对')).toBeInTheDocument()
   })
 
   it('reveals only matching visible paths during filtering and keeps full-domain parent context', () => {

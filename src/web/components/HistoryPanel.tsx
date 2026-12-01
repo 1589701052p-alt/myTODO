@@ -264,7 +264,7 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
 
   return (
     <section className="history-panel" aria-label="修改历史内容">
-      <p className="view-description">
+      <p className="visually-hidden">
         每次原子提交显示为一条变更记录；历史仅供查看和撤销，不可删除。
       </p>
       {loading && <p role="status">正在加载修改历史…</p>}

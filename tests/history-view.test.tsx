@@ -142,6 +142,10 @@ afterEach(() => {
 })
 
 describe('change history', () => {
+  it('keeps history guidance screen-reader available but visually hidden', () => {
+    render(<HistoryPanel submitCommand={vi.fn()} workspaceRevision={1} />)
+    expect(screen.getByText(/每次原子提交显示为一条变更记录/)).toHaveClass('visually-hidden')
+  })
   it('renders each atomic changeset once with readable actors, reasons, timestamps, and field diffs', async () => {
     getChangeSetsMock.mockResolvedValue([humanChangeSet, aiChangeSet])
     render(<HistoryPanel submitCommand={vi.fn()} workspaceRevision={1} />)

@@ -110,6 +110,16 @@ describe('dense execution workspace', () => {
     expect(screen.queryByRole('article', { name: '执行项：开发者工作台交付' })).not.toBeInTheDocument()
   })
 
+  it('omits empty placeholder facts from quiet rows', () => {
+    const task = makeTask({ id: 'plain', title: '普通任务', nextAction: '推进' })
+    renderAgenda(snapshot([task]))
+    const row = screen.getByRole('article', { name: '执行项：普通任务' })
+    expect(row).not.toHaveTextContent('截止：未设置')
+    expect(row).not.toHaveTextContent('暂无外部证据')
+    expect(row).not.toHaveTextContent('目标：独立任务')
+    expect(row).not.toHaveTextContent('必需完成条件：未设置')
+  })
+
   it('persists focus through provider remounts and warns without hiding nonfocused work', async () => {
     const user = userEvent.setup()
     const input = snapshot(['一', '二', '三', '四'].map((label, index) => makeTask({

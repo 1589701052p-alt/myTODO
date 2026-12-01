@@ -56,8 +56,8 @@ function localDay(now: Date): string {
   return `${year}-${month}-${day}`
 }
 
-function goalLabel(selectors: SnapshotPerformanceSelectors, task: Task): string {
-  if (!task.parentId) return '目标：独立任务'
+function goalLabel(selectors: SnapshotPerformanceSelectors, task: Task): string | null {
+  if (!task.parentId) return null
   const visited = new Set<string>([task.id])
   let current = task
   let goalId = task.parentId
@@ -72,11 +72,11 @@ function goalLabel(selectors: SnapshotPerformanceSelectors, task: Task): string 
   return `目标：${goal ? formatTaskTitle(goal) : '未知任务'}`
 }
 
-function dueLabel(task: Task): string {
+function dueLabel(task: Task): string | null {
   if (task.hardDue) return `硬截止：${task.hardDue}`
   if (task.softDue) return `软截止：${task.softDue}`
   if (task.plannedEnd) return `计划结束：${task.plannedEnd}`
-  return '截止：未设置'
+  return null
 }
 
 function buildRow(snapshot: WorkspaceSnapshot, selectors: SnapshotPerformanceSelectors, item: AgendaItem, now: Date): ExecutionRowData {
@@ -87,7 +87,7 @@ function buildRow(snapshot: WorkspaceSnapshot, selectors: SnapshotPerformanceSel
   const evidenceSource = latestEvidence?.externalRef?.label.trim() || '未注明来源'
   const evidenceLabel = latestEvidence
     ? `${evidenceSource} · ${formatEvidenceAge(latestEvidence.observedAt, now)}${latestEvidence.conflict ? ' · 需人工核对' : ''}`
-    : '暂无外部证据'
+    : null
   const needsClarification = !task.nextAction.trim()
   const today = localDay(now)
   const future = task.plannedStart !== null && task.plannedStart > today
@@ -125,7 +125,7 @@ function buildRow(snapshot: WorkspaceSnapshot, selectors: SnapshotPerformanceSel
     goalLabel: goalLabel(selectors, task),
     stageLabel: formatTaskStage(task),
     nextActionLabel: formatNextAction(task),
-    criteriaLabel: formatCriteriaProgress(summary),
+    criteriaLabel: summary.criteriaRequired > 0 ? formatCriteriaProgress(summary) : null,
     impactLabel: item.reasons.find((reason) => reason.startsWith('完成后可解锁 ')) ?? null,
     evidenceLabel,
     evidenceDescription: formatLatestEvidence(latestEvidence, now),

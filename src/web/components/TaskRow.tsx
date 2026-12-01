@@ -9,14 +9,14 @@ import { QuickActionButton } from './QuickActionButton'
 export interface ExecutionRowData {
   item: AgendaItem
   title: string
-  goalLabel: string
+  goalLabel: string | null
   stageLabel: string
   nextActionLabel: string
-  criteriaLabel: string
+  criteriaLabel: string | null
   impactLabel: string | null
-  evidenceLabel: string
+  evidenceLabel: string | null
   evidenceDescription: string
-  dueLabel: string
+  dueLabel: string | null
   statusLabel: string
   availability: AvailabilityInfo
   availabilityDescription: string
@@ -93,17 +93,20 @@ export function TaskRow({ data, onToggleFocus }: TaskRowProps) {
 
       <div className="execution-task-cell">
         <h4 title={data.title}>{data.title}</h4>
-        <span className="execution-task-context" title={`${data.goalLabel}；阶段：${data.stageLabel}`}>
-          {data.goalLabel} · <span className="execution-inline-stage">{data.stageLabel}</span>
+        <span className="execution-task-context" title={`${data.goalLabel ? `${data.goalLabel}；` : ''}阶段：${data.stageLabel}`}>
+          {data.goalLabel && <>{data.goalLabel} · </>}<span className="execution-inline-stage">{data.stageLabel}</span>
         </span>
       </div>
       <div className="execution-stage-cell" data-label="阶段">{data.stageLabel}</div>
       <div className={`execution-next-cell${data.needsClarification ? ' needs-clarification' : ''}`}>
         <span title={data.needsClarification ? '需要澄清：请先补充具体行动' : data.nextActionLabel}>{data.needsClarification ? '需要澄清：请先补充具体行动' : data.nextActionLabel}</span>
-        <small title={[data.criteriaLabel, data.impactLabel].filter(Boolean).join('；')}>
-          {data.criteriaLabel}
-          {data.impactLabel && <><span aria-hidden="true"> · </span><span className="execution-impact">{data.impactLabel}</span></>}
-        </small>
+        {(data.criteriaLabel || data.impactLabel) && (
+          <small title={[data.criteriaLabel, data.impactLabel].filter(Boolean).join('；')}>
+            {data.criteriaLabel}
+            {data.criteriaLabel && data.impactLabel && <span aria-hidden="true"> · </span>}
+            {data.impactLabel && <span className="execution-impact">{data.impactLabel}</span>}
+          </small>
+        )}
       </div>
       <div className="execution-status-cell" title={detailDescription}>
         <span className={`availability-badge ${data.availability.status}`}>{data.statusLabel}</span>
@@ -132,10 +135,10 @@ export function TaskRow({ data, onToggleFocus }: TaskRowProps) {
         </div>
       </div>
       <div className="execution-evidence-cell" aria-label={data.evidenceDescription} title={data.evidenceDescription}>
-        <span>{data.evidenceLabel}</span>
+        {data.evidenceLabel && <span>{data.evidenceLabel}</span>}
       </div>
-      <div className="execution-due-cell" title={data.dueLabel}>
-        <span>{data.dueLabel}</span>
+      <div className="execution-due-cell" title={data.dueLabel ?? undefined}>
+        {data.dueLabel && <span>{data.dueLabel}</span>}
       </div>
       <div className="execution-row-actions" aria-label={`快速行动：${data.title}`}>
         {!data.needsClarification && <QuickActionButton action="progress" title={data.title} onAction={openAction} />}

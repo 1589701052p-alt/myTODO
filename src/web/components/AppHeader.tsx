@@ -21,7 +21,7 @@ export function AppHeader({ onRefresh }: AppHeaderProps) {
         <p className="app-eyebrow">LOCAL WORKBENCH</p>
         <h1>个人任务工作台</h1>
       </div>
-      <p className="sync-note">聚焦窗口时同步 · 每 3 秒自动同步</p>
+      <span className="sync-note" title="聚焦窗口时同步 · 每 3 秒自动同步" aria-label="同步状态：聚焦窗口时同步，每 3 秒自动同步">●</span>
       <div className="workspace-overflow" onKeyDown={handleKeys}>
         <button
           type="button"

@@ -242,6 +242,15 @@ describe('responsive workspace shell and saved filters', () => {
     expect(screen.getByRole('button', { name: '立即同步' })).toBeVisible()
   })
 
+  it('quiets the header sync note while keeping sync status accessible', async () => {
+    getSnapshotMock.mockResolvedValue(snapshot())
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 1 项任务')
+    expect(screen.queryByText('聚焦窗口时同步 · 每 3 秒自动同步')).not.toBeInTheDocument()
+    expect(screen.getByTitle('聚焦窗口时同步 · 每 3 秒自动同步')).toBeInTheDocument()
+    expect(screen.getByLabelText('搜索任务')).toBeInTheDocument()
+  })
+
   it('creates, renames, explicitly updates, reloads and deletes an applied custom filter', async () => {
     getSnapshotMock.mockResolvedValue(snapshot())
     const user = userEvent.setup()

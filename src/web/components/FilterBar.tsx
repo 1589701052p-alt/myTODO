@@ -19,7 +19,7 @@ export function FilterBar({ tasks }: FilterBarProps) {
     <section className="filter-bar" aria-label="任务搜索与筛选">
       <div className="filter-primary-row">
         <label className="workspace-search">
-          <span>搜索任务</span>
+          <span className="visually-hidden">搜索任务</span>
           <input
             type="search"
             value={state.search}

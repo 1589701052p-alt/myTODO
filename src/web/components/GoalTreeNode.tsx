@@ -15,7 +15,6 @@ import {
 import { GoalSummary } from './GoalSummary'
 
 const badgeLabels: Record<TaskMapBadge, string> = {
-  'missing-outcome': '缺少期望结果',
   'missing-next-action': '缺少下一行动',
   'missing-required-criteria': '缺少必需完成条件',
   'detached-origin': '脱离来源层级',

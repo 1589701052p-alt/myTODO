@@ -182,6 +182,23 @@ afterEach(() => {
 })
 
 describe('truthful inspector reading and deep-linked sections', () => {
+  it('shows a legacy outcome read-only only when present', () => {
+    const task = makeTask({ id: 'legacy', title: '旧任务', outcome: '旧期望结果', nextAction: '旧行动' })
+    const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }
+    renderInspector({ task, snapshot })
+    const inspector = screen.getByRole('complementary', { name: '任务检查器：旧任务' })
+    expect(inspector).toHaveTextContent('期望结果（旧）：旧期望结果')
+  })
+
+  it('omits the legacy outcome line when outcome is empty or whitespace', () => {
+    for (const outcome of ['', '   ']) {
+      const task = makeTask({ id: 'no-outcome', title: '无结果任务', outcome, nextAction: '行动' })
+      const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }
+      const view = renderInspector({ task, snapshot })
+      expect(screen.queryByText(/期望结果（旧）/)).not.toBeInTheDocument()
+      view.unmount()
+    }
+  })
   it('shows real overview, latest evidence, execution, relations, and activity without ID substitutes', () => {
     const { fixture } = renderInspector()
     const inspector = screen.getByRole('complementary', { name: '任务检查器：完成受保护接口联调' })

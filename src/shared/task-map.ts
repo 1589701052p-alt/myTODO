@@ -1,7 +1,6 @@
 import type { Dependency, Task, WorkspaceSnapshot } from './model'
 
 export type TaskMapBadge =
-  | 'missing-outcome'
   | 'missing-next-action'
   | 'missing-required-criteria'
   | 'detached-origin'

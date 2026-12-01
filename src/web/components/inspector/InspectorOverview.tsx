@@ -38,7 +38,6 @@ export function InspectorOverview({ snapshot, task }: { snapshot: WorkspaceSnaps
       {reasons.length > 0 && <p className="inspector-availability-reasons">{reasons.join('；')}</p>}
       <p className="inspector-next-action">{formatNextAction(task)}</p>
       {task.description.trim() && <p>{task.description}</p>}
-      {task.outcome.trim() && <p><strong>期望结果：</strong>{task.outcome}</p>}
       <dl className="inspector-facts">
         <div><dt>优先级</dt><dd>{priorityLabels[task.priority]}</dd></div>
         <div><dt>计划开始</dt><dd>{dateValue(task.plannedStart)}</dd></div>
@@ -52,6 +51,7 @@ export function InspectorOverview({ snapshot, task }: { snapshot: WorkspaceSnaps
           criteriaSatisfied: task.criteria.filter((criterion) => criterion.required && criterion.satisfied).length,
         })}</dd></div>
       </dl>
+      {task.outcome.trim() && <p className="inspector-muted"><strong>期望结果（旧）：</strong>{task.outcome}</p>}
       {hasChildren && (
         <p className="inspector-child-summary">
           子项实际进展：{summary.done}/{summary.total} 项完成；{summary.ready} 项可推进，{summary.waiting} 项等待，{summary.blocked} 项阻塞。

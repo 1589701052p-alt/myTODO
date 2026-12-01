@@ -178,11 +178,11 @@ export function GoalTreeNode({
             {task.waitingFor && <p>等待对象：{task.waitingFor.person}</p>}
             {task.blockedPeople.length > 0 && <p>阻塞人员：{task.blockedPeople.join('、')}</p>}
             {blockers.length > 0 && <p>阻塞依赖：{blockers.join('、')}</p>}
-            <p className="map-leaf-evidence" title={formatLatestEvidence(latestEvidence, now)}>
-              最近外部证据：{latestEvidence
-                ? `${latestEvidence.externalRef?.label.trim() || '未注明来源'} · ${formatEvidenceAge(latestEvidence.observedAt, now)}`
-                : '暂无外部证据'}
-            </p>
+            {latestEvidence && (
+              <p className="map-leaf-evidence" title={formatLatestEvidence(latestEvidence, now)}>
+                最近外部证据：{latestEvidence.externalRef?.label.trim() || '未注明来源'} · {formatEvidenceAge(latestEvidence.observedAt, now)}
+              </p>
+            )}
             {latestEvidence?.conflict && <p className="map-evidence-alert">证据存在冲突，需人工核对</p>}
           </div>
         )}

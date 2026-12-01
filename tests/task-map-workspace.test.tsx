@@ -274,6 +274,12 @@ describe('collapsible goal map', () => {
     expect(onEditTask).toHaveBeenCalledWith('ready-mr')
   })
 
+  it('omits the no-evidence placeholder from map leaf nodes', () => {
+    const leaf = task({ id: 'plain-mr', title: '普通 MR', templateId: 'development', stageId: 'implement' })
+    render(<TaskMapView snapshot={snapshot([leaf])} onEditTask={vi.fn()} />)
+    expect(screen.queryByText(/暂无外部证据/)).not.toBeInTheDocument()
+  })
+
   it('reveals only matching visible paths during filtering and keeps full-domain parent context', () => {
     const { input } = searchFixture()
     const visibleTaskIds = new Set(['search-mr'])

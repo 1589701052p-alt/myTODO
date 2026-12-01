@@ -274,7 +274,7 @@ export function TaskMapView({
 
   return (
     <section className="view-panel task-map-view" aria-label="任务地图内容">
-      <p className="view-description">
+      <p className="visually-hidden">
         默认展开当前目标；未选择或聚焦时展开第一个目标。选择任务会展开其祖先路径，搜索仅临时揭示匹配路径；依赖跳转不会重复创建任务节点。
       </p>
       {roots.length === 0 ? <p>暂无任务，请先新建任务。</p> : renderedRoots.length === 0 ? (

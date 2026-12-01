@@ -183,9 +183,7 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   expect(new URL(page.url()).searchParams.get('selected')).toBe(comparedMrIds[0])
   expect(new URL(page.url()).searchParams.get('action')).toBe('details')
   await page.keyboard.press('Tab')
-  await expect(page.getByLabel('任务描述')).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(page.getByLabel('期望结果')).toBeFocused()
+  await expect(page.getByLabel('补充说明（可选）')).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('textbox', { name: '下一行动', exact: true })).toBeFocused()
   await page.keyboard.press('Control+a')
@@ -278,6 +276,8 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await page.keyboard.press('Tab')
   await page.keyboard.press('2')
   await expect(page.locator('.board-stages').first()).toBeVisible()
+  await page.locator('.board-empty-toggle').click()
+  await page.locator('.board-stages').first().focus()
   await page.evaluate(() => {
     window.scrollTo({ top: 220, behavior: 'auto' })
     const scroller = document.querySelector<HTMLElement>('.board-stages')
@@ -664,6 +664,7 @@ test('preserves comparison exit focus and internal scroll across cross-view back
   await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
   await page.getByRole('button', { name: '看板', exact: true }).click()
   await expect(page.locator('.board-stages').first()).toBeVisible()
+  await page.locator('.board-empty-toggle').click()
   await page.locator('.board-stages').first().evaluate((element) => {
     element.scrollLeft = 96
     element.dispatchEvent(new Event('scroll', { bubbles: true }))

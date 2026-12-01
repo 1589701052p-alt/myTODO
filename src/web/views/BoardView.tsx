@@ -34,6 +34,8 @@ export interface BoardViewProps {
   revealRequest?: { taskId: string; nonce: number }
   onRevealComplete?: () => void
   defaultHideEmpty?: boolean
+  hideEmpty?: boolean
+  onHideEmptyChange?: (hideEmpty: boolean) => void
 }
 
 export function BoardView({
@@ -51,6 +53,8 @@ export function BoardView({
   revealRequest,
   onRevealComplete,
   defaultHideEmpty = false,
+  hideEmpty: controlledHideEmpty,
+  onHideEmptyChange,
 }: BoardViewProps) {
   const [internalFilters, setInternalFilters] = useState<BoardLocalFilters>(DEFAULT_BOARD_LOCAL_FILTERS)
   const activeFilters = filters ?? internalFilters
@@ -60,7 +64,12 @@ export function BoardView({
     if (filters) onFiltersChange?.({ ...filters, ...patch })
     else setInternalFilters((current) => ({ ...current, ...patch }))
   }
-  const [hideEmpty, setHideEmpty] = useState(defaultHideEmpty)
+  const [internalHideEmpty, setInternalHideEmpty] = useState(defaultHideEmpty)
+  const hideEmpty = controlledHideEmpty ?? internalHideEmpty
+  const setHideEmpty = (value: boolean) => {
+    onHideEmptyChange?.(value)
+    setInternalHideEmpty(value)
+  }
   const [overflowWorkflows, setOverflowWorkflows] = useState<ReadonlySet<string>>(new Set())
   const [mode, setMode] = useState<'stages' | 'dependencies'>(() => loadDependencyGraphScene()?.mode ?? 'stages')
   const now = useMemo(() => new Date(), [snapshot])
@@ -202,30 +211,31 @@ export function BoardView({
           .filter((workflowId) => templateFilter === 'all' || templateFilter === workflowId)
           .map((workflowId) => {
             const workflow = getWorkflow(workflowId)
+            const stageTasks = workflow.stages.map((stage) => ({
+              stage,
+              tasks: visibleLeaves.filter((task) => task.templateId === workflowId && task.stageId === stage.id),
+            }))
+            const visibleStages = stageTasks.filter(({ tasks }) => !hideEmpty || tasks.length > 0)
             return (
               <section className="board-workflow" aria-label={`${workflow.label}看板`} key={workflowId}>
                 <h3>{workflow.label}</h3>
-                <div className="board-stages" tabIndex={0} aria-label={`${workflow.label}阶段横向滚动区`} data-workspace-scroller={`board-stages:${workflowId}`}>
-                  {workflow.stages.map((stage) => {
-                    const tasks = visibleLeaves.filter((task) => task.templateId === workflowId && task.stageId === stage.id)
-                    if (hideEmpty && tasks.length === 0) return null
-                    return (
-                      <BoardColumn
-                        key={stage.id}
-                        workflowId={workflowId}
-                        stageId={stage.id}
-                        label={stage.label}
-                        tasks={tasks}
-                        snapshot={snapshot}
-                        submitting={submitting}
-                        selectedTaskId={selectedTaskId}
-                        now={now}
-                        onStageChange={changeStage}
-                        onEditTask={onEditTask}
-                        onCreateRelated={onCreateRelated}
-                      />
-                    )
-                  })}
+                <div className="board-stages" role="group" tabIndex={visibleStages.length > 0 ? 0 : -1} aria-label={`${workflow.label}阶段横向滚动区`} data-workspace-scroller={`board-stages:${workflowId}`}>
+                  {visibleStages.map(({ stage, tasks }) => (
+                    <BoardColumn
+                      key={stage.id}
+                      workflowId={workflowId}
+                      stageId={stage.id}
+                      label={stage.label}
+                      tasks={tasks}
+                      snapshot={snapshot}
+                      submitting={submitting}
+                      selectedTaskId={selectedTaskId}
+                      now={now}
+                      onStageChange={changeStage}
+                      onEditTask={onEditTask}
+                      onCreateRelated={onCreateRelated}
+                    />
+                  ))}
                 </div>
                 {overflowWorkflows.has(workflowId) && (
                   <div className="board-stage-nav" aria-label={`${workflow.label}阶段定位`}>

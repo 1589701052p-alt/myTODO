@@ -62,7 +62,7 @@ async function createThroughUi(page: Page, input: {
 
   await page.getByRole('button', { name: '查看任务', exact: true }).click()
   await page.getByRole('button', { name: '编辑详情', exact: true }).click()
-  await page.getByLabel('期望结果').fill('真实任务、依赖、证据、历史和撤销在刷新后保持一致。')
+  await page.getByLabel('补充说明（可选）').fill('真实任务、依赖、证据、历史和撤销在刷新后保持一致。')
   await page.getByRole('textbox', { name: '下一行动', exact: true }).fill(input.nextAction)
   await page.getByLabel('计划开始', { exact: true }).fill(input.plannedStart)
   await page.getByLabel('计划结束', { exact: true }).fill(input.plannedEnd)
@@ -568,7 +568,7 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(origin).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page.getByLabel('任务标题')).toBeFocused()
-    for (let index = 0; index < 3; index += 1) await page.keyboard.press('Tab')
+    for (let index = 0; index < 2; index += 1) await page.keyboard.press('Tab')
     const nextAction = page.getByRole('textbox', { name: '下一行动', exact: true })
     await expect(nextAction).toBeFocused()
     await page.keyboard.press('Control+a')
@@ -637,7 +637,10 @@ test.describe('real SQLite browser acceptance', () => {
       await page.keyboard.press(key)
       await expect(page.locator(selector)).toBeVisible()
       await expectRealContextIdentity(page, view)
-      if (view === 'board') await scrollInternalWithKeyboard(page, '.board-stages[data-workspace-scroller="board-stages:development"]')
+      if (view === 'board') {
+        await page.locator('.board-empty-toggle').click()
+        await scrollInternalWithKeyboard(page, '.board-stages[data-workspace-scroller="board-stages:development"]')
+      }
       if (view === 'gantt') await scrollInternalWithKeyboard(page, '.gantt-planning-scroll')
       await scrollWindowWithKeyboard(page)
       const scene = await expectRealContextIdentity(page, view)

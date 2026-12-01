@@ -128,6 +128,7 @@ function WorkspaceApp() {
   const [deletionNotice, setDeletionNotice] = useState<string | null>(null)
   const [boardSceneKey, setBoardSceneKey] = useState(0)
   const [boardFilters, setBoardFilters] = useState<BoardLocalFilters>(DEFAULT_BOARD_LOCAL_FILTERS)
+  const [boardHideEmpty, setBoardHideEmpty] = useState(true)
   const [graphReveal, setGraphReveal] = useState<{ taskId: string; nonce: number } | null>(null)
   const creationFocusTaskId = useRef<string | null>(null)
   const creationRevealTaskId = useRef<string | null>(null)
@@ -804,7 +805,8 @@ function WorkspaceApp() {
             onFiltersChange={setBoardFilters}
             revealRequest={graphReveal ?? undefined}
             onRevealComplete={() => setGraphReveal(null)}
-            defaultHideEmpty
+            hideEmpty={boardHideEmpty}
+            onHideEmptyChange={setBoardHideEmpty}
           />
         )
       case 'map':

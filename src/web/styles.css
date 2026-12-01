@@ -1239,7 +1239,7 @@ button:disabled {
 
 .board-card-more > summary {
   cursor: pointer;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .board-stage-nav {
@@ -1265,7 +1265,7 @@ button:disabled {
 
 .parent-rollup-more > summary {
   cursor: pointer;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 11px;
 }
 

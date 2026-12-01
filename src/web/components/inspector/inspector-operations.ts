@@ -13,7 +13,6 @@ export interface EditorDraft {
   title: string
   templateId: WorkflowId
   description: string
-  outcome: string
   nextAction: string
   priority: Priority
   plannedStart: string
@@ -34,7 +33,7 @@ export type CriterionDraft = Pick<CompletionCriterion, 'id' | 'text' | 'required
 export type ChecklistDraft = ChecklistItem
 
 export const editableTaskKeys = [
-  'title', 'description', 'outcome', 'nextAction', 'priority',
+  'title', 'description', 'nextAction', 'priority',
   'plannedStart', 'plannedEnd', 'hardDue', 'softDue',
   'estimateMinutes', 'remainingMinutes', 'progressMode', 'waitingFor', 'blockedPeople',
 ] as const
@@ -46,7 +45,6 @@ export function makeEditorDraft(task: Task | null): EditorDraft {
     title: task?.title ?? '',
     templateId: task?.templateId ?? 'simple',
     description: task?.description ?? '',
-    outcome: task?.outcome ?? '',
     nextAction: task?.nextAction ?? '',
     priority: task?.priority ?? 'normal',
     plannedStart: task?.plannedStart ?? '',
@@ -89,7 +87,6 @@ function buildEditorFields(draft: EditorDraft): TaskCreateInput {
     title: draft.title,
     templateId: draft.templateId,
     description: draft.description,
-    outcome: draft.outcome,
     nextAction: draft.nextAction,
     priority: draft.priority,
     plannedStart: draft.plannedStart || null,

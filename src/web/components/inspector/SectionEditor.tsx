@@ -83,8 +83,7 @@ export function SectionEditor({
           <label>工作流<select value={draft.templateId} disabled onChange={(event) => updateDraft('templateId', event.target.value as WorkflowId)}>
             <option value="simple">简单流程</option><option value="development">开发流程</option>
           </select></label>
-          <label>任务描述<textarea value={draft.description} onChange={(event) => updateDraft('description', event.target.value)} /></label>
-          <label>期望结果<textarea value={draft.outcome} onChange={(event) => updateDraft('outcome', event.target.value)} /></label>
+          <label>补充说明（可选）<textarea value={draft.description} onChange={(event) => updateDraft('description', event.target.value)} /></label>
           <label>下一行动<textarea value={draft.nextAction} onChange={(event) => updateDraft('nextAction', event.target.value)} /></label>
           <label>优先级<select value={draft.priority} onChange={(event) => updateDraft('priority', event.target.value as Priority)}>
             <option value="low">低</option><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option>

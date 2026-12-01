@@ -582,7 +582,7 @@ describe('section editing, keyboard, and concurrency', () => {
     const submitCommand = successfulSubmit()
     const user = userEvent.setup()
     const opening = makeTask({
-      id: 'concurrent', title: '原始标题', outcome: '原始结果', nextAction: '原始行动',
+      id: 'concurrent', title: '原始标题', description: '原始说明', outcome: '原始结果', nextAction: '原始行动',
       criteria: [{ id: 'criterion', text: '原始条件', required: true, satisfied: false }],
       checklist: [{ id: 'item', text: '原始清单', done: false }],
     })
@@ -594,7 +594,7 @@ describe('section editing, keyboard, and concurrency', () => {
 
     const refreshed = makeTask({
       ...opening,
-      title: '其他窗口标题', outcome: '其他窗口结果', revision: 2,
+      title: '其他窗口标题', description: '其他窗口说明', outcome: '其他窗口结果', revision: 2,
       criteria: [{ id: 'criterion', text: '其他窗口条件', required: false, satisfied: true }],
       checklist: [{ id: 'item', text: '其他窗口清单', done: true }],
     })
@@ -610,7 +610,7 @@ describe('section editing, keyboard, and concurrency', () => {
         onShowHistory={vi.fn()}
       />,
     )
-    expect(screen.getByLabelText('期望结果')).toHaveValue('原始结果')
+    expect(screen.getByLabelText('补充说明（可选）')).toHaveValue('原始说明')
     await user.click(screen.getByRole('button', { name: '保存修改' }))
 
     expect(submitCommand).toHaveBeenCalledWith([{

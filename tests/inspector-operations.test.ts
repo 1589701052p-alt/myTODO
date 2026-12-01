@@ -6,6 +6,7 @@ import {
   buildEvidenceOperation,
   buildProgressOperation,
   buildTaskEditOperations,
+  editableTaskKeys,
   makeEditorDraft,
   validateWaitingDraft,
 } from '../src/web/components/inspector/inspector-operations'
@@ -20,7 +21,6 @@ describe('inspector opening-baseline operation builders', () => {
     const draft = {
       ...makeEditorDraft(opening),
       title: '本地标题',
-      outcome: '不应由等待区段 emitted',
       nextAction: '本地行动',
       waitingNextFollowUp: '2026-11-22',
     }
@@ -40,6 +40,16 @@ describe('inspector opening-baseline operation builders', () => {
       patch: { title: '本地标题', nextAction: '本地行动' },
     }])
     expect(opening.title).toBe('打开时标题')
+  })
+
+  it('excludes the legacy outcome from the editable inspector fields', () => {
+    expect(editableTaskKeys).not.toContain('outcome')
+    expect(makeEditorDraft(makeTask({ outcome: '旧结果' }))).not.toHaveProperty('outcome')
+    const opening = makeTask({ outcome: '旧结果', nextAction: '旧行动' })
+    const draft = { ...makeEditorDraft(opening), nextAction: '新行动' }
+    expect(buildTaskEditOperations(opening, draft, opening.criteria, opening.checklist)).toEqual([
+      { type: 'task.update', taskId: opening.id, patch: { nextAction: '新行动' } },
+    ])
   })
 
   it('returns no operation when the active section is unchanged', () => {

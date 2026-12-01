@@ -72,8 +72,10 @@ describe('discarded tasks share one projection across every view', () => {
     expect(agenda.ready.map((item) => item.task.id)).toEqual(['active'])
     expect(agenda.waiting).toEqual([])
     expect(agenda.blocked).toEqual([])
-    expect([...agenda.ready, ...agenda.waiting, ...agenda.blocked].map((item) => item.task.id))
-      .not.toEqual(expect.arrayContaining(['done', 'discarded', 'archived']))
+    const visibleIds = [...agenda.ready, ...agenda.waiting, ...agenda.blocked].map((item) => item.task.id)
+    expect(visibleIds).not.toContain('done')
+    expect(visibleIds).not.toContain('discarded')
+    expect(visibleIds).not.toContain('archived')
   })
 
   it('marks a discarded task inactive with a Chinese reason', () => {

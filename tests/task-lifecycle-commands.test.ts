@@ -16,8 +16,14 @@ function expectNoWrite(
   const before = harness.store.read()
   const historyLength = harness.store.listChangeSets().length
   const commitCount = harness.store.commitCount
-  expect(() => harness.execute(operations, actor)).toThrow(ValidationError)
-  expect(() => harness.execute(operations, actor)).toThrow(pattern)
+  let thrown: unknown
+  try {
+    harness.execute(operations, actor)
+  } catch (error) {
+    thrown = error
+  }
+  expect(thrown).toBeInstanceOf(ValidationError)
+  expect((thrown as Error).message).toMatch(pattern)
   expect(harness.store.read()).toEqual(before)
   expect(harness.store.read().revision).toBe(before.revision)
   expect(harness.store.listChangeSets()).toHaveLength(historyLength)

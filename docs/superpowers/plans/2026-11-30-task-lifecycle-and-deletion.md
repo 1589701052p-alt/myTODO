@@ -1,6 +1,6 @@
 # Task Lifecycle Closure and Permanent Deletion Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 为现有工作台补齐废弃、恢复、重开、归档取消和带多次确认的永久删除，并保证状态、关联数据、历史、撤销及所有视图形成闭环。
 
@@ -427,7 +427,7 @@ Expected: typecheck、全部单元/组件测试、生产构建、真实闭环和
 - [x] **Step 6: 提交**
 
 ```bash
-git add e2e/task-lifecycle.spec.ts package.json README.md docs/superpowers/specs/2026-11-30-task-lifecycle-and-deletion-design.md docs/superpowers/plans/2026-11-30-task-lifecycle-and-deletion.md
+git add e2e/task-lifecycle.spec.ts package.json README.md docs/superpowers/specs/2026-11-30-task-lifecycle-and-deletion-design.md docs/superpowers/plans/2026-11-30-task-lifecycle-and-deletion.md e2e/README.md
 git commit -m "test: prove complete task lifecycle workflow"
 ```
 

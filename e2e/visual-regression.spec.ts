@@ -104,6 +104,28 @@ test.describe('read-only visual acceptance fixtures', () => {
     expect(errors.consoleErrors).toEqual([])
   })
 
+  test('fills wide screens without the legacy 1440px center cap', async ({ page }) => {
+    const errors = watchErrors(page)
+    await routeReadOnly(page)
+    await page.setViewportSize({ width: 2560, height: 1440 })
+    await page.goto('/')
+    await expect(page.locator('.workspace-view-layout')).toBeVisible()
+    const geometry = await page.evaluate(() => {
+      const body = document.querySelector('.app-body') as HTMLElement
+      return {
+        appBodyWidth: body.getBoundingClientRect().width,
+        viewport: window.innerWidth,
+        root: document.documentElement.scrollWidth,
+      }
+    })
+    expect(geometry.viewport).toBe(2560)
+    expect(geometry.appBodyWidth).toBeGreaterThan(1440)
+    expect(geometry.appBodyWidth).toBeGreaterThanOrEqual(2560 - 1)
+    expect(geometry.root).toBeLessThanOrEqual(2560)
+    expect(errors.pageErrors).toEqual([])
+    expect(errors.consoleErrors).toEqual([])
+  })
+
   test('shows first-load progress before releasing the read-only fixture', async ({ page }, testInfo) => {
     const errors = watchErrors(page)
     let release!: () => void

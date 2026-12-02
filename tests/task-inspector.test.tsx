@@ -430,6 +430,95 @@ describe('quick action command payloads', () => {
   })
 })
 
+describe('stage-advance and completion quick actions', () => {
+  it('submits a stage advance through task.stage.change', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const task = makeTask({ id: 'stage-task', title: '推进任务', templateId: 'development', stageId: 'implement', nextAction: '推进' })
+    renderInspector({ action: 'stage', task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }, submitCommand })
+
+    await user.selectOptions(screen.getByLabelText('推进至阶段'), 'review')
+    await user.click(screen.getByRole('button', { name: '确认推进' }))
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.stage.change', taskId: 'stage-task', stageId: 'review', source: 'human-report', summary: '推进至他人检视',
+    }], '人工推进阶段')
+  })
+
+  it('confirms before advancing a blocked task to a later stage and aborts on cancel', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const predecessor = makeTask({ id: 'pred', title: '前置任务', templateId: 'development', stageId: 'implement' })
+    const task = makeTask({ id: 'blocked-task', title: '受阻任务', templateId: 'development', stageId: 'implement', nextAction: '推进' })
+    const snapshot: WorkspaceSnapshot = {
+      revision: 1, tasks: [predecessor, task],
+      dependencies: [{ id: 'dep', predecessorId: 'pred', successorId: 'blocked-task', kind: 'finish-to-start', source: 'human-report', revision: 1 }],
+      progressEntries: [],
+    }
+    renderInspector({ action: 'stage', task, snapshot, submitCommand })
+
+    await user.selectOptions(screen.getByLabelText('推进至阶段'), 'review')
+    await user.click(screen.getByRole('button', { name: '确认推进' }))
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(submitCommand).not.toHaveBeenCalled()
+  })
+
+  it('advancing to acceptance changes stage without completing the task', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const task = makeTask({ id: 'acc-task', title: '验收任务', templateId: 'development', stageId: 'verify', nextAction: '推进' })
+    renderInspector({ action: 'stage', task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }, submitCommand })
+
+    await user.selectOptions(screen.getByLabelText('推进至阶段'), 'acceptance')
+    await user.click(screen.getByRole('button', { name: '确认推进' }))
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.stage.change', taskId: 'acc-task', stageId: 'acceptance', source: 'human-report', summary: '推进至待验收',
+    }], '人工推进阶段')
+    expect(submitCommand.mock.calls[0][0].some((operation) => operation.type === 'task.complete')).toBe(false)
+  })
+
+  it('requires an override reason before completing with unsatisfied required criteria', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ action: 'complete', submitCommand })
+
+    await user.click(screen.getByRole('button', { name: '确认完成任务' }))
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('请填写完成覆盖原因')
+
+    await user.type(screen.getByLabelText('完成覆盖原因'), '所有者接受剩余风险')
+    await user.click(screen.getByRole('button', { name: '确认完成任务' }))
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.complete', taskId: task!.id, overrideReason: '所有者接受剩余风险',
+    }], '确认任务完成')
+  })
+
+  it('completes directly when required criteria are satisfied', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const task = makeTask({ id: 'ready-task', title: '可完成任务', templateId: 'simple', stageId: 'acceptance', nextAction: '完成', criteria: [{ id: 'c', text: '条件', required: true, satisfied: true }] })
+    renderInspector({ action: 'complete', task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }, submitCommand })
+
+    await user.click(screen.getByRole('button', { name: '确认完成任务' }))
+    expect(submitCommand).toHaveBeenCalledWith([{ type: 'task.complete', taskId: 'ready-task' }], '确认任务完成')
+  })
+
+  it('offers the completion quick action only for open acceptance tasks', () => {
+    const acceptance = makeTask({ id: 'acc', title: '待验收', templateId: 'simple', stageId: 'acceptance', nextAction: '完成' })
+    const view = renderInspector({ task: acceptance, snapshot: { revision: 1, tasks: [acceptance], dependencies: [], progressEntries: [] } })
+    expect(screen.getByRole('button', { name: '完成' })).toBeInTheDocument()
+    view.unmount()
+    const working = makeTask({ id: 'work', title: '执行中', templateId: 'simple', stageId: 'work', nextAction: '做' })
+    renderInspector({ task: working, snapshot: { revision: 1, tasks: [working], dependencies: [], progressEntries: [] } })
+    expect(screen.queryByRole('button', { name: '完成' })).not.toBeInTheDocument()
+  })
+})
+
 describe('lifecycle entry gating and shared dirty guard', () => {
   it('renders no lifecycle entries when the delete callback is absent', () => {
     renderInspector()

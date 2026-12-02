@@ -1,7 +1,7 @@
 export const WORKSPACE_VIEWS = ['execution', 'board', 'map', 'gantt', 'history'] as const
 export type WorkspaceView = (typeof WORKSPACE_VIEWS)[number]
 
-export const WORKSPACE_ACTIONS = ['progress', 'evidence', 'waiting', 'details'] as const
+export const WORKSPACE_ACTIONS = ['progress', 'evidence', 'waiting', 'details', 'stage', 'complete'] as const
 export type WorkspaceAction = (typeof WORKSPACE_ACTIONS)[number]
 
 export const DEADLINE_FILTERS = ['all', 'overdue', 'today', 'this-week'] as const

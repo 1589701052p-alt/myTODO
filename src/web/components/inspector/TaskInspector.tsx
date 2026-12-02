@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom'
 import type { Operation } from '../../../shared/commands'
 import { getAvailability } from '../../../shared/availability'
-import type { Task, WorkspaceSnapshot } from '../../../shared/model'
+import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
 import { formatTaskTitle } from '../../view-models/task-display'
 import type { WorkspaceAction } from '../../workspace/types'
@@ -266,6 +266,12 @@ export function TaskInspector({
                 onClick={() => changeAction(action)}
               >{label}</button>
             ))}
+            {!isClosedLifecycle(task.lifecycle) && (
+              <button type="button" data-inspector-action="stage" aria-pressed={activeAction === 'stage'} onClick={() => changeAction('stage')}>推进阶段</button>
+            )}
+            {task.stageId === 'acceptance' && !isClosedLifecycle(task.lifecycle) && (
+              <button type="button" data-inspector-action="complete" aria-pressed={activeAction === 'complete'} onClick={() => changeAction('complete')}>完成</button>
+            )}
             <button type="button" data-inspector-action="details" aria-pressed={activeAction === 'details'} onClick={() => changeAction('details')}>编辑详情</button>
           </nav>
           <div className="inspector-content">

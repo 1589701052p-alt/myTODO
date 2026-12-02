@@ -5,6 +5,7 @@ import { getStageRank, getWorkflow } from '../../../shared/workflows'
 import type { WorkspaceAction } from '../../workspace/types'
 import { confirmBlockedException } from '../../confirm-blocked-action'
 import {
+  buildCompletionOperation,
   buildEvidenceOperation,
   buildProgressOperation,
   buildTaskEditOperations,
@@ -281,8 +282,104 @@ function WaitingForm(props: ActionFormProps) {
   )
 }
 
+function StageForm(props: ActionFormProps) {
+  const { task, submitCommand, submitting, blocked = false, onDirtyChange, registerForm, headingId } = props
+  const [stageId, setStageId] = useState(task.stageId)
+  const [notice, setNotice] = useState('')
+  const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
+  const controlsDisabled = pending
+
+  useEffect(() => {
+    onDirtyChange(stageId !== task.stageId)
+  }, [stageId, task.stageId, onDirtyChange])
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault()
+    setNotice('')
+    if (stageId === task.stageId) {
+      setNotice('阶段未变化，无需推进。')
+      return
+    }
+    if (getStageRank(task.templateId, stageId) > getStageRank(task.templateId, task.stageId)
+      && !confirmBlockedException('推进', blocked)) return
+    const stage = getWorkflow(task.templateId).stages.find((candidate) => candidate.id === stageId)
+    if (!stage) return
+    if (await submit([{
+      type: 'task.stage.change', taskId: task.id, stageId, source: 'human-report', summary: `推进至${stage.label}`,
+    }], '人工推进阶段')) {
+      setNotice('任务阶段已推进。')
+    }
+  }
+
+  return (
+    <form ref={registerForm} className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
+      <label>
+        推进至阶段
+        <select autoFocus disabled={controlsDisabled} value={stageId} onChange={(event) => { setStageId(event.target.value); setNotice('') }}>
+          <StageOptions task={task} />
+        </select>
+      </label>
+      <p className="inspector-field-help">推进到更高阶段会记录一次人工阶段变更；被阻塞时推进需确认异常。完成验收请用「完成」。</p>
+      {notice && <p className="inspector-notice" role="status">{notice}</p>}
+      <div className="inspector-form-actions">
+        <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '确认推进'}</button>
+        <button type="button" className="secondary-button" onClick={props.onCancel}>取消操作</button>
+      </div>
+      <span className="visually-hidden" id={headingId}>推进阶段</span>
+    </form>
+  )
+}
+
+function CompleteForm(props: ActionFormProps) {
+  const { task, submitCommand, submitting, blocked = false, onDirtyChange, registerForm } = props
+  const [overrideReason, setOverrideReason] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
+  const controlsDisabled = pending
+  const needsOverride = task.criteria.some((criterion) => criterion.required && !criterion.satisfied)
+
+  useEffect(() => {
+    onDirtyChange(overrideReason.length > 0)
+  }, [overrideReason, onDirtyChange])
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    if (needsOverride && !overrideReason.trim()) {
+      setError('必需完成条件尚未全部满足，请填写完成覆盖原因。')
+      return
+    }
+    if (!confirmBlockedException('完成', blocked)) return
+    if (await submit([buildCompletionOperation(task.id, needsOverride, overrideReason)], '确认任务完成')) {
+      setOverrideReason('')
+      setNotice('任务已由所有者确认完成。')
+      props.onSaved()
+    }
+  }
+
+  return (
+    <form ref={registerForm} className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
+      <p className="inspector-field-help">完成只能由本地所有者确认；必需完成条件未满足时须填写覆盖原因。</p>
+      {needsOverride && (
+        <label>
+          完成覆盖原因
+          <textarea autoFocus disabled={controlsDisabled} value={overrideReason} onChange={(event) => { setOverrideReason(event.target.value); setError(''); setNotice('') }} />
+        </label>
+      )}
+      {error && <p className="field-error" role="alert">{error}</p>}
+      {notice && <p className="inspector-notice" role="status">{notice}</p>}
+      <div className="inspector-form-actions">
+        <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '确认完成任务'}</button>
+        <button type="button" className="secondary-button" onClick={props.onCancel}>取消操作</button>
+      </div>
+    </form>
+  )
+}
+
 const actionHeadings: Record<Exclude<WorkspaceAction, 'details'>, string> = {
-  progress: '记录进展', evidence: '添加外部证据', waiting: '设置等待与跟进',
+  progress: '记录进展', evidence: '添加外部证据', waiting: '设置等待与跟进', stage: '推进阶段', complete: '确认完成',
 }
 
 export function QuickActions(props: QuickActionsProps) {
@@ -294,6 +391,8 @@ export function QuickActions(props: QuickActionsProps) {
       {props.action === 'progress' && <ProgressForm {...props} headingId={`${headingId}-form`} />}
       {props.action === 'evidence' && <EvidenceForm {...props} headingId={`${headingId}-form`} />}
       {props.action === 'waiting' && <WaitingForm {...props} headingId={`${headingId}-form`} />}
+      {props.action === 'stage' && <StageForm {...props} headingId={`${headingId}-form`} />}
+      {props.action === 'complete' && <CompleteForm {...props} headingId={`${headingId}-form`} />}
     </section>
   )
 }

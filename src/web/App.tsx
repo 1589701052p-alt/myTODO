@@ -869,6 +869,8 @@ function WorkspaceApp() {
                         <>
                           <button type="button" className="secondary-button" onClick={() => {
                             const result = creationNotice.result
+                            saveDependencyGraphScene({ mode: 'dependencies' })
+                            setGraphReveal((current) => ({ taskId: result.rootTaskId, nonce: (current?.nonce ?? 0) + 1 }))
                             updateState((current) => ({
                               ...current,
                               search: '',

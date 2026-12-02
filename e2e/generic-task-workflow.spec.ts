@@ -295,6 +295,66 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(new URL(page.url()).searchParams.get('q')).toBeNull()
   })
 
+  test('reveals a hidden-created root inside a panned multi-task workspace graph and list', async ({ page, request }) => {
+    const seeded = await request.post('/api/commands', {
+      data: {
+        expectedRevision: 0,
+        reason: '准备多任务依赖图夹具',
+        operations: Array.from({ length: 20 }, (_, index) => ({
+          type: 'task.create',
+          input: {
+            id: `graph-seed-${index + 1}`,
+            title: `既有任务 ${index + 1}`,
+            nextAction: `推进既有任务 ${index + 1}`,
+            priority: 'low',
+          },
+        })),
+      },
+    })
+    expect(seeded.ok(), await seeded.text()).toBe(true)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/?q=完全不存在的搜索词')
+    // While the search hides every task the workspace graph is unmounted; seed a
+    // persisted, panned scene so it mounts with its nodes far off-canvas.
+    await page.evaluate(() => {
+      window.sessionStorage.setItem('local-workbench.dependency-graph.v1', JSON.stringify({
+        version: 1, mode: 'stages', scale: 2.5, pan: { x: -10000, y: -10000 }, transformSaved: true,
+      }))
+    })
+    await createThroughUi(page, '筛选后新建任务')
+    await expect(page.getByText('已创建，但当前搜索或筛选隐藏了它')).toBeVisible()
+    const createdId = taskByTitle(await snapshot(request), '筛选后新建任务').id
+    await page.getByRole('button', { name: '清除筛选并查看', exact: true }).click()
+    await expect(page.getByRole('heading', { name: '任务工作台', level: 2 })).toBeVisible()
+    expect(new URL(page.url()).searchParams.get('q')).toBeNull()
+
+    const createdRow = page.getByRole('article', { name: '简洁项：筛选后新建任务' })
+    const createdNode = page.locator(`[data-graph-node="${createdId}"]`)
+    await expect(createdRow).toBeVisible()
+    await expect(createdNode).toHaveCount(1)
+    // Let the reveal/layout settle before measuring geometry.
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }))
+    const geometry = await page.evaluate((taskId) => {
+      const viewport = document.querySelector('.dependency-graph-viewport')!.getBoundingClientRect()
+      const node = document.querySelector(`[data-graph-node="${taskId}"]`)!.getBoundingClientRect()
+      const row = document.querySelector(`.concise-row[data-primary-task="${taskId}"]`)!.getBoundingClientRect()
+      return {
+        graphIntersects: node.left < viewport.right && node.right > viewport.left
+          && node.top < viewport.bottom && node.bottom > viewport.top,
+        graphWithin: node.left >= viewport.left - 1 && node.right <= viewport.right + 1
+          && node.top >= viewport.top - 1 && node.bottom <= viewport.bottom + 1,
+        rowInViewport: row.bottom > 0 && row.top < window.innerHeight
+          && row.right > 0 && row.left < window.innerWidth,
+      }
+    }, createdId)
+    expect(geometry.graphIntersects, 'created root node must be revealed inside the graph viewport').toBe(true)
+    expect(geometry.graphWithin, 'created root node must be fully re-fit into the graph viewport').toBe(true)
+    expect(geometry.rowInViewport, 'created concise row must be revealed on screen').toBe(true)
+    await expect(page.locator('svg.dependency-graph-canvas')).toHaveAttribute('data-revealed-task', createdId)
+  })
+
   test('continues sequential and parallel decompositions as direct real SQLite steps', async ({ page, request }) => {
     await page.goto('/')
     await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()

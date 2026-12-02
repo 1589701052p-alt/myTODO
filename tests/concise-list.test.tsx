@@ -1,0 +1,488 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import axe from 'axe-core'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AvailabilityInfo } from '../src/shared/availability'
+import type { Dependency, ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model'
+import { ConciseList } from '../src/web/components/ConciseList'
+import { ConciseRow } from '../src/web/components/ConciseRow'
+import type { ExecutionRowData } from '../src/web/components/TaskRow'
+import { VirtualTaskList } from '../src/web/components/VirtualTaskList'
+import { buildExecutionRow } from '../src/web/view-models/execution-row'
+import { getSnapshotPerformanceSelectors } from '../src/web/view-models/performance-selectors'
+import { formatTaskStage } from '../src/web/view-models/task-display'
+import { WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
+import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
+import { makeTask } from './factories'
+
+function snapshotOf(tasks: Task[], dependencies: Dependency[] = [], progressEntries: ProgressEntry[] = []): WorkspaceSnapshot {
+  return { revision: 0, tasks, dependencies, progressEntries }
+}
+
+function dependency(id: string, predecessorId: string, successorId: string): Dependency {
+  return { id, predecessorId, successorId, kind: 'finish-to-start', source: 'human-report', revision: 0 }
+}
+
+function evidence(taskId: string, label: string, observedAt: string): ProgressEntry {
+  return {
+    id: `evidence-${taskId}`,
+    taskId,
+    kind: 'external-evidence',
+    summary: `${label}已记录`,
+    observedStageId: 'work',
+    externalRef: { kind: 'ci', label },
+    observedAt,
+    createdAt: observedAt,
+    conflict: false,
+    revision: 0,
+  }
+}
+
+function richSnapshot(): WorkspaceSnapshot {
+  const observedAt = new Date().toISOString()
+  return snapshotOf([
+    makeTask({ id: 'goal', title: '目标甲' }),
+    makeTask({
+      id: 'rich',
+      parentId: 'goal',
+      title: '简洁任务',
+      nextAction: '执行下一步',
+      templateId: 'development',
+      stageId: 'review',
+      hardDue: '2999-12-31',
+      criteria: [{ id: 'criterion', text: '验收条件', required: true, satisfied: false }],
+      externalRefs: [{ kind: 'ci', label: 'CI 来源' }],
+    }),
+  ], [], [evidence('rich', 'CI 来源', observedAt)])
+}
+
+function richRow(): ExecutionRowData {
+  const snapshot = richSnapshot()
+  const selectors = getSnapshotPerformanceSelectors(snapshot)
+  const task = snapshot.tasks.find((candidate) => candidate.id === 'rich')!
+  return buildExecutionRow(snapshot, selectors, { task, reasons: [] }, new Date())
+}
+
+function simpleRow(task: Task): ExecutionRowData {
+  const availability: AvailabilityInfo = { status: 'ready', reasons: [], blockingDependencyIds: [] }
+  return {
+    item: { task, reasons: [] },
+    title: task.title,
+    goalLabel: null,
+    stageLabel: '阶段',
+    nextActionLabel: `下一行动：${task.nextAction}`,
+    criteriaLabel: null,
+    impactLabel: null,
+    evidenceLabel: null,
+    evidenceDescription: '',
+    dueLabel: null,
+    statusLabel: '可推进',
+    availability,
+    availabilityDescription: '',
+    predecessors: [],
+    needsClarification: false,
+    future: false,
+    intervention: false,
+  }
+}
+
+function rowIds(container: HTMLElement): string[] {
+  return Array.from(container.querySelectorAll<HTMLElement>('.concise-row[data-task-id]'))
+    .map((row) => row.dataset.taskId ?? '')
+}
+
+const originalInnerWidth = window.innerWidth
+const originalGetContext = HTMLCanvasElement.prototype.getContext
+
+function setViewportWidth(width: number) {
+  Object.defineProperty(window, 'innerWidth', { value: width, configurable: true, writable: true })
+}
+
+beforeEach(() => {
+  window.localStorage.clear()
+  window.history.replaceState(null, '', '/')
+  window.scrollTo = vi.fn()
+  Element.prototype.scrollIntoView = vi.fn()
+  // jsdom has no canvas; axe-core probes it while collecting color information.
+  HTMLCanvasElement.prototype.getContext = (() => null) as typeof HTMLCanvasElement.prototype.getContext
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  window.localStorage.clear()
+  window.history.replaceState(null, '', '/')
+  HTMLCanvasElement.prototype.getContext = originalGetContext
+  Object.defineProperty(window, 'innerWidth', {
+    value: originalInnerWidth,
+    configurable: true,
+    writable: true,
+  })
+})
+
+describe('ConciseRow', () => {
+  it('shows only status, title, next action, due, focus and compare; no dense fact columns', () => {
+    const data = richRow()
+    const onToggleFocus = vi.fn()
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseRow data={data} onToggleFocus={onToggleFocus} />
+      </WorkspaceProvider>,
+    )
+    const row = container.querySelector<HTMLElement>('article.concise-row')!
+    expect(row).toBeInTheDocument()
+    expect(row).toHaveAttribute('data-task-id', 'rich')
+    expect(row).toHaveAttribute('data-primary-task', 'rich')
+    expect(row).toHaveAttribute('tabindex', '0')
+    expect(row.querySelector('.concise-status-dot.ready')).toBeInTheDocument()
+    expect(row).toHaveTextContent('状态：可推进')
+    expect(row).toHaveTextContent('简洁任务')
+    expect(row).toHaveTextContent('下一行动：执行下一步')
+    expect(row).toHaveTextContent('硬截止：2999-12-31')
+    expect(row).not.toHaveTextContent('目标：目标甲')
+    expect(formatTaskStage(data.item.task)).toBe('他人检视')
+    expect(row).not.toHaveTextContent('他人检视')
+    expect(row).not.toHaveTextContent('必需完成条件')
+    expect(row).not.toHaveTextContent('最近外部证据')
+    expect(row).not.toHaveTextContent('CI 来源')
+    expect(row.querySelector('.execution-stage-cell, .execution-evidence-cell, .execution-criteria-cell')).toBeNull()
+    expect(screen.getByRole('button', { name: '加入聚焦：简洁任务' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '加入比较：简洁任务' })).toBeInTheDocument()
+  })
+
+  it('omits the due field when no due date exists', () => {
+    const withoutDue = { ...richRow(), dueLabel: null }
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseRow data={withoutDue} onToggleFocus={vi.fn()} />
+      </WorkspaceProvider>,
+    )
+    expect(container.querySelector('.concise-row')).not.toHaveTextContent('截止')
+  })
+
+  it('toggles focus with the ★ control without selecting the task', async () => {
+    const onToggleFocus = vi.fn()
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseRow data={richRow()} onToggleFocus={onToggleFocus} />
+      </WorkspaceProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '加入聚焦：简洁任务' }))
+    expect(onToggleFocus).toHaveBeenCalledWith('rich', true)
+    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
+    expect(container.querySelector('.concise-row')).toBeInTheDocument()
+  })
+
+  it('opens the inspector on row click and Enter', () => {
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseRow data={richRow()} onToggleFocus={vi.fn()} />
+      </WorkspaceProvider>,
+    )
+    const row = container.querySelector<HTMLElement>('article.concise-row')!
+    fireEvent.click(row)
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'rich', inspector: true })
+    window.history.replaceState(null, '', '/')
+    fireEvent.keyDown(row, { key: 'Enter' })
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'rich', inspector: true })
+  })
+
+  it('toggles comparison with x and with the compare button', () => {
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseRow data={richRow()} onToggleFocus={vi.fn()} />
+      </WorkspaceProvider>,
+    )
+    const row = container.querySelector<HTMLElement>('article.concise-row')!
+    fireEvent.keyDown(row, { key: 'x' })
+    expect(screen.getByRole('button', { name: '移出比较：简洁任务' })).toHaveAttribute('aria-pressed', 'true')
+    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '移出比较：简洁任务' }))
+    expect(screen.getByRole('button', { name: '加入比较：简洁任务' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('does not select the row when Enter activates an inner control', () => {
+    render(
+      <WorkspaceProvider>
+        <ConciseRow data={richRow()} onToggleFocus={vi.fn()} />
+      </WorkspaceProvider>,
+    )
+    fireEvent.keyDown(screen.getByRole('button', { name: '加入聚焦：简洁任务' }), { key: 'Enter' })
+    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
+  })
+})
+
+function attentionSnapshot(): WorkspaceSnapshot {
+  return snapshotOf([
+    makeTask({ id: 'ready-a', title: '可推进任务', nextAction: '推进可推进任务' }),
+    makeTask({ id: 'intervention', title: '干预任务', nextAction: '处理干预', blockedPeople: ['阻塞者'] }),
+    makeTask({ id: 'clarify', title: '澄清任务', nextAction: '' }),
+    makeTask({
+      id: 'waiting', title: '等待任务', nextAction: '等待反馈',
+      waitingFor: { person: '检视者', since: '2026-11-01', nextFollowUp: null, note: '' },
+    }),
+  ])
+}
+
+function attentionIds(): ReadonlySet<string> {
+  return new Set(['ready-a', 'intervention', 'clarify', 'waiting'])
+}
+
+describe('ConciseList', () => {
+  it('sorts intervention and clarification to the top without section headings', () => {
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={attentionSnapshot()} visibleTaskIds={attentionIds()} />
+      </WorkspaceProvider>,
+    )
+    expect(rowIds(container)).toEqual(['intervention', 'clarify', 'ready-a', 'waiting'])
+    expect(screen.queryByRole('heading', { name: /需要干预|需要澄清/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('当前聚焦工作')).not.toBeInTheDocument()
+  })
+
+  it('keeps the four chips mutually exclusive and filters attention, ready and waiting scopes', () => {
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={attentionSnapshot()} visibleTaskIds={attentionIds()} />
+      </WorkspaceProvider>,
+    )
+    const chips = screen.getByRole('group', { name: '清单筛选' })
+    const all = within(chips).getByRole('button', { name: '全部' })
+    expect(all).toHaveAttribute('aria-pressed', 'true')
+    expect(rowIds(container)).toHaveLength(4)
+
+    fireEvent.click(within(chips).getByRole('button', { name: '需要处理' }))
+    expect(rowIds(container)).toEqual(['intervention', 'clarify'])
+    expect(within(chips).getByRole('button', { name: '需要处理' })).toHaveAttribute('aria-pressed', 'true')
+    expect(all).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(within(chips).getByRole('button', { name: '可推进' }))
+    expect(rowIds(container)).toEqual(['ready-a'])
+
+    fireEvent.click(within(chips).getByRole('button', { name: '等待' }))
+    expect(rowIds(container)).toEqual(['waiting'])
+
+    fireEvent.click(all)
+    expect(rowIds(container)).toEqual(['intervention', 'clarify', 'ready-a', 'waiting'])
+  })
+
+  it('warns when focus exceeds the WIP limit and persists the changed limit', () => {
+    const input = snapshotOf(['一', '二', '三'].map((label, index) => makeTask({
+      id: `task-${index + 1}`, title: `任务${label}`, nextAction: `行动${label}`,
+    })))
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={input} visibleTaskIds={new Set(['task-1', 'task-2', 'task-3'])} />
+      </WorkspaceProvider>,
+    )
+    for (const label of ['一', '二', '三']) {
+      fireEvent.click(screen.getByRole('button', { name: `加入聚焦：任务${label}` }))
+    }
+    const limit = screen.getByLabelText('WIP 上限')
+    fireEvent.change(limit, { target: { value: '1' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('当前聚焦为 3 项，超过 WIP 上限 1 项')
+    expect(window.localStorage.getItem('local-workbench.agenda.wip-limit')).toBe('1')
+    expect(rowIds(container)).toHaveLength(3)
+    fireEvent.change(limit, { target: { value: '5' } })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('uses x for comparison, shows the tray, and highlights the selected row', () => {
+    const onRegisterTaskNavigation = vi.fn()
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList
+          snapshot={attentionSnapshot()}
+          visibleTaskIds={attentionIds()}
+          selectedTaskId="ready-a"
+          onRegisterTaskNavigation={onRegisterTaskNavigation}
+        />
+      </WorkspaceProvider>,
+    )
+    expect(container.querySelector('.concise-row[data-task-id="ready-a"]')).toHaveClass('is-selected')
+    const navigation = onRegisterTaskNavigation.mock.calls.at(-1)?.[0]
+    expect(navigation.taskIds).toEqual(['intervention', 'clarify', 'ready-a', 'waiting'])
+    const firstRow = container.querySelector<HTMLElement>('.concise-row[data-task-id="intervention"]')!
+    fireEvent.keyDown(firstRow, { key: 'x' })
+    expect(screen.getByRole('complementary', { name: '比较选择' })).toHaveTextContent('已选 1 项')
+    expect(screen.getByRole('button', { name: '移出比较：干预任务' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('notifies the parent on row activation while always selecting with the inspector', () => {
+    const onSelectTask = vi.fn()
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={attentionSnapshot()} visibleTaskIds={attentionIds()} onSelectTask={onSelectTask} />
+      </WorkspaceProvider>,
+    )
+    fireEvent.click(container.querySelector<HTMLElement>('.concise-row[data-task-id="ready-a"]')!)
+    expect(onSelectTask).toHaveBeenCalledWith('ready-a')
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'ready-a', inspector: true })
+  })
+
+  it('only renders tasks in the supplied scope, including closed leaf tasks', () => {
+    const input = snapshotOf([
+      makeTask({ id: 'open', title: '开放任务', nextAction: '继续推进' }),
+      makeTask({ id: 'closed', title: '已完成任务', nextAction: '收尾', lifecycle: 'done' }),
+      makeTask({ id: 'hidden', title: '范围外任务', nextAction: '不显示' }),
+    ])
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={input} visibleTaskIds={new Set(['open', 'closed'])} />
+      </WorkspaceProvider>,
+    )
+    expect(rowIds(container).sort()).toEqual(['closed', 'open'])
+    expect(container.querySelector('.concise-row[data-task-id="closed"]')).toHaveTextContent('状态：已结束')
+    const chips = screen.getByRole('group', { name: '清单筛选' })
+    fireEvent.click(within(chips).getByRole('button', { name: '需要处理' }))
+    expect(rowIds(container)).toEqual([])
+    fireEvent.click(within(chips).getByRole('button', { name: '等待' }))
+    expect(rowIds(container)).toEqual(['closed'])
+  })
+
+  it('exposes a related-only toggle placeholder without changing the list by itself', () => {
+    const onRelatedOnlyChange = vi.fn()
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList
+          snapshot={attentionSnapshot()}
+          visibleTaskIds={attentionIds()}
+          selectedTaskId="ready-a"
+          relatedOnly={false}
+          onRelatedOnlyChange={onRelatedOnlyChange}
+        />
+      </WorkspaceProvider>,
+    )
+    const toggle = screen.getByRole('checkbox', { name: '只看所选上下游' })
+    expect(toggle).toBeEnabled()
+    fireEvent.click(toggle)
+    expect(onRelatedOnlyChange).toHaveBeenCalledWith(true)
+    expect(rowIds(container)).toHaveLength(4)
+  })
+
+  it('registers logical navigation in display order and reveals a mounted row', async () => {
+    const onRegisterTaskNavigation = vi.fn()
+    render(
+      <WorkspaceProvider>
+        <ConciseList
+          snapshot={attentionSnapshot()}
+          visibleTaskIds={attentionIds()}
+          onRegisterTaskNavigation={onRegisterTaskNavigation}
+        />
+      </WorkspaceProvider>,
+    )
+    const navigation = onRegisterTaskNavigation.mock.calls.at(-1)?.[0]
+    expect(navigation.taskIds).toEqual(['intervention', 'clarify', 'ready-a', 'waiting'])
+    const revealed = await navigation.revealTask('waiting')
+    expect(revealed).toHaveAttribute('data-task-id', 'waiting')
+    expect(await navigation.revealTask('not-in-list')).toBeNull()
+  })
+
+  it('restores the persisted WIP limit after a remount', () => {
+    const input = snapshotOf([makeTask({ id: 'only', title: '唯一任务', nextAction: '推进' })])
+    const view = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={input} visibleTaskIds={new Set(['only'])} />
+      </WorkspaceProvider>,
+    )
+    fireEvent.change(screen.getByLabelText('WIP 上限'), { target: { value: '2' } })
+    view.unmount()
+    render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={input} visibleTaskIds={new Set(['only'])} />
+      </WorkspaceProvider>,
+    )
+    expect(screen.getByLabelText('WIP 上限')).toHaveValue(2)
+  })
+
+  it('passes an axe-core scan with keyboard-reachable controls and labelled fields', async () => {
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList
+          snapshot={attentionSnapshot()}
+          visibleTaskIds={attentionIds()}
+          selectedTaskId="ready-a"
+          relatedOnly={false}
+          onRelatedOnlyChange={vi.fn()}
+        />
+      </WorkspaceProvider>,
+    )
+    const results = await axe.run(container, {
+      rules: { 'color-contrast': { enabled: false } },
+    })
+    expect(results.violations.map((violation) => violation.id)).toEqual([])
+    const row = container.querySelector<HTMLElement>('.concise-row[data-task-id="ready-a"]')!
+    expect(row).toHaveAttribute('tabindex', '0')
+    expect(row.querySelector('.visually-hidden')).toHaveTextContent('状态：')
+    expect(container.querySelector('div[aria-label]:not([role])')).toBeNull()
+    expect(container.querySelector('span[aria-label]')).toBeNull()
+  })
+
+  it('keeps 120 tasks virtually bounded through ConciseList with concise rows only', () => {
+    setViewportWidth(1440)
+    const tasks = Array.from({ length: 120 }, (_, index) => makeTask({
+      id: `task-${String(index + 1).padStart(3, '0')}`,
+      title: `任务 ${index + 1}`,
+      nextAction: `行动 ${index + 1}`,
+    }))
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={snapshotOf(tasks)} visibleTaskIds={new Set(tasks.map((task) => task.id))} />
+      </WorkspaceProvider>,
+    )
+    const list = container.querySelector<HTMLElement>('.virtual-task-list')!
+    expect(container.querySelector('.concise-list')).toHaveAttribute('data-logical-count', '120')
+    expect(list).toHaveAttribute('data-logical-count', '120')
+    expect(container.querySelectorAll('.concise-row').length).toBeGreaterThan(0)
+    expect(container.querySelectorAll('.concise-row').length).toBeLessThan(60)
+    expect(list.style.height).toBe(`${120 * 44}px`)
+    expect(container.querySelector('.execution-row')).toBeNull()
+  })
+})
+
+describe('VirtualTaskList concise variant', () => {
+  const manyRows = Array.from({ length: 120 }, (_, index) => simpleRow(makeTask({
+    id: `task-${String(index + 1).padStart(3, '0')}`,
+    title: `任务 ${index + 1}`,
+    nextAction: `行动 ${index + 1}`,
+  })))
+
+  it('mounts far fewer concise rows than 120 logical tasks on desktop with ~44px estimates', () => {
+    setViewportWidth(1440)
+    const { container } = render(
+      <WorkspaceProvider>
+        <VirtualTaskList rows={manyRows} label="简洁清单" onToggleFocus={vi.fn()} rowVariant="concise" />
+      </WorkspaceProvider>,
+    )
+    const list = container.querySelector<HTMLElement>('.virtual-task-list')!
+    expect(list).toHaveAttribute('data-logical-count', '120')
+    expect(container.querySelectorAll('.concise-row').length).toBeGreaterThan(0)
+    expect(container.querySelectorAll('.concise-row').length).toBeLessThan(60)
+    expect(list.style.height).toBe(`${120 * 44}px`)
+    expect(container.querySelector('.execution-row')).toBeNull()
+  })
+
+  it('uses a ~64px mobile estimate instead of the dense 360px estimate', () => {
+    setViewportWidth(800)
+    const { container } = render(
+      <WorkspaceProvider>
+        <VirtualTaskList rows={manyRows} label="简洁清单" onToggleFocus={vi.fn()} rowVariant="concise" />
+      </WorkspaceProvider>,
+    )
+    const list = container.querySelector<HTMLElement>('.virtual-task-list')!
+    expect(list).toHaveAttribute('data-logical-count', '120')
+    expect(container.querySelectorAll('.concise-row').length).toBeLessThan(60)
+    expect(list.style.height).toBe(`${120 * 64}px`)
+  })
+
+  it('keeps the default dense rows unchanged', () => {
+    const { container } = render(
+      <WorkspaceProvider>
+        <VirtualTaskList rows={manyRows.slice(0, 3)} label="执行清单" onToggleFocus={vi.fn()} />
+      </WorkspaceProvider>,
+    )
+    expect(container.querySelectorAll('.execution-row')).toHaveLength(3)
+    expect(container.querySelector('.concise-row')).toBeNull()
+  })
+})

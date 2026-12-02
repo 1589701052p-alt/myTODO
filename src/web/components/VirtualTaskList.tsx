@@ -1,23 +1,38 @@
-import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { defaultRangeExtractor, useWindowVirtualizer, windowScroll } from '@tanstack/react-virtual'
+import { ConciseRow } from './ConciseRow'
 import { TaskRow, type ExecutionRowData } from './TaskRow'
 
 export interface VirtualTaskListHandle {
   scrollToTask: (taskId: string) => boolean
 }
 
+export type TaskRowVariant = 'dense' | 'concise'
+
 export interface VirtualTaskListProps {
   rows: ExecutionRowData[]
   label: string
   onToggleFocus: (taskId: string, focused: boolean) => void
   longScene?: boolean
+  rowVariant?: TaskRowVariant
+  selectedTaskId?: string | null
+  onSelectTask?: (taskId: string) => void
 }
 
-function estimateRowHeight(): number {
+function estimateDenseRowHeight(): number {
   if (typeof window === 'undefined') return 42
   if (window.innerWidth <= 800) return 360
   if (window.innerWidth <= 1280) return 260
   return 42
+}
+
+function estimateConciseRowHeight(): number {
+  if (typeof window === 'undefined') return 44
+  return window.innerWidth <= 800 ? 64 : 44
+}
+
+function estimateRowHeight(variant: TaskRowVariant): number {
+  return variant === 'concise' ? estimateConciseRowHeight() : estimateDenseRowHeight()
 }
 
 export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskListProps>(function VirtualTaskList({
@@ -25,12 +40,16 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
   label,
   onToggleFocus,
   longScene = false,
+  rowVariant = 'dense',
+  selectedTaskId,
+  onSelectTask,
 }, forwardedRef) {
   const listRef = useRef<HTMLDivElement | null>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
+  const estimateSize = useCallback(() => estimateRowHeight(rowVariant), [rowVariant])
   const virtualizer = useWindowVirtualizer({
     count: rows.length,
-    estimateSize: estimateRowHeight,
+    estimateSize,
     getItemKey: (index) => rows[index].item.task.id,
     overscan: 8,
     scrollMargin,
@@ -89,7 +108,14 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
             aria-setsize={rows.length}
             style={{ transform: `translateY(${virtualRow.start - scrollMargin}px)` }}
           >
-            <TaskRow data={row} onToggleFocus={onToggleFocus} />
+            {rowVariant === 'concise'
+              ? <ConciseRow
+                data={row}
+                onToggleFocus={onToggleFocus}
+                onSelectTask={onSelectTask}
+                selected={selectedTaskId == null ? undefined : selectedTaskId === row.item.task.id}
+              />
+              : <TaskRow data={row} onToggleFocus={onToggleFocus} />}
           </div>
         )
       })}

@@ -1,23 +1,18 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
-import type { AgendaItem } from '../../shared/agenda'
-import type { Task, WorkspaceSnapshot } from '../../shared/model'
-import { parseStrictIsoTimestamp } from '../../shared/strict-timestamp'
+import type { WorkspaceSnapshot } from '../../shared/model'
 import { CompareTray } from '../components/CompareTray'
 import { type ExecutionRowData } from '../components/TaskRow'
 import { VirtualTaskList, type VirtualTaskListHandle } from '../components/VirtualTaskList'
-import { getSnapshotPerformanceSelectors, type SnapshotPerformanceSelectors } from '../view-models/performance-selectors'
 import {
-  formatAvailabilityReasons,
-  formatAvailabilityStatus,
-  formatCriteriaProgress,
-  formatEvidenceAge,
-  formatLatestEvidence,
-  formatNextAction,
-  formatTaskReference,
-  formatTaskStage,
-  formatTaskTitle,
-} from '../view-models/task-display'
+  buildExecutionRow,
+  groupExecutionRows,
+  SECTION_ORDER,
+  SECTION_TITLES,
+  type ExecutionSections,
+} from '../view-models/execution-row'
+import { getSnapshotPerformanceSelectors } from '../view-models/performance-selectors'
+import { readWipLimit, validWipLimit, writeWipLimit } from '../view-models/wip-limit'
 import { useWorkspace } from '../workspace/WorkspaceContext'
 import { afterVirtualMount, type RegisterTaskNavigation } from '../workspace/task-navigation'
 
@@ -28,141 +23,6 @@ export interface AgendaViewProps {
   controlsHost?: HTMLElement | null
   onRegisterTaskNavigation?: RegisterTaskNavigation
   getNavigationSequence?: () => number
-}
-
-const WIP_LIMIT_STORAGE_KEY = 'local-workbench.agenda.wip-limit'
-const DEFAULT_WIP_LIMIT = 3
-const STALE_EVIDENCE_MS = 3 * 86_400_000
-
-function validWipLimit(value: number): boolean {
-  return Number.isInteger(value) && value >= 1
-}
-
-function readWipLimit(): number {
-  try {
-    const stored = window.localStorage.getItem(WIP_LIMIT_STORAGE_KEY)
-    if (stored === null) return DEFAULT_WIP_LIMIT
-    const value = Number(stored)
-    return validWipLimit(value) ? value : DEFAULT_WIP_LIMIT
-  } catch {
-    return DEFAULT_WIP_LIMIT
-  }
-}
-
-function localDay(now: Date): string {
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-function goalLabel(selectors: SnapshotPerformanceSelectors, task: Task): string | null {
-  if (!task.parentId) return null
-  const visited = new Set<string>([task.id])
-  let current = task
-  let goalId = task.parentId
-  while (current.parentId && !visited.has(current.parentId)) {
-    goalId = current.parentId
-    visited.add(goalId)
-    const parent = selectors.taskById.get(goalId)
-    if (!parent) break
-    current = parent
-  }
-  const goal = selectors.taskById.get(goalId)
-  return `目标：${goal ? formatTaskTitle(goal) : '未知任务'}`
-}
-
-function dueLabel(task: Task): string | null {
-  if (task.hardDue) return `硬截止：${task.hardDue}`
-  if (task.softDue) return `软截止：${task.softDue}`
-  if (task.plannedEnd) return `计划结束：${task.plannedEnd}`
-  return null
-}
-
-function buildRow(snapshot: WorkspaceSnapshot, selectors: SnapshotPerformanceSelectors, item: AgendaItem, now: Date): ExecutionRowData {
-  const { task } = item
-  const availability = selectors.availabilityById.get(task.id)!
-  const summary = selectors.summaryById.get(task.id)!
-  const latestEvidence = summary.latestEvidence
-  const evidenceSource = latestEvidence?.externalRef?.label.trim() || '未注明来源'
-  const evidenceLabel = latestEvidence
-    ? `${evidenceSource} · ${formatEvidenceAge(latestEvidence.observedAt, now)}${latestEvidence.conflict ? ' · 需人工核对' : ''}`
-    : null
-  const needsClarification = !task.nextAction.trim()
-  const today = localDay(now)
-  const future = task.plannedStart !== null && task.plannedStart > today
-  const evidenceTime = latestEvidence ? parseStrictIsoTimestamp(latestEvidence.observedAt) : null
-  const staleEvidence = evidenceTime !== null && now.getTime() - evidenceTime > STALE_EVIDENCE_MS
-  const scheduleConflict = Boolean(
-    (task.plannedStart && task.plannedEnd && task.plannedStart > task.plannedEnd)
-    || (task.plannedEnd && task.hardDue && task.plannedEnd > task.hardDue),
-  )
-  const dueIntervention = [task.hardDue, task.softDue, task.waitingFor?.nextFollowUp]
-    .some((value) => value !== null && value !== undefined && value <= today)
-  const intervention = availability.status === 'blocked'
-    || task.blockedPeople.length > 0
-    || dueIntervention
-    || staleEvidence
-    || latestEvidence?.conflict === true
-    || scheduleConflict
-  const predecessorIds = new Set<string>()
-  const predecessors: Array<{ id: string; title: string }> = []
-  for (const dependencyId of availability.blockingDependencyIds) {
-    const dependency = snapshot.dependencies.find((candidate) => candidate.id === dependencyId)
-    if (!dependency || predecessorIds.has(dependency.predecessorId)) continue
-    if (!snapshot.tasks.some((candidate) => candidate.id === dependency.predecessorId)) continue
-    predecessorIds.add(dependency.predecessorId)
-    predecessors.push({
-      id: dependency.predecessorId,
-      title: formatTaskReference(snapshot, dependency.predecessorId),
-    })
-  }
-  const availabilityReasons = formatAvailabilityReasons(snapshot, task.id)
-
-  return {
-    item,
-    title: formatTaskTitle(task),
-    goalLabel: goalLabel(selectors, task),
-    stageLabel: formatTaskStage(task),
-    nextActionLabel: formatNextAction(task),
-    criteriaLabel: summary.criteriaRequired > 0 ? formatCriteriaProgress(summary) : null,
-    impactLabel: item.reasons.find((reason) => reason.startsWith('完成后可解锁 ')) ?? null,
-    evidenceLabel,
-    evidenceDescription: formatLatestEvidence(latestEvidence, now),
-    dueLabel: dueLabel(task),
-    statusLabel: needsClarification ? '需要澄清' : future ? '未来' : formatAvailabilityStatus(availability.status),
-    availability,
-    availabilityDescription: availabilityReasons.join('；') || formatAvailabilityStatus(availability.status),
-    predecessors,
-    needsClarification,
-    future,
-    intervention,
-  }
-}
-
-interface ExecutionSections {
-  focus: ExecutionRowData[]
-  intervention: ExecutionRowData[]
-  clarification: ExecutionRowData[]
-  ready: ExecutionRowData[]
-  waitingBlocked: ExecutionRowData[]
-  future: ExecutionRowData[]
-}
-
-function groupRows(rows: ExecutionRowData[], focusTaskIds: string[]): ExecutionSections {
-  const focusIds = new Set(focusTaskIds)
-  const sections: ExecutionSections = {
-    focus: [], intervention: [], clarification: [], ready: [], waitingBlocked: [], future: [],
-  }
-  for (const row of rows) {
-    if (focusIds.has(row.item.task.id)) sections.focus.push(row)
-    else if (row.needsClarification) sections.clarification.push(row)
-    else if (row.intervention) sections.intervention.push(row)
-    else if (row.future) sections.future.push(row)
-    else if (row.availability.status === 'waiting' || row.availability.status === 'blocked') sections.waitingBlocked.push(row)
-    else sections.ready.push(row)
-  }
-  return sections
 }
 
 interface ExecutionSectionProps {
@@ -212,16 +72,6 @@ function ExecutionSection({
   )
 }
 
-const SECTION_ORDER = ['focus', 'intervention', 'clarification', 'ready', 'waitingBlocked', 'future'] as const
-const SECTION_TITLES: Record<keyof ExecutionSections, string> = {
-  focus: '当前聚焦',
-  intervention: '需要干预',
-  clarification: '需要澄清',
-  ready: '可推进',
-  waitingBlocked: '等待与受阻',
-  future: '未来工作',
-}
-
 export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, controlsHost, onRegisterTaskNavigation, getNavigationSequence }: AgendaViewProps) {
   const { preferences, setTaskFocused } = useWorkspace()
   const viewRef = useRef<HTMLElement>(null)
@@ -236,12 +86,12 @@ export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, c
   const rows = useMemo(() => {
     const now = new Date()
     return [...agenda.ready, ...agenda.waiting, ...agenda.blocked]
-      .map((item) => buildRow(snapshot, selectors, item, now))
+      .map((item) => buildExecutionRow(snapshot, selectors, item, now))
   }, [snapshot, agenda, selectors])
   const visibleRows = useMemo(() => visibleTaskIds
     ? rows.filter((row) => visibleTaskIds.has(row.item.task.id))
     : rows, [rows, visibleTaskIds])
-  const sections = useMemo(() => groupRows(visibleRows, preferences.focusTaskIds), [visibleRows, preferences.focusTaskIds])
+  const sections = useMemo(() => groupExecutionRows(visibleRows, preferences.focusTaskIds), [visibleRows, preferences.focusTaskIds])
   const logicalTaskIds = useMemo(() => SECTION_ORDER.flatMap((key) => sections[key].map((row) => row.item.task.id)), [sections])
 
   const revealTask = useCallback(async (taskId: string, isCurrent: () => boolean = () => true): Promise<HTMLElement | null> => {
@@ -316,11 +166,7 @@ export function AgendaView({ snapshot, visibleTaskIds, showCompareTray = true, c
     const nextLimit = event.currentTarget.valueAsNumber
     if (!validWipLimit(nextLimit)) return
     setWipLimit(nextLimit)
-    try {
-      window.localStorage.setItem(WIP_LIMIT_STORAGE_KEY, String(nextLimit))
-    } catch {
-      // The preference still applies for this view when browser storage is unavailable.
-    }
+    writeWipLimit(nextLimit)
   }
 
   const rowCount = visibleRows.length

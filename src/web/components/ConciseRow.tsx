@@ -1,0 +1,90 @@
+import type { KeyboardEvent, MouseEvent } from 'react'
+import { useWorkspace } from '../workspace/WorkspaceContext'
+import type { ExecutionRowData } from './TaskRow'
+import { FocusToggle } from './FocusToggle'
+
+export interface ConciseRowProps {
+  data: ExecutionRowData
+  onToggleFocus: (taskId: string, focused: boolean) => void
+  /** Optional notification for graph linkage; the row always selects through the workspace context. */
+  onSelectTask?: (taskId: string) => void
+  selected?: boolean
+}
+
+function isInteractiveTarget(target: EventTarget): boolean {
+  return target instanceof Element && target.closest('button, a, input, select, textarea') !== null
+}
+
+function isEditableTarget(target: EventTarget): boolean {
+  if (!(target instanceof Element)) return false
+  if (target instanceof HTMLElement && target.isContentEditable) return true
+  return target.closest('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]') !== null
+}
+
+export function ConciseRow({ data, onToggleFocus, onSelectTask, selected }: ConciseRowProps) {
+  const { state, preferences, selectTask, toggleCompareTask } = useWorkspace()
+  const { task } = data.item
+  const focused = preferences.focusTaskIds.includes(task.id)
+  const compared = state.compareSet.includes(task.id)
+  const isSelected = selected ?? state.selectedTask === task.id
+  const nextAction = data.needsClarification ? '需要澄清：请先补充具体行动' : data.nextActionLabel
+
+  const open = () => {
+    selectTask(task.id, { inspector: true })
+    onSelectTask?.(task.id)
+  }
+
+  const handleClick = (event: MouseEvent<HTMLElement>) => {
+    if (isInteractiveTarget(event.target)) return
+    open()
+  }
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return
+    if (event.key === 'Enter') {
+      if (event.target !== event.currentTarget || isEditableTarget(event.target)) return
+      event.preventDefault()
+      open()
+      return
+    }
+    if (event.key.toLowerCase() === 'x' && !isEditableTarget(event.target)) {
+      event.preventDefault()
+      toggleCompareTask(task.id)
+    }
+  }
+
+  return (
+    <article
+      className={`concise-row${focused ? ' is-focused' : ''}${isSelected ? ' is-selected' : ''}`}
+      data-task-id={task.id}
+      data-primary-task={task.id}
+      aria-label={`简洁项：${data.title}`}
+      aria-keyshortcuts="x"
+      tabIndex={0}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
+    >
+      <span className="concise-status">
+        <span className={`concise-status-dot ${data.availability.status}`} aria-hidden="true" />
+        <span className="visually-hidden">状态：{data.statusLabel}</span>
+      </span>
+      <span className="concise-title" title={data.title}>{data.title}</span>
+      <span className="concise-next-action" title={nextAction}>{nextAction}</span>
+      {data.dueLabel && <span className="concise-due" title={data.dueLabel}>{data.dueLabel}</span>}
+      <span className="concise-row-actions">
+        <FocusToggle title={data.title} focused={focused} onToggle={() => onToggleFocus(task.id, !focused)} />
+        <button
+          type="button"
+          className="compare-toggle"
+          aria-label={`${compared ? '移出' : '加入'}比较：${data.title}`}
+          aria-pressed={compared}
+          aria-keyshortcuts="x"
+          title="加入或移出比较（在行内按 x）"
+          onClick={() => toggleCompareTask(task.id)}
+        >
+          比较
+        </button>
+      </span>
+    </article>
+  )
+}

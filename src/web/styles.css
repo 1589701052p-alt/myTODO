@@ -5284,6 +5284,215 @@ details.gantt-critical-summary {
   }
 }
 
+/* Concise task list (workspace pane) */
+.concise-list {
+  min-width: 0;
+  color: var(--text);
+  background: var(--bg);
+}
+
+.concise-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.concise-chip {
+  padding: 5px 12px;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.concise-chip[aria-pressed="true"] {
+  color: #ffffff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.concise-chip:focus-visible,
+.concise-row:focus-visible,
+.concise-row button:focus-visible,
+.concise-related-toggle input:focus-visible,
+.concise-wip-limit input:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.concise-related-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.concise-list-wip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.concise-focus-count {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.concise-wip-limit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-2);
+}
+
+.concise-wip-limit input {
+  width: 56px;
+  padding: 3px 5px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.concise-wip-warning {
+  flex: 1 1 220px;
+  margin: 0;
+  padding: 5px 9px;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  line-height: 18px;
+}
+
+.concise-empty {
+  margin: 12px 0;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.concise-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 5px 10px;
+  color: var(--text);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.concise-row:hover,
+.concise-row.is-focused {
+  background: var(--bg);
+}
+
+.concise-row.is-selected {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.concise-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+.concise-status-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.concise-status-dot.ready { background: var(--ok); }
+.concise-status-dot.waiting { background: var(--warn); }
+.concise-status-dot.blocked { background: var(--alert); }
+.concise-status-dot.inactive { background: var(--muted); }
+
+.concise-title {
+  flex: 1 1 30%;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.concise-next-action {
+  flex: 1 1 40%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.concise-due {
+  flex: none;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.concise-row-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.concise-row-actions .focus-toggle,
+.concise-row-actions .compare-toggle {
+  padding: 2px 6px;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.concise-row-actions .focus-toggle[aria-pressed="true"] {
+  color: #b45309;
+  background: #fffbeb;
+  border-color: var(--warn);
+}
+
+.concise-row-actions .compare-toggle[aria-pressed="true"] {
+  color: var(--accent);
+  background: #eef2ff;
+  border-color: var(--accent);
+}
+
+@media (max-width: 800px) {
+  .concise-row {
+    flex-wrap: wrap;
+    min-height: 64px;
+    padding: 6px 10px;
+  }
+
+  .concise-title {
+    flex: 1 1 calc(100% - 30px);
+  }
+
+  .concise-next-action {
+    flex: 1 1 55%;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

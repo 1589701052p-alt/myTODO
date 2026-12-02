@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_WORKSPACE_VIEW_STATE,
   normalizeFilterState,
+  WORKSPACE_VIEWS,
   type WorkspaceViewState,
 } from '../src/web/workspace/types'
 import {
   parseWorkspaceUrl,
   serializeWorkspaceUrl,
 } from '../src/web/workspace/url-state'
+import { WORKSPACE_SCROLL_STORAGE_KEY, loadScrollMemory } from '../src/web/workspace/scroll-memory'
 
 const fullFilter = {
   goalId: 'goal-1',
@@ -51,6 +53,56 @@ describe('workspace URL state', () => {
     expect(normalizeFilterState({ templateId: 'simple' })).toMatchObject({ templateId: 'simple' })
     expect(parseWorkspaceUrl('/?workflow=bogus').filter).toMatchObject({ templateId: 'all' })
     expect(serializeWorkspaceUrl(DEFAULT_WORKSPACE_VIEW_STATE)).not.toContain('workflow=')
+  })
+
+  it('converges to workspace/gantt/history and maps legacy view URLs without losing the scene', () => {
+    expect(WORKSPACE_VIEWS).toEqual(['workspace', 'gantt', 'history'])
+    expect(DEFAULT_WORKSPACE_VIEW_STATE.view).toBe('workspace')
+    expect(serializeWorkspaceUrl(DEFAULT_WORKSPACE_VIEW_STATE)).not.toContain('view=')
+    for (const legacyView of ['execution', 'board', 'map']) {
+      const restored = parseWorkspaceUrl(
+        `/?view=${legacyView}&q=MR-42&goal=goal-1&workflow=simple&selected=task-2&compare=task-1&compare=task-2&inspector=1&action=evidence`,
+      )
+      expect(restored).toMatchObject({
+        view: 'workspace',
+        search: 'MR-42',
+        filter: { goalId: 'goal-1', templateId: 'simple' },
+        selectedTask: 'task-2',
+        compareSet: ['task-1', 'task-2'],
+        inspector: true,
+        activeAction: 'evidence',
+      })
+    }
+    expect(parseWorkspaceUrl('/?view=gantt').view).toBe('gantt')
+    expect(parseWorkspaceUrl('/?view=history').view).toBe('history')
+  })
+
+  it('loads scroll scenes only for converged view keys', () => {
+    const values = new Map<string, string>()
+    const storage: Storage = {
+      get length() { return values.size },
+      clear() { values.clear() },
+      getItem(key) { return values.get(key) ?? null },
+      key(index) { return [...values.keys()][index] ?? null },
+      removeItem(key) { values.delete(key) },
+      setItem(key, value) { values.set(key, value) },
+    }
+    const scene = (top: number) => ({ window: { top, left: top }, scrollers: {} })
+    storage.setItem(WORKSPACE_SCROLL_STORAGE_KEY, JSON.stringify({
+      version: 1,
+      views: {
+        execution: scene(10),
+        board: scene(20),
+        map: scene(30),
+        workspace: scene(40),
+        gantt: scene(50),
+        history: scene(60),
+      },
+    }))
+
+    const memory = loadScrollMemory(storage)
+    expect(Object.keys(memory.views).sort()).toEqual(['gantt', 'history', 'workspace'])
+    expect(memory.views.workspace?.window.top).toBe(40)
   })
 
   it.each(['progress', 'evidence', 'waiting', 'details'] as const)(

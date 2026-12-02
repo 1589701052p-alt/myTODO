@@ -1,3 +1,4 @@
+import { openConciseEditor } from './fixtures'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import type { CommandEnvelope } from '../src/shared/commands'
@@ -17,6 +18,21 @@ async function activePrimaryTask(page: Page): Promise<string | null> {
     const active = document.activeElement
     return active instanceof HTMLElement ? active.dataset.primaryTask ?? null : null
   })
+}
+
+async function openPrimaryEditor(page: Page, taskId: string): Promise<void> {
+  const primary = page.locator(`[data-primary-task="${taskId}"]`).first()
+  await primary.focus()
+  await page.keyboard.press('Enter')
+  await page.locator('.task-inspector').waitFor()
+  const edit = page.getByRole('button', { name: '编辑详情' })
+  if (await edit.getAttribute('aria-pressed') !== 'true') {
+    await edit.focus()
+    await page.keyboard.press('Enter')
+  }
+  const title = page.getByLabel('任务标题')
+  await title.focus()
+  await expect(title).toBeFocused()
 }
 
 async function installRoutedWorkspace(page: Page) {
@@ -136,7 +152,7 @@ async function attach(page: Page, testInfo: TestInfo, name: string) {
         bounds: activeBounds ? { left: activeBounds.left, top: activeBounds.top, right: activeBounds.right, bottom: activeBounds.bottom } : null,
       } : null,
       compareIds: new URL(window.location.href).searchParams.getAll('compare'),
-      view: new URL(window.location.href).searchParams.get('view') ?? 'execution',
+      view: new URL(window.location.href).searchParams.get('view') ?? 'workspace',
       search: new URL(window.location.href).searchParams.get('q') ?? '',
       inspector: new URL(window.location.href).searchParams.get('inspector') === '1',
     }
@@ -157,8 +173,8 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await page.keyboard.press('/')
   await expect(page.getByLabel('搜索任务')).toBeFocused()
   await page.keyboard.type('MR !103')
-  await expect(page.locator('.execution-row')).toHaveCount(1)
-  await expect(page.locator('.execution-row')).toHaveAttribute('data-task-id', comparedMrIds[2])
+  await expect(page.locator('.concise-row')).toHaveCount(1)
+  await expect(page.locator('.concise-row')).toHaveAttribute('data-task-id', comparedMrIds[2])
   await page.keyboard.press('Control+a')
   await page.keyboard.press('Backspace')
   await page.keyboard.press('Tab')
@@ -174,12 +190,11 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await page.keyboard.press('/')
   await page.keyboard.press('Control+a')
   await page.keyboard.type('MR !101')
-  await expect(page.locator('.execution-row')).toHaveCount(1)
+  await expect(page.locator('.concise-row')).toHaveCount(1)
   await page.keyboard.press('Tab')
   await page.keyboard.press('j')
   expect(await activePrimaryTask(page)).toBe(comparedMrIds[0])
-  await page.keyboard.press('Enter')
-  await expect(page.getByLabel('任务标题')).toBeFocused()
+  await openPrimaryEditor(page, comparedMrIds[0])
   expect(new URL(page.url()).searchParams.get('selected')).toBe(comparedMrIds[0])
   expect(new URL(page.url()).searchParams.get('action')).toBe('details')
   await page.keyboard.press('Tab')
@@ -205,8 +220,8 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
     await page.keyboard.press('/')
     await page.keyboard.press('Control+a')
     await page.keyboard.type(query)
-    await expect(page.locator('.execution-row')).toHaveCount(1)
-    await expect(page.locator('.execution-row')).toHaveAttribute('data-task-id', comparedMrIds[index + 1])
+    await expect(page.locator('.concise-row')).toHaveCount(1)
+    await expect(page.locator('.concise-row')).toHaveAttribute('data-task-id', comparedMrIds[index + 1])
     await page.keyboard.press('Tab')
     await page.keyboard.press('j')
     expect(await activePrimaryTask(page)).toBe(comparedMrIds[index + 1])
@@ -249,7 +264,7 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await expect(page.locator('.workspace-background')).toHaveAttribute('inert', '')
   for (const key of ['/', '2', 'j', 'k', 'x']) {
     await page.keyboard.press(key)
-    expect(new URL(page.url()).searchParams.get('view') ?? 'execution').toBe('execution')
+    expect(new URL(page.url()).searchParams.get('view') ?? 'workspace').toBe('workspace')
     expect(new URL(page.url()).searchParams.getAll('compare')).toEqual([...comparedMrIds])
     await expect(comparison).toBeVisible()
     await expect(comparisonClose).toBeFocused()
@@ -270,28 +285,27 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await page.keyboard.press('Control+a')
   await page.keyboard.press('Backspace')
   await attach(page, testInfo, 'keyboard-focus-measurements')
-  await page.screenshot({ path: testInfo.outputPath('keyboard-execution-focus-1440x900.png') })
+  await page.screenshot({ path: testInfo.outputPath('keyboard-workspace-focus-1440x900.png') })
 
   await page.evaluate(() => window.scrollTo({ top: 420, behavior: 'auto' }))
   await page.keyboard.press('Tab')
   await page.keyboard.press('2')
-  await expect(page.locator('.board-stages').first()).toBeVisible()
-  await page.locator('.board-empty-toggle').click()
-  await page.locator('.board-stages').first().focus()
+  await expect(page.locator('.gantt-planning-scroll')).toBeVisible()
+  const ganttScroller = page.locator('.gantt-planning-scroll')
+  await ganttScroller.focus()
   await page.evaluate(() => {
     window.scrollTo({ top: 220, behavior: 'auto' })
-    const scroller = document.querySelector<HTMLElement>('.board-stages')
+    const scroller = document.querySelector<HTMLElement>('.gantt-planning-scroll')
     if (scroller) {
-      scroller.scrollLeft = 96
+      scroller.scrollLeft = 0
+      scroller.scrollTop = 64
       scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
     }
   })
-  await page.keyboard.press('4')
-  await expect(page.locator('.gantt-planning-scroll')).toBeVisible()
   await page.keyboard.press('/')
-  await tabUntil(page, '.gantt-zoom-controls button:nth-child(2)')
+  await tabUntil(page, '.gantt-zoom-controls button:nth-child(1)')
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('button', { name: '按周显示' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '按日显示' })).toHaveAttribute('aria-pressed', 'true')
   await page.evaluate(() => {
     window.scrollTo({ top: 310, behavior: 'auto' })
     const scroller = document.querySelector<HTMLElement>('.gantt-planning-scroll')
@@ -301,18 +315,17 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
       scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
     }
   })
+  await page.keyboard.press('1')
+  await expect(page.locator('.workspace-view-layout')).toBeVisible()
   await page.keyboard.press('2')
-  await expect.poll(() => page.locator('.board-stages').first().evaluate((element) => element.scrollLeft)).toBe(96)
-  await page.keyboard.press('4')
-  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollLeft)).toBe(0)
+  await expect(page.locator('.gantt-planning-scroll')).toBeVisible()
   await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBe(64)
-  await expect(page.getByRole('button', { name: '按周显示' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '按日显示' })).toHaveAttribute('aria-pressed', 'true')
 
   await page.keyboard.press('j')
   const inspectorOrigin = await activePrimaryTask(page)
   expect(inspectorOrigin).not.toBeNull()
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('complementary', { name: /任务检查器/ })).toBeVisible()
+  await openPrimaryEditor(page, inspectorOrigin!)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button', { name: '编辑详情' })).toBeFocused()
   await page.keyboard.press('Escape')
@@ -325,12 +338,11 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
 
   await page.reload()
   await expect(page.locator('.gantt-planning-scroll')).toBeVisible()
-  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollLeft)).toBe(0)
   await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBe(64)
   expect(new URL(page.url()).searchParams.getAll('compare')).toEqual([...comparedMrIds])
   expect(new URL(page.url()).searchParams.get('inspector')).toBeNull()
   expect(new URL(page.url()).searchParams.get('q')).toBeNull()
-  await expect(page.getByRole('button', { name: '按周显示' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '按日显示' })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('#task-comparison')).toHaveCount(0)
   await expect(page.locator(`[data-primary-task="${inspectorOrigin}"]`).first()).toBeFocused()
   expect(await page.evaluate(() => window.scrollY)).toBe(310)
@@ -341,7 +353,7 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
   expect(new URL(page.url()).searchParams.getAll('compare')).toEqual([...comparedMrIds])
   expect(await activePrimaryTask(page)).toBe(inspectorOrigin)
-  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollLeft)).toBe(0)
+  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBe(64)
   expect(commands).toHaveLength(1)
   expect(pageErrors).toEqual([])
 })
@@ -354,14 +366,13 @@ test('keeps same-view shortcuts and IME Escape from stealing focus or closing ed
   await page.goto('/')
   await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
 
-  const executionRow = page.locator(`[data-primary-task="${comparedMrIds[0]}"]`)
-  await executionRow.focus()
+  const workspaceRow = page.locator(`[data-primary-task="${comparedMrIds[0]}"]`)
+  await workspaceRow.focus()
   await page.keyboard.press('1')
-  await expect(executionRow).toBeFocused()
-  expect(new URL(page.url()).searchParams.get('view') ?? 'execution').toBe('execution')
-  await page.keyboard.press('Enter')
+  await expect(workspaceRow).toBeFocused()
+  expect(new URL(page.url()).searchParams.get('view') ?? 'workspace').toBe('workspace')
+  await openPrimaryEditor(page, comparedMrIds[0])
   const title = page.getByLabel('任务标题')
-  await expect(title).toBeFocused()
   await title.fill('MR !101：批量查询接口输入法')
   await page.evaluate(() => {
     Object.assign(window, {
@@ -387,16 +398,15 @@ test('keeps same-view shortcuts and IME Escape from stealing focus or closing ed
   await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
 
   await page.keyboard.press('2')
-  const boardCard = page.locator(`.board-card[data-primary-task="${comparedMrIds[0]}"]`)
-  await expect(boardCard).toBeVisible()
-  await boardCard.focus()
+  const ganttRow = page.locator(`.gantt-task-open[data-primary-task="${comparedMrIds[0]}"]`)
+  await expect(ganttRow).toBeVisible()
+  await ganttRow.focus()
   await page.keyboard.press('2')
-  await expect(boardCard).toBeFocused()
-  expect(new URL(page.url()).searchParams.get('view')).toBe('board')
+  await expect(ganttRow).toBeFocused()
+  expect(new URL(page.url()).searchParams.get('view')).toBe('gantt')
   await attach(page, testInfo, 'redundant-view-key-measurements')
-  await page.screenshot({ path: testInfo.outputPath('redundant-view-key-board-1440x900.png') })
-  await page.keyboard.press('Enter')
-  await expect(page.getByLabel('任务标题')).toBeFocused()
+  await page.screenshot({ path: testInfo.outputPath('redundant-view-key-gantt-1440x900.png') })
+  await openPrimaryEditor(page, comparedMrIds[0])
   expect(pageErrors).toEqual([])
 })
 
@@ -662,11 +672,10 @@ test('preserves comparison exit focus and internal scroll across cross-view back
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(`/?compare=${comparedMrIds[0]}&compare=${comparedMrIds[1]}`)
   await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
-  await page.getByRole('button', { name: '看板', exact: true }).click()
-  await expect(page.locator('.board-stages').first()).toBeVisible()
-  await page.locator('.board-empty-toggle').click()
-  await page.locator('.board-stages').first().evaluate((element) => {
-    element.scrollLeft = 96
+  await page.getByRole('button', { name: '甘特图', exact: true }).click()
+  await expect(page.locator('.gantt-planning-scroll')).toBeVisible()
+  await page.locator('.gantt-planning-scroll').evaluate((element) => {
+    element.scrollTop = 64
     element.dispatchEvent(new Event('scroll', { bubbles: true }))
   })
   await page.locator('.comparison-open').focus()
@@ -674,23 +683,23 @@ test('preserves comparison exit focus and internal scroll across cross-view back
   await expect(page.locator('#task-comparison')).toBeVisible()
 
   await page.goBack()
-  expect(new URL(page.url()).searchParams.get('view') ?? 'execution').toBe('execution')
+  expect(new URL(page.url()).searchParams.get('view') ?? 'workspace').toBe('workspace')
   await expect(page.locator('#task-comparison')).toBeVisible()
   await page.goForward()
-  expect(new URL(page.url()).searchParams.get('view')).toBe('board')
+  expect(new URL(page.url()).searchParams.get('view')).toBe('gantt')
   await expect(page.locator('#task-comparison')).toBeVisible()
-  await expect.poll(() => page.locator('.board-stages').first().evaluate((element) => element.scrollLeft)).toBe(96)
+  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBe(64)
   await page.keyboard.press('Escape')
   await expect(page.locator('.comparison-open')).toBeFocused()
-  await expect(page.locator('.board-stages').first()).toHaveJSProperty('scrollLeft', 96)
+  await expect(page.locator('.gantt-planning-scroll')).toHaveJSProperty('scrollTop', 64)
   await attach(page, testInfo, 'cross-view-history-measurements')
-  await page.screenshot({ path: testInfo.outputPath('cross-view-history-board-1440x900.png') })
+  await page.screenshot({ path: testInfo.outputPath('cross-view-history-gantt-1440x900.png') })
 
   await page.goBack()
-  expect(new URL(page.url()).searchParams.get('view') ?? 'execution').toBe('execution')
+  expect(new URL(page.url()).searchParams.get('view') ?? 'workspace').toBe('workspace')
   await page.goForward()
-  expect(new URL(page.url()).searchParams.get('view')).toBe('board')
-  await expect.poll(() => page.locator('.board-stages').first().evaluate((element) => element.scrollLeft)).toBe(96)
+  expect(new URL(page.url()).searchParams.get('view')).toBe('gantt')
+  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBe(64)
   expect(pageErrors).toEqual([])
 })
 
@@ -703,7 +712,7 @@ test('guards a dirty Inspector across real Back cancellation and a later accepte
   await page.goto('/')
   await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
   const originalUrl = page.url()
-  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await openConciseEditor(page, 'MR !101：批量查询接口')
   await expect(page.getByLabel('任务标题')).toBeVisible()
   const editorUrl = page.url()
   const originalHistoryLength = await page.evaluate(() => window.history.length)
@@ -751,10 +760,10 @@ test('guards a dirty Inspector across real Forward cancellation and acceptance i
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
-  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await openConciseEditor(page, 'MR !101：批量查询接口')
   await expect(page.getByLabel('任务标题')).toBeVisible()
   const firstEditorUrl = page.url()
-  await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+  await openConciseEditor(page, 'MR !102：权限检视')
   await expect(page.getByLabel('任务标题')).toBeVisible()
   await page.locator('.task-inspector').getByRole('button', { name: '添加证据', exact: true }).click()
   await expect(page.getByLabel('证据来源')).toBeVisible()
@@ -807,7 +816,7 @@ test('guards a dirty Inspector across real Back cancellation into a legacy non-i
   await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
   const originalUrl = page.url()
   await page.evaluate(() => window.history.replaceState(null, '', window.location.href))
-  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await openConciseEditor(page, 'MR !101：批量查询接口')
   await expect(page.getByLabel('任务标题')).toBeVisible()
   const editorUrl = page.url()
   const originalHistoryLength = await page.evaluate(() => window.history.length)
@@ -847,10 +856,10 @@ test('guards a dirty Inspector across real Forward cancellation into a legacy no
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
-  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await openConciseEditor(page, 'MR !101：批量查询接口')
   await expect(page.getByLabel('任务标题')).toBeVisible()
   const firstEditorUrl = page.url()
-  await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+  await openConciseEditor(page, 'MR !102：权限检视')
   await expect(page.getByLabel('任务标题')).toBeVisible()
   await page.locator('.task-inspector').getByRole('button', { name: '添加证据', exact: true }).click()
   await expect(page.getByLabel('证据来源')).toBeVisible()
@@ -894,10 +903,10 @@ test('guards a dirty Inspector across real Forward cancellation into a legacy no
 async function acceptLegacyEvidenceAndReplace(page: Page) {
   await page.goto('/')
   await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
-  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await openConciseEditor(page, 'MR !101：批量查询接口')
   await expect(page.getByLabel('任务标题')).toBeVisible()
   const firstEditorUrl = page.url()
-  await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+  await openConciseEditor(page, 'MR !102：权限检视')
   await expect(page.getByLabel('任务标题')).toBeVisible()
   await page.locator('.task-inspector').getByRole('button', { name: '添加证据', exact: true }).click()
   await expect(page.getByLabel('证据来源')).toBeVisible()
@@ -996,13 +1005,13 @@ for (const scenario of ['duplicate', 'canonicalized'] as const) {
     await page.goto('/')
     await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
 
-    await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+    await openConciseEditor(page, 'MR !101：批量查询接口')
     await expect(page.getByLabel('任务标题')).toBeVisible()
-    await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+    await openConciseEditor(page, 'MR !102：权限检视')
     await expect(page.getByLabel('任务标题')).toBeVisible()
     const dirtyUrl = page.url()
-    const targetName = scenario === 'duplicate' ? '查看详情：MR !101：批量查询接口' : '补充下一行动：MR !103：受保护接口联调'
-    await page.getByRole('button', { name: targetName }).click()
+    const targetTitle = scenario === 'duplicate' ? 'MR !101：批量查询接口' : 'MR !103：受保护接口联调'
+    await openConciseEditor(page, targetTitle)
     await expect(page.getByLabel('任务标题')).toBeVisible()
     const targetUrl = page.url()
     const originalHistoryLength = await page.evaluate(() => window.history.length)
@@ -1042,7 +1051,7 @@ for (const scenario of ['duplicate', 'canonicalized'] as const) {
     expect(await page.evaluate(() => window.history.length)).toBe(originalHistoryLength)
 
     if (scenario === 'duplicate') {
-      await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+      await openConciseEditor(page, 'MR !102：权限检视')
       await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
       const repeatedHistoryLength = await page.evaluate(() => window.history.length)
       await page.goBack()
@@ -1085,12 +1094,12 @@ test('verifies an unknown duplicate source entry before completing dirty Forward
   await page.goto('/')
   await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
 
-  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await openConciseEditor(page, 'MR !101：批量查询接口')
   await expect(page.getByLabel('任务标题')).toBeVisible()
-  await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+  await openConciseEditor(page, 'MR !102：权限检视')
   await expect(page.getByLabel('任务标题')).toBeVisible()
   const dirtyUrl = page.url()
-  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await openConciseEditor(page, 'MR !101：批量查询接口')
   await expect(page.getByLabel('任务标题')).toBeVisible()
   const duplicateUrl = page.url()
   await page.evaluate(() => window.history.replaceState(null, '', window.location.href))
@@ -1104,9 +1113,9 @@ test('verifies an unknown duplicate source entry before completing dirty Forward
   await page.goForward()
   await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：批量查询接口')
 
-  await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+  await openConciseEditor(page, 'MR !102：权限检视')
   await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
-  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await openConciseEditor(page, 'MR !101：批量查询接口')
   await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：批量查询接口')
   const originalHistoryLength = await page.evaluate(() => window.history.length)
   await page.goBack()
@@ -1150,12 +1159,12 @@ for (const direction of ['Forward', 'Back'] as const) {
     await page.goto('/')
     await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
 
-    await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+    await openConciseEditor(page, 'MR !101：批量查询接口')
     await expect(page.getByLabel('任务标题')).toBeVisible()
-    await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+    await openConciseEditor(page, 'MR !102：权限检视')
     await expect(page.getByLabel('任务标题')).toBeVisible()
     const temporaryDirtyUrl = page.url()
-    await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+    await openConciseEditor(page, 'MR !101：批量查询接口')
     await expect(page.getByLabel('任务标题')).toBeVisible()
     await page.evaluate(() => window.history.replaceState(null, '', window.location.href))
     await page.goBack()
@@ -1171,9 +1180,9 @@ for (const direction of ['Forward', 'Back'] as const) {
     await page.goForward()
     await expect(page.getByLabel('任务标题')).toHaveValue('MR !101：批量查询接口')
 
-    await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+    await openConciseEditor(page, 'MR !102：权限检视')
     await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
-    await page.getByRole('button', { name: '补充下一行动：MR !103：受保护接口联调' }).click()
+    await openConciseEditor(page, 'MR !103：受保护接口联调')
     await expect(page.getByLabel('任务标题')).toHaveValue('MR !103：受保护接口联调')
     const originalHistoryLength = await page.evaluate(() => window.history.length)
     if (direction === 'Forward') {
@@ -1232,7 +1241,7 @@ for (const direction of ['Forward', 'Back'] as const) {
     expect((await historyDirtyState(page)).confirmCalls).toBe(4)
     if (direction === 'Forward') {
       await page.getByLabel('搜索任务').fill('')
-      await page.getByRole('button', { name: '查看详情：接口 09：实现批量查询' }).click()
+      await openConciseEditor(page, '接口 09：实现批量查询')
       await expect(page.getByLabel('任务标题')).toHaveValue('接口 09：实现批量查询')
       await page.goBack()
       await expect(page.getByLabel('任务标题')).toHaveValue('MR !103：受保护接口联调')
@@ -1278,9 +1287,9 @@ for (const direction of ['Forward', 'Back'] as const) {
 
 async function openAcceptedLegacySecondEditor(page: Page) {
   await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
-  await page.getByRole('button', { name: '查看详情：MR !101：批量查询接口' }).click()
+  await openConciseEditor(page, 'MR !101：批量查询接口')
   await expect(page.getByLabel('任务标题')).toBeVisible()
-  await page.getByRole('button', { name: '查看详情：MR !102：权限检视' }).click()
+  await openConciseEditor(page, 'MR !102：权限检视')
   await expect(page.getByLabel('任务标题')).toHaveValue('MR !102：权限检视')
   await page.evaluate(() => window.history.replaceState(null, '', window.location.href))
   await page.goBack()
@@ -1318,9 +1327,9 @@ for (const direction of ['Back', 'Forward'] as const) {
     } else {
       await page.goto('/')
       await openAcceptedLegacySecondEditor(page)
-      await page.getByRole('button', { name: '补充下一行动：MR !103：受保护接口联调' }).click()
+      await openConciseEditor(page, 'MR !103：受保护接口联调')
       await expect(page.getByLabel('任务标题')).toHaveValue('MR !103：受保护接口联调')
-      await page.getByRole('button', { name: '查看详情：接口 09：实现批量查询' }).click()
+      await openConciseEditor(page, '接口 09：实现批量查询')
       await expect(page.getByLabel('任务标题')).toHaveValue('接口 09：实现批量查询')
       destinationTitle = '接口 09：实现批量查询'
       await page.goto('/__next-document')
@@ -1443,9 +1452,7 @@ async function openComparisonThenForwardInspector(page: Page) {
     document.documentElement.style.overflow = 'visible'
     window.scrollTo({ top: 0, behavior: 'auto' })
   })
-  const origin = page.locator(`.execution-row[data-task-id="${comparedMrIds[0]}"]`)
-  await origin.focus()
-  await page.keyboard.press('Enter')
+  await openPrimaryEditor(page, comparedMrIds[0])
   await expect(page.getByLabel('任务标题')).toBeVisible()
   await page.goBack()
   await expect(page.getByRole('dialog', { name: /任务检查器/ })).toHaveCount(0)

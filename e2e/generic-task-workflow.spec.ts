@@ -51,13 +51,17 @@ async function leaveDetails(page: Page) {
 }
 
 async function openLeaf(page: Page, title: string) {
-  await page.getByRole('button', { name: `打开任务：${title}`, exact: true }).click()
+  const row = page.getByRole('article', { name: `简洁项：${title}` })
+  await row.focus()
+  await page.keyboard.press('Enter')
   await expect(page.getByRole('complementary', { name: `任务检查器：${title}` })).toBeVisible()
   await leaveDetails(page)
 }
 
 async function openParent(page: Page, title: string) {
-  await page.getByRole('button', { name: `查看目标：${title}`, exact: true }).click()
+  const node = page.getByRole('button', { name: new RegExp(`^图节点：${title}`) })
+  await node.focus()
+  await page.keyboard.press('Enter')
   await expect(page.getByRole('complementary', { name: `任务检查器：${title}` })).toBeVisible()
   await leaveDetails(page)
 }
@@ -67,10 +71,13 @@ async function closeInspector(page: Page) {
 }
 
 async function completeLeaf(page: Page, title: string, request: APIRequestContext) {
-  const stage = page.getByLabel(`调整阶段：${title}`, { exact: true })
-  await expect(stage).toBeVisible()
-  await submitCommand(page, async () => { await stage.selectOption('acceptance') })
   await openLeaf(page, title)
+  await submitCommand(page, async () => {
+    await page.getByRole('button', { name: '推进阶段', exact: true }).click()
+    await page.getByLabel('推进至阶段').selectOption('acceptance')
+    await page.getByRole('button', { name: '确认推进' }).click()
+  })
+  await expect(page.getByRole('button', { name: '确认完成', exact: true })).toBeVisible()
   await submitCommand(page, async () => {
     await page.getByRole('button', { name: '确认完成', exact: true }).click()
     await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
@@ -115,7 +122,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await capture(page, testInfo, 'generic-created-stages-1440x900.png')
 
     await page.getByRole('button', { name: '在依赖总览中查看', exact: true }).click()
-    await expect(page.getByRole('tab', { name: '依赖总览' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('region', { name: '工作台依赖图' })).toBeVisible()
     await expect(page.getByLabel('选择追溯任务')).toHaveValue(parent.id)
     await expect(page.locator('[data-graph-node]')).toHaveCount(4)
     await expect(page.locator('svg.dependency-graph-canvas')).toHaveAttribute('data-revealed-task', parent.id)
@@ -129,8 +136,6 @@ test.describe('generic guided tasks on real SQLite', () => {
     })
     expect(revealedGeometry).toBe(true)
     await capture(page, testInfo, 'generic-created-graph-1440x900.png')
-    await page.getByRole('tab', { name: '阶段看板' }).click()
-
     // A new predecessor is explicitly “parent depends on new task”.
     await openParent(page, parent.title)
     await page.getByRole('button', { name: '更多任务操作', exact: true }).click()
@@ -172,14 +177,14 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(relatedLink).toBeDefined()
     expect(getAvailability(current, related.id).status).toBe('ready')
     await openParent(page, parent.title)
-    await page.getByRole('button', { name: '关联任务：露营清单', exact: true }).click()
+    await page.getByRole('complementary', { name: `任务检查器：${parent.title}` })
+      .getByRole('button', { name: '关联任务：露营清单', exact: true }).click()
     await expect(page.getByRole('complementary', { name: '任务检查器：露营清单' })).toBeVisible()
     await page.getByRole('complementary', { name: '任务检查器：露营清单' }).getByRole('button', { name: '关联任务：准备周末露营', exact: true }).click()
     await expect(page.getByRole('complementary', { name: '任务检查器：准备周末露营' })).toBeVisible()
     await closeInspector(page)
 
     // Graph arrows and the readable list agree with the persisted directions.
-    await page.getByRole('tab', { name: '依赖总览' }).click()
     await page.getByLabel('选择追溯任务').selectOption(parent.id)
     const graphList = page.getByRole('region', { name: '依赖关系列表' })
     await expect(graphList.getByRole('button', { name: '该任务依赖于：确认假期' })).toBeVisible()
@@ -188,7 +193,10 @@ test.describe('generic guided tasks on real SQLite', () => {
     const predecessorRelation = current.dependencies.find((dependency) => dependency.predecessorId === predecessor.id && dependency.successorId === parent.id)!
     await expect(page.locator(`[data-edge-id="${predecessorRelation.id}"]`)).toHaveAttribute('marker-end', /url/)
     await capture(page, testInfo, 'generic-relations-trace-1440x900.png')
-    await page.getByRole('tab', { name: '阶段看板' }).click()
+
+    // A leaf graph selection clears the parent goal focus so related tasks return to the concise list.
+    await page.getByLabel('选择追溯任务').selectOption(related.id)
+    await expect(page.getByRole('article', { name: `简洁项：${related.title}` })).toBeVisible()
 
     // Waiting is external-only, starts today, can be followed up and cleared.
     await openLeaf(page, related.title)
@@ -211,9 +219,15 @@ test.describe('generic guided tasks on real SQLite', () => {
     await closeInspector(page)
 
     // A blocked forward move needs explicit confirmation; dismissing writes nothing.
-    page.once('dialog', (dialog) => dialog.dismiss())
-    await page.getByLabel('调整阶段：确认日期', { exact: true }).selectOption('acceptance')
+    await openLeaf(page, '确认日期')
+    await page.getByRole('button', { name: '推进阶段', exact: true }).click()
+    await page.getByLabel('推进至阶段').selectOption('acceptance')
+    page.once('dialog', (confirmation) => confirmation.dismiss())
+    await page.getByRole('button', { name: '确认推进' }).click()
     expect(taskByTitle(await snapshot(request), '确认日期').stageId).toBe('work')
+    page.once('dialog', (confirmation) => confirmation.accept())
+    await page.getByRole('button', { name: '取消操作', exact: true }).click()
+    await closeInspector(page)
     await completeLeaf(page, predecessor.title, request)
 
     // Record real progress, then complete sequence steps one at a time.
@@ -273,11 +287,11 @@ test.describe('generic guided tasks on real SQLite', () => {
     await page.goto('/?q=完全不存在的搜索词')
     await createThroughUi(page, '买牛奶')
     await expect(page.getByText('已创建，但当前搜索或筛选隐藏了它')).toBeVisible()
-    await expect(page.getByRole('heading', { name: '执行清单', level: 2 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '任务工作台', level: 2 })).toBeVisible()
     expect(new URL(page.url()).searchParams.get('q')).toBe('完全不存在的搜索词')
     await page.getByRole('button', { name: '清除筛选并查看', exact: true }).click()
-    await expect(page.getByRole('heading', { name: '看板', level: 2 })).toBeVisible()
-    await expect(page.getByRole('article', { name: '任务卡片：买牛奶' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '任务工作台', level: 2 })).toBeVisible()
+    await expect(page.getByRole('article', { name: '简洁项：买牛奶' })).toBeVisible()
     expect(new URL(page.url()).searchParams.get('q')).toBeNull()
   })
 
@@ -327,12 +341,12 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(current.dependencies.filter((dependency) => childIds.has(dependency.predecessorId) && childIds.has(dependency.successorId))).toEqual([])
   })
 
-  test('scrolls a newly created overflow card into its real Board scrollport', async ({ page, request }) => {
+  test('scrolls a newly created overflow row into the workspace viewport and restores window offset', async ({ page, request }) => {
     const seeded = await request.post('/api/commands', {
       data: {
         expectedRevision: 0,
-        reason: '准备溢出看板夹具',
-        operations: Array.from({ length: 8 }, (_, index) => ({
+        reason: '准备溢出工作台夹具',
+        operations: Array.from({ length: 20 }, (_, index) => ({
           type: 'task.create',
           input: { id: `overflow-${index + 1}`, title: `既有任务 ${index + 1}` },
         })),
@@ -340,57 +354,52 @@ test.describe('generic guided tasks on real SQLite', () => {
     })
     expect(seeded.ok(), await seeded.text()).toBe(true)
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.goto('/?view=board')
-    await expect(page.getByText('当前快照版本：1，共 8 项任务')).toBeVisible()
-    const scroller = page.locator('[data-workspace-scroller="board-column:simple:work"]')
-    const overflow = await scroller.evaluate((element) => ({
-      clientHeight: element.clientHeight,
-      scrollHeight: element.scrollHeight,
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：1，共 20 项任务')).toBeVisible()
+    const overflow = await page.evaluate(() => ({
+      clientHeight: document.documentElement.clientHeight,
+      scrollHeight: document.documentElement.scrollHeight,
     }))
     expect(overflow.scrollHeight).toBeGreaterThan(overflow.clientHeight)
-    await scroller.hover()
+    await page.locator('.workspace-list').hover()
     await page.mouse.wheel(0, 800)
-    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-    await page.getByRole('button', { name: '执行清单', exact: true }).click()
-    await expect(page.getByRole('heading', { name: '执行清单', level: 2 })).toBeVisible()
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    await page.getByRole('button', { name: '甘特图', exact: true }).click()
+    await expect(page.getByRole('heading', { name: '甘特图', level: 2 })).toBeVisible()
+    await page.getByRole('button', { name: '任务工作台', exact: true }).click()
+    await expect(page.getByRole('heading', { name: '任务工作台', level: 2 })).toBeVisible()
 
     await createThroughUi(page, '溢出后的新任务')
-    const created = page.getByRole('article', { name: '任务卡片：溢出后的新任务' })
+    const created = page.getByRole('article', { name: '简洁项：溢出后的新任务' })
     await expect(created).toBeFocused()
     await page.evaluate(() => new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
     }))
     const geometry = await created.evaluate((element) => {
-      const scrollport = element.closest<HTMLElement>('[data-workspace-scroller]')!
-      const cardBounds = element.getBoundingClientRect()
-      const scrollportBounds = scrollport.getBoundingClientRect()
+      const bounds = element.getBoundingClientRect()
       return {
-        scrollTop: scrollport.scrollTop,
-        cardTop: cardBounds.top,
-        cardBottom: cardBounds.bottom,
-        scrollportTop: scrollportBounds.top,
-        scrollportBottom: scrollportBounds.bottom,
-        fullyVisible: cardBounds.top >= scrollportBounds.top - 1
-          && cardBounds.bottom <= scrollportBounds.bottom + 1,
+        scrollY: window.scrollY,
+        top: bounds.top,
+        bottom: bounds.bottom,
+        fullyVisible: bounds.top >= 0 && bounds.bottom <= window.innerHeight,
       }
     })
     expect(geometry.fullyVisible).toBe(true)
-    expect(geometry.scrollTop).toBeGreaterThan(0)
+    expect(geometry.scrollY).toBeGreaterThan(0)
 
-    // The notice may remain visible, but ordinary later navigation must restore
-    // the user's newer Board offset instead of replaying the creation reveal.
-    await scroller.hover()
+    // Later navigation restores the newer window offset instead of replaying creation reveal.
+    await page.locator('.workspace-list').hover()
     await page.mouse.wheel(0, -360)
-    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeLessThan(geometry.scrollTop)
-    const changedOffset = await scroller.evaluate((element) => element.scrollTop)
-    await page.getByRole('button', { name: '执行清单', exact: true }).click()
-    await expect(page.getByRole('heading', { name: '执行清单', level: 2 })).toBeVisible()
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(geometry.scrollY)
+    const changedOffset = await page.evaluate(() => window.scrollY)
+    await page.getByRole('button', { name: '甘特图', exact: true }).click()
+    await expect(page.getByRole('heading', { name: '甘特图', level: 2 })).toBeVisible()
     await page.goBack()
-    await expect(page.getByRole('heading', { name: '看板', level: 2 })).toBeVisible()
-    await expect(page.getByText('已创建“溢出后的新任务”，已在看板中定位')).toBeVisible()
+    await expect(page.getByRole('heading', { name: '任务工作台', level: 2 })).toBeVisible()
+    await expect(page.getByText('已创建“溢出后的新任务”，已在任务工作台中定位')).toBeVisible()
     await page.evaluate(() => new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
     }))
-    expect(await scroller.evaluate((element) => element.scrollTop)).toBeCloseTo(changedOffset, 0)
+    expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(changedOffset, 0)
   })
 })

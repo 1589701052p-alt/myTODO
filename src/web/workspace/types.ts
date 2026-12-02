@@ -1,6 +1,6 @@
 import type { WorkflowId } from '../../shared/model'
 
-export const WORKSPACE_VIEWS = ['execution', 'board', 'map', 'gantt', 'history', 'workspace'] as const
+export const WORKSPACE_VIEWS = ['workspace', 'gantt', 'history'] as const
 export type WorkspaceView = (typeof WORKSPACE_VIEWS)[number]
 
 export const WORKSPACE_ACTIONS = ['progress', 'evidence', 'waiting', 'details', 'stage', 'complete'] as const
@@ -57,7 +57,7 @@ export const DEFAULT_FILTER_STATE: FilterState = Object.freeze({
 })
 
 export const DEFAULT_WORKSPACE_VIEW_STATE: WorkspaceViewState = Object.freeze({
-  view: 'execution',
+  view: 'workspace',
   search: '',
   filter: DEFAULT_FILTER_STATE,
   selectedTask: null,

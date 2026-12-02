@@ -14,9 +14,7 @@ const responsiveSnapshot: WorkspaceSnapshot = {
 }
 
 const views = [
-  { id: 'execution', label: '执行清单', selector: '.agenda-view' },
-  { id: 'board', label: '看板', selector: '.board-view' },
-  { id: 'map', label: '任务地图', selector: '.task-map-view' },
+  { id: 'workspace', label: '任务工作台', selector: '.workspace-view-layout' },
   { id: 'gantt', label: '甘特图', selector: '.gantt-view' },
   { id: 'history', label: '修改历史', selector: '.history-panel' },
 ] as const
@@ -55,10 +53,25 @@ async function axe(page: Page, testInfo: TestInfo, name: string) {
   expect(serious).toEqual([])
 }
 
+async function openFirstConciseInspector(page: Page) {
+  const row = page.locator('.concise-row').first()
+  await row.focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('complementary', { name: /任务检查器：/ }).waitFor()
+}
+
+async function openFirstConciseEditor(page: Page) {
+  await openFirstConciseInspector(page)
+  const edit = page.getByRole('button', { name: '编辑详情' })
+  if (await edit.getAttribute('aria-pressed') !== 'true') await edit.click()
+  await page.getByLabel('任务标题').focus()
+}
+
 async function layoutAndTouch(page: Page, width: number) {
   return page.evaluate((viewportWidth) => {
     const targets = [...document.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, summary, [tabindex="0"]')]
-      .filter((element) => element.getClientRects().length > 0 && !element.closest('[inert], [hidden], details:not([open])'))
+      // Zoomable SVG graph nodes are reached through the 44px relation-list controls; exclude them from fixed-layout target measurement.
+      .filter((element) => element.getClientRects().length > 0 && !element.matches('[data-graph-node]') && !element.closest('[inert], [hidden], details:not([open])'))
       .map((element) => {
         const labeled = element.matches('input[type="checkbox"], input[type="radio"]') ? element.closest('label') ?? element : element
         const bounds = labeled.getBoundingClientRect()
@@ -76,7 +89,7 @@ async function layoutAndTouch(page: Page, width: number) {
 }
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {
-  test(`keeps all five views semantic, focused, axe-clean and overflow-free at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
+  test(`keeps all three views semantic, focused, axe-clean and overflow-free at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
     test.setTimeout(180_000)
     const pageErrors: string[] = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
@@ -103,7 +116,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 
       expect(layout.undersized).toEqual([])
       expect(await page.locator('body').textContent()).not.toContain('Waiting for')
       expect(await page.locator('body').textContent()).not.toContain('Predecessor')
-      if (view.id === 'execution') await expect(page.locator('.execution-row').first()).toHaveAttribute('aria-label', /^执行项：/)
+      if (view.id === 'workspace') await expect(page.locator('.concise-row').first()).toHaveAttribute('aria-label', /^简洁项：/)
     }
     await testInfo.attach(`responsive-${viewport.width}`, { body: JSON.stringify(measurements, null, 2), contentType: 'application/json' })
     expect(pageErrors).toEqual([])
@@ -112,7 +125,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 
 
 test('contains the mobile Inspector as a modal and isolates background focus, shortcuts and scrolling', async ({ page }, testInfo) => {
   await open(page, 390, 844)
-  const origin = page.locator('.execution-row').first()
+  const origin = page.locator('.concise-row').first()
   await origin.focus()
   const originId = await origin.getAttribute('data-task-id')
   await page.keyboard.press('Enter')
@@ -124,7 +137,8 @@ test('contains the mobile Inspector as a modal and isolates background focus, sh
   await page.getByRole('button', { name: '关闭任务检查器' }).focus()
   for (const key of ['2', 'j', 'k', 'x', '/']) {
     await page.keyboard.press(key)
-    await expect(page.locator('.board-view')).toHaveCount(0)
+    await expect(page.locator('.workspace-view-layout')).toHaveCount(1)
+    expect(new URL(page.url()).searchParams.get('view')).toBeNull()
     await expect(page.getByRole('button', { name: '关闭任务检查器' })).toBeFocused()
   }
   const close = page.getByRole('button', { name: '关闭任务检查器' })
@@ -148,8 +162,7 @@ test('preserves exact dirty sectional and quick-action DOM state across live des
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await open(page, 1440, 900, '/', responsiveSnapshot)
-  const firstRow = page.locator('.execution-row').first()
-  await firstRow.getByRole('button', { name: /^查看详情：/ }).click()
+  await openFirstConciseEditor(page)
   await page.getByLabel('任务标题').fill('跨断点浏览器详情草稿')
   await page.getByLabel('完成条件 1').fill('跨断点浏览器条件')
   await page.getByRole('textbox', { name: '清单项 1', exact: true }).fill('跨断点浏览器清单')
@@ -178,8 +191,9 @@ test('preserves exact dirty sectional and quick-action DOM state across live des
 
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.reload()
-  await expect(page.locator('.execution-row').first()).toBeVisible()
-  await page.locator('.execution-row').first().getByRole('button', { name: /^添加证据：/ }).click()
+  await expect(page.locator('.concise-row').first()).toBeVisible()
+  await openFirstConciseInspector(page)
+  await page.getByRole('button', { name: '添加证据', exact: true }).click()
   await page.getByLabel('证据说明').fill('跨断点浏览器证据')
   await page.getByLabel('证据来源').fill('CI 跨断点 #200')
   await page.getByLabel('证据观察时间').fill('2030-01-02T03:04')
@@ -255,7 +269,7 @@ test('uses actual CDP 200% page scale with intersecting primary actions and no r
   await page.keyboard.press('/')
   await page.getByLabel('搜索任务').fill('批量查询')
   await expect(page.locator('.workspace-view')).toHaveAttribute('data-result-count', '40')
-  await page.locator('.execution-row').first().focus()
+  await page.locator('.concise-row').first().focus()
   await page.keyboard.press('Enter')
   const inspector = page.locator('.task-inspector')
   await expect(inspector).toBeVisible()
@@ -263,7 +277,7 @@ test('uses actual CDP 200% page scale with intersecting primary actions and no r
   const close = page.getByRole('button', { name: '关闭任务检查器' })
   const closeBefore = await actionMeasurement('.task-inspector .inspector-close')
   await axe(page, testInfo, 'page-scale-200')
-  await page.screenshot({ path: testInfo.outputPath('execution-page-scale-200.png') })
+  await page.screenshot({ path: testInfo.outputPath('workspace-page-scale-200.png') })
   await testInfo.attach('actual-page-scale', { body: JSON.stringify({ scale, searchBefore, closeBefore }, null, 2), contentType: 'application/json' })
   expect(searchBefore.intersectsVisualViewport).toBe(true)
   expect(closeBefore.intersectsVisualViewport).toBe(true)
@@ -308,27 +322,32 @@ test('suppresses computed motion and smooth scrolling under reduced-motion while
   for (const value of motion.animationDuration.split(',')) expect(Number.parseFloat(value)).toBe(0)
   await page.getByLabel('搜索任务').fill('批量查询')
   await expect(page.locator('.workspace-view')).toHaveAttribute('data-result-count', '40')
-  await page.getByRole('button', { name: '看板', exact: true }).click()
-  await expect(page.locator('.board-view')).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('reduced-motion-board-1440x900.png') })
+  await page.getByRole('button', { name: '甘特图', exact: true }).click()
+  await expect(page.locator('.gantt-view')).toBeVisible()
+  await page.getByRole('button', { name: '任务工作台', exact: true }).click()
+  await expect(page.locator('.workspace-view-layout')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('reduced-motion-workspace-1440x900.png') })
   await testInfo.attach('reduced-motion-computed', { body: JSON.stringify(motion, null, 2), contentType: 'application/json' })
 })
 
-test('bounds long parent-rollup headings while retaining the full accessible title', async ({ page }, testInfo) => {
+test('bounds long concise-row titles while retaining the full accessible title', async ({ page }, testInfo) => {
   const snapshot = structuredClone(scaleSnapshot)
-  snapshot.tasks[0].title = '超长父目标汇总标题：鉴权、搜索、审计、灰度、回滚、证据与验收全链路交付'
+  const longTitle = '超长简洁清单标题：鉴权、搜索、审计、灰度、回滚、证据与验收全链路交付'
   snapshot.tasks[1].parentId = snapshot.tasks[0].id
-  await open(page, 390, 844, '/?view=board', snapshot)
-  const heading = page.locator('.parent-rollup-heading h4').first()
-  await expect(heading).toBeVisible()
-  const measurement = await heading.evaluate((element) => ({
+  snapshot.tasks[1].title = longTitle
+  await open(page, 390, 844, '/', snapshot)
+  await page.getByLabel('搜索任务').fill('超长简洁清单标题')
+  const row = page.getByRole('article', { name: `简洁项：${longTitle}` })
+  await expect(row).toBeVisible()
+  const title = row.locator('.concise-title')
+  const measurement = await title.evaluate((element) => ({
     height: element.getBoundingClientRect().height,
     title: element.getAttribute('title'),
     text: element.textContent,
   }))
-  expect(measurement.height).toBeLessThanOrEqual(48)
-  expect(measurement.title).toBe(snapshot.tasks[0].title)
-  expect(measurement.text).toBe(snapshot.tasks[0].title)
-  await page.screenshot({ path: testInfo.outputPath('bounded-parent-rollup-390x844.png') })
-  await testInfo.attach('bounded-parent-heading', { body: JSON.stringify(measurement, null, 2), contentType: 'application/json' })
+  expect(measurement.height).toBeLessThanOrEqual(24)
+  expect(measurement.title).toBe(longTitle)
+  expect(measurement.text).toBe(longTitle)
+  await page.screenshot({ path: testInfo.outputPath('bounded-concise-title-390x844.png') })
+  await testInfo.attach('bounded-concise-title', { body: JSON.stringify(measurement, null, 2), contentType: 'application/json' })
 })

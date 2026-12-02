@@ -81,13 +81,17 @@ function inspector(page: Page, title: string) {
 }
 
 async function openLeaf(page: Page, title: string) {
-  await page.getByRole('button', { name: `打开任务：${title}`, exact: true }).click()
+  const row = page.getByRole('article', { name: `简洁项：${title}` })
+  await row.focus()
+  await page.keyboard.press('Enter')
   await expect(inspector(page, title)).toBeVisible()
   await leaveDetails(page)
 }
 
 async function openParent(page: Page, title: string) {
-  await page.getByRole('button', { name: `查看目标：${title}`, exact: true }).click()
+  const node = page.getByRole('button', { name: new RegExp(`^图节点：${title}`) })
+  await node.focus()
+  await page.keyboard.press('Enter')
   await expect(inspector(page, title)).toBeVisible()
   await leaveDetails(page)
 }
@@ -205,13 +209,13 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
       type: 'task.discard', taskId: lifecycle.id, reason: discardReason,
     }))
     await closeInspector(page)
-    const lifecycleCard = page.getByRole('article', { name: `任务卡片：${lifecycleTitle}` })
+    const lifecycleCard = page.getByRole('article', { name: `简洁项：${lifecycleTitle}` })
     await expect(lifecycleCard).toHaveCount(0)
     await capture(page, testInfo, 'lifecycle-discarded-hidden-1440x900.png')
 
     await setInactiveFilter(page, true)
     await expect(lifecycleCard).toBeVisible()
-    await expect(lifecycleCard.getByText('已废弃', { exact: true })).toBeVisible()
+    await expect(lifecycleCard).toContainText('状态：已结束')
     await capture(page, testInfo, 'lifecycle-filter-restore-1440x900.png')
     await openLeaf(page, lifecycleTitle)
     await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '恢复', exact: true }).click())
@@ -230,7 +234,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect(lifecycleCard).toHaveCount(0)
     await setInactiveFilter(page, true)
     await expect(lifecycleCard).toBeVisible()
-    await expect(lifecycleCard.getByText('已归档', { exact: true })).toBeVisible()
+    await expect(lifecycleCard).toContainText('状态：已结束')
     await openLeaf(page, lifecycleTitle)
     await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '恢复', exact: true }).click())
     await expect(inspector(page, lifecycleTitle).getByText('任务已恢复为进行中。')).toBeVisible()
@@ -239,10 +243,13 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await setInactiveFilter(page, false)
     await expect(lifecycleCard).toBeVisible()
 
-    const stage = page.getByLabel(`调整阶段：${lifecycleTitle}`, { exact: true })
-    await expect(stage).toBeVisible()
-    await submitCommand(page, intendedBrowserCommands, async () => { await stage.selectOption('acceptance') })
     await openLeaf(page, lifecycleTitle)
+    await inspector(page, lifecycleTitle).getByRole('button', { name: '推进阶段', exact: true }).click()
+    await page.getByLabel('推进至阶段').selectOption('acceptance')
+    await submitCommand(page, intendedBrowserCommands, () => page.getByRole('button', { name: '确认推进', exact: true }).click())
+    await expect(page.getByText('任务阶段已推进。')).toBeVisible()
+    await inspector(page, lifecycleTitle).getByRole('button', { name: '取消操作', exact: true }).click()
+    await expect(inspector(page, lifecycleTitle).getByRole('button', { name: '确认完成', exact: true })).toBeVisible()
     await submitCommand(page, intendedBrowserCommands, async () => {
       await inspector(page, lifecycleTitle).getByRole('button', { name: '确认完成', exact: true }).click()
       await inspector(page, lifecycleTitle).getByRole('button', { name: '确认完成任务', exact: true }).click()
@@ -333,8 +340,8 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     expect(taskByTitle(afterDelete, relatedTitle).parentId).toBeNull()
     expect(afterDelete.dependencies).toEqual([])
     expect(afterDelete.progressEntries).toEqual([])
-    await expect(page.getByRole('article', { name: `任务卡片：${relatedTitle}` })).toBeVisible()
-    await expect(page.getByRole('article', { name: `任务卡片：${sourceTitle}` })).toBeVisible()
+    await expect(page.getByRole('article', { name: `简洁项：${relatedTitle}` })).toBeVisible()
+    await expect(page.getByRole('article', { name: `简洁项：${sourceTitle}` })).toBeVisible()
     await capture(page, testInfo, 'lifecycle-deleted-state-1440x900.png')
 
     // The delete reason, complete before-records and all earlier audit entries remain available.
@@ -427,12 +434,12 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     expect(restoredHistory.some((changeSet) => changeSet.undoOf === deleteChangeSet.id)).toBe(true)
     await expect(deleteEntry).toContainText('已撤销')
 
-    await page.getByRole('button', { name: '看板', exact: true }).click()
-    await expect(page.getByRole('button', { name: `查看目标：${rootTitle}`, exact: true })).toBeVisible()
-    await expect(page.getByRole('article', { name: `任务卡片：${relatedTitle}` })).toBeVisible()
-    await capture(page, testInfo, 'lifecycle-restored-board-1440x900.png')
+    await page.getByRole('button', { name: '任务工作台', exact: true }).click()
+    await expect(page.getByRole('button', { name: new RegExp(`^图节点：${rootTitle}`) })).toBeVisible()
+    await expect(page.getByRole('article', { name: `简洁项：${relatedTitle}` })).toBeVisible()
+    await capture(page, testInfo, 'lifecycle-restored-workspace-1440x900.png')
     // Final aggregate check: only intended page commands increment the counter, so any stray POST
-    // anywhere in the journey (including after undo and board restoration) makes the totals differ.
+    // anywhere in the journey (including after undo and workspace restoration) makes the totals differ.
     expect(commandBodies).toHaveLength(intendedBrowserCommands.count)
     expect(errors).toEqual([])
   })

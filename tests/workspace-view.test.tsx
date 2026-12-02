@@ -281,23 +281,26 @@ describe('WorkspaceView graph-list linkage', () => {
 })
 
 describe('App workspace navigation and scope', () => {
-  it('keeps execution as default, adds temporary workspace navigation, and renders the new view', async () => {
+  it('uses workspace as the default, exposes exactly three views, and renders the graph and list', async () => {
     getSnapshotMock.mockResolvedValue(completedSnapshot())
     const user = userEvent.setup()
     render(<App />)
 
-    expect(await screen.findByRole('heading', { name: '执行清单' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '执行清单' })).toHaveAttribute('aria-current', 'page')
+    expect(await screen.findByRole('heading', { name: '任务工作台' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '任务工作台' })).toHaveAttribute('aria-current', 'page')
     const navigation = screen.getByRole('navigation', { name: '主导航' })
-    for (const label of ['任务工作台', '执行清单', '看板', '任务地图', '甘特图', '修改历史']) {
+    for (const label of ['任务工作台', '甘特图', '修改历史']) {
       expect(within(navigation).getByRole('button', { name: label })).toBeVisible()
     }
+    expect(within(navigation).getAllByRole('button')).toHaveLength(3)
+    expect(screen.getByRole('region', { name: '工作台依赖图' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '工作台清单' })).toBeInTheDocument()
 
+    await user.click(within(navigation).getByRole('button', { name: '甘特图' }))
+    expect(await screen.findByRole('heading', { name: '甘特图' })).toBeInTheDocument()
     await user.click(within(navigation).getByRole('button', { name: '任务工作台' }))
     expect(await screen.findByRole('heading', { name: '任务工作台' })).toBeInTheDocument()
     expect(parseWorkspaceUrl(window.location.href).view).toBe('workspace')
-    expect(screen.getByRole('region', { name: '工作台依赖图' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: '工作台清单' })).toBeInTheDocument()
   })
 
   it('shows closed tasks in both panes when 包含已完成 is enabled', async () => {

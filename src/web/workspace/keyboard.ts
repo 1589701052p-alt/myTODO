@@ -17,11 +17,9 @@ export type WorkspaceShortcut =
   | { type: 'inspector-escape' }
 
 const VIEW_KEYS: Record<string, WorkspaceView> = {
-  '1': 'execution',
-  '2': 'board',
-  '3': 'map',
-  '4': 'gantt',
-  '5': 'history',
+  '1': 'workspace',
+  '2': 'gantt',
+  '3': 'history',
 }
 
 export function isEditedTarget(target: EventTarget | null): boolean {

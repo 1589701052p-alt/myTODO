@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import { openConciseInspector, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
 async function openWorkspace(
@@ -54,7 +55,7 @@ async function measureInspector(page: Page) {
         right: bounds.right, bottom: bounds.bottom,
       } : null,
       activeElementLabel: document.activeElement?.getAttribute('aria-label') ?? null,
-      visibleExecutionRows: [...document.querySelectorAll<HTMLElement>('.execution-row')].filter((row) => {
+      visibleExecutionRows: [...document.querySelectorAll<HTMLElement>('.concise-row')].filter((row) => {
         const rect = row.getBoundingClientRect()
         return rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight
       }).length,
@@ -65,7 +66,7 @@ async function measureInspector(page: Page) {
   })
 }
 
-async function measureBoardFilterLayout(page: Page) {
+async function measureGlobalFilterLayout(page: Page) {
   return page.evaluate(() => {
     const measure = (selector: string) => {
       const element = document.querySelector<HTMLElement>(selector)!
@@ -108,8 +109,8 @@ async function measureBoardFilterLayout(page: Page) {
   })
 }
 
-async function expectUsableBoardFilters(page: Page) {
-  const layout = await measureBoardFilterLayout(page)
+async function expectUsableGlobalFilters(page: Page) {
+  const layout = await measureGlobalFilterLayout(page)
   expect.soft(layout.rootWidth).toBeLessThanOrEqual(layout.viewport)
   expect.soft(layout.bodyWidth).toBeLessThanOrEqual(layout.viewport)
   for (const control of [layout.summary, layout.search, layout.clear]) {
@@ -126,17 +127,18 @@ async function expectUsableBoardFilters(page: Page) {
   return layout
 }
 
-test('docks a populated desktop inspector beside execution rows with an active progress form', async ({ page }, testInfo) => {
+test('docks a populated desktop inspector beside concise rows with an active progress form', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1440, 900)
+  await revealWorkspaceList(page)
 
   const title = '接口 01：实现批量查询'
-  const progress = page.getByRole('button', { name: `记录进展：${title}` })
-  await progress.click()
+  await openConciseInspector(page, title)
+  await page.getByRole('button', { name: '记录进展', exact: true }).click()
   await expect(page.getByRole('complementary', { name: `任务检查器：${title}` })).toBeVisible()
   await expect(page.getByLabel('汇报说明')).toBeVisible()
-  await expect(page.locator('.execution-row[data-task-id="layout-task-1"]')).toBeVisible()
+  await expect(page.locator('.concise-row[data-task-id="layout-task-1"]')).toBeVisible()
 
   const measurements = await measureInspector(page)
   await attachMeasurements(testInfo, 'desktop-inspector-measurements', measurements)
@@ -155,12 +157,13 @@ test('uses a genuinely full-screen mobile evidence inspector and returns to the 
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 390, 844)
+  await revealWorkspaceList(page)
 
   const title = '接口 01：实现批量查询'
-  const evidence = page.getByRole('button', { name: `添加证据：${title}` })
-  await evidence.scrollIntoViewIfNeeded()
-  await evidence.focus()
-  await evidence.click()
+  const origin = page.getByRole('article', { name: `简洁项：${title}` })
+  await openConciseInspector(page, title)
+  await expect(page.getByRole('dialog', { name: `任务检查器：${title}` })).toBeVisible()
+  await page.getByRole('button', { name: '添加证据', exact: true }).click()
   await expect(page.getByLabel('证据来源')).toBeVisible()
 
   const measurements = await measureInspector(page)
@@ -174,8 +177,9 @@ test('uses a genuinely full-screen mobile evidence inspector and returns to the 
 
   await page.getByRole('button', { name: '关闭任务检查器' }).click()
   await expect(page.locator('.task-inspector')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: `添加证据：${title}` })).toBeFocused()
-  const returnBounds = await page.getByRole('button', { name: `添加证据：${title}` }).boundingBox()
+  await expect(origin).toBeFocused()
+  await origin.scrollIntoViewIfNeeded()
+  const returnBounds = await origin.boundingBox()
   expect(returnBounds).not.toBeNull()
   expect(returnBounds!.y).toBeGreaterThanOrEqual(0)
   expect(returnBounds!.y + returnBounds!.height).toBeLessThanOrEqual(844)
@@ -186,7 +190,10 @@ test('keeps the narrow desktop dock boundary free of root and body overflow', as
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1100, 900)
-  await page.getByRole('button', { name: '记录进展：接口 01：实现批量查询' }).click()
+  await revealWorkspaceList(page)
+  const title = '接口 01：实现批量查询'
+  await openConciseInspector(page, title)
+  await page.getByRole('button', { name: '记录进展', exact: true }).click()
   await expect(page.getByLabel('汇报说明')).toBeVisible()
 
   const measurements = await measureInspector(page)
@@ -273,9 +280,9 @@ test('gives both sectional editor add buttons 44px mobile targets without overfl
 })
 
 for (const scenario of [
-  { view: '看板', slug: 'board' },
-  { view: '任务地图', slug: 'map' },
+  { view: '任务工作台', slug: 'workspace' },
   { view: '甘特图', slug: 'gantt' },
+  { view: '修改历史', slug: 'history' },
 ]) {
   test(`keeps a populated ${scenario.view} default inspector inside the desktop viewport`, async ({ page }, testInfo) => {
     const pageErrors: string[] = []
@@ -295,14 +302,14 @@ for (const scenario of [
       }
     })
     await attachMeasurements(testInfo, `${scenario.slug}-default-inspector-measurements`, { ...measurements, scrolling })
-    if (scenario.slug === 'board') {
+    if (scenario.slug === 'workspace') {
       await page.locator('.inspector-content').evaluate((content) => { content.scrollTop = 0 })
-      const boardFilters = await measureBoardFilterLayout(page)
-      await attachMeasurements(testInfo, 'board-docked-filter-layout-1100', boardFilters)
-      await page.screenshot({ path: testInfo.outputPath('inspector-board-default-1100x900.png') })
+      const globalFilters = await measureGlobalFilterLayout(page)
+      await attachMeasurements(testInfo, 'workspace-docked-filter-layout-1100', globalFilters)
+      await page.screenshot({ path: testInfo.outputPath('inspector-workspace-default-1100x900.png') })
       const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
       expect(axe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
-      await expectUsableBoardFilters(page)
+      await expectUsableGlobalFilters(page)
 
       const summary = page.locator('.saved-filters-menu > summary')
       await summary.click()
@@ -316,9 +323,9 @@ for (const scenario of [
 
       for (const width of [1099, 1101, 1440]) {
         await page.setViewportSize({ width, height: 900 })
-        const boundaryLayout = await measureBoardFilterLayout(page)
-        await attachMeasurements(testInfo, `board-docked-filter-layout-${width}`, boundaryLayout)
-        await expectUsableBoardFilters(page)
+        const boundaryLayout = await measureGlobalFilterLayout(page)
+        await attachMeasurements(testInfo, `workspace-docked-filter-layout-${width}`, boundaryLayout)
+        await expectUsableGlobalFilters(page)
       }
     }
 

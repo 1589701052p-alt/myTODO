@@ -22,15 +22,7 @@ import { WORKSPACE_NAV_ITEMS, WorkspaceNav } from './components/WorkspaceNav'
 import { useWorkbench } from './useWorkbench'
 import type { WorkflowId } from '../shared/model'
 import { getTaskDeletionImpact } from '../shared/task-deletion'
-import { AgendaView } from './views/AgendaView'
-import { BoardView } from './views/BoardView'
-import {
-  DEFAULT_BOARD_LOCAL_FILTERS,
-  getBoardEligibleTaskIds,
-  type BoardLocalFilters,
-} from './views/board-filters'
 import { GanttView } from './views/GanttView'
-import { TaskMapView } from './views/TaskMapView'
 import { WorkspaceView as WorkspacePane } from './views/WorkspaceView'
 import { WorkspaceProvider, useWorkspace } from './workspace/WorkspaceContext'
 import { applyTaskFilter } from './workspace/filter-tasks'
@@ -107,7 +99,6 @@ function WorkspaceApp() {
   const workbench = useWorkbench()
   const {
     state,
-    preferences,
     preferenceError,
     selectTask,
     closeInspector,
@@ -120,16 +111,12 @@ function WorkspaceApp() {
   } = useWorkspace()
   const online = useOnlineStatus()
   const [comparisonOpen, setComparisonOpen] = useState(false)
-  const [executionControlsHost, setExecutionControlsHost] = useState<HTMLElement | null>(null)
   const [createRequest, setCreateRequest] = useState<CreateRequest | null>(null)
   const [pendingCreated, setPendingCreated] = useState<GuidedCreateResult | null>(null)
   const [creationNotice, setCreationNotice] = useState<CreationNotice | null>(null)
   const [deleteTaskId, setDeleteTaskId] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deletionNotice, setDeletionNotice] = useState<string | null>(null)
-  const [boardSceneKey, setBoardSceneKey] = useState(0)
-  const [boardFilters, setBoardFilters] = useState<BoardLocalFilters>(DEFAULT_BOARD_LOCAL_FILTERS)
-  const [boardHideEmpty, setBoardHideEmpty] = useState(true)
   const [graphReveal, setGraphReveal] = useState<{ taskId: string; nonce: number } | null>(null)
   const creationFocusTaskId = useRef<string | null>(null)
   const creationRevealTaskId = useRef<string | null>(null)
@@ -168,7 +155,6 @@ function WorkspaceApp() {
   const deleteDialogOpen = deleteImpact !== null
   const inspectorOpen = Boolean(state.inspector && state.selectedTask && workbench.snapshot)
   const mobileViewport = useMediaQuery('(max-width: 800px)')
-  const wideExecutionActions = useMediaQuery('(min-width: 1281px)')
   const mobileInspectorOpen = inspectorOpen && mobileViewport
   const inspectorOpenRef = useRef(false)
   inspectorOpenRef.current = inspectorOpen
@@ -269,9 +255,9 @@ function WorkspaceApp() {
   useLayoutEffect(() => {
     const memory = scrollMemory.current
     if (!snapshotReady || !memory) return
-    // Explicit creation navigation reveals the new card instead of restoring
-    // a stale Board offset immediately or in the deferred restoration frame.
-    if (state.view === 'board' && creationRevealTaskId.current !== null
+    // Explicit creation navigation reveals the new graph node instead of restoring
+    // a stale workspace offset immediately or in the deferred restoration frame.
+    if (state.view === 'workspace' && creationRevealTaskId.current !== null
       && state.selectedTask === creationRevealTaskId.current) {
       restoringScene.current = false
       return
@@ -394,10 +380,13 @@ function WorkspaceApp() {
     // consume the intent so later ordinary navigation cannot replay the reveal.
     creationRevealTaskId.current = null
     if (createRequest || inspectorOpen) return
-    if (state.view !== 'board' || state.selectedTask !== rootTaskId) return
-    const createdCard = getPrimaryTaskTargets()
-      .find((candidate) => candidate.dataset.primaryTask === rootTaskId) ?? null
-    const focused = focusWorkspaceDestination([createdCard])
+    if (state.view !== 'workspace' || state.selectedTask !== rootTaskId) return
+    const createdTarget = getPrimaryTaskTargets()
+      .find((candidate) => candidate.dataset.primaryTask === rootTaskId)
+      ?? Array.from(document.querySelectorAll<HTMLElement>('[data-graph-node]'))
+        .find((candidate) => candidate.dataset.graphNode === rootTaskId)
+      ?? null
+    const focused = focusWorkspaceDestination([createdTarget])
     focused?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [createRequest, inspectorOpen, state.selectedTask, state.view])
 
@@ -475,7 +464,6 @@ function WorkspaceApp() {
       const deletedIds = new Set(impact.tasks.map((task) => task.id))
       deletedFocusTaskIds.current = deletedIds
       removeDeletedTasksFromWorkspace(impact.tasks.map((task) => task.id))
-      setBoardFilters((current) => deletedIds.has(current.rootId) ? { ...current, rootId: 'all' } : current)
       setCreationNotice((current) => current && deletedIds.has(current.result.rootTaskId) ? null : current)
       setPendingCreated((current) => current && deletedIds.has(current.rootTaskId) ? null : current)
       setGraphReveal((current) => current && deletedIds.has(current.taskId) ? null : current)
@@ -532,24 +520,21 @@ function WorkspaceApp() {
     if (!root) return
     const title = root.title.trim() || '未命名任务'
     const visible = applyTaskFilter(snapshot, state, new Date()).some((task) => task.id === root.id)
-      && getBoardEligibleTaskIds(snapshot, boardFilters).has(root.id)
     setCreationNotice({ result: pending, title, hidden: !visible })
     setPendingCreated(null)
-    creationRevealTaskId.current = visible && !pending.hasChildren ? root.id : null
+    creationRevealTaskId.current = visible ? root.id : null
     if (visible) {
+      saveDependencyGraphScene({ mode: 'dependencies' })
+      setGraphReveal((current) => ({ taskId: root.id, nonce: (current?.nonce ?? 0) + 1 }))
       updateState((current) => ({
         ...current,
-        view: 'board',
+        view: 'workspace',
         selectedTask: root.id,
         inspector: pending.hasChildren,
         activeAction: null,
       }))
     }
-  }, [pendingCreated, workbench.snapshot, boardFilters])
-
-  const mapFilterActive = state.search.trim().length > 0
-    || state.appliedFilterId !== null
-    || JSON.stringify(state.filter) !== JSON.stringify(DEFAULT_FILTER_STATE)
+  }, [pendingCreated, workbench.snapshot, state, updateState])
 
   const openTask = useCallback((taskId: string) => {
     setCreationNotice(null)
@@ -789,37 +774,19 @@ function WorkspaceApp() {
       return <StatusMessage kind="no-results" onClearFilters={clearFilters} />
     }
     switch (state.view) {
-      case 'board':
+      case 'workspace':
         return (
-          <BoardView
-            key={boardSceneKey}
+          <WorkspacePane
             snapshot={workbench.snapshot}
             visibleTaskIds={visibleTaskIds}
-            submitCommand={workbench.submitCommand}
-            submitting={workbench.submitting}
-            selectedTaskId={state.selectedTask ?? undefined}
-            onEditTask={openTask}
-            onCreateRelated={createRelatedTask}
+            selectedTaskId={state.selectedTask}
             onSelectTask={(taskId) => selectTask(taskId, { inspector: false })}
+            onEditTask={openTask}
             onClearFilters={clearFilters}
-            filters={boardFilters}
-            onFiltersChange={setBoardFilters}
             revealRequest={graphReveal ?? undefined}
             onRevealComplete={() => setGraphReveal(null)}
-            hideEmpty={boardHideEmpty}
-            onHideEmptyChange={setBoardHideEmpty}
-          />
-        )
-      case 'map':
-        return (
-          <TaskMapView
-            snapshot={workbench.snapshot}
-            visibleTaskIds={visibleTaskIds}
-            filterActive={mapFilterActive}
-            selectedTaskId={state.selectedTask ?? undefined}
-            currentGoalId={state.filter.goalId ?? undefined}
-            focusedTaskIds={preferences.focusTaskIds}
-            onEditTask={openTask}
+            onRegisterTaskNavigation={registerTaskNavigation}
+            getNavigationSequence={getNavigationSequence}
           />
         )
       case 'gantt':
@@ -840,28 +807,11 @@ function WorkspaceApp() {
             workspaceRevision={workbench.snapshot.revision}
           />
         )
-      case 'workspace':
-        return (
-          <WorkspacePane
-            snapshot={workbench.snapshot}
-            visibleTaskIds={visibleTaskIds}
-            selectedTaskId={state.selectedTask}
-            onSelectTask={(taskId) => selectTask(taskId, { inspector: false })}
-            onEditTask={openTask}
-            onClearFilters={clearFilters}
-            revealRequest={graphReveal ?? undefined}
-            onRevealComplete={() => setGraphReveal(null)}
-            onRegisterTaskNavigation={registerTaskNavigation}
-            getNavigationSequence={getNavigationSequence}
-          />
-        )
-      case 'execution':
-        return <AgendaView snapshot={workbench.snapshot} visibleTaskIds={visibleTaskIds} showCompareTray={false} controlsHost={executionControlsHost} onRegisterTaskNavigation={registerTaskNavigation} getNavigationSequence={getNavigationSequence} />
     }
   }
 
   return (
-    <div className={`app-shell${state.view === 'execution' ? ' execution-shell' : ''}${inspectorOpen ? ' inspector-open' : ''}`}>
+    <div className={`app-shell${inspectorOpen ? ' inspector-open' : ''}`}>
       <div className="workspace-background" inert={createRequest !== null || comparisonOpen || mobileInspectorOpen || deleteDialogOpen ? true : undefined}>
         <AppHeader onRefresh={retry} />
         <div className="app-body">
@@ -876,9 +826,6 @@ function WorkspaceApp() {
                 </div>
                 {workbench.snapshot && (
                   <div className="view-actions">
-                    {state.view === 'execution' && wideExecutionActions && (
-                      <div className="execution-controls-host" ref={setExecutionControlsHost} />
-                    )}
                     <TaskCreateButton
                       submitting={workbench.submitting}
                       onCreate={(templateId) => {
@@ -916,19 +863,18 @@ function WorkspaceApp() {
                   <div className="creation-feedback" role="status">
                     <p>{creationNotice.hidden
                       ? '已创建，但当前搜索或筛选隐藏了它'
-                      : `已创建“${creationNotice.title}”，已在看板中定位`}</p>
+                      : `已创建“${creationNotice.title}”，已在任务工作台中定位`}</p>
                     <div className="creation-feedback-actions">
                       {creationNotice.hidden ? (
                         <>
                           <button type="button" className="secondary-button" onClick={() => {
-                            setBoardFilters(DEFAULT_BOARD_LOCAL_FILTERS)
                             const result = creationNotice.result
                             updateState((current) => ({
                               ...current,
                               search: '',
                               filter: { ...DEFAULT_FILTER_STATE },
                               appliedFilterId: null,
-                              view: 'board',
+                              view: 'workspace',
                               selectedTask: result.rootTaskId,
                               inspector: result.hasChildren,
                               activeAction: null,
@@ -943,10 +889,9 @@ function WorkspaceApp() {
                             saveDependencyGraphScene({ mode: 'dependencies' })
                             const rootTaskId = creationNotice.result.rootTaskId
                             setGraphReveal((current) => ({ taskId: rootTaskId, nonce: (current?.nonce ?? 0) + 1 }))
-                            setBoardSceneKey((current) => current + 1)
                             updateState((current) => ({
                               ...current,
-                              view: 'board',
+                              view: 'workspace',
                               selectedTask: creationNotice.result.rootTaskId,
                               inspector: false,
                               activeAction: null,

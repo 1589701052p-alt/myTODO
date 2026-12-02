@@ -103,7 +103,7 @@ describe('AgendaView', () => {
     expect(focusedIds()).toEqual(['a', 'b', 'c'])
   })
 
-  it('is integrated into the application navigation and existing task editor', async () => {
+  it('is integrated into the converged application navigation and existing task editor', async () => {
     getSnapshotMock.mockResolvedValue(snapshot([
       makeTask({ id: 'integrated', title: '集成任务', nextAction: '执行集成行动' }),
     ]))
@@ -111,31 +111,36 @@ describe('AgendaView', () => {
     render(<App />)
 
     expect(await screen.findByText('当前快照版本：0，共 1 项任务')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '执行清单' }))
-    const readySection = screen.getByRole('region', { name: '可推进工作' })
-    expect(within(readySection).getByRole('article', { name: '执行项：集成任务' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '任务工作台' })).toBeInTheDocument()
+    const list = screen.getByRole('region', { name: '工作台清单' })
+    expect(within(list).getByRole('article', { name: '简洁项：集成任务' })).toBeInTheDocument()
     expect(screen.queryByText('现在可以推进、正在等待和受到阻塞的工作将在这里展示。'))
       .not.toBeInTheDocument()
 
-    await user.click(within(readySection).getByRole('button', { name: '查看详情：集成任务' }))
+    const node = screen.getByRole('button', { name: /图节点：集成任务/ })
+    node.focus()
+    await user.keyboard('{Enter}')
     expect(screen.getByRole('region', { name: '编辑任务：集成任务' })).toBeInTheDocument()
   })
 
-  it('resolves a filtered-out parent goal from the full snapshot', async () => {
+  it('resolves a filtered-out parent goal from the full snapshot in the inspector', async () => {
     const goal = makeTask({ id: 'goal', title: '筛选外的真实目标' })
     const child = makeTask({
       id: 'child', parentId: 'goal', title: '仅子任务可见', nextAction: '推进子任务',
     })
     getSnapshotMock.mockResolvedValue(snapshot([goal, child]))
     window.history.replaceState(null, '', '/?q=仅子任务可见')
+    const user = userEvent.setup()
     render(<App />)
 
-    const row = await screen.findByRole('article', { name: '执行项：仅子任务可见' })
-    expect(row).toHaveTextContent('目标：筛选外的真实目标')
-    expect(row).not.toHaveTextContent('目标：未知任务')
+    const row = await screen.findByRole('article', { name: '简洁项：仅子任务可见' })
+    await user.click(row)
+    const inspector = screen.getByRole('complementary', { name: '任务检查器：仅子任务可见' })
+    expect(within(inspector).getByRole('button', { name: '上级任务：筛选外的真实目标' })).toBeInTheDocument()
+    expect(inspector).not.toHaveTextContent('目标：未知任务')
   })
 
-  it('keeps a filtered-out incomplete predecessor jump working', async () => {
+  it('keeps a filtered-out incomplete predecessor jump working from read-only relations', async () => {
     const predecessor = makeTask({ id: 'predecessor', title: '筛选外前置', nextAction: '完成前置' })
     const successor = makeTask({ id: 'successor', title: '仅后续可见', nextAction: '开始后续' })
     getSnapshotMock.mockResolvedValue(snapshot(
@@ -146,10 +151,11 @@ describe('AgendaView', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    const row = await screen.findByRole('article', { name: '执行项：仅后续可见' })
-    const jump = within(row).getByRole('button', { name: '前置任务：筛选外前置' })
+    const row = await screen.findByRole('article', { name: '简洁项：仅后续可见' })
+    await user.click(row)
+    const jump = screen.getByRole('button', { name: '该任务依赖于：筛选外前置' })
     await user.click(jump)
-    expect(await screen.findByRole('region', { name: '编辑任务：筛选外前置' })).toBeInTheDocument()
+    expect(await screen.findByRole('complementary', { name: '任务检查器：筛选外前置' })).toBeInTheDocument()
   })
 
   it('uses a filtered-out done predecessor to keep its successor ready', async () => {
@@ -162,11 +168,11 @@ describe('AgendaView', () => {
     window.history.replaceState(null, '', '/?q=仅就绪后续可见')
     render(<App />)
 
-    const row = await screen.findByRole('article', { name: '执行项：仅就绪后续可见' })
-    expect(row).toHaveTextContent('可推进')
+    const row = await screen.findByRole('article', { name: '简洁项：仅就绪后续可见' })
+    expect(row).toHaveTextContent('状态：可推进')
     expect(row).not.toHaveTextContent('已阻塞')
-    expect(within(screen.getByRole('region', { name: '可推进工作' })).getByRole('article', {
-      name: '执行项：仅就绪后续可见',
+    expect(within(screen.getByRole('region', { name: '工作台清单' })).getByRole('article', {
+      name: '简洁项：仅就绪后续可见',
     })).toBe(row)
   })
 
@@ -177,7 +183,7 @@ describe('AgendaView', () => {
     window.history.replaceState(null, '', '/?q=筛选内可见任务&compare=compared&compare=visible')
     render(<App />)
 
-    await screen.findByRole('article', { name: '执行项：筛选内可见任务' })
+    await screen.findByRole('article', { name: '简洁项：筛选内可见任务' })
     const comparison = screen.getByRole('list', { name: '待比较任务' })
     expect(comparison).toHaveTextContent('筛选外已比较任务')
     expect(comparison).toHaveTextContent('筛选内可见任务')

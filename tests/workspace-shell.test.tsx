@@ -7,6 +7,7 @@ import App from '../src/web/App'
 import { executeCommand, getSnapshot } from '../src/web/api'
 import { useWorkspace, WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
 import { WORKSPACE_PREFERENCES_STORAGE_KEY } from '../src/web/workspace/preferences'
+import { resolveWorkspaceShortcut } from '../src/web/workspace/keyboard'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { makeTask } from './factories'
@@ -77,7 +78,7 @@ function WorkspaceProbe() {
       <output data-testid="workspace-state">{JSON.stringify(workspace.state)}</output>
       <output data-testid="preference-state">{JSON.stringify(workspace.preferences)}</output>
       {workspace.preferenceError && <p role="alert">{workspace.preferenceError}</p>}
-      <button type="button" onClick={() => workspace.setView('board')}>切换看板</button>
+      <button type="button" onClick={() => workspace.setView('gantt')}>切换甘特图</button>
       <button type="button" onClick={() => workspace.applySavedFilter('unmerged-mrs')}>应用未合入 MR</button>
       <button type="button" onClick={() => workspace.setTaskFocused('task-1', true)}>聚焦第一项</button>
       <button type="button" onClick={() => workspace.toggleCompareTask('task-1')}>比较第一项</button>
@@ -121,14 +122,33 @@ afterEach(() => {
   window.history.replaceState(null, '', '/')
 })
 
+describe('converged navigation shortcuts', () => {
+  const context = { comparisonOpen: false, inspectorOpen: false, activeAction: null } as const
+
+  it.each([
+    { key: '1', view: 'workspace' },
+    { key: '2', view: 'gantt' },
+    { key: '3', view: 'history' },
+  ] as const)('maps digit $key to the $view view', ({ key, view }) => {
+    expect(resolveWorkspaceShortcut(new KeyboardEvent('keydown', { key }), context))
+      .toEqual({ type: 'switch-view', view })
+  })
+
+  it('ignores the retired fourth and fifth digit shortcuts', () => {
+    for (const key of ['4', '5']) {
+      expect(resolveWorkspaceShortcut(new KeyboardEvent('keydown', { key }), context)).toBeNull()
+    }
+  })
+})
+
 describe('WorkspaceProvider', () => {
-  it('defaults to execution and keeps focus IDs in preferences rather than the URL', async () => {
+  it('defaults to workspace and keeps focus IDs in preferences rather than the URL', async () => {
     const storage = new MemoryStorage()
     const save = vi.spyOn(storage, 'setItem')
     const user = userEvent.setup()
     render(<WorkspaceProvider storage={storage}><WorkspaceProbe /></WorkspaceProvider>)
 
-    expect(readProbeState().view).toBe('execution')
+    expect(readProbeState().view).toBe('workspace')
     expect(window.location.search).toBe('')
     await user.click(screen.getByRole('button', { name: '聚焦第一项' }))
 
@@ -147,7 +167,7 @@ describe('WorkspaceProvider', () => {
     })
 
     expect(readProbeState()).toEqual({
-      view: 'map',
+      view: 'workspace',
       search: 'MR-42',
       filter: {
         goalId: 'goal-1',
@@ -166,9 +186,10 @@ describe('WorkspaceProvider', () => {
       appliedFilterId: 'custom-1',
     })
 
-    await user.click(screen.getByRole('button', { name: '切换看板' }))
+    const beforeNavigation = readProbeState()
+    await user.click(screen.getByRole('button', { name: '切换甘特图' }))
     const navigated = parseWorkspaceUrl(window.location.href)
-    expect(navigated).toEqual({ ...readProbeState(), view: 'board' })
+    expect(navigated).toEqual({ ...beforeNavigation, view: 'gantt' })
     expect(navigated.compareSet).toEqual(['task-1', 'task-2'])
     expect(navigated.selectedTask).toBe('task-2')
     expect(navigated.activeAction).toBe('evidence')
@@ -209,13 +230,13 @@ describe('WorkspaceProvider', () => {
 })
 
 describe('responsive workspace shell and saved filters', () => {
-  it('uses execution as the default application view', async () => {
+  it('uses workspace as the default application view', async () => {
     getSnapshotMock.mockResolvedValue(snapshot())
     render(<App />)
 
-    expect(await screen.findByRole('heading', { name: '执行清单' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '执行清单' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.queryByRole('heading', { name: '任务地图' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '任务工作台' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '任务工作台' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.queryByRole('heading', { name: '执行清单' })).not.toBeInTheDocument()
   })
 
   it('exposes a labeled global workflow filter and writes it to workspace state', async () => {
@@ -235,16 +256,17 @@ describe('responsive workspace shell and saved filters', () => {
     expect(parseWorkspaceUrl(window.location.href).filter).toMatchObject({ templateId: 'development' })
   })
 
-  it('exposes all five views and keeps export/sync behind an accessible mobile disclosure', async () => {
+  it('exposes exactly three converged views and keeps export/sync behind an accessible mobile disclosure', async () => {
     getSnapshotMock.mockResolvedValue(snapshot())
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：0，共 1 项任务')
 
     const navigation = screen.getByRole('navigation', { name: '主导航' })
-    for (const label of ['执行清单', '看板', '任务地图', '甘特图', '修改历史']) {
+    for (const label of ['任务工作台', '甘特图', '修改历史']) {
       expect(within(navigation).getByRole('button', { name: label })).toBeVisible()
     }
+    expect(within(navigation).getAllByRole('button')).toHaveLength(3)
     expect(screen.getByRole('button', { name: '新建任务' })).toBeVisible()
     const disclosure = screen.getByRole('button', { name: '更多操作' })
     const actionsId = disclosure.getAttribute('aria-controls')
@@ -320,11 +342,11 @@ describe('responsive workspace shell and saved filters', () => {
     await screen.findByText('当前快照版本：0，共 1 项任务')
 
     currentScroll = 140
-    await user.click(screen.getByRole('button', { name: '看板' }))
+    await user.click(screen.getByRole('button', { name: '甘特图' }))
     currentScroll = 220
-    await user.click(screen.getByRole('button', { name: '任务地图' }))
+    await user.click(screen.getByRole('button', { name: '修改历史' }))
     currentScroll = 30
-    await user.click(screen.getByRole('button', { name: '看板' }))
+    await user.click(screen.getByRole('button', { name: '甘特图' }))
 
     expect(scrollTo).toHaveBeenCalledWith({ top: 220, left: 0, behavior: 'auto' })
   })
@@ -361,7 +383,7 @@ describe('workspace state feedback', () => {
     const noResults = screen.getByRole('status', { name: '没有匹配的任务' })
     await user.click(within(noResults).getByRole('button', { name: '清除搜索和筛选' }))
     expect(screen.queryByText('没有匹配的任务')).not.toBeInTheDocument()
-    expect(screen.getByRole('article', { name: '执行项：可搜索任务' })).toBeInTheDocument()
+    expect(screen.getByRole('article', { name: '简洁项：可搜索任务' })).toBeInTheDocument()
   })
 
   it('keeps old data visible after a refresh failure and reports stale data explicitly', async () => {
@@ -370,14 +392,14 @@ describe('workspace state feedback', () => {
       .mockRejectedValueOnce(new Error('网络连接中断'))
     const user = userEvent.setup()
     render(<App />)
-    await screen.findByRole('article', { name: '执行项：不能丢掉的旧任务' })
+    await screen.findByRole('article', { name: '简洁项：不能丢掉的旧任务' })
 
     await user.click(screen.getByRole('button', { name: '更多操作' }))
     await user.click(screen.getByRole('button', { name: '立即同步' }))
 
     expect(await screen.findByText('刷新失败，显示旧数据')).toBeInTheDocument()
     expect(screen.getByText('网络连接中断')).toBeInTheDocument()
-    expect(screen.getByRole('article', { name: '执行项：不能丢掉的旧任务' })).toBeInTheDocument()
+    expect(screen.getByRole('article', { name: '简洁项：不能丢掉的旧任务' })).toBeInTheDocument()
     expect(screen.queryByText('工作区为空')).not.toBeInTheDocument()
   })
 
@@ -387,7 +409,7 @@ describe('workspace state feedback', () => {
     render(<App />)
 
     expect(await screen.findByText('当前离线')).toBeInTheDocument()
-    expect(screen.getByRole('article', { name: '执行项：离线仍可查看' })).toBeInTheDocument()
+    expect(screen.getByRole('article', { name: '简洁项：离线仍可查看' })).toBeInTheDocument()
 
     online = true
     fireEvent(window, new Event('online'))
@@ -400,7 +422,9 @@ describe('workspace state feedback', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: '查看详情：待编辑任务' }))
+    const row = await screen.findByRole('article', { name: '简洁项：待编辑任务' })
+    await user.click(row)
+    await user.click(screen.getByRole('button', { name: '编辑详情' }))
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
     await user.type(title, '尚未保存的标题')

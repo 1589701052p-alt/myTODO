@@ -197,7 +197,7 @@ describe('workspace preferences', () => {
     const saved = withCustom.savedFilters.find((filter) => filter.id === 'custom-1')!
     const current = {
       ...DEFAULT_WORKSPACE_VIEW_STATE,
-      view: 'board' as const,
+      view: 'workspace' as const,
       selectedTask: 'task-9',
       compareSet: ['task-8', 'task-9'],
       inspector: true,

@@ -97,6 +97,24 @@ function toggle(title: string, expanded: boolean) {
   return screen.getByRole('button', { name: `${expanded ? '折叠' : '展开'}目标：${title}` })
 }
 
+function graphNode(taskId: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-graph-node="${taskId}"]`)
+}
+
+function conciseRow(taskId: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`.concise-row[data-task-id="${taskId}"]`)
+}
+
+async function openConciseEditor(user: ReturnType<typeof userEvent.setup>, title: string): Promise<HTMLElement> {
+  const row = screen.getByRole('article', { name: `简洁项：${title}` })
+  row.focus()
+  await user.keyboard('{Enter}')
+  if (!screen.queryByLabelText('任务标题')) {
+    await user.click(screen.getByRole('button', { name: '编辑详情' }))
+  }
+  return row
+}
+
 beforeEach(() => {
   getSnapshotMock.mockReset()
   executeCommandMock.mockReset()
@@ -350,50 +368,49 @@ describe('collapsible goal map', () => {
   })
 })
 
-describe('goal map workspace integration', () => {
-  it('finds MR and external-reference matches beneath collapsed ancestors using the full snapshot', async () => {
+describe('workspace graph and concise-list integration', () => {
+  it('finds MR and external-reference matches in both workspace panes', async () => {
     const { input } = searchFixture()
     getSnapshotMock.mockResolvedValue(input)
-    window.history.replaceState(null, '', '/?view=map')
+    window.history.replaceState(null, '', '/')
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：8，共 5 项任务')
 
     await user.type(screen.getByLabelText('搜索任务'), 'MR-581')
-    expect(await screen.findByRole('listitem', { name: '任务：支付接口' })).toBeVisible()
-    expect(toggle('支付交付目标', true)).toHaveAttribute('aria-expanded', 'true')
-    expect(toggle('支付接口组', true)).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.queryByRole('listitem', { name: '任务：订单接口' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('listitem', { name: '任务：无关目标' })).not.toBeInTheDocument()
-    expect(screen.getByRole('note', { name: '筛选上下文：支付交付目标' })).toBeVisible()
-    expect(screen.queryByRole('region', { name: '目标汇总：支付交付目标' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: '目标汇总：支付接口组' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('article', { name: '简洁项：支付接口' })).toBeInTheDocument()
+    expect(graphNode('search-mr')).toBeInTheDocument()
+    expect(graphNode('search-external')).toBeNull()
+    expect(screen.queryByRole('article', { name: '简洁项：订单接口' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('article', { name: '简洁项：无关目标' })).not.toBeInTheDocument()
 
     await user.clear(screen.getByLabelText('搜索任务'))
     await user.type(screen.getByLabelText('搜索任务'), 'REPO-ORDER-77')
-    expect(await screen.findByRole('listitem', { name: '任务：订单接口' })).toBeVisible()
-    expect(screen.queryByRole('listitem', { name: '任务：支付接口' })).not.toBeInTheDocument()
-    expect(toggle('支付接口组', true)).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByRole('article', { name: '简洁项：订单接口' })).toBeInTheDocument()
+    expect(graphNode('search-external')).toBeInTheDocument()
+    expect(screen.queryByRole('article', { name: '简洁项：支付接口' })).not.toBeInTheDocument()
   })
 
-  it('hides discarded tasks by default and reveals them through the include-completed filter', async () => {
+  it('hides discarded tasks by default and reveals them through the include-completed filter in both panes', async () => {
     const visible = task({ id: 'map-visible', title: '可见任务', order: 0 })
     const discarded = task({ id: 'map-discarded', title: '废弃任务', order: 1, lifecycle: 'discarded' })
     getSnapshotMock.mockResolvedValue(snapshot([visible, discarded]))
-    window.history.replaceState(null, '', '/?view=map')
+    window.history.replaceState(null, '', '/')
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：8，共 2 项任务')
 
-    expect(screen.getByRole('listitem', { name: '任务：可见任务' })).toBeVisible()
-    expect(screen.queryByRole('listitem', { name: '任务：废弃任务' })).not.toBeInTheDocument()
+    expect(conciseRow('map-visible')).toBeInTheDocument()
+    expect(conciseRow('map-discarded')).toBeNull()
+    expect(graphNode('map-discarded')).toBeNull()
 
     await user.click(screen.getByText('更多筛选'))
     await user.click(screen.getByRole('checkbox', { name: '包含已完成、已废弃和归档' }))
-    expect(await screen.findByRole('listitem', { name: '任务：废弃任务' })).toBeVisible()
+    await waitFor(() => expect(conciseRow('map-discarded')).toBeInTheDocument())
+    expect(graphNode('map-discarded')).toBeInTheDocument()
   })
 
-  it('reveals shared collapsed ancestors after accepted selection changes between siblings', async () => {
+  it('traces sibling selection in both workspace panes', async () => {
     const goal = task({ id: 'shared-goal', title: '共享目标', order: 0 })
     const branch = task({ id: 'shared-branch', parentId: goal.id, title: '共享分支', order: 0 })
     const siblingA = task({ id: 'sibling-a', parentId: branch.id, title: '兄弟甲', order: 0 })
@@ -405,25 +422,22 @@ describe('goal map workspace integration', () => {
     )
     getSnapshotMock.mockResolvedValue(input)
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-    window.history.replaceState(null, '', '/?view=map&selected=sibling-a')
+    window.history.replaceState(null, '', '/?selected=sibling-a')
     const user = userEvent.setup()
     render(<App />)
-    await screen.findByRole('listitem', { name: '任务：兄弟甲' })
+    await screen.findByRole('region', { name: '工作台清单' })
 
-    await user.click(toggle('共享分支', true))
-    await user.click(toggle('共享目标', true))
-    expect(screen.getByRole('button', { name: /目标：共享目标/ })).toHaveAttribute('aria-expanded', 'false')
-    await user.click(screen.getByRole('button', { name: '打开已确认依赖：兄弟乙' }))
+    expect(graphNode('sibling-a')).toHaveClass('is-selected')
+    expect(conciseRow('sibling-a')).toHaveClass('is-selected')
+    await user.click(screen.getByRole('button', { name: /图节点：兄弟乙/ }))
 
-    expect(await screen.findByRole('complementary', { name: '任务检查器：兄弟乙' })).toBeInTheDocument()
-    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'sibling-b' })
-    expect(screen.getByRole('button', { name: /目标：共享目标/ })).toHaveAttribute('aria-expanded', 'true')
-    expect(toggle('共享分支', true)).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('listitem', { name: '任务：兄弟乙' })).toBeVisible()
-    expect(screen.getByRole('button', { name: '查看任务：兄弟乙' })).toHaveAttribute('aria-current', 'true')
+    await waitFor(() => expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'sibling-b' }))
+    expect(graphNode('sibling-b')).toHaveClass('is-selected')
+    expect(conciseRow('sibling-b')).toHaveClass('is-selected')
+    expect(graphNode('sibling-a')).not.toHaveClass('is-selected')
   })
 
-  it('jumps to titled dependencies, opens the real target path, and preserves expansion and selection across views', async () => {
+  it('jumps through graph relations, opens the real target, and preserves selection across converged views', async () => {
     const goalA = task({ id: 'goal-a', title: '目标甲', order: 0 })
     const successor = task({ id: 'successor', parentId: goalA.id, title: '受阻接口 MR', order: 0 })
     const goalB = task({ id: 'goal-b', title: '目标乙', order: 1 })
@@ -439,62 +453,55 @@ describe('goal map workspace integration', () => {
     )
     getSnapshotMock.mockResolvedValue(input)
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-    window.history.replaceState(null, '', '/?view=map&selected=successor')
+    window.history.replaceState(null, '', '/?selected=successor')
     const user = userEvent.setup()
-    const { container } = render(<App />)
-    await screen.findByRole('listitem', { name: '任务：受阻接口 MR' })
-    await user.click(screen.getByRole('button', { name: '查看任务：受阻接口 MR' }))
-    expect(await screen.findByRole('complementary', { name: '任务检查器：受阻接口 MR' })).toBeInTheDocument()
+    render(<App />)
+    await screen.findByRole('region', { name: '工作台清单' })
 
-    const confirmed = screen.getByRole('button', { name: '打开已确认依赖：鉴权前置 MR' })
-    expect(screen.getByRole('button', { name: '打开 AI 建议依赖：体验设计建议' })).toBeInTheDocument()
-    expect(toggle('目标乙', false)).toHaveAttribute('aria-expanded', 'false')
-    await user.click(confirmed)
-
+    expect(screen.getByRole('button', { name: '该任务依赖于：鉴权前置 MR' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'AI 建议前置任务：体验设计建议（不阻塞）' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '打开阻塞前置：鉴权前置 MR' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '该任务依赖于：鉴权前置 MR' }))
+    await waitFor(() => expect(graphNode('predecessor')).toHaveClass('is-selected'))
+    await user.click(screen.getByRole('button', { name: '打开所选任务详情' }))
     expect(await screen.findByRole('complementary', { name: '任务检查器：鉴权前置 MR' })).toBeInTheDocument()
-    expect(toggle('目标乙', true)).toHaveAttribute('aria-expanded', 'true')
-    expect(toggle('鉴权组', true)).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('button', { name: '查看任务：鉴权前置 MR' })).toHaveAttribute('aria-current', 'true')
-    expect(container.querySelectorAll('[data-task-id="predecessor"]')).toHaveLength(1)
-    expect(container).not.toHaveTextContent('confirmed-relation')
 
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: '查看任务：受阻接口 MR' })).toHaveFocus())
-    await user.click(toggle('目标甲', true))
-    expect(toggle('目标甲', false)).toHaveAttribute('aria-expanded', 'false')
-    await user.click(screen.getByRole('button', { name: '看板' }))
-    await user.click(screen.getByRole('button', { name: '任务地图' }))
-
-    expect(toggle('目标甲', false)).toHaveAttribute('aria-expanded', 'false')
-    expect(toggle('目标乙', true)).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('button', { name: '查看任务：鉴权前置 MR' })).toHaveAttribute('aria-current', 'true')
-    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ view: 'map', selectedTask: 'predecessor' })
+    await user.keyboard('2')
+    expect(parseWorkspaceUrl(window.location.href).view).toBe('gantt')
+    await user.keyboard('1')
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ view: 'workspace', selectedTask: 'predecessor' })
+    expect(graphNode('predecessor')).toHaveClass('is-selected')
   })
 
-  it('uses the existing dirty-selection guard and restores focus to map entry controls', async () => {
+  it('uses the existing dirty-selection guard and restores focus to the originating concise row', async () => {
     const first = task({ id: 'map-a', title: '地图任务甲', order: 0 })
     const second = task({ id: 'map-b', title: '地图任务乙', order: 1 })
     getSnapshotMock.mockResolvedValue(snapshot([first, second]))
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-    window.history.replaceState(null, '', '/?view=map')
+    window.history.replaceState(null, '', '/')
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：8，共 2 项任务')
 
-    await user.click(screen.getByRole('button', { name: '查看任务：地图任务甲' }))
+    const originRow = await openConciseEditor(user, '地图任务甲')
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
     await user.type(title, '尚未保存的地图任务甲')
-    await user.click(screen.getByRole('button', { name: '查看任务：地图任务乙' }))
+    const targetRow = screen.getByRole('article', { name: '简洁项：地图任务乙' })
+    await user.click(targetRow)
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(title).toHaveValue('尚未保存的地图任务甲')
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'map-a', activeAction: 'details' })
 
     confirm.mockReturnValue(true)
-    await user.click(screen.getByRole('button', { name: '查看任务：地图任务乙' }))
+    await user.click(targetRow)
+    if (!screen.queryByLabelText('任务标题')) {
+      await user.click(screen.getByRole('button', { name: '编辑详情' }))
+    }
     expect(await screen.findByLabelText('任务标题')).toHaveValue('地图任务乙')
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: '查看任务：地图任务甲' })).toHaveFocus())
+    await waitFor(() => expect(originRow).toHaveFocus())
   })
 })

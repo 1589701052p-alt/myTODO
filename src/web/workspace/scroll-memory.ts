@@ -1,6 +1,7 @@
-import type { WorkspaceView } from './types'
+import { WORKSPACE_VIEWS, type WorkspaceView } from './types'
 
 export const WORKSPACE_SCROLL_STORAGE_KEY = 'local-workbench.workspace-scroll.v1'
+const WORKSPACE_VIEW_IDS: ReadonlySet<string> = new Set(WORKSPACE_VIEWS)
 
 export interface ScrollOffset {
   top: number
@@ -53,7 +54,7 @@ export function loadScrollMemory(storage?: Storage | null): WorkspaceScrollMemor
     if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.views)) return emptyMemory()
     const result = emptyMemory()
     for (const [view, value] of Object.entries(parsed.views)) {
-      if (!['execution', 'board', 'map', 'gantt', 'history', 'workspace'].includes(view) || !isRecord(value)) continue
+      if (!WORKSPACE_VIEW_IDS.has(view) || !isRecord(value)) continue
       const windowOffset = offset(value.window)
       if (!windowOffset || !isRecord(value.scrollers)) continue
       const scrollers: Record<string, ScrollOffset> = {}

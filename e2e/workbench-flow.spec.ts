@@ -121,6 +121,8 @@ async function tabUntil(page: Page, selector: string, maximum = 40): Promise<voi
   throw new Error(`Keyboard focus did not reach ${selector} within ${maximum} Tab stops`)
 }
 
+type ConvergedView = 'workspace' | 'gantt' | 'history'
+
 interface RealSceneMeasurement {
   view: string
   selected: string | null
@@ -135,7 +137,7 @@ async function measureRealScene(page: Page): Promise<RealSceneMeasurement> {
   return page.evaluate(() => {
     const url = new URL(window.location.href)
     return {
-      view: url.searchParams.get('view') ?? 'execution',
+      view: url.searchParams.get('view') ?? 'workspace',
       selected: url.searchParams.get('selected'),
       search: url.searchParams.get('q') ?? '',
       compare: url.searchParams.getAll('compare'),
@@ -149,7 +151,7 @@ async function measureRealScene(page: Page): Promise<RealSceneMeasurement> {
   })
 }
 
-async function expectRealContextIdentity(page: Page, view: 'execution' | 'board' | 'map' | 'gantt'): Promise<RealSceneMeasurement> {
+async function expectRealContextIdentity(page: Page, view: ConvergedView): Promise<RealSceneMeasurement> {
   await expect.poll(async () => (await measureRealScene(page)).view).toBe(view)
   const scene = await measureRealScene(page)
   expect(scene.selected).toBe('keyboard-mr-1')
@@ -215,7 +217,7 @@ async function scrollInternalWithKeyboard(page: Page, selector: string): Promise
 }
 
 async function expectRealSceneRestored(page: Page, expected: RealSceneMeasurement): Promise<RealSceneMeasurement> {
-  const view = expected.view as 'execution' | 'board' | 'map' | 'gantt'
+  const view = expected.view as ConvergedView
   await expectRealContextIdentity(page, view)
   await expect.poll(async () => (await measureRealScene(page)).window).toEqual(expected.window)
   for (const [name, offset] of Object.entries(expected.scrollers)) {
@@ -284,12 +286,7 @@ test.describe('real SQLite browser acceptance', () => {
     expect(initiallyBlocked.blockingDependencyIds).toEqual([confirmedDependency!.id])
     expect(initiallyBlocked.blockingDependencyIds).not.toContain(suggestedDependency!.id)
 
-    await page.goto('/?view=board')
-    const mr1Card = page.locator(`.board-card[data-task-id="${mr1.id}"]`)
-    await expect(mr1Card).toBeVisible()
-    const stageResponse = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
-    await mr1Card.getByRole('combobox', { name: `调整阶段：${mr1Title}` }).selectOption('implement')
-    expect((await stageResponse).ok()).toBe(true)
+    await reportStage(page, mr1.id, 'implement', '真实阶段推进至实现')
     expect(taskByTitle(await snapshot(request), mr1Title).stageId).toBe('implement')
 
     await page.goto(`/?selected=${mr2.id}&inspector=1&action=waiting`)
@@ -303,36 +300,39 @@ test.describe('real SQLite browser acceptance', () => {
     })
 
     await page.goto('/')
-    await expect(page.locator(`.execution-row[data-task-id="${mr1.id}"]`)).toContainText('可推进')
-    await expect(page.locator(`.execution-row[data-task-id="${mr2.id}"]`)).toContainText('等待中')
-    await expect(page.locator(`.execution-row[data-task-id="${mr2.id}"]`)).toContainText('下次跟进：2026-11-21')
-    await expect(page.locator(`.execution-row[data-task-id="${mr3.id}"]`)).toContainText('已阻塞')
-    await expect(page.locator(`.execution-row[data-task-id="${mr3.id}"]`)).toContainText(`前置任务：${mr2Title}`)
-    await expect(page.locator(`.execution-row[data-task-id="${mr3.id}"]`)).not.toContainText(`前置任务：${mr1Title}`)
-    await expect(page.locator(`.execution-row[data-task-id="${mr3.id}"]`)).not.toContainText(mr1Title)
-    await page.getByRole('region', { name: '等待与受阻工作' }).locator('summary').click()
-    await expect(page.locator(`.execution-row[data-task-id="${mr2.id}"]`)).toBeVisible()
-    await capture(page, testInfo, '01-real-execution-ready-waiting-blocked-1440x900.png')
+    const mr1Row = page.locator(`.concise-row[data-task-id="${mr1.id}"]`)
+    const mr2Row = page.locator(`.concise-row[data-task-id="${mr2.id}"]`)
+    const mr3Row = page.locator(`.concise-row[data-task-id="${mr3.id}"]`)
+    await expect(mr1Row).toContainText('状态：可推进')
+    await expect(mr2Row).toContainText('状态：等待中')
+    await expect(mr3Row).toContainText('状态：已阻塞')
+    await page.locator('.concise-chip').filter({ hasText: '等待' }).click()
+    await expect(mr2Row).toBeVisible()
+    await page.locator('.concise-chip').filter({ hasText: '需要处理' }).click()
+    await expect(mr3Row).toBeVisible()
+    await page.locator('.concise-chip').filter({ hasText: '全部' }).click()
+    await capture(page, testInfo, '01-real-workspace-ready-waiting-blocked-1440x900.png')
 
+    await page.goto(`/?selected=${mr2.id}&inspector=1`)
+    await expect(page.locator('.inspector-waiting-fact')).toContainText('下次跟进：2026-11-21')
     await page.goto(`/?selected=${parent.id}&inspector=1`)
     await expect(page.locator('.inspector-child-summary')).toHaveText('子项实际进展：0/3 项完成；1 项可推进，1 项等待，1 项阻塞。')
-    await capture(page, testInfo, '02-real-parent-rollup-inspector-1440x900.png')
+    await capture(page, testInfo, '02-real-inspector-child-summary-1440x900.png')
 
-    await page.goto('/?view=board')
-    const acceptanceColumn = page.getByRole('region', { name: '开发流程：待验收', exact: true })
-    const implementColumn = page.getByRole('region', { name: '开发流程：实现', exact: true })
-    await expect(acceptanceColumn.locator(`.board-card[data-task-id="${mr3.id}"]`)).toHaveCount(1)
-    await expect(implementColumn.locator(`.board-card[data-task-id="${mr3.id}"]`)).toHaveCount(0)
-    await expect(page.locator(`.board-card[data-task-id="${parent.id}"]`)).toHaveCount(0)
-    await expect(page.locator(`.parent-rollup[data-rollup-task-id="${parent.id}"]`)).toHaveCount(1)
-    await capture(page, testInfo, '03-real-board-parent-implement-child-acceptance-1440x900.png')
+    await page.goto('/')
+    await expect(page.getByRole('region', { name: '工作台依赖图' })).toBeVisible()
+    await expect(page.getByRole('region', { name: '工作台清单' })).toBeVisible()
+    await expect(mr3Row).toHaveCount(1)
+    await expect(page.locator(`[data-graph-node="${parent.id}"]`)).toHaveCount(1)
+    await expect(page.locator(`[data-graph-node="${mr3.id}"]`)).toHaveCount(1)
+    await capture(page, testInfo, '03-real-workspace-graph-parent-child-1440x900.png')
 
-    await page.goto('/?view=map')
-    await page.getByRole('button', { name: `折叠目标：${parentTitle}`, exact: true }).click()
-    await expect(page.getByRole('region', { name: `目标汇总：${parentTitle}` })).toContainText('可推进 1')
-    await expect(page.getByRole('region', { name: `目标汇总：${parentTitle}` })).toContainText('等待中 1')
-    await expect(page.getByRole('region', { name: `目标汇总：${parentTitle}` })).toContainText('已阻塞 1')
-    await capture(page, testInfo, '04-real-map-rollup-1440x900.png')
+    await page.goto(`/?selected=${mr3.id}`)
+    await expect(page.locator(`[data-graph-node="${mr3.id}"]`)).toHaveClass(/is-selected/)
+    await expect(page.locator(`.concise-row[data-task-id="${mr3.id}"]`)).toHaveClass(/is-selected/)
+    await expect(page.locator('.dependency-graph-blockers')).toContainText(mr2Title)
+    await expect(page.locator('.dependency-graph-blockers')).not.toContainText(mr1Title)
+    await capture(page, testInfo, '04-real-workspace-blocker-trace-1440x900.png')
 
     await page.goto('/?view=gantt')
     await expect(page.locator('.gantt-view')).toBeVisible()
@@ -391,9 +391,12 @@ test.describe('real SQLite browser acceptance', () => {
     await page.reload()
     await expect(page.locator('.inspector-latest-evidence')).toContainText('CI 构建 #901（UTC 严格证据）')
     await page.goto('/')
-    await expect(page.locator(`.execution-row[data-task-id="${mr1.id}"] .execution-evidence-cell`)).toContainText('CI 构建 #901（UTC 严格证据）')
-    await page.goto(`/?selected=${parent.id}&inspector=1`)
+    await expect(page.locator(`.concise-row[data-task-id="${mr1.id}"] .concise-next-action`))
+      .toContainText('用严格 UTC 证据完成鉴权回归，再进入检视与返工闭环')
+    await page.goto(`/?selected=${mr1.id}&inspector=1`)
     await expect(page.locator('.inspector-latest-evidence')).toContainText('CI 构建 #901（UTC 严格证据）')
+    await page.goto(`/?selected=${parent.id}&inspector=1`)
+    await expect(page.locator('.inspector-child-summary')).toContainText('子项实际进展')
     const persistedEvidence = (await snapshot(request)).progressEntries.find((entry) => entry.id === strictEvidence?.id)
     expect(persistedEvidence).toEqual(strictEvidence)
 
@@ -429,10 +432,10 @@ test.describe('real SQLite browser acceptance', () => {
     await page.getByRole('button', { name: '确认完成', exact: true }).click()
     await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
     await expect(page.getByText('任务已由所有者确认完成')).toBeVisible()
-    await page.goto('/')
-    await expect(page.locator(`.execution-row[data-task-id="${mr3.id}"]`)).toContainText('可推进')
-    await expect(page.locator(`.execution-row[data-task-id="${mr3.id}"]`)).not.toContainText(`前置任务：${mr1Title}`)
-    await expect(page.locator(`.execution-row[data-task-id="${mr3.id}"]`)).not.toContainText(`前置任务：${mr2Title}`)
+    await page.goto(`/?selected=${mr3.id}&inspector=1`)
+    await expect(page.locator('.inspector-status-line')).toContainText('可推进')
+    await expect(page.locator('.dependency-graph-blockers')).toHaveCount(0)
+    await expect(page.locator('.inspector-availability-reasons')).toHaveCount(0)
     const unblockedSnapshot = await snapshot(request)
     expect(taskByTitle(unblockedSnapshot, mr1Title).lifecycle).toBe('active')
     expect(taskByTitle(unblockedSnapshot, mr2Title).lifecycle).toBe('done')
@@ -468,11 +471,10 @@ test.describe('real SQLite browser acceptance', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/')
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-    await capture(page, testInfo, '08-real-execution-mobile-390x844.png')
+    await capture(page, testInfo, '08-real-workspace-mobile-390x844.png')
     for (const [view, name] of [
-      ['board', '09-real-board-mobile-390x844.png'],
-      ['map', '10-real-map-mobile-390x844.png'],
-      ['gantt', '11-real-gantt-mobile-390x844.png'],
+      ['gantt', '09-real-gantt-mobile-390x844.png'],
+      ['history', '10-real-history-mobile-390x844.png'],
     ] as const) {
       await page.goto(`/?view=${view}`)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
@@ -482,7 +484,7 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(page.getByRole('dialog', { name: `任务检查器：${mr3Title}` })).toBeVisible()
     await expect(page.locator('.inspector-relations')).toContainText('AI 建议')
     await expect(page.locator('.inspector-relations')).toContainText(mr1Title)
-    await capture(page, testInfo, '12-real-inspector-mobile-390x844.png', false)
+    await capture(page, testInfo, '11-real-inspector-mobile-390x844.png', false)
     await page.getByRole('button', { name: '关闭任务检查器', exact: true }).click()
     await page.goto(`/?compare=${mr1.id}&compare=${mr2.id}&compare=${mr3.id}`)
     await page.getByRole('button', { name: '打开比较（3 项）', exact: true }).click()
@@ -550,6 +552,13 @@ test.describe('real SQLite browser acceptance', () => {
       { type: 'task.create', input: { id: 'keyboard-mr-2', title: 'MR !912：键盘权限检视', templateId: 'development', nextAction: '核对权限意见', plannedStart: '2026-11-20', plannedEnd: '2026-12-23', externalRefs: [{ kind: 'merge-request', label: 'MR !912', externalId: '!912' }] } },
       { type: 'task.create', input: { id: 'keyboard-mr-3', title: 'MR !913：键盘联调', templateId: 'development', nextAction: '联调受保护接口', plannedStart: '2026-11-19', plannedEnd: '2026-12-24', externalRefs: [{ kind: 'merge-request', label: 'MR !913', externalId: '!913' }] } },
     ], '真实键盘验收种子')
+    for (let index = 0; index < 12; index += 1) {
+      await command(request, [{
+        type: 'task.update',
+        taskId: `keyboard-mr-${index % 3 + 1}`,
+        patch: { description: `真实历史视图滚动种子 ${index + 1}` },
+      }], `真实历史视图滚动种子 ${index + 1}`)
+    }
     const browserCommands: Operation[][] = []
     page.on('request', (request) => {
       if (request.url().endsWith('/api/commands') && request.method() === 'POST') {
@@ -558,16 +567,23 @@ test.describe('real SQLite browser acceptance', () => {
     })
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/')
-    await expect(page.locator('.execution-row')).toHaveCount(3)
+    await expect(page.locator('.concise-row')).toHaveCount(3)
     await page.keyboard.press('/')
     await expect(page.getByLabel('搜索任务')).toBeFocused()
     await page.keyboard.type('MR !911')
-    await expect(page.locator('.execution-row')).toHaveCount(1)
+    await expect(page.locator('.concise-row')).toHaveCount(1)
     await page.keyboard.press('Tab')
     await page.keyboard.press('j')
-    const origin = page.locator('.execution-row[data-task-id="keyboard-mr-1"]')
+    const origin = page.locator('.concise-row[data-task-id="keyboard-mr-1"]')
     await expect(origin).toBeFocused()
     await page.keyboard.press('Enter')
+    await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
+    const edit = page.getByRole('button', { name: '编辑详情', exact: true })
+    if (await edit.getAttribute('aria-pressed') !== 'true') {
+      await edit.focus()
+      await page.keyboard.press('Enter')
+    }
+    await page.getByLabel('任务标题').focus()
     await expect(page.getByLabel('任务标题')).toBeFocused()
     for (let index = 0; index < 2; index += 1) await page.keyboard.press('Tab')
     const nextAction = page.getByRole('textbox', { name: '下一行动', exact: true })
@@ -606,10 +622,10 @@ test.describe('real SQLite browser acceptance', () => {
       await page.keyboard.press('/')
       await page.keyboard.press('Control+a')
       await page.keyboard.type(query)
-      await expect(page.locator('.execution-row')).toHaveCount(1)
+      await expect(page.locator('.concise-row')).toHaveCount(1)
       await page.keyboard.press('Tab')
       await page.keyboard.press('j')
-      await expect(page.locator(`.execution-row[data-task-id="${taskId}"]`)).toBeFocused()
+      await expect(page.locator(`.concise-row[data-task-id="${taskId}"]`)).toBeFocused()
       await page.keyboard.press('x')
     }
     expect(new URL(page.url()).searchParams.getAll('compare')).toEqual(['keyboard-mr-1', 'keyboard-mr-2', 'keyboard-mr-3'])
@@ -628,42 +644,35 @@ test.describe('real SQLite browser acceptance', () => {
     await page.keyboard.press('Tab')
     await page.setViewportSize({ width: 900, height: 420 })
     const contextViews = [
-      { key: '1', view: 'execution', selector: '.agenda-view' },
-      { key: '2', view: 'board', selector: '.board-view' },
-      { key: '3', view: 'map', selector: '.task-map-view' },
-      { key: '4', view: 'gantt', selector: '.gantt-view' },
+      { key: '1', view: 'workspace', selector: '.workspace-view-layout' },
+      { key: '2', view: 'gantt', selector: '.gantt-view' },
+      { key: '3', view: 'history', selector: '.history-panel' },
     ] as const
-    const established = {} as Record<(typeof contextViews)[number]['view'], RealSceneMeasurement>
+    const established = {} as Record<ConvergedView, RealSceneMeasurement>
     for (const { key, view, selector } of contextViews) {
       await page.keyboard.press(key)
       await expect(page.locator(selector)).toBeVisible()
       await expectRealContextIdentity(page, view)
-      if (view === 'board') {
-        await page.locator('.board-empty-toggle').click()
-        await scrollInternalWithKeyboard(page, '.board-stages[data-workspace-scroller="board-stages:development"]')
-      }
       if (view === 'gantt') await scrollInternalWithKeyboard(page, '.gantt-planning-scroll')
       await scrollWindowWithKeyboard(page)
       const scene = await expectRealContextIdentity(page, view)
       expect(scene.window.top).toBeGreaterThan(0)
-      if (view === 'board') expect(scene.scrollers['board-stages:development'].left).toBeGreaterThan(0)
       if (view === 'gantt') expect(scene.scrollers['gantt-planning'].left).toBeGreaterThan(0)
       established[view] = scene
     }
 
-    const stabilized = {} as Record<(typeof contextViews)[number]['view'], RealSceneMeasurement>
+    const stabilized = {} as Record<ConvergedView, RealSceneMeasurement>
     for (const { key, view, selector } of contextViews) {
       await page.keyboard.press(key)
       await expect(page.locator(selector)).toBeVisible()
       await settleRealScroll(page)
       const scene = await expectRealContextIdentity(page, view)
       expect(scene.window.top).toBeGreaterThan(0)
-      if (view === 'board') expect(scene.scrollers['board-stages:development'].left).toBeGreaterThan(0)
       if (view === 'gantt') expect(scene.scrollers['gantt-planning'].left).toBeGreaterThan(0)
       stabilized[view] = scene
     }
 
-    const restored = {} as Record<(typeof contextViews)[number]['view'], RealSceneMeasurement>
+    const restored = {} as Record<ConvergedView, RealSceneMeasurement>
     for (const { key, view, selector } of [...contextViews].reverse()) {
       await page.keyboard.press(key)
       await expect(page.locator(selector)).toBeVisible()
@@ -671,7 +680,7 @@ test.describe('real SQLite browser acceptance', () => {
       await capture(page, testInfo, `15b-real-${view}-context-restored-900x420.png`, false)
     }
 
-    await page.keyboard.press('4')
+    await page.keyboard.press('2')
     await expect(page.locator('.gantt-view')).toBeVisible()
     await expectRealSceneRestored(page, stabilized.gantt)
     await page.reload()
@@ -679,10 +688,10 @@ test.describe('real SQLite browser acceptance', () => {
     const refreshed = await expectRealSceneRestored(page, stabilized.gantt)
     await capture(page, testInfo, '15c-real-gantt-context-refreshed-900x420.png', false)
     await page.goBack()
-    await expect(page.locator('.agenda-view')).toBeVisible()
-    const back = await expectRealSceneRestored(page, stabilized.execution)
-    await capture(page, testInfo, '15d-real-execution-context-back-900x420.png', false)
-    await testInfo.attach('real-four-view-context-evidence', {
+    await expect(page.locator('.workspace-view-layout')).toBeVisible()
+    const back = await expectRealSceneRestored(page, stabilized.workspace)
+    await capture(page, testInfo, '15d-real-workspace-context-back-900x420.png', false)
+    await testInfo.attach('real-three-view-context-evidence', {
       body: JSON.stringify({ established, stabilized, restored, refreshed, back }, null, 2),
       contentType: 'application/json',
     })
@@ -702,19 +711,19 @@ test.describe('real SQLite browser acceptance', () => {
       input: { id: 'read-recovery-task', title: 'MR !919：旧数据与离线恢复', templateId: 'development', nextAction: '保留真实旧数据', plannedStart: '2026-11-19', plannedEnd: '2026-11-22' },
     }], '真实读取恢复种子')
     await page.goto('/')
-    await expect(page.locator('.execution-row[data-task-id="read-recovery-task"]')).toBeVisible()
+    await expect(page.locator('.concise-row[data-task-id="read-recovery-task"]')).toBeVisible()
     await page.route('**/api/snapshot', async (route) => {
       await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: '模拟刷新故障，保留旧数据' }) })
     })
     await page.getByRole('button', { name: '立即同步', exact: true }).click()
     await expect(page.getByRole('alert', { name: '刷新失败，显示旧数据' })).toContainText('模拟刷新故障，保留旧数据')
-    await expect(page.locator('.execution-row[data-task-id="read-recovery-task"]')).toContainText('保留真实旧数据')
+    await expect(page.locator('.concise-row[data-task-id="read-recovery-task"]')).toContainText('保留真实旧数据')
     await capture(page, testInfo, '16-real-stale-data-1440x900.png')
 
     await page.unroute('**/api/snapshot')
     await page.context().setOffline(true)
     await expect(page.getByRole('status', { name: '当前离线' })).toBeVisible()
-    await expect(page.locator('.execution-row[data-task-id="read-recovery-task"]')).toBeVisible()
+    await expect(page.locator('.concise-row[data-task-id="read-recovery-task"]')).toBeVisible()
     await capture(page, testInfo, '17-real-offline-1440x900.png')
     await page.context().setOffline(false)
     await expect(page.getByRole('status', { name: '当前离线' })).toHaveCount(0)
@@ -786,9 +795,10 @@ test.describe('real SQLite browser acceptance', () => {
       if (request.url().endsWith('/api/commands') && request.method() === 'POST') browserCommandCount += 1
     })
     await page.getByRole('button', { name: '保存修改', exact: true }).click()
-    await expect(page.getByRole('status')).toHaveText('没有需要保存的修改')
+    const notice = page.locator('.inspector-notice')
+    await expect(notice).toHaveText('没有需要保存的修改')
     expect(browserCommandCount).toBe(0)
-    await page.getByRole('status').scrollIntoViewIfNeeded()
+    await notice.scrollIntoViewIfNeeded()
     await capture(page, testInfo, '20-real-no-change-1440x900.png')
 
     const title = page.getByLabel('任务标题')

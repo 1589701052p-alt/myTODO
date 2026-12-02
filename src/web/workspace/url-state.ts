@@ -38,8 +38,17 @@ function validAction(value: unknown): WorkspaceAction | null {
   return WORKSPACE_ACTIONS.includes(value as WorkspaceAction) ? value as WorkspaceAction : null
 }
 
+const LEGACY_VIEW_ALIASES: Record<string, WorkspaceView> = {
+  execution: 'workspace',
+  board: 'workspace',
+  map: 'workspace',
+}
+
 function validView(value: unknown): WorkspaceView {
-  return WORKSPACE_VIEWS.includes(value as WorkspaceView) ? value as WorkspaceView : 'execution'
+  const candidate = typeof value === 'string' ? LEGACY_VIEW_ALIASES[value] ?? value : value
+  return WORKSPACE_VIEWS.includes(candidate as WorkspaceView)
+    ? candidate as WorkspaceView
+    : DEFAULT_WORKSPACE_VIEW_STATE.view
 }
 
 export function parseWorkspaceUrl(input: string | URL): WorkspaceViewState {
@@ -92,7 +101,7 @@ export function serializeWorkspaceUrl(
   const view = validView(state.view)
   const search = typeof state.search === 'string' ? state.search.trim() : ''
 
-  if (view !== 'execution') params.set('view', view)
+  if (view !== DEFAULT_WORKSPACE_VIEW_STATE.view) params.set('view', view)
   if (search) params.set('q', search)
   if (filter.goalId) params.set('goal', filter.goalId)
   if (filter.deadline !== 'all') params.set('deadline', filter.deadline)

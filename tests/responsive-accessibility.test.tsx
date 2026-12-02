@@ -77,19 +77,22 @@ describe('responsive accessibility and Inspector containment', () => {
     media(true)
     const user = userEvent.setup()
     await renderApp()
-    const origin = screen.getByRole('article', { name: /执行项：超长执行单元标题/ })
+    const origin = screen.getByRole('article', { name: /简洁项：超长执行单元标题/ })
     origin.focus()
     await user.keyboard('{Enter}')
 
     const dialog = screen.getByRole('dialog', { name: /任务检查器：超长执行单元标题/ })
     expect(dialog).toHaveAttribute('aria-modal', 'true')
     expect(document.querySelector('.workspace-background')).toHaveAttribute('inert')
-    expect(screen.getByLabelText('任务标题')).toHaveFocus()
+    await user.click(within(dialog).getByRole('button', { name: '编辑详情' }))
+    const title = screen.getByLabelText('任务标题')
+    title.focus()
+    expect(title).toHaveFocus()
     const close = within(dialog).getByRole('button', { name: '关闭任务检查器' })
     close.focus()
     await user.keyboard('2jkx/')
     expect(window.location.search).toContain('a11y-task-1')
-    expect(document.querySelector('.board-view')).toBeNull()
+    expect(document.querySelector('.workspace-view-layout')).not.toBeNull()
     expect(close).toHaveFocus()
 
     const controls = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')]
@@ -101,7 +104,6 @@ describe('responsive accessibility and Inspector containment', () => {
     await user.tab({ shift: true })
     expect(last).toHaveFocus()
 
-    const title = screen.getByLabelText('任务标题')
     fireEvent.keyDown(title, { key: 's', ctrlKey: true })
     expect(await screen.findByText('没有需要保存的修改')).toBeInTheDocument()
     fireEvent.keyDown(title, { key: 'Escape', isComposing: true })
@@ -117,43 +119,38 @@ describe('responsive accessibility and Inspector containment', () => {
     media(false)
     const user = userEvent.setup()
     await renderApp()
-    await user.click(screen.getByRole('button', { name: /查看详情：超长执行单元标题/ }))
+    const row = screen.getByRole('article', { name: /简洁项：超长执行单元标题/ })
+    row.focus()
+    await user.keyboard('{Enter}')
 
     const inspector = screen.getByRole('complementary', { name: /任务检查器：超长执行单元标题/ })
     expect(inspector).not.toHaveAttribute('aria-modal')
     expect(document.querySelector('.workspace-background')).not.toHaveAttribute('inert')
   })
 
-  it('exposes intervention reasons and full ellipsized execution text to assistive technology', async () => {
+  it('exposes intervention reasons in the inspector and full ellipsized text in concise rows', async () => {
     media(false)
+    const user = userEvent.setup()
     await renderApp()
-    const intervention = screen.getByRole('region', { name: '需要干预的工作' })
-    expect(intervention).toHaveAccessibleDescription(/阻塞|等待|截止|证据/)
-    const longRow = screen.getByRole('article', { name: /执行项：超长执行单元标题/ })
-    expect(longRow.querySelector('.execution-task-cell h4')?.getAttribute('title')).toMatch(/完整路径$/)
-    expect(longRow.querySelector('.execution-next-cell > span')?.getAttribute('title')).toMatch(/截断文本访问$/)
+    const longRow = screen.getByRole('article', { name: /简洁项：超长执行单元标题/ })
+    expect(longRow.querySelector('.concise-title')?.getAttribute('title')).toMatch(/完整路径$/)
+    expect(longRow.querySelector('.concise-next-action')?.getAttribute('title')).toMatch(/截断文本访问$/)
+
+    await user.click(screen.getByRole('article', { name: '简洁项：可访问任务 2' }))
+    const inspector = screen.getByRole('complementary', { name: '任务检查器：可访问任务 2' })
+    expect(within(inspector).getByText(/阻塞的人或工作：检视负责人/)).toBeInTheDocument()
   })
 
-  it('exposes waiting follow-up facts through a named keyboard-scrollable status region', async () => {
+  it('exposes waiting follow-up facts through the read-only inspector', async () => {
     media(false)
+    const user = userEvent.setup()
     await renderApp()
-    const waitingRow = screen.getByRole('article', { name: '执行项：可访问任务 3' })
-    const details = waitingRow.querySelector<HTMLElement>('.execution-status-details')!
-    const status = waitingRow.querySelector<HTMLElement>('.execution-status-cell')!
+    const waitingRow = screen.getByRole('article', { name: '简洁项：可访问任务 3' })
+    await user.click(waitingRow)
 
-    expect({
-      role: details.getAttribute('role'),
-      tabIndex: details.getAttribute('tabindex'),
-      label: details.getAttribute('aria-label'),
-      title: details.getAttribute('title'),
-      statusTitle: status.getAttribute('title'),
-    }).toEqual({
-      role: 'region',
-      tabIndex: '0',
-      label: '状态详情：可访问任务 3；等待 等待负责人；下次跟进：2030-01-02',
-      title: '等待 等待负责人；下次跟进：2030-01-02',
-      statusTitle: '等待 等待负责人；下次跟进：2030-01-02',
-    })
+    const inspector = screen.getByRole('complementary', { name: '任务检查器：可访问任务 3' })
+    const waitingFact = inspector.querySelector('.inspector-waiting-fact')!
+    expect(waitingFact).toHaveTextContent(/等待 等待负责人，开始于 2026-11-18；下次跟进：2030-01-02/)
   })
 })
 

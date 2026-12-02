@@ -9,6 +9,8 @@ import { GuidedCreateDialog } from '../src/web/components/create/GuidedCreateDia
 import { CommandService } from '../src/server/command-service'
 import { HUMAN_ACTOR, type WorkspaceSnapshot } from '../src/shared/model'
 import { getAvailability } from '../src/shared/availability'
+import { loadDependencyGraphScene } from '../src/web/components/board/dependency-graph-storage'
+import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import { makeTask } from './factories'
 import { MemoryStore } from './harness'
 
@@ -39,6 +41,7 @@ beforeEach(() => {
   getSnapshotMock.mockReset()
   executeCommandMock.mockReset()
   getChangeSetsMock.mockReset().mockResolvedValue([])
+  window.sessionStorage.clear()
 })
 
 afterEach(() => {
@@ -214,7 +217,7 @@ describe('guided creation in App', () => {
     return store
   }
 
-  it('creates a general task through the real command path and locates it on the board', async () => {
+  it('creates a general task and reveals its root node in the workspace graph', async () => {
     const store = appWith()
     const user = userEvent.setup()
     render(<App />)
@@ -227,11 +230,17 @@ describe('guided creation in App', () => {
     expect(actions?.getBoundingClientRect().height).toBe(initialHeight)
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
-    expect(await screen.findByRole('heading', { name: '看板', level: 2 })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '任务工作台', level: 2 })).toBeInTheDocument()
     expect(store.read().tasks).toHaveLength(1)
-    expect(store.read().tasks[0]).toMatchObject({ title: '买牛奶', templateId: 'simple', nextAction: '买牛奶' })
-    await waitFor(() => expect(document.querySelector('.board-card.is-selected')).toHaveAttribute('data-task-id', store.read().tasks[0].id))
-    expect(screen.getByText('已创建“买牛奶”，已在看板中定位')).toBeInTheDocument()
+    const created = store.read().tasks[0]
+    expect(created).toMatchObject({ title: '买牛奶', templateId: 'simple', nextAction: '买牛奶' })
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ view: 'workspace', selectedTask: created.id })
+    expect(new URL(window.location.href).searchParams.get('view')).toBeNull()
+    await waitFor(() => expect(document.querySelector('.dependency-graph-node.is-selected'))
+      .toHaveAttribute('data-graph-node', created.id))
+    expect(screen.getByRole('article', { name: `简洁项：${created.title}` })).toBeInTheDocument()
+    expect(loadDependencyGraphScene()?.mode).toBe('dependencies')
+    expect(screen.getByText('已创建“买牛奶”，已在任务工作台中定位')).toBeInTheDocument()
   })
 
   it('keeps the development entry and creates sequential children in one atomic changeset', async () => {
@@ -249,7 +258,7 @@ describe('guided creation in App', () => {
     await user.type(screen.getByLabelText('第 2 步内容'), '准备装备')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
-    await screen.findByRole('heading', { name: '看板', level: 2 })
+    await screen.findByRole('heading', { name: '任务工作台', level: 2 })
     await waitFor(() => expect(store.read().tasks).toHaveLength(3))
     expect(store.read().tasks.every((task) => task.templateId === 'development')).toBe(true)
     expect(store.read().dependencies).toHaveLength(1)
@@ -263,47 +272,51 @@ describe('guided creation in App', () => {
     expect(await screen.findByRole('complementary', { name: `任务检查器：${parent.title}` })).toBeInTheDocument()
   })
 
-  it('treats Board workflow filters as creation visibility and clears them only on request', async () => {
+  it('treats the global workflow filter as creation visibility and clears it only on request', async () => {
     const existing = makeTask({ id: 'development-existing', title: '既有开发任务', templateId: 'development', stageId: 'clarify' })
     const store = appWith([existing])
-    window.history.replaceState(null, '', '/?view=board')
+    window.history.replaceState(null, '', '/?view=workspace')
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：0，共 1 项任务')
-    await user.selectOptions(screen.getByLabelText('按工作流筛选'), 'development')
+    await user.click(screen.getByText('更多筛选'))
+    const workflow = screen.getByRole('combobox', { name: '按工作流' })
+    await user.selectOptions(workflow, 'development')
 
     await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
     await user.type(screen.getByLabelText('要做什么？'), '普通生活任务')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
     expect(await screen.findByText('已创建，但当前搜索或筛选隐藏了它')).toBeInTheDocument()
-    expect(screen.getByLabelText('按工作流筛选')).toHaveValue('development')
-    expect(screen.queryByRole('article', { name: '任务卡片：普通生活任务' })).not.toBeInTheDocument()
+    expect(workflow).toHaveValue('development')
+    expect(screen.queryByRole('article', { name: '简洁项：普通生活任务' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '清除筛选并查看' }))
-    expect(screen.getByLabelText('按工作流筛选')).toHaveValue('all')
-    expect(await screen.findByRole('article', { name: '任务卡片：普通生活任务' })).toBeInTheDocument()
+    expect(workflow).toHaveValue('all')
+    expect(await screen.findByRole('article', { name: '简洁项：普通生活任务' })).toBeInTheDocument()
     expect(store.read().tasks).toHaveLength(2)
   })
 
-  it('treats a Board target filter as creation visibility and restores it explicitly', async () => {
+  it('treats the global goal filter as creation visibility and restores it explicitly', async () => {
     const parent = makeTask({ id: 'goal', title: '唯一目标' })
     const child = makeTask({ id: 'goal-child', parentId: 'goal', title: '目标内步骤' })
     const store = appWith([parent, child])
-    window.history.replaceState(null, '', '/?view=board')
+    window.history.replaceState(null, '', '/?view=workspace')
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：0，共 2 项任务')
-    await user.selectOptions(screen.getByLabelText('按目标筛选'), 'goal')
+    await user.click(screen.getByText('更多筛选'))
+    const goalFilter = screen.getByRole('combobox', { name: '所属目标' })
+    await user.selectOptions(goalFilter, 'goal')
 
     await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
     await user.type(screen.getByLabelText('要做什么？'), '目标外任务')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
     expect(await screen.findByText('已创建，但当前搜索或筛选隐藏了它')).toBeInTheDocument()
-    expect(screen.getByLabelText('按目标筛选')).toHaveValue('goal')
+    expect(goalFilter).toHaveValue('goal')
     await user.click(screen.getByRole('button', { name: '清除筛选并查看' }))
-    expect(screen.getByLabelText('按目标筛选')).toHaveValue('all')
-    expect(await screen.findByRole('article', { name: '任务卡片：目标外任务' })).toBeInTheDocument()
+    expect(goalFilter).toHaveValue('')
+    expect(await screen.findByRole('article', { name: '简洁项：目标外任务' })).toBeInTheDocument()
     expect(store.read().tasks).toHaveLength(3)
   })
 
@@ -410,12 +423,15 @@ describe('guided creation in App', () => {
   it('focuses the created successor when an Inspector invoker is unmounted after success', async () => {
     const original = makeTask({ id: 'original', title: '原任务' })
     const store = appWith([original])
-    window.history.replaceState(null, '', '/?view=board')
+    window.history.replaceState(null, '', '/?view=workspace')
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：0，共 1 项任务')
-    await user.click(screen.getByRole('button', { name: '打开任务：原任务' }))
-    await user.click(screen.getByRole('button', { name: '取消编辑' }))
+    const originalRow = screen.getByRole('article', { name: '简洁项：原任务' })
+    originalRow.focus()
+    await user.keyboard('{Enter}')
+    const cancelEditor = screen.queryByRole('button', { name: '取消编辑' })
+    if (cancelEditor) await user.click(cancelEditor)
     const inspector = screen.getByRole('complementary', { name: '任务检查器：原任务' })
     await user.click(within(inspector).getByRole('button', { name: '更多任务操作' }))
     await user.click(within(inspector).getByRole('button', { name: '新建后续任务' }))
@@ -424,7 +440,7 @@ describe('guided creation in App', () => {
 
     await waitFor(() => expect(store.read().tasks).toHaveLength(2))
     const created = store.read().tasks.find((task) => task.title === '新后续')!
-    const card = await screen.findByRole('article', { name: '任务卡片：新后续' })
+    const card = await screen.findByRole('article', { name: '简洁项：新后续' })
     expect(card).toHaveAttribute('data-primary-task', created.id)
     await waitFor(() => expect(card).toHaveFocus())
   })
@@ -442,10 +458,10 @@ describe('guided creation in App', () => {
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
     expect(await screen.findByText('已创建，但当前搜索或筛选隐藏了它')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '执行清单', level: 2 })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '任务工作台', level: 2 })).toBeInTheDocument()
     expect(new URL(window.location.href).searchParams.get('q')).toBe('完全不存在')
     await user.click(screen.getByRole('button', { name: '清除筛选并查看' }))
-    expect(await screen.findByRole('heading', { name: '看板', level: 2 })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '任务工作台', level: 2 })).toBeInTheDocument()
     expect(new URL(window.location.href).searchParams.get('q')).toBeNull()
     expect(store.read().tasks).toHaveLength(2)
   })

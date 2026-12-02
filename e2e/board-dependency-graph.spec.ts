@@ -29,8 +29,7 @@ async function routeReadOnlySnapshot(page: Page, snapshot: WorkspaceSnapshot) {
 
 async function openGraph(page: Page, snapshot = graphSnapshot()) {
   await routeReadOnlySnapshot(page, snapshot)
-  await page.goto('/?view=board')
-  await page.getByRole('tab', { name: '依赖总览' }).click()
+  await page.goto('/')
   await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
 }
 
@@ -118,13 +117,13 @@ test('dependency overview supports real zoom, pan, minimap, tracing, keyboard an
   await page.getByRole('button', { name: '放大', exact: true }).click()
   const restored = await transform(page)
   await page.reload()
-  await expect(page.getByRole('tab', { name: '依赖总览' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
   expect((await transform(page)).scale).toBe(restored.scale)
   expect((await transform(page)).x).toBe(restored.x)
 
-  await page.getByRole('button', { name: '执行清单', exact: true }).click()
+  await page.getByRole('button', { name: '甘特图', exact: true }).click()
   await page.goBack()
-  await expect(page.getByRole('tab', { name: '依赖总览' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
   expect((await transform(page)).scale).toBe(restored.scale)
 
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()

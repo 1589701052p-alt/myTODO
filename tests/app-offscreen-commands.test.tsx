@@ -18,10 +18,10 @@ const harness = vi.hoisted(() => ({
   reveals: [] as PendingReveal[],
 }))
 
-vi.mock('../src/web/views/AgendaView', async () => {
+vi.mock('../src/web/views/WorkspaceView', async () => {
   const { useLayoutEffect } = await import('react')
   return {
-    AgendaView: ({ onRegisterTaskNavigation }: { onRegisterTaskNavigation?: RegisterTaskNavigation }) => {
+    WorkspaceView: ({ onRegisterTaskNavigation }: { onRegisterTaskNavigation?: RegisterTaskNavigation }) => {
       useLayoutEffect(() => {
         onRegisterTaskNavigation?.({
           taskIds: ['task-a', 'task-b', 'task-c'],
@@ -33,7 +33,7 @@ vi.mock('../src/web/views/AgendaView', async () => {
       }, [onRegisterTaskNavigation])
       return (
         <section aria-label="受控虚拟清单">
-          <article data-primary-task="task-a" data-task-id="task-a" aria-label="执行项：任务 A" tabIndex={0}>任务 A</article>
+          <article data-primary-task="task-a" data-task-id="task-a" aria-label="简洁项：任务 A" tabIndex={0}>任务 A</article>
         </section>
       )
     },
@@ -85,7 +85,7 @@ async function renderApp() {
   getSnapshotMock.mockResolvedValue(fixture())
   render(<App />)
   await screen.findByText('当前快照版本：11，共 3 项任务')
-  return screen.getByRole('article', { name: '执行项：任务 A' })
+  return screen.getByRole('article', { name: '简洁项：任务 A' })
 }
 
 function mountedTarget(taskId: string): HTMLElement {
@@ -93,7 +93,7 @@ function mountedTarget(taskId: string): HTMLElement {
   target.dataset.primaryTask = taskId
   target.dataset.taskId = taskId
   target.tabIndex = 0
-  target.setAttribute('aria-label', `执行项：${taskId}`)
+  target.setAttribute('aria-label', `简洁项：${taskId}`)
   document.querySelector('.workspace-view')!.append(target)
   return target
 }
@@ -195,7 +195,7 @@ describe('canceled Inspector-origin reveal', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭任务检查器' }))
     expect(harness.reveals.map((reveal) => reveal.taskId)).toEqual(['task-a'])
     expect(document.activeElement).toBe(document.body)
-    fireEvent.keyDown(document.body, { key: '4' })
+    fireEvent.keyDown(document.body, { key: '2' })
     expect(harness.reveals.map((reveal) => reveal.taskId)).toEqual(['task-a', 'task-a'])
     expect(screen.getByRole('article', { name: '甘特任务 C' })).toBeInTheDocument()
 

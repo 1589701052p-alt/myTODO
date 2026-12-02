@@ -122,14 +122,14 @@ afterEach(() => {
 
 describe('WorkspaceProvider deleted-task cleanup', () => {
   it('clears only deleted selection, action, comparison, focus and applied target-filter state', async () => {
-    window.history.replaceState(null, '', '/?view=board&q=当前搜索&goal=root&saved=custom-root&selected=root&compare=root&compare=survivor&compare=child&inspector=1&action=progress')
+    window.history.replaceState(null, '', '/?view=workspace&q=当前搜索&goal=root&saved=custom-root&selected=root&compare=root&compare=survivor&compare=child&inspector=1&action=progress')
     const storage = seededStorage()
     const user = userEvent.setup()
     render(<WorkspaceProvider storage={storage}><WorkspaceDeletionProbe deletedIds={['root', 'child']} /></WorkspaceProvider>)
 
     await user.click(screen.getByRole('button', { name: '清理已删任务' }))
     expect(readWorkspaceState()).toMatchObject({
-      view: 'board', search: '当前搜索', selectedTask: null, compareSet: ['survivor'],
+      view: 'workspace', search: '当前搜索', selectedTask: null, compareSet: ['survivor'],
       inspector: false, activeAction: null, appliedFilterId: null,
     })
     expect(readWorkspaceState().filter).toMatchObject({ goalId: null, deadline: 'all' })
@@ -141,14 +141,14 @@ describe('WorkspaceProvider deleted-task cleanup', () => {
   })
 
   it('preserves survivor selection, inspector action and an unrelated applied target filter', async () => {
-    window.history.replaceState(null, '', '/?view=map&goal=survivor&saved=custom-root&selected=survivor&compare=root&compare=survivor&inspector=1&action=details')
+    window.history.replaceState(null, '', '/?view=workspace&goal=survivor&saved=custom-root&selected=survivor&compare=root&compare=survivor&inspector=1&action=details')
     const storage = seededStorage()
     const user = userEvent.setup()
     render(<WorkspaceProvider storage={storage}><WorkspaceDeletionProbe deletedIds={['root', 'child']} /></WorkspaceProvider>)
 
     await user.click(screen.getByRole('button', { name: '清理已删任务' }))
     expect(readWorkspaceState()).toMatchObject({
-      view: 'map', selectedTask: 'survivor', compareSet: ['survivor'], inspector: true,
+      view: 'workspace', selectedTask: 'survivor', compareSet: ['survivor'], inspector: true,
       activeAction: 'details', appliedFilterId: 'custom-root',
     })
     expect(readWorkspaceState().filter.goalId).toBe('survivor')
@@ -164,12 +164,15 @@ describe('task deletion in App', () => {
     const otherSurvivor = makeTask({ id: 'other-survivor', title: '另一幸存任务' })
     appWith([root, child, survivor, otherSurvivor])
     const storage = seededStorage()
-    window.history.replaceState(null, '', '/?view=board&selected=root&compare=root&compare=survivor&compare=child&compare=other-survivor&inspector=1')
+    window.history.replaceState(null, '', '/?view=workspace&selected=root&compare=root&compare=survivor&compare=child&compare=other-survivor&inspector=1')
     const user = userEvent.setup()
     render(<App storage={storage} />)
     await screen.findByText('当前快照版本：0，共 4 项任务')
-    await user.selectOptions(screen.getByLabelText('按目标筛选'), 'root')
-    await user.selectOptions(screen.getByLabelText('按工作流筛选'), 'simple')
+    await user.click(screen.getByText('更多筛选'))
+    const goalFilter = screen.getByRole('combobox', { name: '所属目标' })
+    const workflowFilter = screen.getByRole('combobox', { name: '按工作流' })
+    await user.selectOptions(goalFilter, 'root')
+    await user.selectOptions(workflowFilter, 'simple')
 
     const dialog = await requestDeletion(user, '待删除根任务')
     expect(document.querySelector('.workspace-background')).toHaveAttribute('inert')
@@ -187,17 +190,17 @@ describe('task deletion in App', () => {
     const workspace = parseWorkspaceUrl(window.location.href)
     expect(workspace).toMatchObject({ selectedTask: null, inspector: false, activeAction: null, compareSet: ['survivor', 'other-survivor'] })
     expect(loadPreferences(storage).focusTaskIds).toEqual(['survivor'])
-    expect(screen.getByLabelText('按目标筛选')).toHaveValue('all')
-    expect(screen.getByLabelText('按工作流筛选')).toHaveValue('simple')
+    expect(goalFilter).toHaveValue('')
+    expect(workflowFilter).toHaveValue('simple')
     expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument()
     expect(dialog).not.toBeInTheDocument()
-    await waitFor(() => expect(screen.getByRole('article', { name: '任务卡片：幸存任务' })).toHaveFocus())
+    await waitFor(() => expect(screen.getByRole('article', { name: '简洁项：幸存任务' })).toHaveFocus())
     expect(document.querySelector('.workspace-background')).not.toHaveAttribute('inert')
   })
 
   it('dismisses the deletion notice after a successful delete', async () => {
     appWith([makeTask({ id: 'root', title: '删除后关闭提示' })])
-    window.history.replaceState(null, '', '/?view=board&selected=root&inspector=1')
+    window.history.replaceState(null, '', '/?view=workspace&selected=root&inspector=1')
     const user = userEvent.setup()
     render(<App />)
     await requestDeletion(user, '删除后关闭提示')
@@ -213,14 +216,14 @@ describe('task deletion in App', () => {
 
   it('blocks global workspace shortcuts while deletion is open and cancels without writes', async () => {
     appWith([makeTask({ id: 'root', title: '不可误删任务' }), makeTask({ id: 'survivor', title: '保留任务' })])
-    window.history.replaceState(null, '', '/?view=board&selected=root&inspector=1')
+    window.history.replaceState(null, '', '/?view=workspace&selected=root&inspector=1')
     const user = userEvent.setup()
     render(<App />)
     await requestDeletion(user, '不可误删任务')
 
     await user.keyboard('2jkx/')
     expect(screen.getByRole('dialog', { name: '永久删除任务' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '看板', level: 2 })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '任务工作台', level: 2 })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '取消' }))
     expect(executeCommandMock).not.toHaveBeenCalled()
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBe('root')
@@ -239,7 +242,7 @@ describe('task deletion in App', () => {
       .mockResolvedValueOnce(initial)
       .mockResolvedValueOnce(externallyDeleted)
       .mockResolvedValueOnce(restored)
-    window.history.replaceState(null, '', '/?view=board&selected=root&inspector=1')
+    window.history.replaceState(null, '', '/?view=workspace&selected=root&inspector=1')
     const user = userEvent.setup()
     render(<App />)
     await requestDeletion(user, '跨窗口任务')
@@ -271,7 +274,7 @@ describe('task deletion in App', () => {
     }
     getSnapshotMock.mockResolvedValueOnce(initial).mockResolvedValueOnce(refreshed)
     executeCommandMock.mockRejectedValue(new RevisionConflictError(4, 5))
-    window.history.replaceState(null, '', '/?view=board&selected=root&inspector=1')
+    window.history.replaceState(null, '', '/?view=workspace&selected=root&inspector=1')
     const user = userEvent.setup()
     render(<App />)
     const inspector = await screen.findByRole(mobile ? 'dialog' : 'complementary', { name: '任务检查器：冲突焦点任务' })
@@ -302,7 +305,7 @@ describe('task deletion in App', () => {
     }
     getSnapshotMock.mockResolvedValueOnce(initial).mockResolvedValueOnce(refreshed)
     executeCommandMock.mockRejectedValue(new RevisionConflictError(4, 5))
-    window.history.replaceState(null, '', '/?view=board&selected=root&inspector=1')
+    window.history.replaceState(null, '', '/?view=workspace&selected=root&inspector=1')
     const user = userEvent.setup()
     render(<App />)
     await requestDeletion(user, '冲突前根任务')
@@ -352,14 +355,14 @@ describe('task deletion in App', () => {
     await user.type(screen.getByLabelText('第 1 步内容'), '创建后删除的子任务')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
     await screen.findByRole('complementary', { name: '任务检查器：创建后删除的父任务' })
-    expect(screen.getByText('已创建“创建后删除的父任务”，已在看板中定位')).toBeInTheDocument()
+    expect(screen.getByText('已创建“创建后删除的父任务”，已在任务工作台中定位')).toBeInTheDocument()
 
     await requestDeletion(user, '创建后删除的父任务')
     await confirmDeletion(user)
     expect(await screen.findByText('已永久删除 2 项任务，可在修改历史中撤销')).toBeInTheDocument()
-    expect(screen.queryByText('已创建“创建后删除的父任务”，已在看板中定位')).not.toBeInTheDocument()
+    expect(screen.queryByText('已创建“创建后删除的父任务”，已在任务工作台中定位')).not.toBeInTheDocument()
     expect(store.read().tasks).toEqual([])
-    await waitFor(() => expect(screen.getByRole('heading', { name: '看板', level: 2 })).toHaveFocus())
+    await waitFor(() => expect(screen.getByRole('heading', { name: '任务工作台', level: 2 })).toHaveFocus())
   })
 
   it('clears a pending graph reveal when its task is deleted', async () => {
@@ -370,7 +373,7 @@ describe('task deletion in App', () => {
     await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
     await user.type(screen.getByLabelText('要做什么？'), '待删除图节点')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
-    await screen.findByText('已创建“待删除图节点”，已在看板中定位')
+    await screen.findByText('已创建“待删除图节点”，已在任务工作台中定位')
     const createdRootId = store.read().tasks.find((task) => task.title === '待删除图节点')!.id
     await user.click(screen.getByRole('button', { name: '在依赖总览中查看' }))
     expect(screen.getByTestId('dependency-graph')).toHaveAttribute('data-reveal-task', createdRootId)

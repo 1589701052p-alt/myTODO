@@ -37,6 +37,16 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+async function openTaskEditor(user: ReturnType<typeof userEvent.setup>, title: string): Promise<HTMLElement> {
+  const row = await screen.findByRole('article', { name: `简洁项：${title}` })
+  row.focus()
+  await user.keyboard('{Enter}')
+  if (!screen.queryByLabelText('任务标题')) {
+    await user.click(screen.getByRole('button', { name: '编辑详情' }))
+  }
+  return row
+}
+
 function liveMedia(initialMatches: boolean) {
   let matches = initialMatches
   const listeners = new Set<(event: MediaQueryListEvent) => void>()
@@ -1144,7 +1154,7 @@ describe('late completion identity at the application boundary', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: '查看详情：任务 A' }))
+    await openTaskEditor(user, '任务 A')
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
     await user.type(title, '任务 A 的已提交标题')
@@ -1169,7 +1179,7 @@ describe('late completion identity at the application boundary', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: '查看详情：任务 A' }))
+    await openTaskEditor(user, '任务 A')
     const firstTitle = screen.getByLabelText('任务标题')
     await user.clear(firstTitle)
     await user.type(firstTitle, '任务 A 的首次提交标题')
@@ -1207,13 +1217,15 @@ describe('late completion identity at the application boundary', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: '查看详情：任务 A' }))
+    await openTaskEditor(user, '任务 A')
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
     await user.type(title, '任务 A 的已提交标题')
     await user.click(screen.getByRole('button', { name: '保存修改' }))
-    if (sameTask) await user.click(screen.getByRole('button', { name: '添加证据' }))
-    else await user.click(screen.getByRole('button', { name: '添加证据：任务 B' }))
+    if (!sameTask) {
+      await user.click(screen.getByRole('article', { name: '简洁项：任务 B' }))
+    }
+    await user.click(screen.getByRole('button', { name: '添加证据' }))
     const summary = screen.getByLabelText('证据说明')
     await user.type(summary, sameTask ? '同任务的新证据草稿' : '任务 B 的新证据草稿')
     await user.type(screen.getByLabelText('证据来源'), 'CI #101')
@@ -1231,7 +1243,7 @@ describe('late completion identity at the application boundary', () => {
 })
 
 describe('dirty selection guards and origin restoration', () => {
-  it('guards an external execution-row selection without losing a canceled draft', async () => {
+  it('guards an external concise-row selection without losing a canceled draft', async () => {
     const taskA = makeTask({ id: 'task-a', title: '任务 A', nextAction: '行动 A' })
     const taskB = makeTask({ id: 'task-b', title: '任务 B', nextAction: '行动 B' })
     getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [taskA, taskB], dependencies: [], progressEntries: [] })
@@ -1239,18 +1251,22 @@ describe('dirty selection guards and origin restoration', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: '查看详情：任务 A' }))
+    await openTaskEditor(user, '任务 A')
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
     await user.type(title, '尚未保存的任务 A')
-    await user.click(screen.getByRole('button', { name: '查看详情：任务 B' }))
+    const targetRow = screen.getByRole('article', { name: '简洁项：任务 B' })
+    await user.click(targetRow)
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(title).toHaveValue('尚未保存的任务 A')
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: taskA.id, activeAction: 'details' })
 
     confirm.mockReturnValue(true)
-    await user.click(screen.getByRole('button', { name: '查看详情：任务 B' }))
+    await user.click(targetRow)
     expect(confirm).toHaveBeenCalledTimes(2)
+    if (!screen.queryByLabelText('任务标题')) {
+      await user.click(screen.getByRole('button', { name: '编辑详情' }))
+    }
     expect(await screen.findByLabelText('任务标题')).toHaveValue('任务 B')
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: taskB.id, activeAction: 'details' })
   })
@@ -1270,14 +1286,14 @@ describe('dirty selection guards and origin restoration', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: '查看详情：任务 A' }))
+    await openTaskEditor(user, '任务 A')
     await user.click(screen.getByRole('button', { name: '取消编辑' }))
     await user.click(screen.getByRole('button', { name: '废弃' }))
     await user.type(screen.getByLabelText('废弃原因（可选）'), '尚未提交的废弃原因')
     await user.click(screen.getByRole('button', { name: button }))
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(screen.getByLabelText('废弃原因（可选）')).toHaveValue('尚未提交的废弃原因')
-    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: task.id, inspector: true, activeAction: null, view: 'execution' })
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: task.id, inspector: true, activeAction: null, view: 'workspace' })
 
     confirm.mockReturnValue(true)
     await user.click(screen.getByRole('button', { name: button }))
@@ -1291,20 +1307,21 @@ describe('dirty selection guards and origin restoration', () => {
     }
   })
 
-  it('falls back to a remounted execution row instead of focusing a detached origin row', async () => {
+  it('falls back to a remounted concise row after filtering detaches the origin row', async () => {
     const task = makeTask({ id: 'remount-task', title: '重挂载任务', nextAction: '验证焦点' })
     getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [task], dependencies: [], progressEntries: [] })
     Element.prototype.scrollIntoView = vi.fn()
     const user = userEvent.setup()
     render(<App />)
 
-    const details = await screen.findByRole('button', { name: '查看详情：重挂载任务' })
-    const originalRow = details.closest<HTMLElement>('.execution-row')!
-    await user.click(details)
-    await user.click(screen.getByRole('button', { name: '加入聚焦：重挂载任务' }))
-    const replacementRow = document.querySelector<HTMLElement>('.execution-row[data-task-id="remount-task"]')!
+    const originalRow = await openTaskEditor(user, '重挂载任务')
+    const search = screen.getByLabelText('搜索任务')
+    await user.type(search, '完全无匹配')
+    expect(originalRow.isConnected).toBe(false)
+    await user.clear(search)
+
+    const replacementRow = await screen.findByRole('article', { name: '简洁项：重挂载任务' })
     expect(replacementRow).not.toBe(originalRow)
-    expect(details.isConnected).toBe(false)
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
 
     await waitFor(() => expect(replacementRow).toHaveFocus())
@@ -1318,13 +1335,13 @@ describe('dirty selection guards and origin restoration', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: '查看详情：来源任务 A' }))
+    await openTaskEditor(user, '来源任务 A')
     await user.click(screen.getByRole('button', { name: '取消编辑' }))
     await user.type(screen.getByLabelText('搜索任务'), '保留任务 B')
-    expect(screen.queryByRole('article', { name: '执行项：来源任务 A' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('article', { name: '简洁项：来源任务 A' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
 
-    const fallback = screen.getByRole('article', { name: '执行项：保留任务 B' })
+    const fallback = screen.getByRole('article', { name: '简洁项：保留任务 B' })
     await waitFor(() => expect(fallback).toHaveFocus())
     expect(document.body).not.toHaveFocus()
   })
@@ -1338,28 +1355,25 @@ describe('dirty selection guards and origin restoration', () => {
     expect(document.querySelectorAll('[data-primary-task]')).toHaveLength(0)
 
     await userEvent.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    const heading = screen.getByRole('heading', { name: '执行清单', level: 2 })
+    const heading = screen.getByRole('heading', { name: '任务工作台', level: 2 })
     await waitFor(() => expect(heading).toHaveFocus())
     expect(document.body).not.toHaveFocus()
   })
 
-  it('returns focus to a Board entry control through the shared openTask path', async () => {
+  it('returns focus to a workspace concise row through the shared openTask path', async () => {
     const task = makeTask({ id: 'board-task', title: '看板任务', nextAction: '验证看板焦点' })
     getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [task], dependencies: [], progressEntries: [] })
     const user = userEvent.setup()
     render(<App />)
-    await screen.findByText('当前快照版本：0，共 1 项任务')
-    await user.click(screen.getByRole('button', { name: '看板' }))
-    const edit = await screen.findByRole('button', { name: '打开任务：看板任务' })
-    await user.click(edit)
+    const row = await openTaskEditor(user, '看板任务')
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
 
-    await waitFor(() => expect(edit).toHaveFocus())
+    await waitFor(() => expect(row).toHaveFocus())
   })
 })
 
 describe('application inspector integration', () => {
-  it('restores the originating row action focus and scroll after mobile return', async () => {
+  it('restores the originating concise-row focus and scroll after mobile return', async () => {
     const task = makeTask({ id: 'mobile-task', title: '移动返回任务', nextAction: '验证返回' })
     getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [task], dependencies: [], progressEntries: [] })
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
@@ -1368,13 +1382,11 @@ describe('application inspector integration', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    const details = await screen.findByRole('button', { name: '查看详情：移动返回任务' })
-    details.focus()
-    await user.click(details)
+    const row = await openTaskEditor(user, '移动返回任务')
     expect(screen.getByLabelText('任务标题')).toBeVisible()
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
 
-    await waitFor(() => expect(screen.getByRole('button', { name: '查看详情：移动返回任务' })).toHaveFocus())
+    await waitFor(() => expect(row).toHaveFocus())
     expect(scrollTo).toHaveBeenCalledWith({ top: 260, behavior: 'auto' })
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'mobile-task', inspector: false, activeAction: null })
   })

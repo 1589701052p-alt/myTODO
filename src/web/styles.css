@@ -3830,6 +3830,18 @@ details.gantt-critical-summary {
     max-width: none;
   }
 
+  .dependency-graph-toolbar button,
+  .dependency-graph-toolbar select,
+  .dependency-graph-list button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .dependency-graph-list button {
+    display: inline-flex;
+    align-items: center;
+  }
+
   .dependency-minimap {
     width: 126px;
     height: 88px;
@@ -5477,7 +5489,34 @@ details.gantt-critical-summary {
   border-color: var(--accent);
 }
 
+@media (max-width: 1400px) {
+  .concise-row {
+    flex-wrap: wrap;
+  }
+
+  .concise-title {
+    flex: 1 1 calc(100% - 30px);
+  }
+
+  .concise-next-action {
+    flex: 1 1 55%;
+  }
+}
+
 @media (max-width: 800px) {
+  .concise-chip,
+  .concise-row-actions button,
+  .concise-related-toggle,
+  .concise-wip-limit input {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .concise-related-toggle {
+    display: inline-flex;
+    align-items: center;
+  }
+
   .concise-row {
     flex-wrap: wrap;
     min-height: 64px;
@@ -5566,12 +5605,13 @@ details.gantt-critical-summary {
 }
 
 .concise-row.is-related {
-  background: #f7f2fa;
+  background: var(--surface);
   box-shadow: inset 3px 0 0 #876a9e;
 }
 
 .concise-row.is-goal-highlight {
-  background: #eef2ff;
+  background: var(--surface);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .concise-row.is-selected {

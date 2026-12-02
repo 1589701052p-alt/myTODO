@@ -125,6 +125,16 @@ function primaryTaskId(): string | null {
   return active instanceof HTMLElement ? active.dataset.primaryTask ?? null : null
 }
 
+async function openTaskEditor(user: ReturnType<typeof userEvent.setup>, taskId: string): Promise<HTMLElement> {
+  const primary = document.querySelector<HTMLElement>(`[data-primary-task="${taskId}"]`)!
+  primary.focus()
+  await user.keyboard('{Enter}')
+  if (!screen.queryByLabelText('任务标题')) {
+    await user.click(screen.getByRole('button', { name: '编辑详情' }))
+  }
+  return primary
+}
+
 function stubMobileMedia() {
   let matches = true
   const listeners = new Set<(event: MediaQueryListEvent) => void>()
@@ -295,14 +305,13 @@ describe('aligned read-only comparison', () => {
     expect(comparison).toHaveTextContent('MR !102：权限检视')
   })
 
-  it('opens only for 2–4 IDs, closes back to its invoker, and keeps the temporary sixth navigation item', async () => {
+  it('opens only for 2–4 IDs, closes back to its invoker, and keeps exactly three navigation items', async () => {
     const user = userEvent.setup()
     await renderWorkspace(simpleFixture(5))
     const navigation = screen.getByRole('navigation', { name: '主导航' })
-    // Task 3 adds a temporary workspace tab; Task 4 converges the navigation.
-    expect(within(navigation).getAllByRole('button')).toHaveLength(6)
+    expect(within(navigation).getAllByRole('button')).toHaveLength(3)
 
-    const firstRow = screen.getByRole('article', { name: '执行项：任务 1' })
+    const firstRow = screen.getByRole('article', { name: '简洁项：任务 1' })
     firstRow.focus()
     await user.keyboard('x')
     expect(screen.getByRole('button', { name: '打开比较（1 项）' })).toBeDisabled()
@@ -317,7 +326,7 @@ describe('aligned read-only comparison', () => {
     expect(open).toHaveFocus()
 
     for (const taskNumber of [3, 4, 5]) {
-      const row = screen.getByRole('article', { name: `执行项：任务 ${taskNumber}` })
+      const row = screen.getByRole('article', { name: `简洁项：任务 ${taskNumber}` })
       row.focus()
       await user.keyboard('x')
     }
@@ -355,7 +364,7 @@ describe('aligned read-only comparison', () => {
     }
 
     await user.keyboard('/2jkx')
-    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ view: 'execution', compareSet: ['task-1', 'task-2'] })
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ view: 'workspace', compareSet: ['task-1', 'task-2'] })
     expect(screen.getByLabelText('搜索任务')).not.toHaveFocus()
     expect(comparison).toBeInTheDocument()
     fireEvent.keyDown(close, { key: 'Escape', isComposing: true })
@@ -379,7 +388,7 @@ describe('aligned read-only comparison', () => {
     await userEvent.keyboard('{Escape}')
 
     await waitFor(() => expect(document.querySelector('#task-comparison')).toBeNull())
-    const fallback = screen.getByRole('article', { name: '执行项：任务 1' })
+    const fallback = screen.getByRole('article', { name: '简洁项：任务 1' })
     await waitFor(() => expect(fallback).toHaveFocus())
     expect(open).toBeDisabled()
     expect(disabledFocus).not.toHaveBeenCalled()
@@ -402,7 +411,7 @@ describe('nested mobile scroll-lock history regressions', () => {
     document.body.style.overflow = 'clip'
     document.documentElement.style.overflow = 'auto'
 
-    await user.click(screen.getByRole('button', { name: '查看详情：任务 1' }))
+    await openTaskEditor(user, 'task-1')
     expect(screen.getByLabelText('任务标题')).toBeInTheDocument()
     if (mountFirst === 'comparison') {
       await act(async () => { window.history.back() })
@@ -477,22 +486,19 @@ describe('nested mobile scroll-lock history regressions', () => {
 
 describe('central keyboard workflow', () => {
   it.each([
-    { key: '1', view: 'execution', nav: null },
-    { key: '2', view: 'board', nav: '看板' },
-  ] as const)('keeps a same-view $view shortcut a no-op so Enter retains editor focus', async ({ key, view, nav }) => {
+    { key: '1', view: 'workspace', nav: null },
+    { key: '2', view: 'gantt', nav: '甘特图' },
+  ] as const)('keeps a same-view $view shortcut a no-op without stealing editor focus', async ({ key, view, nav }) => {
     const user = userEvent.setup()
     await renderWorkspace(simpleFixture())
     if (nav) await user.click(screen.getByRole('button', { name: nav }))
     expect(parseWorkspaceUrl(window.location.href).view).toBe(view)
-    const primary = document.querySelector<HTMLElement>('[data-primary-task="task-1"]')!
-    primary.focus()
+    await openTaskEditor(user, 'task-1')
+    const title = screen.getByLabelText('任务标题')
+    title.focus()
     await user.keyboard(key)
-    expect(primary).toHaveFocus()
+    expect(title).toHaveFocus()
     expect(parseWorkspaceUrl(window.location.href).view).toBe(view)
-
-    await user.keyboard('{Enter}')
-    expect(await screen.findByLabelText('任务标题')).toHaveFocus()
-    expect(primary).not.toHaveFocus()
   })
 
   it('searches, moves focus without selecting, opens the guarded editor, and saves once with Ctrl+S', async () => {
@@ -515,7 +521,7 @@ describe('central keyboard workflow', () => {
     const search = screen.getByLabelText('搜索任务')
     expect(search).toHaveFocus()
     await user.type(search, '任务 2')
-    expect(screen.getAllByRole('article', { name: /执行项：/ })).toHaveLength(1)
+    expect(screen.getAllByRole('article', { name: /简洁项：/ })).toHaveLength(1)
     await user.keyboard('j')
     expect(primaryTaskId()).toBeNull()
     await user.clear(search)
@@ -531,6 +537,9 @@ describe('central keyboard workflow', () => {
     await user.keyboard('x')
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
     await user.keyboard('{Enter}')
+    if (!screen.queryByLabelText('任务标题')) {
+      await user.click(screen.getByRole('button', { name: '编辑详情' }))
+    }
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({
       selectedTask: 'task-1', inspector: true, activeAction: 'details',
     })
@@ -553,9 +562,7 @@ describe('central keyboard workflow', () => {
     executeCommandMock.mockRejectedValue(new Error('路由保存失败'))
     const user = userEvent.setup()
     await renderWorkspace(initial)
-    const row = screen.getByRole('article', { name: '执行项：任务 1' })
-    row.focus()
-    await user.keyboard('{Enter}')
+    const row = await openTaskEditor(user, 'task-1')
     const title = screen.getByLabelText('任务标题')
 
     fireEvent.keyDown(title, { key: 's', metaKey: true })
@@ -582,9 +589,7 @@ describe('central keyboard workflow', () => {
     const user = userEvent.setup()
     window.history.replaceState(null, '', '/?compare=task-1&compare=task-2')
     await renderWorkspace(simpleFixture())
-    const row = screen.getByRole('article', { name: '执行项：任务 1' })
-    row.focus()
-    await user.keyboard('{Enter}')
+    const row = await openTaskEditor(user, 'task-1')
     const title = screen.getByLabelText('任务标题')
     await user.type(title, '草稿')
 
@@ -613,7 +618,7 @@ describe('central keyboard workflow', () => {
     const search = screen.getByLabelText('搜索任务')
     search.focus()
     await user.keyboard('2xjk/')
-    expect(parseWorkspaceUrl(window.location.href).view).toBe('execution')
+    expect(parseWorkspaceUrl(window.location.href).view).toBe('workspace')
     expect(parseWorkspaceUrl(window.location.href).compareSet).toEqual([])
 
     await user.clear(search)
@@ -626,10 +631,10 @@ describe('central keyboard workflow', () => {
     editable.focus()
     fireEvent.keyDown(editable, { key: '3' })
     fireEvent.keyDown(editable, { key: 'x' })
-    expect(parseWorkspaceUrl(window.location.href).view).toBe('execution')
+    expect(parseWorkspaceUrl(window.location.href).view).toBe('workspace')
     editable.remove()
 
-    const firstRow = screen.getByRole('article', { name: '执行项：任务 1' })
+    const firstRow = screen.getByRole('article', { name: '简洁项：任务 1' })
     firstRow.focus()
     fireEvent.keyDown(firstRow, { key: 'j', isComposing: true })
     expect(primaryTaskId()).toBe('task-1')
@@ -640,28 +645,28 @@ describe('central keyboard workflow', () => {
     expect(screen.getByRole('complementary', { name: '比较选择' })).toHaveTextContent('已选 1 项')
   })
 
-  it('switches all five views in order and exposes exactly one visible primary target per task', async () => {
+  it('switches all three views in order and exposes exactly one visible primary target per task', async () => {
     const user = userEvent.setup()
     await renderWorkspace(simpleFixture())
-    for (const [key, view, selector] of [
-      ['2', 'board', '.board-card[data-primary-task]'],
-      ['3', 'map', '.map-node[data-primary-task]'],
-      ['4', 'gantt', '.gantt-task-open[data-primary-task]'],
-    ] as const) {
-      await user.keyboard(key)
-      expect(parseWorkspaceUrl(window.location.href).view).toBe(view)
-      await waitFor(() => expect(primaryTaskId()).toBe('task-1'))
-      expect(document.querySelectorAll(selector)).toHaveLength(3)
-      expect(new Set([...document.querySelectorAll<HTMLElement>('[data-primary-task]')]
-        .map((element) => element.dataset.primaryTask)).size).toBe(3)
-    }
-    await user.keyboard('5')
+    await waitFor(() => expect(primaryTaskId()).toBe('task-1'))
+    expect(document.querySelectorAll('.concise-row[data-primary-task]')).toHaveLength(3)
+
+    await user.keyboard('2')
+    expect(parseWorkspaceUrl(window.location.href).view).toBe('gantt')
+    await waitFor(() => expect(primaryTaskId()).toBe('task-1'))
+    expect(document.querySelectorAll('.gantt-task-open[data-primary-task]')).toHaveLength(3)
+    expect(new Set([...document.querySelectorAll<HTMLElement>('[data-primary-task]')]
+      .map((element) => element.dataset.primaryTask)).size).toBe(3)
+
+    await user.keyboard('3')
     expect(parseWorkspaceUrl(window.location.href).view).toBe('history')
     expect(document.querySelectorAll('[data-primary-task]')).toHaveLength(0)
     expect(screen.getByRole('heading', { name: '修改历史' })).toHaveFocus()
+
     await user.keyboard('1')
-    expect(parseWorkspaceUrl(window.location.href).view).toBe('execution')
+    expect(parseWorkspaceUrl(window.location.href).view).toBe('workspace')
     await waitFor(() => expect(primaryTaskId()).toBe('task-1'))
+    expect(document.querySelectorAll('.concise-row[data-primary-task]')).toHaveLength(3)
   })
 
   it('keeps the modal comparison scene and focus unchanged for background number and task shortcuts', async () => {
@@ -674,7 +679,7 @@ describe('central keyboard workflow', () => {
       close.focus()
       await user.keyboard(key)
       expect(parseWorkspaceUrl(window.location.href)).toMatchObject({
-        view: 'execution', compareSet: ['task-1', 'task-2', 'task-3'], inspector: false,
+        view: 'workspace', compareSet: ['task-1', 'task-2', 'task-3'], inspector: false,
       })
       expect(screen.getByRole('dialog', { name: '任务比较' })).toBeInTheDocument()
       expect(close).toHaveFocus()
@@ -689,7 +694,7 @@ describe('dirty Inspector browser history', () => {
     const user = userEvent.setup()
     await renderWorkspace(simpleFixture())
     const originalUrl = window.location.href
-    await user.click(screen.getByRole('button', { name: '查看详情：任务 1' }))
+    await openTaskEditor(user, 'task-1')
     const editorUrl = window.location.href
     const originalHistoryLength = window.history.length
     const title = screen.getByLabelText('任务标题')

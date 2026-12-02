@@ -9,10 +9,9 @@ for (const task of visualSnapshot.tasks) {
 }
 
 const curatedViews = [
-  { id: 'execution', path: '/', selector: '.agenda-view' },
-  { id: 'board', path: '/?view=board', selector: '.board-view' },
-  { id: 'map', path: '/?view=map', selector: '.task-map-view' },
+  { id: 'workspace', path: '/', selector: '.workspace-view-layout' },
   { id: 'gantt', path: '/?view=gantt', selector: '.gantt-view' },
+  { id: 'history', path: '/?view=history', selector: '.history-panel' },
   { id: 'inspector', path: '/?selected=layout-task-1&inspector=1', selector: '.task-inspector' },
   { id: 'comparison', path: '/?compare=layout-task-1&compare=layout-task-2&compare=layout-task-3', selector: '#task-comparison' },
 ] as const
@@ -57,6 +56,9 @@ async function openCurated(page: Page, width: number, height: number, view: type
     expect(await page.locator('.gantt-task-list-row').count()).toBeGreaterThan(0)
     expect(await page.locator('.gantt-bar[data-bar-task-id]').count()).toBeGreaterThan(0)
   }
+  if (view.id === 'history') {
+    await expect(page.getByText('暂无修改历史。')).toBeVisible()
+  }
   if (view.id === 'comparison') {
     await expect(page.locator('.comparison-table thead th')).toHaveCount(4)
   }
@@ -90,18 +92,14 @@ test.describe('read-only visual acceptance fixtures', () => {
     })
   }
 
-  test('captures all five views at the 768px tablet boundary with usable geometry', async ({ page }, testInfo) => {
+  test('captures all three views at the 768px tablet boundary with usable geometry', async ({ page }, testInfo) => {
     const errors = watchErrors(page)
     await routeReadOnly(page)
     await page.setViewportSize({ width: 768, height: 1024 })
-    for (const view of curatedViews.slice(0, 4)) {
+    for (const view of curatedViews.slice(0, 3)) {
       await openCurated(page, 768, 1024, view)
       await capture(page, testInfo, `visual-${view.id}-tablet-768x1024.png`)
     }
-    await page.goto('/?view=history')
-    await expect(page.locator('.history-panel')).toBeVisible()
-    await expect(page.getByText('暂无修改历史。')).toBeVisible()
-    await capture(page, testInfo, 'visual-history-tablet-768x1024.png')
     expect(errors.pageErrors).toEqual([])
     expect(errors.consoleErrors).toEqual([])
   })
@@ -119,7 +117,7 @@ test.describe('read-only visual acceptance fixtures', () => {
     await expect(page.getByRole('status', { name: '正在加载工作台' })).toBeVisible()
     await capture(page, testInfo, 'state-loading-desktop-1440x900.png')
     release()
-    await expect(page.locator('.execution-row').first()).toBeVisible()
+    await expect(page.locator('.concise-row').first()).toBeVisible()
     expect(errors.pageErrors).toEqual([])
     expect(errors.consoleErrors).toEqual([])
   })
@@ -138,10 +136,10 @@ test.describe('read-only visual acceptance fixtures', () => {
     await page.goto('/')
     await page.getByLabel('搜索任务').fill('绝无匹配的真实筛选条件')
     await expect(page.getByRole('status', { name: '没有匹配的任务' })).toBeVisible()
-    await expect(page.locator('.execution-row')).toHaveCount(0)
+    await expect(page.locator('.concise-row')).toHaveCount(0)
     await capture(page, testInfo, 'state-no-results-mobile-390x844.png')
     await page.getByRole('status', { name: '没有匹配的任务' }).getByRole('button', { name: '清除搜索和筛选', exact: true }).click()
-    await expect(page.locator('.execution-row').first()).toBeVisible()
+    await expect(page.locator('.concise-row').first()).toBeVisible()
     expect(errors.pageErrors).toEqual([])
     expect(errors.consoleErrors).toEqual([])
   })

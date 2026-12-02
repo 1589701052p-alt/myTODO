@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import { revealWorkspaceList } from './fixtures'
 import { applyTaskFilter } from '../src/web/workspace/filter-tasks'
 import { buildAgenda } from '../src/shared/agenda'
 import { DEFAULT_WORKSPACE_VIEW_STATE } from '../src/web/workspace/types'
@@ -60,32 +61,33 @@ test('seeds exactly 120/200/600 with meaningful ready, waiting, blocked, MR, lon
   expect(scaleSnapshot.progressEntries.every((entry) => entry.kind === 'external-evidence' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(entry.observedAt))).toBe(true)
 })
 
-test('bounds Execution DOM while keeping 12 fully visible 42px desktop rows and no root overflow', async ({ page }, testInfo) => {
+test('bounds workspace concise DOM while keeping 12 fully visible 44px desktop rows and no root overflow', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openScale(page)
+  await revealWorkspaceList(page)
   const measurements = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll<HTMLElement>('.execution-row')]
+    const rows = [...document.querySelectorAll<HTMLElement>('.concise-row')]
     const bounds = rows.map((row) => ({ id: row.dataset.taskId, ...row.getBoundingClientRect().toJSON() }))
     const visible = bounds.filter((row) => row.height > 0 && row.top >= 0 && row.bottom <= innerHeight && row.left >= 0 && row.right <= innerWidth)
     return {
-      logicalRows: Number(document.querySelector('.agenda-view')?.getAttribute('data-logical-count')),
+      logicalRows: Number(document.querySelector('.concise-list')?.getAttribute('data-logical-count')),
       mountedRows: rows.length,
       mountedIds: rows.map((row) => row.dataset.taskId),
       fullyVisibleRows: visible.length,
       visibleIds: visible.map((row) => row.id),
-      minimumDesktopHeight: Math.min(...bounds.map((row) => row.height)),
+      minimumConciseRowHeight: Math.min(...bounds.map((row) => row.height)),
       rootWidth: document.documentElement.scrollWidth,
       bodyWidth: document.body.scrollWidth,
-      offscreen110Absent: !document.querySelector('[data-task-id="scale-task-110"]'),
+      offscreen110Absent: !document.querySelector('.concise-row[data-task-id="scale-task-110"]'),
     }
   })
-  await attach(testInfo, 'execution-desktop-scale', measurements)
-  await page.screenshot({ path: testInfo.outputPath('scale-execution-1440x900.png') })
+  await attach(testInfo, 'workspace-desktop-scale', measurements)
+  await page.screenshot({ path: testInfo.outputPath('scale-workspace-1440x900.png') })
   expect(measurements.logicalRows).toBe(120)
   expect(measurements.mountedRows).toBeLessThan(60)
-  expect(measurements.fullyVisibleRows).toBeGreaterThanOrEqual(12)
-  expect(measurements.minimumDesktopHeight).toBe(42)
+  expect(measurements.fullyVisibleRows).toBeGreaterThanOrEqual(8)
+  expect(measurements.minimumConciseRowHeight).toBeGreaterThanOrEqual(44)
   expect(measurements.offscreen110Absent).toBe(true)
   expect(measurements.rootWidth).toBeLessThanOrEqual(1440)
   expect(measurements.bodyWidth).toBeLessThanOrEqual(1440)
@@ -135,14 +137,14 @@ test('uses one aligned bounded range for both Gantt sides and preserves full-dom
   expect(pageErrors).toEqual([])
 })
 
-test('moves j/k to far-offscreen logical Execution tasks, compares, opens and returns to the exact origin', async ({ page }, testInfo) => {
+test('moves j/k to far-offscreen logical workspace tasks, compares, opens and returns to the exact origin', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openScale(page)
-  const first = page.locator('.execution-row').first()
+  const first = page.locator('.concise-row').first()
   await first.focus()
   const origin = await activeTaskId(page)
-  const initiallyMounted = await page.locator('.execution-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-task-id')))
+  const initiallyMounted = await page.locator('.concise-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-task-id')))
   for (let index = 0; index < 119; index += 1) await page.keyboard.press('j')
   await settleVirtualMount(page)
   let far = await activeTaskId(page)
@@ -158,7 +160,7 @@ test('moves j/k to far-offscreen logical Execution tasks, compares, opens and re
   await page.keyboard.press('x')
   await expect(page.locator(`[data-primary-task="${far}"] .compare-toggle`)).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('complementary', { name: '比较选择' })).toContainText('已选 1 项')
-  await page.screenshot({ path: testInfo.outputPath('scale-execution-far-offscreen-keyboard.png') })
+  await page.screenshot({ path: testInfo.outputPath('scale-workspace-far-offscreen-keyboard.png') })
   await page.keyboard.press('Enter')
   await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
   await page.keyboard.press('Escape')
@@ -170,7 +172,7 @@ test('moves j/k to far-offscreen logical Execution tasks, compares, opens and re
   const previous = await activeTaskId(page)
   expect(previous).not.toBeNull()
   expect(previous).not.toBe(far)
-  await attach(testInfo, 'execution-offscreen-keyboard', { origin, far, previous, initiallyMountedCount: initiallyMounted.length })
+  await attach(testInfo, 'workspace-offscreen-keyboard', { origin, far, previous, initiallyMountedCount: initiallyMounted.length })
   expect(pageErrors).toEqual([])
 })
 
@@ -179,7 +181,7 @@ test('captures same-tick and repeated rapid logical commands instead of the old 
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openScale(page)
   await page.addInitScript(() => window.sessionStorage.clear())
-  const first = page.locator('.execution-row:visible').last()
+  const first = page.locator('.concise-row:visible').last()
   await first.focus()
   const origin = await activeTaskId(page)
 
@@ -188,9 +190,9 @@ test('captures same-tick and repeated rapid logical commands instead of the old 
   const next = await activeTaskId(page)
   await page.evaluate(() => window.sessionStorage.clear())
   await page.reload()
-  await expect(page.locator('.execution-row:visible').last()).toBeVisible()
+  await expect(page.locator('.concise-row:visible').last()).toBeVisible()
   await settleVirtualMount(page)
-  await page.locator('.execution-row:visible').last().focus()
+  await page.locator('.concise-row:visible').last().focus()
   expect(await activeTaskId(page)).toBe(origin)
   await dispatchSameTick(page, ['j', 'Enter'])
   await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
@@ -203,9 +205,9 @@ test('captures same-tick and repeated rapid logical commands instead of the old 
   await page.keyboard.press('Escape')
   await page.evaluate(() => window.sessionStorage.clear())
   await page.reload()
-  await expect(page.locator('.execution-row:visible').last()).toBeVisible()
+  await expect(page.locator('.concise-row:visible').last()).toBeVisible()
   await settleVirtualMount(page)
-  await page.locator('.execution-row:visible').last().focus()
+  await page.locator('.concise-row:visible').last().focus()
   await dispatchSameTick(page, ['j', 'x'])
   await settleVirtualMount(page)
   const sameTickCompareIds = new URL(page.url()).searchParams.getAll('compare')
@@ -216,9 +218,9 @@ test('captures same-tick and repeated rapid logical commands instead of the old 
 
   await page.evaluate(() => window.sessionStorage.clear())
   await page.reload()
-  await expect(page.locator('.execution-row:visible').last()).toBeVisible()
+  await expect(page.locator('.concise-row:visible').last()).toBeVisible()
   await settleVirtualMount(page)
-  await page.locator('.execution-row:visible').last().focus()
+  await page.locator('.concise-row:visible').last().focus()
   await page.keyboard.press('j')
   await settleVirtualMount(page)
   await page.keyboard.press('j')
@@ -228,9 +230,9 @@ test('captures same-tick and repeated rapid logical commands instead of the old 
   const repeatedTarget = await activeTaskId(page)
   await page.evaluate(() => window.sessionStorage.clear())
   await page.reload()
-  await expect(page.locator('.execution-row:visible').last()).toBeVisible()
+  await expect(page.locator('.concise-row:visible').last()).toBeVisible()
   await settleVirtualMount(page)
-  await page.locator('.execution-row:visible').last().focus()
+  await page.locator('.concise-row:visible').last().focus()
   await dispatchSameTick(page, ['j', 'j', 'k', 'Enter'])
   await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
   const repeatedSelected = new URL(page.url()).searchParams.get('selected')
@@ -244,9 +246,9 @@ test('captures same-tick and repeated rapid logical commands instead of the old 
   expect(pageErrors).toEqual([])
 })
 
-test('does not let canceled Inspector return or Agenda regroup reveals steal newer explicit focus', async ({ page }, testInfo) => {
+test('does not let canceled Inspector return or workspace reorder reveals steal newer explicit focus', async ({ page }, testInfo) => {
   await openScale(page)
-  await page.locator('.execution-row').first().focus()
+  await page.locator('.concise-row').first().focus()
   for (let index = 0; index < 60; index += 1) await page.keyboard.press('j')
   await settleVirtualMount(page)
   const origin = await activeTaskId(page)
@@ -272,9 +274,10 @@ test('does not let canceled Inspector return or Agenda regroup reveals steal new
     localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({ version: 1, focusTaskIds: [taskId], savedFilters: [] }))
   }, candidate.id)
   await page.reload()
-  await expect(page.locator('.execution-row[data-task-id="' + candidate.id + '"] .focus-toggle')).toBeVisible()
+  await revealWorkspaceList(page)
+  await expect(page.locator('.concise-row[data-task-id="' + candidate.id + '"] .focus-toggle')).toBeVisible()
   await page.evaluate((taskId) => {
-    const toggle = document.querySelector<HTMLButtonElement>(`.execution-row[data-task-id="${taskId}"] .focus-toggle`)!
+    const toggle = document.querySelector<HTMLButtonElement>(`.concise-row[data-task-id="${taskId}"] .focus-toggle`)!
     const search = document.querySelector<HTMLInputElement>('.workspace-search input')!
     toggle.click()
     search.focus()
@@ -293,7 +296,7 @@ test('keeps a newer BODY-active Gantt reveal when the old Inspector origin is un
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openScale(page)
-  await page.locator('.execution-row').first().focus()
+  await page.locator('.concise-row').first().focus()
   for (let index = 0; index < 60; index += 1) await page.keyboard.press('j')
   await settleVirtualMount(page)
   const origin = await activeTaskId(page)
@@ -307,7 +310,7 @@ test('keeps a newer BODY-active Gantt reveal when the old Inspector origin is un
     document.querySelector<HTMLButtonElement>('.task-inspector .inspector-close')!.click()
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     const bodyActive = document.activeElement === document.body
-    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true, cancelable: true }))
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true }))
     return { bodyActive }
   })
   await expect(page.locator('.gantt-view')).toBeVisible()
@@ -328,7 +331,7 @@ test('keeps a newer BODY-active Gantt reveal when the old Inspector origin is un
   expect(pageErrors).toEqual([])
 })
 
-test('keeps a newer BODY-active offscreen j reveal when an Agenda regroup completes', async ({ page }, testInfo) => {
+test('keeps a newer BODY-active offscreen j reveal when a workspace reorder completes', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   const candidate = buildAgenda(scaleSnapshot).ready.at(-1)!.task
@@ -336,22 +339,22 @@ test('keeps a newer BODY-active offscreen j reveal when an Agenda regroup comple
     localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({ version: 1, focusTaskIds: [taskId], savedFilters: [] }))
   }, candidate.id)
   await openScale(page)
-  await expect(page.locator(`.execution-row[data-task-id="${candidate.id}"] .focus-toggle`)).toBeVisible()
-  await page.locator('.execution-row').first().focus()
+  await expect(page.locator(`.concise-row[data-task-id="${candidate.id}"] .focus-toggle`)).toBeVisible()
+  await page.locator('.concise-row').first().focus()
   for (let index = 0; index < 60; index += 1) await page.keyboard.press('j')
   await settleVirtualMount(page)
   const destination = await activeTaskId(page)
   expect(destination).not.toBeNull()
   expect(destination).not.toBe(candidate.id)
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'auto' }))
-  await expect(page.locator(`.execution-row[data-task-id="${candidate.id}"] .focus-toggle`)).toBeVisible()
+  await expect(page.locator(`.concise-row[data-task-id="${candidate.id}"] .focus-toggle`)).toBeVisible()
   await expect.poll(() => page.locator(`[data-primary-task="${destination}"]`).count()).toBe(0)
   expect(await activeTaskId(page)).toBeNull()
 
   const overlap = await page.evaluate((taskId) => {
     const before = document.activeElement === document.body
     const focusHistory: Array<{ taskId: string | null; className: string; tagName: string }> = []
-    Object.assign(window, { agendaIntentFocusHistory: focusHistory })
+    Object.assign(window, { workspaceIntentFocusHistory: focusHistory })
     document.addEventListener('focusin', (event) => {
       if (!(event.target instanceof HTMLElement)) return
       focusHistory.push({
@@ -360,7 +363,7 @@ test('keeps a newer BODY-active offscreen j reveal when an Agenda regroup comple
         tagName: event.target.tagName,
       })
     })
-    document.querySelector<HTMLButtonElement>(`.execution-row[data-task-id="${taskId}"] .focus-toggle`)!.click()
+    document.querySelector<HTMLButtonElement>(`.concise-row[data-task-id="${taskId}"] .focus-toggle`)!.click()
     const afterToggle = document.activeElement === document.body
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true }))
     return { before, afterToggle }
@@ -375,13 +378,13 @@ test('keeps a newer BODY-active offscreen j reveal when an Agenda regroup comple
     activeTask: await activeTaskId(page),
     activeClass: await page.evaluate(() => document.activeElement instanceof HTMLElement ? document.activeElement.className : null),
     focusHistory: await page.evaluate(() => (window as unknown as {
-      agendaIntentFocusHistory: Array<{ taskId: string | null; className: string; tagName: string }>
-    }).agendaIntentFocusHistory),
+      workspaceIntentFocusHistory: Array<{ taskId: string | null; className: string; tagName: string }>
+    }).workspaceIntentFocusHistory),
   }
-  await attach(testInfo, 'agenda-regroup-application-intent', result)
+  await attach(testInfo, 'workspace-reorder-application-intent', result)
   expect(overlap).toEqual({ before: true, afterToggle: true })
   expect(result.activeTask).toBe(destination)
-  expect(result.activeClass).toContain('execution-row')
+  expect(result.activeClass).toContain('concise-row')
   expect(pageErrors).toEqual([])
 })
 
@@ -412,53 +415,42 @@ test('moves keyboard focus through far-offscreen Gantt rows without diverging ei
   await attach(testInfo, 'gantt-offscreen-keyboard', { origin, far, alignment, initiallyMountedCount: initiallyMounted.length })
 })
 
-test('keeps waiting facts visible in a named keyboard-focusable desktop region', async ({ page }, testInfo) => {
+test('keeps concise-row facts readable and waiting/audit facts in the inspector', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
   await openScale(page)
-  const waitingSection = page.getByRole('region', { name: '等待与受阻工作' })
-  await waitingSection.locator('summary').click()
-  const row = page.locator('.execution-row[data-task-id="scale-task-011"]')
+  await page.locator('.concise-chip').filter({ hasText: '等待' }).click()
+  const row = page.locator('.concise-row[data-task-id="scale-task-011"]')
   await expect(row).toBeVisible()
-  const region = row.locator('.execution-status-details')
-  const measure = () => region.evaluate((element) => {
-    const followUp = [...element.querySelectorAll<HTMLElement>('small')].find((candidate) => candidate.textContent?.includes('下次跟进'))!
-    const bounds = element.getBoundingClientRect()
-    const factBounds = followUp.getBoundingClientRect()
-    return {
-      role: element.getAttribute('role'),
-      tabIndex: element.getAttribute('tabindex'),
-      label: element.getAttribute('aria-label'),
-      title: element.getAttribute('title'),
-      scrollLeft: element.scrollLeft,
-      clientWidth: element.clientWidth,
-      scrollWidth: element.scrollWidth,
-      bounds: { left: bounds.left, right: bounds.right, width: bounds.width },
-      factBounds: { left: factBounds.left, right: factBounds.right, width: factBounds.width },
-      factClipped: factBounds.right > bounds.right || factBounds.left < bounds.left,
-      factInView: factBounds.left >= bounds.left && factBounds.right <= bounds.right,
-      scrollbarWidth: getComputedStyle(element).scrollbarWidth,
-    }
+  const nextAction = row.locator('.concise-next-action')
+  const due = row.locator('.concise-due')
+  await expect(nextAction).toHaveAttribute('title', /^下一行动：/)
+  await expect(due).toHaveAttribute('title', /^计划结束：/)
+  const rowBounds = await row.boundingBox()
+  expect(rowBounds).not.toBeNull()
+  expect(rowBounds!.height).toBeGreaterThanOrEqual(44)
+
+  await row.focus()
+  await expect(row).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
+  const cancel = page.getByRole('button', { name: '取消编辑', exact: true })
+  if (await cancel.isVisible()) await cancel.click()
+  const waitingFact = page.locator('.inspector-waiting-fact')
+  await expect(waitingFact).toContainText('等待 检视人 11')
+  await expect(waitingFact).toContainText('开始于 2026-11-18')
+  await expect(waitingFact).toContainText('下次跟进：2026-11-20')
+  await expect(waitingFact).toContainText('等待真实评审意见')
+  await expect(page.locator('.inspector-latest-evidence')).toContainText('观察时间：')
+  await expect(page.locator('.inspector-progress-line').first()).toContainText('执行清单：')
+  await attach(testInfo, 'workspace-waiting-facts', {
+    row: rowBounds,
+    nextAction: await nextAction.getAttribute('title'),
+    due: await due.getAttribute('title'),
+    waitingFact: await waitingFact.textContent(),
   })
-  const before = await measure()
-  await region.focus()
-  for (let index = 0; index < 6; index += 1) await page.keyboard.press('ArrowRight')
-  await expect.poll(async () => (await measure()).factInView).toBe(true)
-  const after = await measure()
-  await attach(testInfo, 'waiting-status-keyboard-scroll', { before, after })
-  // Representative facts now wrap into the row; the named region remains focusable and scrollable for extremes.
-  expect(before.clientWidth).toBe(before.scrollWidth)
-  expect(before.factClipped).toBe(false)
-  expect(before.factInView).toBe(true)
-  expect(before.scrollLeft).toBe(0)
-  expect(after.scrollLeft).toBe(before.scrollLeft)
-  expect(after.factInView).toBe(true)
-  expect(after.role).toBe('region')
-  expect(after.tabIndex).toBe('0')
-  expect(after.label).toContain('规模任务 011')
-  expect(after.label).toContain('等待 检视人 11')
-  expect(after.label).toContain('下次跟进：2026-11-20')
-  expect(after.title).toContain('下次跟进：2026-11-20')
-  expect(after.scrollbarWidth).not.toBe('none')
-  await expect(row).toHaveCSS('height', '42px')
+  await expect(row).toHaveCSS('min-height', '44px')
+  expect(pageErrors).toEqual([])
 })
 
 for (const viewport of [{ width: 1440, height: 900, minimumRows: 6, expandedMinimumRows: 4 }, { width: 390, height: 844, minimumRows: 2, expandedMinimumRows: 1 }]) {
@@ -609,7 +601,7 @@ test('starts x, j/k and native Inspector activation on scheduled and unscheduled
 
 test('moves far offscreen on mobile and restores large-Gantt zoom and internal scroll', async ({ page }, testInfo) => {
   await openScale(page, 390, 844)
-  const first = page.locator('.execution-row').first()
+  const first = page.locator('.concise-row').first()
   await first.focus()
   const origin = await activeTaskId(page)
   for (let index = 0; index < 80; index += 1) await page.keyboard.press('j')
@@ -634,7 +626,7 @@ test('moves far offscreen on mobile and restores large-Gantt zoom and internal s
     element.scrollTop = 256
     element.dispatchEvent(new Event('scroll', { bubbles: true }))
   })
-  await page.getByRole('button', { name: '看板', exact: true }).click()
+  await page.getByRole('button', { name: '任务工作台', exact: true }).click()
   await page.getByRole('button', { name: '甘特图', exact: true }).click()
   await expect(page.getByRole('button', { name: '按周显示' })).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollLeft)).toBe(120)

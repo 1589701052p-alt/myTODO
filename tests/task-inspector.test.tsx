@@ -9,6 +9,7 @@ import App from '../src/web/App'
 import { executeCommand, getSnapshot } from '../src/web/api'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
 import type { CreateRelatedTask } from '../src/web/components/BoardCard'
+import { buildSequenceReorderOperations } from '../src/web/components/create/create-operations'
 import { useInspectorSubmission } from '../src/web/components/inspector/useInspectorSubmission'
 import type { WorkspaceAction } from '../src/web/workspace/types'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
@@ -510,6 +511,48 @@ describe('stage-advance and completion quick actions', () => {
     const working = makeTask({ id: 'work', title: '执行中', templateId: 'simple', stageId: 'work', nextAction: '做' })
     renderInspector({ task: working, snapshot: { revision: 1, tasks: [working], dependencies: [], progressEntries: [] } })
     expect(screen.queryByRole('button', { name: '确认完成' })).not.toBeInTheDocument()
+  })
+})
+
+describe('goal detail step reordering', () => {
+  function goalFixture() {
+    const goal = makeTask({ id: 'goal', title: '交付目标', templateId: 'development', stageId: 'implement' })
+    const stepA = makeTask({ id: 'step-a', parentId: 'goal', title: '步骤A', order: 0 })
+    const stepB = makeTask({ id: 'step-b', parentId: 'goal', title: '步骤B', order: 1 })
+    const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [goal, stepA, stepB], dependencies: [], progressEntries: [] }
+    return { goal, stepA, stepB, snapshot }
+  }
+
+  it('reorders goal steps through task.move from the goal detail', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { goal, snapshot } = goalFixture()
+    renderInspector({ task: goal, snapshot, submitCommand })
+
+    await user.click(screen.getByRole('button', { name: '下移步骤：步骤A' }))
+    expect(submitCommand).toHaveBeenCalledWith(buildSequenceReorderOperations(snapshot, 'goal', ['step-b', 'step-a']), '调整步骤顺序')
+  })
+
+  it('disables step moves at the boundaries', () => {
+    const { goal, snapshot } = goalFixture()
+    renderInspector({ task: goal, snapshot })
+    expect(screen.getByRole('button', { name: '上移步骤：步骤A' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '下移步骤：步骤B' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '下移步骤：步骤A' })).toBeEnabled()
+  })
+
+  it('disables all step moves while submitting', () => {
+    const { goal, snapshot } = goalFixture()
+    renderInspector({ task: goal, snapshot, submitting: true })
+    expect(screen.getByRole('button', { name: '下移步骤：步骤A' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '上移步骤：步骤B' })).toBeDisabled()
+  })
+
+  it('nudges owner completion when all leaf steps are done', () => {
+    const goal = makeTask({ id: 'goal', title: '交付目标', lifecycle: 'active' })
+    const step = makeTask({ id: 'step', parentId: 'goal', title: '步骤', order: 0, lifecycle: 'done', stageId: 'acceptance' })
+    renderInspector({ task: goal, snapshot: { revision: 1, tasks: [goal, step], dependencies: [], progressEntries: [] } })
+    expect(screen.getByText('所有步骤已完成，待确认完成')).toBeInTheDocument()
   })
 })
 

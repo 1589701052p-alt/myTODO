@@ -11,6 +11,7 @@ import { acquireScrollLock } from '../../workspace/scroll-lock'
 import { useMediaQuery } from '../../workspace/use-media-query'
 import type { CreateRelatedTask } from '../BoardCard'
 import { InspectorActivity } from './InspectorActivity'
+import { GoalChildren } from './GoalChildren'
 import { InspectorMoreMenu } from './InspectorMoreMenu'
 import { InspectorOverview } from './InspectorOverview'
 import { InspectorProgress } from './InspectorProgress'
@@ -306,6 +307,13 @@ export function TaskInspector({
             {!activeAction && (
               <>
                 <InspectorProgress task={task} summary={summary} />
+                <GoalChildren
+                  task={task}
+                  snapshot={snapshot}
+                  submitCommand={submitCommand}
+                  submitting={submitting}
+                  onSelectTask={onSelectTask}
+                />
                 <InspectorRelations
                   snapshot={snapshot}
                   task={task}

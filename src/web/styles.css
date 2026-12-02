@@ -4654,6 +4654,29 @@ details.gantt-critical-summary {
   border-top: 1px solid var(--border);
 }
 
+.goal-children-list {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.goal-children-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.goal-children-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.goal-children-awaiting {
+  color: var(--warn);
+  font-size: 13px;
+}
+
 .inspector-relation-link {
   max-width: 100%;
   padding: 5px 8px;

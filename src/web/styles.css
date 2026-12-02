@@ -547,11 +547,6 @@ button:disabled {
   text-overflow: ellipsis;
 }
 
-.quick-action-button {
-  flex: 1 1 0;
-  min-height: 26px;
-}
-
 .gantt-view {
   min-width: 0;
 }

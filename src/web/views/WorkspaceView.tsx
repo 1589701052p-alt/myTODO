@@ -111,9 +111,11 @@ export function WorkspaceView({
     () => selectedId ? traceDependencyGraph(traceModel, selectedId) : EMPTY_TRACE,
     [selectedId, traceModel],
   )
+  // Goal focus follows the shared selection so external navigation cannot leave a stale scope.
+  const effectiveGoalTaskId = goalTaskId && goalTaskId === selectedId ? goalTaskId : null
   const goalLeafIds = useMemo(
-    () => goalTaskId ? descendantLeafIds(snapshot, goalTaskId) : null,
-    [goalTaskId, snapshot],
+    () => effectiveGoalTaskId ? descendantLeafIds(snapshot, effectiveGoalTaskId) : null,
+    [effectiveGoalTaskId, snapshot],
   )
   const neighborhoodIds = useMemo(() => {
     if (!selectedId) return null
@@ -189,9 +191,9 @@ export function WorkspaceView({
         />
       </section>
       <section
-        className={`workspace-list view-panel${goalTaskId ? ' is-goal-focused' : ''}`}
+        className={`workspace-list view-panel${effectiveGoalTaskId ? ' is-goal-focused' : ''}`}
         aria-label="工作台清单"
-        data-goal-task-id={goalTaskId ?? undefined}
+        data-goal-task-id={effectiveGoalTaskId ?? undefined}
       >
         <ConciseList
           snapshot={snapshot}

@@ -224,6 +224,28 @@ describe('WorkspaceView graph-list linkage', () => {
     expect(container.querySelector('.workspace-list')).toHaveAttribute('data-goal-task-id', 'goal')
   })
 
+  it('reconciles goal focus when selection is cleared externally', async () => {
+    const { container } = renderWorkspaceView({ snapshot: goalSnapshot() })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /图节点：目标甲/ }))
+
+    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBe('goal')
+    expect(rowIds(container).sort()).toEqual(['leaf-a', 'leaf-b'])
+    expect(container.querySelector('.workspace-list')).toHaveClass('is-goal-focused')
+    expect(container.querySelector('.workspace-list')).toHaveAttribute('data-goal-task-id', 'goal')
+
+    await act(async () => {
+      window.history.pushState(null, '', '/')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+
+    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
+    await waitFor(() => expect(rowIds(container).sort()).toEqual(['leaf-a', 'leaf-b', 'other']))
+    expect(container.querySelector('.workspace-list')).not.toHaveClass('is-goal-focused')
+    expect(container.querySelector('.workspace-list')).not.toHaveAttribute('data-goal-task-id')
+    expect(graphNode('goal')).not.toHaveClass('is-selected')
+  })
+
   it('filters the concise list to the selected neighborhood and follows the graph trace scope', async () => {
     const { container } = renderWorkspaceView({ url: '/?selected=b' })
     const user = userEvent.setup()

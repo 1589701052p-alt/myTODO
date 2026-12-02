@@ -22,6 +22,7 @@ const guardViewState: WorkspaceViewState = {
     hasMergeRequest: false,
     waitingOverdue: false,
     includeCompleted: false,
+    templateId: 'all',
   },
   selectedTask: null,
   compareSet: [],

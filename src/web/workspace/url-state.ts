@@ -68,6 +68,7 @@ export function parseWorkspaceUrl(input: string | URL): WorkspaceViewState {
       hasMergeRequest: params.get('mr') === '1',
       waitingOverdue: params.get('waitingOverdue') === '1',
       includeCompleted: params.get('completed') === '1',
+      templateId: params.get('workflow'),
     }),
     selectedTask,
     compareSet: compareSet.length >= 2 ? compareSet : [],
@@ -96,6 +97,7 @@ export function serializeWorkspaceUrl(
   if (filter.goalId) params.set('goal', filter.goalId)
   if (filter.deadline !== 'all') params.set('deadline', filter.deadline)
   if (filter.evidenceOlderThanDays !== null) params.set('evidence', String(filter.evidenceOlderThanDays))
+  if (filter.templateId !== 'all') params.set('workflow', filter.templateId)
   if (filter.missingNextAction) params.set('missingNext', '1')
   if (filter.hasMergeRequest) params.set('mr', '1')
   if (filter.waitingOverdue) params.set('waitingOverdue', '1')

@@ -157,6 +157,7 @@ describe('WorkspaceProvider', () => {
         hasMergeRequest: true,
         waitingOverdue: true,
         includeCompleted: true,
+        templateId: 'all',
       },
       selectedTask: 'task-2',
       compareSet: ['task-1', 'task-2'],
@@ -215,6 +216,23 @@ describe('responsive workspace shell and saved filters', () => {
     expect(await screen.findByRole('heading', { name: '执行清单' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '执行清单' })).toHaveAttribute('aria-current', 'page')
     expect(screen.queryByRole('heading', { name: '任务地图' })).not.toBeInTheDocument()
+  })
+
+  it('exposes a labeled global workflow filter and writes it to workspace state', async () => {
+    getSnapshotMock.mockResolvedValue(snapshot())
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 1 项任务')
+
+    await user.click(screen.getByText('更多筛选'))
+    const workflow = screen.getByRole('combobox', { name: '按工作流' })
+    expect(workflow).toHaveValue('all')
+    expect(within(workflow).getAllByRole('option').map((option) => option.textContent))
+      .toEqual(['全部工作流', '开发流程', '简单流程'])
+
+    await user.selectOptions(workflow, 'development')
+    expect(workflow).toHaveValue('development')
+    expect(parseWorkspaceUrl(window.location.href).filter).toMatchObject({ templateId: 'development' })
   })
 
   it('exposes all five views and keeps export/sync behind an accessible mobile disclosure', async () => {

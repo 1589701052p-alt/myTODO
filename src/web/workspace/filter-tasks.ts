@@ -132,6 +132,7 @@ export function applyTaskFilter(
     if (!filter.includeCompleted
       && isClosedLifecycle(task.lifecycle)) return false
     const goal = resolveGoal(task)
+    if (filter.templateId !== 'all' && task.templateId !== filter.templateId) return false
     if (filter.goalId !== null && goal.id !== filter.goalId) return false
     if (filter.missingNextAction && task.nextAction.trim()) return false
     if (filter.hasMergeRequest && !task.externalRefs.some((reference) => reference.kind === 'merge-request')) return false

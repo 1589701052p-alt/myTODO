@@ -75,6 +75,15 @@ describe('task search and filters', () => {
     expect(snapshot.tasks.map((task) => task.id)).toEqual(['grandchild', 'other', 'child', 'goal'])
   })
 
+  it('全局工作流筛选只保留所选流程的任务', () => {
+    const development = makeTask({ id: 'development', templateId: 'development' })
+    const simple = makeTask({ id: 'simple', templateId: 'simple' })
+    const snapshot = makeSnapshot([development, simple])
+
+    expect(query(snapshot, '', { templateId: 'development' }).map((task) => task.id))
+      .toEqual(['development'])
+  })
+
   it('截止筛选区分已逾期、今天和本周，并同时检查软硬截止', () => {
     const overdue = makeTask({ id: 'overdue', hardDue: '2026-11-18' })
     const today = makeTask({ id: 'today', softDue: '2026-11-19' })

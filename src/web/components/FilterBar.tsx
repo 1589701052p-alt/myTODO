@@ -1,6 +1,6 @@
 import type { Task } from '../../shared/model'
 import { useWorkspace } from '../workspace/WorkspaceContext'
-import { DEFAULT_FILTER_STATE, type DeadlineFilter } from '../workspace/types'
+import { DEFAULT_FILTER_STATE, type DeadlineFilter, type FilterState } from '../workspace/types'
 import { SavedFiltersMenu } from './SavedFiltersMenu'
 
 export interface FilterBarProps {
@@ -64,6 +64,17 @@ export function FilterBar({ tasks }: FilterBarProps) {
               <option value="overdue">已经逾期</option>
               <option value="today">今天截止</option>
               <option value="this-week">本周截止</option>
+            </select>
+          </label>
+          <label>
+            <span>按工作流</span>
+            <select
+              value={state.filter.templateId}
+              onChange={(event) => setFilter({ templateId: event.target.value as FilterState['templateId'] })}
+            >
+              <option value="all">全部工作流</option>
+              <option value="development">开发流程</option>
+              <option value="simple">简单流程</option>
             </select>
           </label>
           <label>

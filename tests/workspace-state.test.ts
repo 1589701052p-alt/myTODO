@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_WORKSPACE_VIEW_STATE,
+  normalizeFilterState,
   type WorkspaceViewState,
 } from '../src/web/workspace/types'
 import {
@@ -16,6 +17,7 @@ const fullFilter = {
   hasMergeRequest: true,
   waitingOverdue: true,
   includeCompleted: true,
+  templateId: 'simple' as const,
 }
 
 describe('workspace URL state', () => {
@@ -38,8 +40,17 @@ describe('workspace URL state', () => {
     expect(serialized).toContain('q=MR-42+%E7%AD%89%E5%BE%85')
     expect(serialized).toContain('compare=task-1')
     expect(serialized).toContain('action=evidence')
+    expect(serialized).toContain('workflow=simple')
     expect(serialized).not.toContain('focus')
     expect(serialized.endsWith('#timeline')).toBe(true)
+  })
+
+  it('validates workflow filter values and ignores invalid URL values', () => {
+    expect(normalizeFilterState({ templateId: 'bogus' })).toMatchObject({ templateId: 'all' })
+    expect(normalizeFilterState({ templateId: 'development' })).toMatchObject({ templateId: 'development' })
+    expect(normalizeFilterState({ templateId: 'simple' })).toMatchObject({ templateId: 'simple' })
+    expect(parseWorkspaceUrl('/?workflow=bogus').filter).toMatchObject({ templateId: 'all' })
+    expect(serializeWorkspaceUrl(DEFAULT_WORKSPACE_VIEW_STATE)).not.toContain('workflow=')
   })
 
   it.each(['progress', 'evidence', 'waiting', 'details'] as const)(

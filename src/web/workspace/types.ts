@@ -1,3 +1,5 @@
+import type { WorkflowId } from '../../shared/model'
+
 export const WORKSPACE_VIEWS = ['execution', 'board', 'map', 'gantt', 'history'] as const
 export type WorkspaceView = (typeof WORKSPACE_VIEWS)[number]
 
@@ -15,6 +17,7 @@ export interface FilterState {
   hasMergeRequest: boolean
   waitingOverdue: boolean
   includeCompleted: boolean
+  templateId: 'all' | WorkflowId
 }
 
 export interface WorkspaceViewState {
@@ -50,6 +53,7 @@ export const DEFAULT_FILTER_STATE: FilterState = Object.freeze({
   hasMergeRequest: false,
   waitingOverdue: false,
   includeCompleted: false,
+  templateId: 'all',
 })
 
 export const DEFAULT_WORKSPACE_VIEW_STATE: WorkspaceViewState = Object.freeze({
@@ -65,6 +69,10 @@ export const DEFAULT_WORKSPACE_VIEW_STATE: WorkspaceViewState = Object.freeze({
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function validTemplateId(value: unknown): 'all' | WorkflowId {
+  return value === 'development' || value === 'simple' ? value : 'all'
 }
 
 export function normalizeFilterState(value: unknown): FilterState {
@@ -83,5 +91,6 @@ export function normalizeFilterState(value: unknown): FilterState {
     hasMergeRequest: input.hasMergeRequest === true,
     waitingOverdue: input.waitingOverdue === true,
     includeCompleted: input.includeCompleted === true,
+    templateId: validTemplateId(input.templateId),
   }
 }

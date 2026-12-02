@@ -470,6 +470,53 @@ describe('stage-advance and completion quick actions', () => {
     expect(submitCommand).not.toHaveBeenCalled()
   })
 
+  it('accepts a confirmed blocked forward stage change and never confirms backward rework', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const predecessor = makeTask({ id: 'pred', title: '前置任务', templateId: 'development', stageId: 'implement' })
+    const task = makeTask({ id: 'blocked-task', title: '受阻任务', templateId: 'development', stageId: 'implement', nextAction: '推进' })
+    const snapshot: WorkspaceSnapshot = {
+      revision: 1, tasks: [predecessor, task],
+      dependencies: [{ id: 'dep', predecessorId: 'pred', successorId: 'blocked-task', kind: 'finish-to-start', source: 'human-report', revision: 1 }],
+      progressEntries: [],
+    }
+    const view = renderInspector({ action: 'stage', task, snapshot, submitCommand })
+
+    await user.selectOptions(screen.getByLabelText('推进至阶段'), 'review')
+    await user.click(screen.getByRole('button', { name: '确认推进' }))
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+    expect(submitCommand).toHaveBeenNthCalledWith(1, [{
+      type: 'task.stage.change', taskId: 'blocked-task', stageId: 'review', source: 'human-report', summary: '推进至他人检视',
+    }], '人工推进阶段')
+
+    const atAcceptance: Task = { ...task, stageId: 'acceptance' }
+    const nextSnapshot: WorkspaceSnapshot = { ...snapshot, tasks: [predecessor, atAcceptance] }
+    view.rerender(
+      <TaskInspector
+        task={atAcceptance}
+        snapshot={nextSnapshot}
+        activeAction="stage"
+        submitCommand={submitCommand}
+        onActionChange={vi.fn()}
+        onClose={vi.fn()}
+        onSelectTask={vi.fn()}
+        onShowHistory={vi.fn()}
+      />,
+    )
+
+    await user.selectOptions(screen.getByLabelText('推进至阶段'), 'rework')
+    await user.click(screen.getByRole('button', { name: '确认推进' }))
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(submitCommand).toHaveBeenCalledTimes(2)
+    expect(submitCommand).toHaveBeenNthCalledWith(2, [{
+      type: 'task.stage.change', taskId: 'blocked-task', stageId: 'rework', source: 'human-report', summary: '推进至按意见修改',
+    }], '人工推进阶段')
+  })
+
   it('advancing to acceptance changes stage without completing the task', async () => {
     const submitCommand = successfulSubmit()
     const user = userEvent.setup()

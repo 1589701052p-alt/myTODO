@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Task, WorkspaceSnapshot } from '../../../shared/model'
-import type { CreateRelatedTask } from '../BoardCard'
+import type { CreateRelatedTask } from './types'
 import { InspectorRelations } from './InspectorRelations'
 
 export interface InspectorMoreMenuProps {

@@ -1,12 +1,12 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import type { WorkspaceSnapshot } from '../../shared/model'
 import { CompareTray } from './CompareTray'
-import type { ExecutionRowData } from './TaskRow'
 import { VirtualTaskList, type VirtualTaskListHandle } from './VirtualTaskList'
 import {
   buildExecutionRows,
   classifyExecutionRow,
   sortExecutionRowsByAttention,
+  type ExecutionRowData,
 } from '../view-models/execution-row'
 import type { DependencyGraphTrace } from '../view-models/dependency-graph'
 import { getSnapshotPerformanceSelectors } from '../view-models/performance-selectors'
@@ -229,7 +229,6 @@ export function ConciseList({
             selectedTaskId={rowSelection}
             trace={trace}
             highlightedTaskIds={highlightedTaskIds}
-            rowVariant="concise"
             longScene={displayRows.length > 24}
           />
         )

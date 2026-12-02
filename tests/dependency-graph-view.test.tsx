@@ -3,10 +3,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Operation } from '../src/shared/commands'
 import type { Dependency, WorkspaceSnapshot } from '../src/shared/model'
-import { BoardView } from '../src/web/views/BoardView'
 import { saveDependencyGraphScene } from '../src/web/components/board/dependency-graph-storage'
+import { WorkspaceView } from '../src/web/views/WorkspaceView'
+import { WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
 import { makeTask } from './factories'
 
 function fixture(): WorkspaceSnapshot {
@@ -26,47 +26,84 @@ function fixture(): WorkspaceSnapshot {
   return { revision: 0, tasks, dependencies, progressEntries: [] }
 }
 
-function submitCommand() {
-  return vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>().mockResolvedValue(true)
+interface WorkspaceRenderProps {
+  snapshot?: WorkspaceSnapshot
+  visibleTaskIds?: ReadonlySet<string>
+  selectedTaskId?: string | null
+  onEditTask?: (taskId: string) => void
+  onSelectTask?: (taskId: string) => void
+  onClearFilters?: () => void
+  revealRequest?: { taskId: string; nonce: number }
 }
 
-beforeEach(() => window.sessionStorage.clear())
+function renderWorkspace({
+  snapshot = fixture(),
+  visibleTaskIds,
+  selectedTaskId,
+  onEditTask,
+  onSelectTask,
+  onClearFilters,
+  revealRequest,
+}: WorkspaceRenderProps = {}) {
+  return render(
+    <WorkspaceProvider>
+      <WorkspaceView
+        snapshot={snapshot}
+        visibleTaskIds={visibleTaskIds}
+        selectedTaskId={selectedTaskId}
+        onEditTask={onEditTask}
+        onSelectTask={onSelectTask}
+        onClearFilters={onClearFilters}
+        revealRequest={revealRequest}
+      />
+    </WorkspaceProvider>,
+  )
+}
+
+beforeEach(() => {
+  window.sessionStorage.clear()
+  window.localStorage.clear()
+  window.history.replaceState(null, '', '/')
+  window.scrollTo = vi.fn()
+  Element.prototype.scrollIntoView = vi.fn()
+})
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  window.sessionStorage.clear()
+  window.history.replaceState(null, '', '/')
 })
 
-describe('board dependency overview', () => {
-  it('switches between stages and the graph while preserving shared selection and details', async () => {
+describe('workspace dependency graph', () => {
+  it('keeps graph selection and details alongside the concise list', async () => {
     const onEditTask = vi.fn()
     const onSelectTask = vi.fn()
     const user = userEvent.setup()
-    render(<BoardView snapshot={fixture()} submitCommand={submitCommand()} onEditTask={onEditTask} onSelectTask={onSelectTask} selectedTaskId="b" />)
+    renderWorkspace({ onEditTask, onSelectTask, selectedTaskId: 'b' })
 
-    await user.click(screen.getByRole('tab', { name: '依赖总览' }))
-    expect(screen.getByRole('region', { name: '依赖图画布' })).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: '简单流程看板' })).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '工作台依赖图' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '工作台清单' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /图节点：准备装备/ })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText(/上游 1/)).toBeInTheDocument()
     expect(screen.getByText(/下游 2/)).toBeInTheDocument()
     expect(screen.getByText(/关联 1/)).toBeInTheDocument()
     expect(document.querySelector('[data-edge-id="b-related"]')).toHaveAttribute('stroke-dasharray', '6 4')
     expect(document.querySelector('[data-edge-id="a-b"]')).toHaveClass('is-completed')
+    expect(document.querySelector('.concise-row[data-task-id="b"]')).toHaveClass('is-selected')
 
     await user.click(screen.getByRole('button', { name: /图节点：采购食物/ }))
     expect(onSelectTask).toHaveBeenCalledWith('c')
     fireEvent.keyDown(screen.getByRole('button', { name: /图节点：采购食物/ }), { key: 'Enter' })
     expect(onEditTask).toHaveBeenCalledWith('c')
 
-    await user.click(screen.getByRole('tab', { name: '阶段看板' }))
-    expect(screen.getByRole('region', { name: '简单流程看板' })).toBeInTheDocument()
-    expect(screen.getByRole('article', { name: '任务卡片：准备装备' })).toHaveAttribute('data-selected', 'true')
+    expect(screen.getByRole('button', { name: /图节点：准备装备/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(document.querySelector('.concise-row[data-task-id="b"]')).toHaveClass('is-selected')
   })
 
   it('provides bounded zoom, fit, reset, keyboard pan and a minimap', async () => {
     const user = userEvent.setup()
-    render(<BoardView snapshot={fixture()} submitCommand={submitCommand()} />)
-    await user.click(screen.getByRole('tab', { name: '依赖总览' }))
+    renderWorkspace()
     const viewport = screen.getByRole('region', { name: '依赖图画布' })
     const svg = viewport.querySelector('svg.dependency-graph-canvas')!
 
@@ -100,8 +137,7 @@ describe('board dependency overview', () => {
   it('offers direct/all tracing and a keyboard-equivalent relation list', async () => {
     const onSelectTask = vi.fn()
     const user = userEvent.setup()
-    render(<BoardView snapshot={fixture()} submitCommand={submitCommand()} onSelectTask={onSelectTask} selectedTaskId="b" />)
-    await user.click(screen.getByRole('tab', { name: '依赖总览' }))
+    renderWorkspace({ onSelectTask, selectedTaskId: 'b' })
 
     await user.selectOptions(screen.getByLabelText('追溯范围'), 'direct')
     expect(screen.getByText(/下游 1/)).toBeInTheDocument()
@@ -121,13 +157,7 @@ describe('board dependency overview', () => {
   it('reports hidden endpoints without inventing direct edges and clears filters only on request', async () => {
     const onClearFilters = vi.fn()
     const user = userEvent.setup()
-    render(<BoardView
-      snapshot={fixture()}
-      visibleTaskIds={new Set(['a', 'c'])}
-      submitCommand={submitCommand()}
-      onClearFilters={onClearFilters}
-    />)
-    await user.click(screen.getByRole('tab', { name: '依赖总览' }))
+    renderWorkspace({ visibleTaskIds: new Set(['a', 'c']), onClearFilters })
 
     expect(screen.getByText('2 个关联端点被当前筛选隐藏')).toBeInTheDocument()
     expect(document.querySelectorAll('[data-edge-id]')).toHaveLength(0)
@@ -136,35 +166,13 @@ describe('board dependency overview', () => {
     expect(onClearFilters).toHaveBeenCalledTimes(1)
   })
 
-  it('clears Board-local workflow filters when revealing hidden graph endpoints', async () => {
-    const input = fixture()
-    input.tasks = input.tasks.map((task) => task.id === 'b'
-      ? { ...task, templateId: 'development' as const, stageId: 'implement' }
-      : task)
-    const onClearFilters = vi.fn()
-    const user = userEvent.setup()
-    render(<BoardView snapshot={input} submitCommand={submitCommand()} onClearFilters={onClearFilters} />)
-    await user.selectOptions(screen.getByLabelText('按工作流筛选'), 'simple')
-    await user.click(screen.getByRole('tab', { name: '依赖总览' }))
-    await user.click(screen.getByRole('button', { name: '清除筛选以显示隐藏端点' }))
-
-    expect(onClearFilters).toHaveBeenCalledTimes(1)
-    expect(screen.getByLabelText('按工作流筛选')).toHaveValue('all')
-    expect(screen.queryByText(/个关联端点被当前筛选隐藏/)).not.toBeInTheDocument()
-  })
-
   it('overrides an offscreen restored transform for an explicit creation reveal', async () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       width: 900, height: 560, x: 0, y: 0, top: 0, right: 900, bottom: 560, left: 0,
       toJSON: () => ({}),
     } as DOMRect)
     saveDependencyGraphScene({ mode: 'dependencies', scale: 2.5, pan: { x: -10_000, y: -10_000 } })
-    render(<BoardView
-      snapshot={fixture()}
-      submitCommand={submitCommand()}
-      selectedTaskId="d"
-      revealRequest={{ taskId: 'd', nonce: 1 }}
-    />)
+    renderWorkspace({ selectedTaskId: 'd', revealRequest: { taskId: 'd', nonce: 1 } })
 
     const svg = document.querySelector('svg.dependency-graph-canvas')!
     await waitFor(() => expect(svg).toHaveAttribute('data-revealed-task', 'd'))
@@ -180,8 +188,7 @@ describe('board dependency overview', () => {
       dependencies: [{ id: 'suggested', predecessorId: 'a', successorId: 'b', kind: 'finish-to-start', source: 'ai-suggested', revision: 0 }],
       progressEntries: [],
     }
-    render(<BoardView snapshot={input} submitCommand={submitCommand()} selectedTaskId="b" />)
-    await userEvent.click(screen.getByRole('tab', { name: '依赖总览' }))
+    renderWorkspace({ snapshot: input, selectedTaskId: 'b' })
 
     expect(screen.getByRole('button', { name: /图节点：准备装备.*可推进/ })).toBeInTheDocument()
     expect(screen.getByText(/上游 0 · 下游 0/)).toBeInTheDocument()
@@ -190,7 +197,7 @@ describe('board dependency overview', () => {
     expect(document.querySelector('[data-edge-id="suggested"]')).toHaveAttribute('stroke-dasharray', '2 4')
   })
 
-  it('does not mark an AI suggestion as traced when confirmed converging paths highlight both endpoints', async () => {
+  it('does not mark an AI suggestion as traced when confirmed converging paths highlight both endpoints', () => {
     const input: WorkspaceSnapshot = {
       revision: 0,
       tasks: [
@@ -205,8 +212,7 @@ describe('board dependency overview', () => {
       ],
       progressEntries: [],
     }
-    render(<BoardView snapshot={input} submitCommand={submitCommand()} selectedTaskId="b" />)
-    await userEvent.click(screen.getByRole('tab', { name: '依赖总览' }))
+    renderWorkspace({ snapshot: input, selectedTaskId: 'b' })
 
     expect(document.querySelector('[data-edge-id="a-b"]')).toHaveClass('is-traced')
     expect(document.querySelector('[data-edge-id="c-b"]')).toHaveClass('is-traced')
@@ -215,15 +221,14 @@ describe('board dependency overview', () => {
     expect(document.querySelector('[data-edge-id="suggested"]')).toHaveClass('is-dimmed')
   })
 
-  it('labels an AI-suggested related link as a non-directional association', async () => {
+  it('labels an AI-suggested related link as a non-directional association', () => {
     const input: WorkspaceSnapshot = {
       revision: 0,
       tasks: [makeTask({ id: 'a', title: '露营任务' }), makeTask({ id: 'b', title: '装备清单' })],
       dependencies: [{ id: 'suggested-related', predecessorId: 'a', successorId: 'b', kind: 'related', source: 'ai-suggested', revision: 0 }],
       progressEntries: [],
     }
-    render(<BoardView snapshot={input} submitCommand={submitCommand()} selectedTaskId="a" />)
-    await userEvent.click(screen.getByRole('tab', { name: '依赖总览' }))
+    renderWorkspace({ snapshot: input, selectedTaskId: 'a' })
 
     expect(screen.getByRole('button', { name: 'AI 建议关联任务：装备清单（不阻塞）' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /AI 建议后续任务/ })).not.toBeInTheDocument()
@@ -241,14 +246,12 @@ describe('board dependency overview', () => {
     }
     const onEditTask = vi.fn()
     const user = userEvent.setup()
-    render(<BoardView
-      snapshot={input}
-      visibleTaskIds={new Set(['child'])}
-      submitCommand={submitCommand()}
-      selectedTaskId="child"
-      onEditTask={onEditTask}
-    />)
-    await user.click(screen.getByRole('tab', { name: '依赖总览' }))
+    renderWorkspace({
+      snapshot: input,
+      visibleTaskIds: new Set(['child']),
+      selectedTaskId: 'child',
+      onEditTask,
+    })
 
     const reasons = screen.getByRole('region', { name: '阻塞原因' })
     expect(reasons).toHaveTextContent('确认假期')
@@ -258,18 +261,17 @@ describe('board dependency overview', () => {
     expect(onEditTask).toHaveBeenCalledWith('before')
   })
 
-  it('restores graph mode, zoom and pan from versioned session storage', async () => {
+  it('restores zoom and pan from versioned session storage', async () => {
     const user = userEvent.setup()
-    const first = render(<BoardView snapshot={fixture()} submitCommand={submitCommand()} />)
-    await user.click(screen.getByRole('tab', { name: '依赖总览' }))
+    const first = renderWorkspace()
     await user.click(screen.getByRole('button', { name: '放大' }))
     fireEvent.keyDown(screen.getByRole('region', { name: '依赖图画布' }), { key: 'ArrowRight' })
     const scale = document.querySelector('svg.dependency-graph-canvas')!.getAttribute('data-scale')
     const panX = document.querySelector('svg.dependency-graph-canvas')!.getAttribute('data-pan-x')
     first.unmount()
 
-    render(<BoardView snapshot={fixture()} submitCommand={submitCommand()} />)
-    expect(screen.getByRole('tab', { name: '依赖总览' })).toHaveAttribute('aria-selected', 'true')
+    renderWorkspace()
+    expect(screen.getByRole('region', { name: '依赖图画布' })).toBeInTheDocument()
     expect(document.querySelector('svg.dependency-graph-canvas')).toHaveAttribute('data-scale', scale)
     expect(document.querySelector('svg.dependency-graph-canvas')).toHaveAttribute('data-pan-x', panX)
   })

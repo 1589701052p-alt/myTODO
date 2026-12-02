@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ValidationError } from '../src/server/command-service'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
 import {
   buildGuidedCreateOperations,
@@ -7,6 +8,7 @@ import {
   type GuidedCreateInput,
 } from '../src/web/components/create/create-operations'
 import { makeTask } from './factories'
+import { createCommandHarness } from './harness'
 
 function ids() {
   let next = 0
@@ -234,5 +236,27 @@ describe('sequence reorder operations', () => {
     expect(operations).not.toContainEqual({ type: 'dependency.remove', dependencyId: 'sequence-ab' })
     expect(operations).not.toContainEqual({ type: 'dependency.remove', dependencyId: 'manual' })
     expect(operations).not.toContainEqual({ type: 'dependency.remove', dependencyId: 'related' })
+  })
+
+  it('rolls back the complete reorder when a manual dependency would form a cycle', () => {
+    const parent = makeTask({ id: 'parent', title: '准备露营' })
+    const tasks = [
+      parent,
+      makeTask({ id: 'a', parentId: 'parent', order: 0 }),
+      makeTask({ id: 'b', parentId: 'parent', order: 1 }),
+      makeTask({ id: 'c', parentId: 'parent', order: 2 }),
+    ]
+    const harness = createCommandHarness(tasks)
+    harness.execute([
+      { type: 'dependency.add', predecessorId: 'a', successorId: 'b', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+      { type: 'dependency.add', predecessorId: 'b', successorId: 'c', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+      { type: 'dependency.add', predecessorId: 'a', successorId: 'c', kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+    ])
+    const before = harness.store.read()
+    const operations = buildSequenceReorderOperations(before, 'parent', ['c', 'b', 'a'])
+
+    expect(() => harness.execute(operations)).toThrow(ValidationError)
+    expect(harness.store.read()).toEqual(before)
+    expect(harness.store.listChangeSets()).toHaveLength(1)
   })
 })

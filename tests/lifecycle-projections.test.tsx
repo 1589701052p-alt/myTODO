@@ -11,8 +11,6 @@ import { FilterBar } from '../src/web/components/FilterBar'
 import { GuidedCreateDialog } from '../src/web/components/create/GuidedCreateDialog'
 import { InspectorProgress } from '../src/web/components/inspector/InspectorProgress'
 import { InspectorRelations } from '../src/web/components/inspector/InspectorRelations'
-import { ParentRollup } from '../src/web/components/ParentRollup'
-import { BoardView } from '../src/web/views/BoardView'
 import { getSnapshotPerformanceSelectors } from '../src/web/view-models/performance-selectors'
 import { applyTaskFilter } from '../src/web/workspace/filter-tasks'
 import { DEFAULT_FILTER_STATE } from '../src/web/workspace/types'
@@ -126,51 +124,6 @@ describe('discarded tasks share one projection across every view', () => {
 
     expect(selectors.summaryById.get('goal')).toEqual(summarizeTaskProgress(input, 'goal'))
     expect(selectors.availabilityById.get('discarded')).toEqual(getAvailability(input, 'discarded'))
-  })
-})
-
-describe('discarded board and rollup projections', () => {
-  it('shows a discarded badge and disables stage and drag controls on the card', () => {
-    render(<BoardView snapshot={lifecycleSnapshot()} submitCommand={successfulSubmit()} />)
-
-    const card = screen.getByRole('article', { name: '任务卡片：废弃任务' })
-    expect(within(card).getByText('已废弃', { selector: '.board-lifecycle' })).toBeInTheDocument()
-    expect(screen.getByLabelText('调整阶段：废弃任务')).toBeDisabled()
-    expect(screen.getByRole('button', { name: '拖动任务：废弃任务' })).toBeDisabled()
-  })
-
-  it('excludes discarded leaves from WIP while keeping them counted as leaves', () => {
-    render(<BoardView snapshot={lifecycleSnapshot()} submitCommand={successfulSubmit()} />)
-
-    const workColumn = screen.getByRole('region', { name: '简单流程：执行' })
-    expect(workColumn).toHaveAttribute('data-leaf-count', '3')
-    expect(workColumn).toHaveAttribute('data-wip-count', '1')
-  })
-
-  it('rolls up done, discarded, and archived counts separately instead of merging them', () => {
-    render(<BoardView snapshot={lifecycleSnapshot()} submitCommand={successfulSubmit()} />)
-
-    const rollup = screen.getByRole('region', { name: '目标汇总：混合目标' })
-    expect(rollup).toHaveTextContent('总计 3 项 · 完成 1 项 · 已废弃 1 项 · 已归档 1 项')
-  })
-
-  it('disables new child tasks and acceptance guidance under a discarded parent', () => {
-    const parent = makeTask({ id: 'discarded-parent', title: '废弃目标', lifecycle: 'discarded' })
-    const child = makeTask({
-      id: 'child', parentId: 'discarded-parent', title: '旧步骤', lifecycle: 'done', stageId: 'acceptance',
-    })
-    render(<ParentRollup
-      task={parent}
-      snapshot={snapshot([parent, child])}
-      now={now}
-      submitCommand={successfulSubmit()}
-      onCreateRelated={vi.fn()}
-    />)
-
-    const create = screen.getByRole('button', { name: '新建子任务' })
-    expect(create).toBeDisabled()
-    expect(create).toHaveAttribute('title', '父任务已完成、已废弃或已归档，请先明确重开或恢复')
-    expect(screen.queryByText('所有步骤已完成，待确认完成')).not.toBeInTheDocument()
   })
 })
 

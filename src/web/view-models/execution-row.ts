@@ -1,7 +1,7 @@
 import type { AgendaItem } from '../../shared/agenda'
+import type { AvailabilityInfo } from '../../shared/availability'
 import type { Task, WorkspaceSnapshot } from '../../shared/model'
 import { parseStrictIsoTimestamp } from '../../shared/strict-timestamp'
-import type { ExecutionRowData } from '../components/TaskRow'
 import type { SnapshotPerformanceSelectors } from './performance-selectors'
 import {
   formatAvailabilityReasons,
@@ -14,6 +14,26 @@ import {
   formatTaskStage,
   formatTaskTitle,
 } from './task-display'
+
+export interface ExecutionRowData {
+  item: AgendaItem
+  title: string
+  goalLabel: string | null
+  stageLabel: string
+  nextActionLabel: string
+  criteriaLabel: string | null
+  impactLabel: string | null
+  evidenceLabel: string | null
+  evidenceDescription: string
+  dueLabel: string | null
+  statusLabel: string
+  availability: AvailabilityInfo
+  availabilityDescription: string
+  predecessors: Array<{ id: string; title: string }>
+  needsClarification: boolean
+  future: boolean
+  intervention: boolean
+}
 
 const STALE_EVIDENCE_MS = 3 * 86_400_000
 
@@ -128,16 +148,7 @@ export const SECTION_ORDER: readonly ExecutionSectionKey[] = [
   'focus', 'intervention', 'clarification', 'ready', 'waitingBlocked', 'future',
 ]
 
-export const SECTION_TITLES: Record<ExecutionSectionKey, string> = {
-  focus: '当前聚焦',
-  intervention: '需要干预',
-  clarification: '需要澄清',
-  ready: '可推进',
-  waitingBlocked: '等待与受阻',
-  future: '未来工作',
-}
-
-/** The single priority decision shared by AgendaView sections and the concise list sort. */
+/** The single priority decision shared by section grouping and the concise list sort. */
 export function classifyExecutionRow(row: ExecutionRowData, focusTaskIds: readonly string[]): ExecutionSectionKey {
   if (focusTaskIds.includes(row.item.task.id)) return 'focus'
   if (row.needsClarification) return 'clarification'
@@ -169,7 +180,7 @@ export function sortExecutionRowsByAttention(rows: ExecutionRowData[], focusTask
 }
 
 /**
- * Scope-aware rows for the concise list: keep AgendaView's agenda order for open leaves,
+ * Scope-aware rows for the concise list: keep the agenda order for open leaves,
  * then append closed leaves that the global scope explicitly includes (「包含已完成」).
  */
 export function buildExecutionRows(

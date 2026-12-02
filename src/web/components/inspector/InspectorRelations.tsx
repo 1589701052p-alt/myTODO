@@ -1,6 +1,6 @@
 import { isClosedLifecycle, type Dependency, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { formatTaskReference, formatTaskTitle } from '../../view-models/task-display'
-import type { CreateRelatedTask } from '../BoardCard'
+import type { CreateRelatedTask } from './types'
 
 export interface InspectorRelationsProps {
   snapshot: WorkspaceSnapshot

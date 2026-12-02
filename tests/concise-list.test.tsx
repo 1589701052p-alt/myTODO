@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import axe from 'axe-core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AvailabilityInfo } from '../src/shared/availability'
 import type { Dependency, ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { ConciseList } from '../src/web/components/ConciseList'
 import { ConciseRow } from '../src/web/components/ConciseRow'
-import type { ExecutionRowData } from '../src/web/components/TaskRow'
+import {
+  buildExecutionRow,
+  type ExecutionRowData,
+} from '../src/web/view-models/execution-row'
 import { VirtualTaskList } from '../src/web/components/VirtualTaskList'
-import { buildExecutionRow } from '../src/web/view-models/execution-row'
 import { getSnapshotPerformanceSelectors } from '../src/web/view-models/performance-selectors'
 import { formatTaskStage } from '../src/web/view-models/task-display'
 import { WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
@@ -146,7 +149,7 @@ describe('ConciseRow', () => {
     expect(row).not.toHaveTextContent('必需完成条件')
     expect(row).not.toHaveTextContent('最近外部证据')
     expect(row).not.toHaveTextContent('CI 来源')
-    expect(row.querySelector('.execution-stage-cell, .execution-evidence-cell, .execution-criteria-cell')).toBeNull()
+    expect(row.querySelectorAll('div')).toHaveLength(0)
     expect(screen.getByRole('button', { name: '加入聚焦：简洁任务' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '加入比较：简洁任务' })).toBeInTheDocument()
   })
@@ -286,6 +289,57 @@ describe('ConciseList', () => {
     expect(rowIds(container)).toHaveLength(3)
     fireEvent.change(limit, { target: { value: '5' } })
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps nonfocused work visible while persisting focus and the WIP limit across a remount', async () => {
+    const user = userEvent.setup()
+    const input = snapshotOf(['一', '二', '三', '四'].map((label, index) => makeTask({
+      id: `task-${index + 1}`, title: `第${label}项`, order: index, nextAction: `执行第${label}项`,
+    })))
+    const visibleTaskIds = new Set(['task-1', 'task-2', 'task-3', 'task-4'])
+    const first = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={input} visibleTaskIds={visibleTaskIds} />
+      </WorkspaceProvider>,
+    )
+
+    await user.click(screen.getByRole('button', { name: '加入聚焦：第一项' }))
+    await user.click(screen.getByRole('button', { name: '加入聚焦：第二项' }))
+    fireEvent.change(screen.getByLabelText('WIP 上限'), { target: { value: '1' } })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('当前聚焦为 2 项，超过 WIP 上限 1 项')
+    expect(rowIds(first.container)).toHaveLength(4)
+    expect(window.location.search).not.toContain('task-1')
+    expect(window.localStorage.getItem('local-workbench.workspace-preferences.v1')).toContain('task-1')
+
+    first.unmount()
+    const remounted = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={input} visibleTaskIds={visibleTaskIds} />
+      </WorkspaceProvider>,
+    )
+    expect(screen.getByRole('button', { name: '取消聚焦：第一项' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('WIP 上限')).toHaveValue(1)
+    expect(rowIds(remounted.container)).toHaveLength(4)
+  })
+
+  it('restores keyboard focus to the focus toggle after its row regroups', async () => {
+    const user = userEvent.setup()
+    const task = makeTask({ id: 'keyboard-focus', title: '键盘聚焦任务', nextAction: '验证焦点恢复' })
+    render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={snapshotOf([task])} />
+      </WorkspaceProvider>,
+    )
+    const originalToggle = screen.getByRole('button', { name: '加入聚焦：键盘聚焦任务' })
+    originalToggle.focus()
+    expect(originalToggle).toHaveFocus()
+
+    await user.keyboard('{Enter}')
+
+    const movedToggle = screen.getByRole('button', { name: '取消聚焦：键盘聚焦任务' })
+    expect(movedToggle).toHaveFocus()
+    expect(movedToggle).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('uses x for comparison, shows the tray, and highlights the selected row', () => {
@@ -462,11 +516,11 @@ describe('ConciseList', () => {
     expect(container.querySelectorAll('.concise-row').length).toBeGreaterThan(0)
     expect(container.querySelectorAll('.concise-row').length).toBeLessThan(60)
     expect(list.style.height).toBe(`${120 * 44}px`)
-    expect(container.querySelector('.execution-row')).toBeNull()
+    expect(container.querySelectorAll('article:not(.concise-row)')).toHaveLength(0)
   })
 })
 
-describe('VirtualTaskList concise variant', () => {
+describe('VirtualTaskList concise rows', () => {
   const manyRows = Array.from({ length: 120 }, (_, index) => simpleRow(makeTask({
     id: `task-${String(index + 1).padStart(3, '0')}`,
     title: `任务 ${index + 1}`,
@@ -477,7 +531,7 @@ describe('VirtualTaskList concise variant', () => {
     setViewportWidth(1440)
     const { container } = render(
       <WorkspaceProvider>
-        <VirtualTaskList rows={manyRows} label="简洁清单" onToggleFocus={vi.fn()} rowVariant="concise" />
+        <VirtualTaskList rows={manyRows} label="简洁清单" onToggleFocus={vi.fn()} />
       </WorkspaceProvider>,
     )
     const list = container.querySelector<HTMLElement>('.virtual-task-list')!
@@ -485,14 +539,14 @@ describe('VirtualTaskList concise variant', () => {
     expect(container.querySelectorAll('.concise-row').length).toBeGreaterThan(0)
     expect(container.querySelectorAll('.concise-row').length).toBeLessThan(60)
     expect(list.style.height).toBe(`${120 * 44}px`)
-    expect(container.querySelector('.execution-row')).toBeNull()
+    expect(container.querySelectorAll('article:not(.concise-row)')).toHaveLength(0)
   })
 
-  it('uses a ~64px mobile estimate instead of the dense 360px estimate', () => {
+  it('uses a ~64px mobile estimate instead of the desktop 44px estimate', () => {
     setViewportWidth(800)
     const { container } = render(
       <WorkspaceProvider>
-        <VirtualTaskList rows={manyRows} label="简洁清单" onToggleFocus={vi.fn()} rowVariant="concise" />
+        <VirtualTaskList rows={manyRows} label="简洁清单" onToggleFocus={vi.fn()} />
       </WorkspaceProvider>,
     )
     const list = container.querySelector<HTMLElement>('.virtual-task-list')!
@@ -501,13 +555,14 @@ describe('VirtualTaskList concise variant', () => {
     expect(list.style.height).toBe(`${120 * 64}px`)
   })
 
-  it('keeps the default dense rows unchanged', () => {
+  it('always renders concise rows without a variant prop', () => {
     const { container } = render(
       <WorkspaceProvider>
-        <VirtualTaskList rows={manyRows.slice(0, 3)} label="执行清单" onToggleFocus={vi.fn()} />
+        <VirtualTaskList rows={manyRows.slice(0, 3)} label="简洁清单" onToggleFocus={vi.fn()} />
       </WorkspaceProvider>,
     )
-    expect(container.querySelectorAll('.execution-row')).toHaveLength(3)
-    expect(container.querySelector('.concise-row')).toBeNull()
+    expect(container.querySelectorAll('.concise-row')).toHaveLength(3)
+    expect(container.querySelectorAll('article:not(.concise-row)')).toHaveLength(0)
+    expect(container.querySelector<HTMLElement>('.virtual-task-list')!.style.height).toBe(`${3 * 44}px`)
   })
 })

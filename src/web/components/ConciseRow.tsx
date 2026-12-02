@@ -1,6 +1,6 @@
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { useWorkspace } from '../workspace/WorkspaceContext'
-import type { ExecutionRowData } from './TaskRow'
+import type { ExecutionRowData } from '../view-models/execution-row'
 import { FocusToggle } from './FocusToggle'
 
 export type ConciseTraceRole = 'upstream' | 'downstream' | 'related'

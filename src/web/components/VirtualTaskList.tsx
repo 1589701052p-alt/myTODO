@@ -2,20 +2,17 @@ import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, 
 import { defaultRangeExtractor, useWindowVirtualizer, windowScroll } from '@tanstack/react-virtual'
 import type { DependencyGraphTrace } from '../view-models/dependency-graph'
 import { ConciseRow, type ConciseTraceRole } from './ConciseRow'
-import { TaskRow, type ExecutionRowData } from './TaskRow'
+import type { ExecutionRowData } from '../view-models/execution-row'
 
 export interface VirtualTaskListHandle {
   scrollToTask: (taskId: string) => boolean
 }
-
-export type TaskRowVariant = 'dense' | 'concise'
 
 export interface VirtualTaskListProps {
   rows: ExecutionRowData[]
   label: string
   onToggleFocus: (taskId: string, focused: boolean) => void
   longScene?: boolean
-  rowVariant?: TaskRowVariant
   /** Undefined uses the workspace context; null/false clears row highlighting explicitly. */
   selectedTaskId?: string | null | false
   onSelectTask?: (taskId: string) => void
@@ -23,20 +20,9 @@ export interface VirtualTaskListProps {
   highlightedTaskIds?: ReadonlySet<string>
 }
 
-function estimateDenseRowHeight(): number {
-  if (typeof window === 'undefined') return 42
-  if (window.innerWidth <= 800) return 360
-  if (window.innerWidth <= 1280) return 260
-  return 42
-}
-
-function estimateConciseRowHeight(): number {
+function estimateRowHeight(): number {
   if (typeof window === 'undefined') return 44
   return window.innerWidth <= 800 ? 64 : 44
-}
-
-function estimateRowHeight(variant: TaskRowVariant): number {
-  return variant === 'concise' ? estimateConciseRowHeight() : estimateDenseRowHeight()
 }
 
 function traceRoleFor(trace: DependencyGraphTrace | undefined, taskId: string): ConciseTraceRole | undefined {
@@ -52,7 +38,6 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
   label,
   onToggleFocus,
   longScene = false,
-  rowVariant = 'dense',
   selectedTaskId,
   onSelectTask,
   trace,
@@ -60,7 +45,7 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
 }, forwardedRef) {
   const listRef = useRef<HTMLDivElement | null>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
-  const estimateSize = useCallback(() => estimateRowHeight(rowVariant), [rowVariant])
+  const estimateSize = useCallback(() => estimateRowHeight(), [])
   const virtualizer = useWindowVirtualizer({
     count: rows.length,
     estimateSize,
@@ -128,16 +113,14 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
             aria-setsize={rows.length}
             style={{ transform: `translateY(${virtualRow.start - scrollMargin}px)` }}
           >
-            {rowVariant === 'concise'
-              ? <ConciseRow
-                data={row}
-                onToggleFocus={onToggleFocus}
-                onSelectTask={onSelectTask}
-                selected={selected}
-                traceRole={traceRoleFor(trace, taskId)}
-                highlighted={highlightedTaskIds?.has(taskId) ?? false}
-              />
-              : <TaskRow data={row} onToggleFocus={onToggleFocus} />}
+            <ConciseRow
+              data={row}
+              onToggleFocus={onToggleFocus}
+              onSelectTask={onSelectTask}
+              selected={selected}
+              traceRole={traceRoleFor(trace, taskId)}
+              highlighted={highlightedTaskIds?.has(taskId) ?? false}
+            />
           </div>
         )
       })}

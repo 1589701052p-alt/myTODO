@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { VirtualTaskListHandle, VirtualTaskListProps } from '../src/web/components/VirtualTaskList'
-import { AgendaView } from '../src/web/views/AgendaView'
+import { ConciseList } from '../src/web/components/ConciseList'
 import { WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
 import { makeTask } from './factories'
 
@@ -28,18 +28,17 @@ vi.mock('../src/web/components/VirtualTaskList', async () => {
       useImperativeHandle(ref, () => ({ scrollToTask: () => true }))
       return (
         <div role="list" aria-label={label}>
-          {label === '当前聚焦工作列表' ? rows.map((row) => (
-            <article key={row.item.task.id} className="execution-row" data-task-id={row.item.task.id} data-primary-task={row.item.task.id}>
-              <button
-                type="button"
-                className="focus-toggle"
-                aria-label={`取消聚焦：${row.title}`}
-                onClick={() => onToggleFocus(row.item.task.id, false)}
-              >
-                取消聚焦
-              </button>
-            </article>
-          )) : null}
+          {rows.map((row) => (
+            <button
+              key={row.item.task.id}
+              type="button"
+              className="focus-toggle"
+              aria-label={`取消聚焦：${row.title}`}
+              onClick={() => onToggleFocus(row.item.task.id, false)}
+            >
+              取消聚焦
+            </button>
+          ))}
         </div>
       )
     }),
@@ -48,14 +47,14 @@ vi.mock('../src/web/components/VirtualTaskList', async () => {
 
 function mountRegroupedRow(taskId: string) {
   const row = document.createElement('article')
-  row.className = 'execution-row'
+  row.className = 'concise-row'
   row.dataset.taskId = taskId
   row.dataset.primaryTask = taskId
   const toggle = document.createElement('button')
   toggle.className = 'focus-toggle'
   toggle.setAttribute('aria-label', '加入聚焦：键盘聚焦任务')
   row.append(toggle)
-  document.querySelector('.agenda-view')!.append(row)
+  document.querySelector('.concise-list')!.append(row)
 }
 
 async function finishVirtualMount() {
@@ -68,7 +67,9 @@ async function finishVirtualMount() {
 beforeEach(() => {
   harness.virtualMounts.length = 0
   window.localStorage.clear()
+  window.sessionStorage.clear()
   window.history.replaceState(null, '', '/')
+  window.scrollTo = vi.fn()
   Element.prototype.scrollIntoView = vi.fn()
 })
 
@@ -77,9 +78,11 @@ afterEach(async () => {
   await act(async () => { await Promise.resolve() })
   cleanup()
   vi.restoreAllMocks()
+  window.localStorage.clear()
+  window.history.replaceState(null, '', '/')
 })
 
-describe('Agenda application-intent guards', () => {
+describe('ConciseList application-intent guards', () => {
   it('does not focus a stale regroup completion after newer application navigation during await', async () => {
     window.localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({
       version: 1, focusTaskIds: ['keyboard-focus'], savedFilters: [],
@@ -88,7 +91,7 @@ describe('Agenda application-intent guards', () => {
     const task = makeTask({ id: 'keyboard-focus', title: '键盘聚焦任务', nextAction: '验证焦点恢复' })
     render(
       <WorkspaceProvider>
-        <AgendaView
+        <ConciseList
           snapshot={{ revision: 0, tasks: [task], dependencies: [], progressEntries: [] }}
           getNavigationSequence={() => applicationSequence}
         />
@@ -97,6 +100,7 @@ describe('Agenda application-intent guards', () => {
     const originalToggle = screen.getByRole('button', { name: '取消聚焦：键盘聚焦任务' })
     originalToggle.focus()
     fireEvent.click(originalToggle)
+    originalToggle.remove()
     expect(document.activeElement).toBe(document.body)
     expect(harness.virtualMounts).toHaveLength(1)
 
@@ -119,13 +123,15 @@ describe('Agenda application-intent guards', () => {
     const task = makeTask({ id: 'keyboard-focus', title: '键盘聚焦任务', nextAction: '验证焦点恢复' })
     render(
       <WorkspaceProvider>
-        <AgendaView
+        <ConciseList
           snapshot={{ revision: 0, tasks: [task], dependencies: [], progressEntries: [] }}
           getNavigationSequence={() => 7}
         />
       </WorkspaceProvider>,
     )
-    fireEvent.click(screen.getByRole('button', { name: '取消聚焦：键盘聚焦任务' }))
+    const originalToggle = screen.getByRole('button', { name: '取消聚焦：键盘聚焦任务' })
+    fireEvent.click(originalToggle)
+    originalToggle.remove()
     expect(document.activeElement).toBe(document.body)
 
     mountRegroupedRow(task.id)

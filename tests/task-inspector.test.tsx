@@ -8,7 +8,7 @@ import type { ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model
 import App from '../src/web/App'
 import { executeCommand, getSnapshot } from '../src/web/api'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
-import type { CreateRelatedTask } from '../src/web/components/BoardCard'
+import type { CreateRelatedTask } from '../src/web/components/inspector/types'
 import { buildSequenceReorderOperations } from '../src/web/components/create/create-operations'
 import { useInspectorSubmission } from '../src/web/components/inspector/useInspectorSubmission'
 import type { WorkspaceAction } from '../src/web/workspace/types'

@@ -475,7 +475,7 @@ describe('inspector integration', () => {
     expect(screen.getByRole('heading', { name: '生命周期' })).toBeVisible()
     expect(screen.getByRole('region', { name: '危险操作' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '概览与下一行动' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: '真实进展、执行与验收' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
     expect(screen.getByRole('heading', { name: '任务关系与外部引用' })).toBeVisible()
     expect(screen.getByRole('heading', { name: '实际任务活动' })).toBeVisible()
     expect(screen.getByRole('button', { name: '记录进展' })).toBeVisible()

@@ -5,6 +5,8 @@ const actionLabels: Record<WorkspaceAction, { short: string; verb: string }> = {
   evidence: { short: '证据', verb: '添加证据' },
   waiting: { short: '等待', verb: '设置等待' },
   details: { short: '详情', verb: '查看详情' },
+  stage: { short: '阶段', verb: '推进阶段' },
+  complete: { short: '完成', verb: '确认完成' },
 }
 
 export interface QuickActionButtonProps {

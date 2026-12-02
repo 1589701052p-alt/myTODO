@@ -4635,6 +4635,25 @@ details.gantt-critical-summary {
   border-radius: 6px;
 }
 
+.inspector-progress-line {
+  margin: 6px 0;
+  color: var(--text-2);
+}
+
+.inspector-more-menu {
+  margin: 8px 0;
+}
+
+.inspector-more-toggle {
+  font-size: 13px;
+}
+
+.inspector-more-menu-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
 .inspector-relation-link {
   max-width: 100%;
   padding: 5px 8px;

@@ -9,6 +9,7 @@ export interface InspectorRelationsProps {
   onCreateRelated?: CreateRelatedTask
   onRemoveRelation?: (dependencyId: string) => void
   submitting?: boolean
+  readOnly?: boolean
 }
 
 export function InspectorRelations({
@@ -18,6 +19,7 @@ export function InspectorRelations({
   onCreateRelated,
   onRemoveRelation,
   submitting = false,
+  readOnly = false,
 }: InspectorRelationsProps) {
   const parent = task.parentId ? snapshot.tasks.find((candidate) => candidate.id === task.parentId) : undefined
   const children = snapshot.tasks.filter((candidate) => candidate.parentId === task.id)
@@ -44,7 +46,7 @@ export function InspectorRelations({
           {label}
         </button>
         {dependency.source === 'ai-suggested' && <span className="inspector-muted">AI 建议</span>}
-        {onRemoveRelation && (
+        {!readOnly && onRemoveRelation && (
           <button
             type="button"
             className="secondary-button inspector-relation-remove"
@@ -77,7 +79,7 @@ export function InspectorRelations({
   return (
     <section className="inspector-section inspector-relations" aria-labelledby="inspector-relations-heading">
       <h3 id="inspector-relations-heading">任务关系与外部引用</h3>
-      {onCreateRelated && (
+      {!readOnly && onCreateRelated && (
         <div className="inspector-relation-actions" aria-label="新建相关任务">
           <button
             type="button"

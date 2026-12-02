@@ -93,6 +93,7 @@ describe('inspector relationship language and creation', () => {
       onCreateRelated={onCreateRelated}
     />)
 
+    await user.click(screen.getByRole('button', { name: '更多任务操作' }))
     await user.click(screen.getByRole('button', { name: '新建前置任务' }))
     expect(onCreateRelated).toHaveBeenCalledWith('predecessor', 'current')
   })
@@ -136,7 +137,7 @@ describe('blocked completion and evidence movement', () => {
     render(<TaskInspector
       task={current}
       snapshot={snapshot([predecessor, current], [dependency('before-current', 'before', 'current')])}
-      activeAction={null}
+      activeAction="complete"
       submitCommand={submitCommand}
       onActionChange={vi.fn()}
       onClose={vi.fn()}
@@ -144,9 +145,9 @@ describe('blocked completion and evidence movement', () => {
       onShowHistory={vi.fn()}
     />)
 
-    await user.click(screen.getByRole('button', { name: '确认完成' }))
+    await user.click(screen.getByRole('button', { name: '确认完成任务' }))
     expect(submitCommand).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: '确认完成' }))
+    await user.click(screen.getByRole('button', { name: '确认完成任务' }))
     expect(submitCommand).toHaveBeenCalledTimes(1)
     expect(confirm).toHaveBeenCalledTimes(2)
   })

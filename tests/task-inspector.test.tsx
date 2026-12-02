@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation } from '../src/shared/commands'
@@ -8,6 +8,7 @@ import type { ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model
 import App from '../src/web/App'
 import { executeCommand, getSnapshot } from '../src/web/api'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
+import type { CreateRelatedTask } from '../src/web/components/BoardCard'
 import { useInspectorSubmission } from '../src/web/components/inspector/useInspectorSubmission'
 import type { WorkspaceAction } from '../src/web/workspace/types'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
@@ -141,6 +142,7 @@ interface RenderInspectorOptions {
   onSelectTask?: (taskId: string) => void
   onShowHistory?: () => void
   onRequestDelete?: (taskId: string) => void
+  onCreateRelated?: CreateRelatedTask
 }
 
 function renderInspector(options: RenderInspectorOptions = {}) {
@@ -161,6 +163,7 @@ function renderInspector(options: RenderInspectorOptions = {}) {
       onSelectTask={options.onSelectTask ?? vi.fn()}
       onShowHistory={options.onShowHistory ?? vi.fn()}
       onRequestDelete={options.onRequestDelete}
+      onCreateRelated={options.onCreateRelated}
     />,
   )
   return { ...utils, fixture, task, snapshot, submitCommand }
@@ -256,9 +259,10 @@ describe('truthful inspector reading and deep-linked sections', () => {
 
     expect(screen.getByText('下一行动：尚未填写')).toBeInTheDocument()
     expect(screen.getByText('暂无外部证据')).toBeInTheDocument()
-    expect(screen.getByText('暂无子任务')).toBeInTheDocument()
-    expect(screen.getByText('暂无依赖关系')).toBeInTheDocument()
-    expect(screen.getByText('暂无外部引用')).toBeInTheDocument()
+    const relations = screen.getByRole('region', { name: '任务关系与外部引用' })
+    expect(within(relations).getByText('暂无子任务')).toBeInTheDocument()
+    expect(within(relations).getByText('暂无依赖关系')).toBeInTheDocument()
+    expect(within(relations).getByText('暂无外部引用')).toBeInTheDocument()
     expect(screen.getByText('暂无任务活动')).toBeInTheDocument()
   })
 
@@ -394,36 +398,26 @@ describe('quick action command payloads', () => {
     }], '更新等待与跟进')
   })
 
-  it('emits checklist and required-criterion toggles as human operations', async () => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    const { task } = renderInspector({ submitCommand })
-
-    await user.click(screen.getByRole('checkbox', { name: '清单项：运行集成测试' }))
-    expect(submitCommand).toHaveBeenNthCalledWith(1, [{
-      type: 'checklist.upsert', taskId: task!.id,
-      item: { id: 'checklist-test', text: '运行集成测试', done: true },
-    }], '更新执行清单')
-
-    await user.click(screen.getByRole('checkbox', { name: '必需完成条件：代码已检视' }))
-    expect(submitCommand).toHaveBeenNthCalledWith(2, [{
-      type: 'criterion.mark', taskId: task!.id, criterionId: 'criterion-required',
-      satisfied: true, source: 'human-report',
-    }], '更新完成条件')
+  it('shows checklist and criteria progress read-only in the default detail', () => {
+    renderInspector()
+    const progress = screen.getByRole('region', { name: '真实进展与验收' })
+    expect(within(progress).getByText(/执行清单：0\/1 已完成/)).toBeInTheDocument()
+    expect(within(progress).getByText(/完成条件：0\/2 已满足/)).toBeInTheDocument()
+    expect(within(progress).queryByRole('checkbox')).not.toBeInTheDocument()
   })
 
   it('preserves owner completion override validation before completing', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const submitCommand = successfulSubmit()
     const user = userEvent.setup()
-    const { task } = renderInspector({ submitCommand })
+    const { task } = renderInspector({ action: 'complete', submitCommand })
 
-    await user.click(screen.getByRole('button', { name: '确认完成' }))
+    await user.click(screen.getByRole('button', { name: '确认完成任务' }))
     expect(submitCommand).not.toHaveBeenCalled()
     expect(screen.getByRole('alert')).toHaveTextContent('请填写完成覆盖原因')
 
     await user.type(screen.getByLabelText('完成覆盖原因'), '所有者接受剩余风险')
-    await user.click(screen.getByRole('button', { name: '确认完成' }))
+    await user.click(screen.getByRole('button', { name: '确认完成任务' }))
     expect(submitCommand).toHaveBeenCalledWith([{
       type: 'task.complete', taskId: task!.id, overrideReason: '所有者接受剩余风险',
     }], '确认任务完成')
@@ -511,11 +505,38 @@ describe('stage-advance and completion quick actions', () => {
   it('offers the completion quick action only for open acceptance tasks', () => {
     const acceptance = makeTask({ id: 'acc', title: '待验收', templateId: 'simple', stageId: 'acceptance', nextAction: '完成' })
     const view = renderInspector({ task: acceptance, snapshot: { revision: 1, tasks: [acceptance], dependencies: [], progressEntries: [] } })
-    expect(screen.getByRole('button', { name: '完成' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '确认完成' })).toBeInTheDocument()
     view.unmount()
     const working = makeTask({ id: 'work', title: '执行中', templateId: 'simple', stageId: 'work', nextAction: '做' })
     renderInspector({ task: working, snapshot: { revision: 1, tasks: [working], dependencies: [], progressEntries: [] } })
-    expect(screen.queryByRole('button', { name: '完成' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '确认完成' })).not.toBeInTheDocument()
+  })
+})
+
+describe('read-only default detail and more menu', () => {
+  it('keeps the default detail read-only with writes tucked into the more menu', () => {
+    renderInspector({ onRequestDelete: vi.fn(), onCreateRelated: vi.fn() })
+    const inspector = screen.getByRole('complementary', { name: '任务检查器：完成受保护接口联调' })
+    expect(inspector).toHaveTextContent('补充失败用例并重新验收')
+    expect(inspector).toHaveTextContent('查看完整修改历史')
+    expect(screen.queryByRole('button', { name: '确认完成任务' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: '清单项：运行集成测试' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '新建子任务' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '推进阶段' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '确认完成' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '编辑详情' })).toBeInTheDocument()
+  })
+
+  it('reveals relation writes through the more menu', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderInspector({ onCreateRelated: vi.fn(), submitCommand })
+
+    await user.click(screen.getByRole('button', { name: '更多任务操作' }))
+    expect(screen.getByRole('button', { name: '新建子任务' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' }))
+    expect(submitCommand).toHaveBeenCalledWith([{ type: 'dependency.remove', dependencyId: 'dependency-confirmed' }], '移除任务关系')
   })
 })
 
@@ -529,22 +550,19 @@ describe('lifecycle entry gating and shared dirty guard', () => {
     }
   })
 
-  it('keeps the completion override dirty after canceling a discard draft', async () => {
+  it('guards close while a discard draft is dirty', async () => {
     const onClose = vi.fn()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
     renderInspector({ onClose, onRequestDelete: vi.fn() })
 
-    await user.type(screen.getByLabelText('完成覆盖原因'), '尚未提交的覆盖原因')
     await user.click(screen.getByRole('button', { name: '废弃' }))
     await user.type(screen.getByLabelText('废弃原因（可选）'), '尚未确认的废弃原因')
-    await user.click(screen.getByRole('button', { name: '取消废弃' }))
-    expect(screen.queryByLabelText('废弃原因（可选）')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(onClose).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('完成覆盖原因')).toHaveValue('尚未提交的覆盖原因')
+    expect(screen.getByLabelText('废弃原因（可选）')).toHaveValue('尚未确认的废弃原因')
 
     confirm.mockReturnValue(true)
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
@@ -856,10 +874,10 @@ describe('round-one submission and navigation regressions', () => {
     const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
       .mockReturnValue(submission.promise)
     const user = userEvent.setup()
-    renderInspector({ submitCommand })
+    renderInspector({ action: 'complete', submitCommand })
     const override = screen.getByLabelText('完成覆盖原因')
     await user.type(override, '所有者接受风险')
-    const complete = screen.getByRole('button', { name: '确认完成' })
+    const complete = screen.getByRole('button', { name: '确认完成任务' })
     fireEvent.click(complete)
     fireEvent.click(complete)
     expect(submitCommand).toHaveBeenCalledTimes(1)
@@ -1187,10 +1205,11 @@ describe('dirty selection guards and origin restoration', () => {
 
     await user.click(await screen.findByRole('button', { name: '查看详情：任务 A' }))
     await user.click(screen.getByRole('button', { name: '取消编辑' }))
-    await user.type(screen.getByLabelText('完成覆盖原因'), '尚未提交的覆盖原因')
+    await user.click(screen.getByRole('button', { name: '废弃' }))
+    await user.type(screen.getByLabelText('废弃原因（可选）'), '尚未提交的废弃原因')
     await user.click(screen.getByRole('button', { name: button }))
     expect(confirm).toHaveBeenCalledTimes(1)
-    expect(screen.getByLabelText('完成覆盖原因')).toHaveValue('尚未提交的覆盖原因')
+    expect(screen.getByLabelText('废弃原因（可选）')).toHaveValue('尚未提交的废弃原因')
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: task.id, inspector: true, activeAction: null, view: 'execution' })
 
     confirm.mockReturnValue(true)

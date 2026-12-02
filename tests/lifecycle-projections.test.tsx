@@ -194,9 +194,6 @@ describe('discarded inspector and creation projections', () => {
     render(<InspectorProgress
       task={task}
       summary={summarizeTaskProgress(input, task.id)}
-      submitCommand={successfulSubmit()}
-      submitting={false}
-      onDirtyChange={vi.fn()}
     />)
 
     expect(screen.queryByRole('region', { name: '所有者验收' })).not.toBeInTheDocument()

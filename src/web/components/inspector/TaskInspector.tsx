@@ -11,6 +11,7 @@ import { acquireScrollLock } from '../../workspace/scroll-lock'
 import { useMediaQuery } from '../../workspace/use-media-query'
 import type { CreateRelatedTask } from '../BoardCard'
 import { InspectorActivity } from './InspectorActivity'
+import { InspectorMoreMenu } from './InspectorMoreMenu'
 import { InspectorOverview } from './InspectorOverview'
 import { InspectorProgress } from './InspectorProgress'
 import { InspectorRelations } from './InspectorRelations'
@@ -270,7 +271,7 @@ export function TaskInspector({
               <button type="button" data-inspector-action="stage" aria-pressed={activeAction === 'stage'} onClick={() => changeAction('stage')}>推进阶段</button>
             )}
             {task.stageId === 'acceptance' && !isClosedLifecycle(task.lifecycle) && (
-              <button type="button" data-inspector-action="complete" aria-pressed={activeAction === 'complete'} onClick={() => changeAction('complete')}>完成</button>
+              <button type="button" data-inspector-action="complete" aria-pressed={activeAction === 'complete'} onClick={() => changeAction('complete')}>确认完成</button>
             )}
             <button type="button" data-inspector-action="details" aria-pressed={activeAction === 'details'} onClick={() => changeAction('details')}>编辑详情</button>
           </nav>
@@ -304,17 +305,17 @@ export function TaskInspector({
             <InspectorOverview snapshot={snapshot} task={task} />
             {!activeAction && (
               <>
-                <InspectorProgress
-                  task={task}
-                  summary={summary}
-                  submitCommand={submitCommand}
-                  submitting={submitting}
-                  blocked={getAvailability(snapshot, task.id).status === 'blocked'}
-                  onDirtyChange={setDirty}
-                />
+                <InspectorProgress task={task} summary={summary} />
                 <InspectorRelations
                   snapshot={snapshot}
                   task={task}
+                  onSelectTask={onSelectTask}
+                  readOnly
+                />
+                <InspectorActivity task={task} entries={entries} onShowHistory={onShowHistory} />
+                <InspectorMoreMenu
+                  task={task}
+                  snapshot={snapshot}
                   onSelectTask={onSelectTask}
                   onCreateRelated={onCreateRelated}
                   submitting={submitting}
@@ -322,7 +323,6 @@ export function TaskInspector({
                     void submitCommand([{ type: 'dependency.remove', dependencyId }], '移除任务关系')
                   }}
                 />
-                <InspectorActivity task={task} entries={entries} onShowHistory={onShowHistory} />
                 {onRequestDelete && (
                   <LifecycleActions
                     key={task.id}

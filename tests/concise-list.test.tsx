@@ -10,6 +10,7 @@ import { ConciseList } from '../src/web/components/ConciseList'
 import { ConciseRow } from '../src/web/components/ConciseRow'
 import {
   buildExecutionRow,
+  classifyExecutionRow,
   type ExecutionRowData,
 } from '../src/web/view-models/execution-row'
 import { VirtualTaskList } from '../src/web/components/VirtualTaskList'
@@ -231,6 +232,41 @@ function attentionSnapshot(): WorkspaceSnapshot {
 function attentionIds(): ReadonlySet<string> {
   return new Set(['ready-a', 'intervention', 'clarify', 'waiting'])
 }
+
+describe('closed lifecycle never demands clarification', () => {
+  it('keeps a done task out of the clarification state at the view-model source', () => {
+    const snapshot = snapshotOf([
+      makeTask({ id: 'done-empty', title: '已完成但缺少行动', nextAction: '', lifecycle: 'done' }),
+    ])
+    const selectors = getSnapshotPerformanceSelectors(snapshot)
+    const row = buildExecutionRow(snapshot, selectors, { task: snapshot.tasks[0], reasons: [] }, new Date())
+    expect(row.needsClarification).toBe(false)
+    expect(row.statusLabel).toBe('已结束')
+    expect(row.nextActionLabel).toBe('下一行动：尚未填写')
+    expect(classifyExecutionRow(row, [])).not.toBe('clarification')
+    expect(classifyExecutionRow(row, [])).not.toBe('intervention')
+  })
+
+  it('renders 已结束 (not 需要澄清) and excludes a done task from the 需要处理 chip', () => {
+    const input = snapshotOf([
+      makeTask({ id: 'open', title: '开放任务', nextAction: '继续推进' }),
+      makeTask({ id: 'closed', title: '已完成任务', nextAction: '', lifecycle: 'done' }),
+    ])
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={input} visibleTaskIds={new Set(['open', 'closed'])} />
+      </WorkspaceProvider>,
+    )
+    expect(rowIds(container)).toEqual(['open', 'closed'])
+    const closedRow = container.querySelector<HTMLElement>('.concise-row[data-task-id="closed"]')!
+    expect(closedRow).toHaveTextContent('状态：已结束')
+    expect(closedRow).not.toHaveTextContent('需要澄清')
+    expect(closedRow).toHaveTextContent('下一行动：尚未填写')
+    const chips = screen.getByRole('group', { name: '清单筛选' })
+    fireEvent.click(within(chips).getByRole('button', { name: '需要处理' }))
+    expect(container.querySelector('.concise-row[data-task-id="closed"]')).toBeNull()
+  })
+})
 
 describe('ConciseList', () => {
   it('sorts intervention and clarification to the top without section headings', () => {

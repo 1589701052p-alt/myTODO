@@ -81,7 +81,9 @@ export function buildExecutionRow(
   const evidenceLabel = latestEvidence
     ? `${evidenceSource} · ${formatEvidenceAge(latestEvidence.observedAt, now)}${latestEvidence.conflict ? ' · 需人工核对' : ''}`
     : null
-  const needsClarification = !task.nextAction.trim()
+  // Closed lifecycle (done/archived/discarded) has no attention claim: it is
+  // `inactive` here, the same predicate used by the sort and the chip guard.
+  const needsClarification = availability.status !== 'inactive' && !task.nextAction.trim()
   const today = localDay(now)
   const future = task.plannedStart !== null && task.plannedStart > today
   const evidenceTime = latestEvidence ? parseStrictIsoTimestamp(latestEvidence.observedAt) : null

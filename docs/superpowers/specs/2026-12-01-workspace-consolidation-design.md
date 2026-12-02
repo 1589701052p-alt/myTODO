@@ -85,7 +85,8 @@
   - **快速行动**（各自小表单，独立 `activeAction`）：记录进展 / 添加证据 / 设置等待 / **推进阶段** / **确认完成**。
     - 推进阶段：沿用 `task.stage.change`（原 `BoardView.changeStage` 的 blocked 确认/阶段校验迁入）。
     - 确认完成：沿用 `task.complete`（原 `InspectorProgress` 的所有者验收＋override 理由迁入）；验收阶段 `requiresOwnerCompletion` 只能由此完成，推进阶段不能替代。
-  - **⋯ 菜单**：生命周期（归档/恢复/重开/废弃/永久删除，沿用 LifecycleActions）＋关系增删（新建子/前置/后续/关联、移除关系 `dependency.remove`，沿用 InspectorRelations 的写操作）。
+  - **⋯ 菜单「更多任务操作」**：关系增删（新建子/前置/后续/关联、移除关系 `dependency.remove`，沿用 InspectorRelations 的写操作），状态控制展开。
+  - **生命周期保持原位**（归档/恢复/重开/废弃/永久删除，沿用 LifecycleActions）——**Phase 1 裁决偏离**：原设计想把生命周期也收进 ⋯ 菜单，但会破坏约 21 个专门的生命周期/删除/移动焦点陷阱/键盘测试（它们钉死危险操作为焦点陷阱最后一个控件）。生命周期本就是紧凑的独立按钮区，保留原位以保住这些行为；菜单只收关系增删。待用户批准；如仍需收纳，列为 Phase 2 后续（须先刻意改写焦点陷阱/删除测试）。
 - **看与改分离**：默认只读；当前混在默认态的 `InspectorProgress` 内联表单、完成条件一键勾选等收进「编辑」或对应行动之后。
 
 ### 5.5 功能去留（已批准）

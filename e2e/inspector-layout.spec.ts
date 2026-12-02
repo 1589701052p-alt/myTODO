@@ -281,7 +281,7 @@ for (const scenario of [
     const pageErrors: string[] = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
     await openWorkspace(page, 1100, 900, `/?view=${scenario.slug}&selected=layout-task-1&inspector=1`)
-    await expect(page.getByRole('heading', { name: '真实进展、执行与验收' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
 
     const measurements = await measureInspector(page)
     const scrolling = await page.locator('.inspector-content').evaluate((content) => {

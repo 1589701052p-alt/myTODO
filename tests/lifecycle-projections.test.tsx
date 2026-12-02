@@ -188,8 +188,8 @@ describe('discarded inspector and creation projections', () => {
     expect(screen.getByRole('button', { name: '新建前置任务' })).toBeEnabled()
   })
 
-  it('hides the owner acceptance panel for a discarded task at acceptance', () => {
-    const task = makeTask({ id: 'discarded', title: '废弃任务', lifecycle: 'discarded', stageId: 'acceptance' })
+  it('renders discarded acceptance progress read-only without a completion affordance', () => {
+    const task = makeTask({ id: 'discarded', title: '废弃任务', lifecycle: 'discarded', stageId: 'acceptance', criteria: [{ id: 'c', text: '条件', required: true, satisfied: false }] })
     const input = snapshot([task])
     render(<InspectorProgress
       task={task}
@@ -198,6 +198,8 @@ describe('discarded inspector and creation projections', () => {
 
     expect(screen.queryByRole('region', { name: '所有者验收' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '确认完成' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.getByText(/完成条件：0\/1 已满足/)).toBeInTheDocument()
   })
 
   it('labels closed parents in guided creation with the restore or reopen remedy they need', async () => {

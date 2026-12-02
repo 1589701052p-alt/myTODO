@@ -556,6 +556,30 @@ describe('goal detail step reordering', () => {
   })
 })
 
+describe('intervention facts and closed-lifecycle gating', () => {
+  it('keeps waiting and blocked facts visible in the read-only default detail', () => {
+    const task = makeTask({
+      id: 'waiting-task', title: '等待任务', nextAction: '跟进',
+      waitingFor: { person: '客户张三', since: '2026-11-18', nextFollowUp: '2026-11-20', note: '等回复' },
+      blockedPeople: ['法务李四'],
+    })
+    renderInspector({ task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } })
+    const inspector = screen.getByRole('complementary', { name: '任务检查器：等待任务' })
+    expect(inspector).toHaveTextContent('等待 客户张三')
+    expect(inspector).toHaveTextContent('阻塞的人或工作：法务李四')
+  })
+
+  it('hides stage and completion quick actions for closed-lifecycle tasks', () => {
+    for (const lifecycle of ['done', 'discarded', 'archived'] as const) {
+      const task = makeTask({ id: 'closed', title: '已结束任务', templateId: 'simple', stageId: 'acceptance', lifecycle, nextAction: 'x' })
+      const view = renderInspector({ task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } })
+      expect(screen.queryByRole('button', { name: '推进阶段' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '确认完成' })).not.toBeInTheDocument()
+      view.unmount()
+    }
+  })
+})
+
 describe('read-only default detail and more menu', () => {
   it('keeps the default detail read-only with writes tucked into the more menu', () => {
     renderInspector({ onRequestDelete: vi.fn(), onCreateRelated: vi.fn() })

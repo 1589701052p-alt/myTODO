@@ -148,6 +148,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await capture(page, testInfo, 'lifecycle-created-tree-1440x900.png')
 
     // The outside task has a non-blocking related link to the root and no parent in its tree.
+    await inspector(page, rootTitle).getByRole('button', { name: '更多任务操作', exact: true }).click()
     await inspector(page, rootTitle).getByRole('button', { name: '新建关联任务', exact: true }).click()
     const relatedDialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await relatedDialog.getByLabel('要做什么？').fill(relatedTitle)
@@ -242,9 +243,13 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect(stage).toBeVisible()
     await submitCommand(page, intendedBrowserCommands, async () => { await stage.selectOption('acceptance') })
     await openLeaf(page, lifecycleTitle)
-    await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '确认完成', exact: true }).click())
+    await submitCommand(page, intendedBrowserCommands, async () => {
+      await inspector(page, lifecycleTitle).getByRole('button', { name: '确认完成', exact: true }).click()
+      await inspector(page, lifecycleTitle).getByRole('button', { name: '确认完成任务', exact: true }).click()
+    })
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('done')
     await expect(inspector(page, lifecycleTitle).getByText('任务已由所有者确认完成')).toBeVisible()
+    await inspector(page, lifecycleTitle).getByRole('button', { name: '取消操作', exact: true }).click()
     await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '重开', exact: true }).click())
     await expect(inspector(page, lifecycleTitle).getByText('任务已重开为进行中。')).toBeVisible()
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('active')

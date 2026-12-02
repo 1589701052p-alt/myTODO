@@ -4673,7 +4673,7 @@ details.gantt-critical-summary {
 }
 
 .goal-children-awaiting {
-  color: var(--warn);
+  color: #b45309;
   font-size: 13px;
 }
 

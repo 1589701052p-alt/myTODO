@@ -71,7 +71,10 @@ async function completeLeaf(page: Page, title: string, request: APIRequestContex
   await expect(stage).toBeVisible()
   await submitCommand(page, async () => { await stage.selectOption('acceptance') })
   await openLeaf(page, title)
-  await submitCommand(page, () => page.getByRole('button', { name: '确认完成', exact: true }).click())
+  await submitCommand(page, async () => {
+    await page.getByRole('button', { name: '确认完成', exact: true }).click()
+    await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
+  })
   await expect.poll(async () => taskByTitle(await snapshot(request), title).lifecycle).toBe('done')
   await closeInspector(page)
 }
@@ -130,6 +133,7 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     // A new predecessor is explicitly “parent depends on new task”.
     await openParent(page, parent.title)
+    await page.getByRole('button', { name: '更多任务操作', exact: true }).click()
     await page.getByRole('button', { name: '新建前置任务', exact: true }).click()
     let dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await expect(dialog.getByText('另一任务依赖于该任务')).toBeVisible()
@@ -142,6 +146,7 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     // A successor has the opposite direction and remains blocked until explicit parent completion.
     await openParent(page, parent.title)
+    await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '更多任务操作', exact: true }).click()
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '新建后续任务', exact: true }).click()
     dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await expect(dialog.getByLabel('该任务依赖于', { exact: true })).toBeVisible()
@@ -154,6 +159,7 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     // Related tasks are navigable in both directions but never block.
     await openParent(page, parent.title)
+    await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '更多任务操作', exact: true }).click()
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '新建关联任务', exact: true }).click()
     dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await dialog.getByLabel('要做什么？').fill('露营清单')
@@ -234,7 +240,10 @@ test.describe('generic guided tasks on real SQLite', () => {
     await page.getByLabel('汇报说明').fill('三个步骤均已完成，请所有者验收')
     await submitCommand(page, () => page.getByRole('button', { name: '提交人工汇报' }).click())
     await page.getByRole('button', { name: '取消操作', exact: true }).click()
-    await submitCommand(page, () => page.getByRole('button', { name: '确认完成', exact: true }).click())
+    await submitCommand(page, async () => {
+    await page.getByRole('button', { name: '确认完成', exact: true }).click()
+    await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
+  })
     current = await snapshot(request)
     expect(taskByTitle(current, parent.title).lifecycle).toBe('done')
     expect(getAvailability(current, successor.id).status).toBe('ready')

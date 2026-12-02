@@ -93,12 +93,11 @@ async function reportStage(page: Page, taskId: string, stageId: string, summary:
   await expect(page.locator('.inspector-action-form')).toHaveCount(0)
 }
 
-async function toggleRealCheckbox(page: Page, name: string): Promise<void> {
-  const submitted = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
-  const checkbox = page.getByRole('checkbox', { name, exact: true })
-  await checkbox.click()
-  expect((await submitted).ok()).toBe(true)
-  await expect(checkbox).toBeChecked()
+async function toggleRealCheckbox(page: Page, editorLabel: string): Promise<void> {
+  await page.getByRole('button', { name: '编辑详情', exact: true }).click()
+  const checkbox = page.getByRole('checkbox', { name: editorLabel, exact: true })
+  await checkbox.check()
+  await submitActiveForm(page, '保存修改')
 }
 
 async function capture(page: Page, testInfo: TestInfo, name: string, fullPage = true): Promise<void> {
@@ -426,8 +425,9 @@ test.describe('real SQLite browser acceptance', () => {
     await submitActiveForm(page, '保存修改')
     await reportStage(page, mr2.id, 'acceptance', '权限检视收尾，等待记录保留并由所有者验收')
     await page.goto(`/?selected=${mr2.id}&inspector=1`)
-    await toggleRealCheckbox(page, '必需完成条件：第二轮权限意见已确认')
+    await toggleRealCheckbox(page, '条件 1 已满足')
     await page.getByRole('button', { name: '确认完成', exact: true }).click()
+    await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
     await expect(page.getByText('任务已由所有者确认完成')).toBeVisible()
     await page.goto('/')
     await expect(page.locator(`.execution-row[data-task-id="${mr3.id}"]`)).toContainText('可推进')
@@ -444,10 +444,11 @@ test.describe('real SQLite browser acceptance', () => {
 
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
     await page.getByRole('button', { name: '确认完成', exact: true }).click()
+    await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('必需完成条件尚未全部满足')
     expect(taskByTitle(await snapshot(request), mr1Title).lifecycle).toBe('active')
-    await toggleRealCheckbox(page, '清单项：完成真实浏览器验收并核对 SQLite 历史')
-    await toggleRealCheckbox(page, '必需完成条件：接口鉴权与批量查询回归通过')
+    await toggleRealCheckbox(page, '清单项 1 已完成')
+    await toggleRealCheckbox(page, '条件 1 已满足')
     const completion = await submitActiveCompletion(page)
     const completed = taskByTitle(completion.snapshot, mr1Title)
     expect(completed).toMatchObject({ lifecycle: 'done', stageId: 'acceptance' })
@@ -579,7 +580,7 @@ test.describe('real SQLite browser acceptance', () => {
     expect(browserCommands.filter((operations) => operations.some((operation) => operation.type === 'task.update'))).toHaveLength(1)
     expect(taskByTitle(await snapshot(request), 'MR !911：键盘批量查询').nextAction).toBe('键盘真实 SQLite 保存后的下一行动')
 
-    for (let index = 0; index < 3; index += 1) await page.keyboard.press('Shift+Tab')
+    for (let index = 0; index < 4; index += 1) await page.keyboard.press('Shift+Tab')
     await expect(page.getByRole('button', { name: '记录进展', exact: true })).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page.getByLabel('汇报说明')).toBeFocused()
@@ -810,6 +811,7 @@ test.describe('real SQLite browser acceptance', () => {
 async function submitActiveCompletion(page: Page): Promise<CommandResponse> {
   const submitted = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
   await page.getByRole('button', { name: '确认完成', exact: true }).click()
+  await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
   const response = await submitted
   expect(response.ok(), await response.text()).toBe(true)
   return await response.json() as CommandResponse

@@ -354,8 +354,7 @@ function CompleteForm(props: ActionFormProps) {
     if (!confirmBlockedException('完成', blocked)) return
     if (await submit([buildCompletionOperation(task.id, needsOverride, overrideReason)], '确认任务完成')) {
       setOverrideReason('')
-      setNotice('任务已由所有者确认完成。')
-      props.onSaved()
+      setNotice('任务已由所有者确认完成')
     }
   }
 

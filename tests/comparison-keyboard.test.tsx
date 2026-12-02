@@ -295,11 +295,12 @@ describe('aligned read-only comparison', () => {
     expect(comparison).toHaveTextContent('MR !102：权限检视')
   })
 
-  it('opens only for 2–4 IDs, closes back to its invoker, and never adds a sixth navigation item', async () => {
+  it('opens only for 2–4 IDs, closes back to its invoker, and keeps the temporary sixth navigation item', async () => {
     const user = userEvent.setup()
     await renderWorkspace(simpleFixture(5))
     const navigation = screen.getByRole('navigation', { name: '主导航' })
-    expect(within(navigation).getAllByRole('button')).toHaveLength(5)
+    // Task 3 adds a temporary workspace tab; Task 4 converges the navigation.
+    expect(within(navigation).getAllByRole('button')).toHaveLength(6)
 
     const firstRow = screen.getByRole('article', { name: '执行项：任务 1' })
     firstRow.focus()

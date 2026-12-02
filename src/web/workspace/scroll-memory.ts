@@ -53,7 +53,7 @@ export function loadScrollMemory(storage?: Storage | null): WorkspaceScrollMemor
     if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.views)) return emptyMemory()
     const result = emptyMemory()
     for (const [view, value] of Object.entries(parsed.views)) {
-      if (!['execution', 'board', 'map', 'gantt', 'history'].includes(view) || !isRecord(value)) continue
+      if (!['execution', 'board', 'map', 'gantt', 'history', 'workspace'].includes(view) || !isRecord(value)) continue
       const windowOffset = offset(value.window)
       if (!windowOffset || !isRecord(value.scrollers)) continue
       const scrollers: Record<string, ScrollOffset> = {}

@@ -1,0 +1,212 @@
+import { useCallback, useMemo, useRef, useState } from 'react'
+import type { WorkspaceSnapshot } from '../../shared/model'
+import { ConciseList } from '../components/ConciseList'
+import { DependencyGraph, type DependencyGraphTraceMode } from '../components/board/DependencyGraph'
+import {
+  buildDependencyGraph,
+  traceDependencyGraph,
+  type DependencyGraphModel,
+  type DependencyGraphTrace,
+} from '../view-models/dependency-graph'
+import {
+  afterVirtualMount,
+  type LogicalTaskNavigation,
+  type RegisterTaskNavigation,
+} from '../workspace/task-navigation'
+import { useWorkspace } from '../workspace/WorkspaceContext'
+
+const EMPTY_TRACE: DependencyGraphTrace = {
+  upstream: new Set<string>(),
+  downstream: new Set<string>(),
+  related: new Set<string>(),
+}
+
+export interface WorkspaceViewProps {
+  snapshot: WorkspaceSnapshot
+  visibleTaskIds?: ReadonlySet<string>
+  selectedTaskId?: string | null
+  onSelectTask?: (taskId: string) => void
+  onEditTask?: (taskId: string) => void
+  onClearFilters?: () => void
+  revealRequest?: { taskId: string; nonce: number }
+  onRevealComplete?: () => void
+  onRegisterTaskNavigation?: RegisterTaskNavigation
+  getNavigationSequence?: () => number
+}
+
+function isParentTask(snapshot: WorkspaceSnapshot, taskId: string): boolean {
+  return snapshot.tasks.some((task) => task.parentId === taskId)
+}
+
+function descendantLeafIds(snapshot: WorkspaceSnapshot, parentId: string): Set<string> {
+  const childrenByParent = new Map<string, string[]>()
+  for (const task of snapshot.tasks) {
+    if (!task.parentId) continue
+    childrenByParent.set(task.parentId, [...(childrenByParent.get(task.parentId) ?? []), task.id])
+  }
+  const leaves = new Set<string>()
+  const visited = new Set<string>()
+  const pending = [...(childrenByParent.get(parentId) ?? [])]
+  while (pending.length > 0) {
+    const taskId = pending.pop()!
+    if (visited.has(taskId)) continue
+    visited.add(taskId)
+    const children = childrenByParent.get(taskId) ?? []
+    if (children.length === 0) leaves.add(taskId)
+    else pending.push(...children)
+  }
+  return leaves
+}
+
+function intersectTaskIds(left: ReadonlySet<string>, right: ReadonlySet<string>): Set<string> {
+  const result = new Set<string>()
+  for (const taskId of left) {
+    if (right.has(taskId)) result.add(taskId)
+  }
+  return result
+}
+
+function directTraceModel(model: DependencyGraphModel, selectedTaskId: string): DependencyGraphModel {
+  return {
+    ...model,
+    edges: model.edges.filter((edge) => {
+      const touchesSelected = edge.fromTaskId === selectedTaskId || edge.toTaskId === selectedTaskId
+      if (!touchesSelected) return false
+      return edge.kind === 'related' || edge.source === 'human-report'
+    }),
+  }
+}
+
+export function WorkspaceView({
+  snapshot,
+  visibleTaskIds,
+  selectedTaskId,
+  onSelectTask,
+  onEditTask,
+  onClearFilters,
+  revealRequest,
+  onRevealComplete,
+  onRegisterTaskNavigation,
+  getNavigationSequence,
+}: WorkspaceViewProps) {
+  const { state, selectTask } = useWorkspace()
+  const selectedId = selectedTaskId !== undefined ? selectedTaskId : state.selectedTask
+  const [relatedOnly, setRelatedOnly] = useState(false)
+  const [traceMode, setTraceMode] = useState<DependencyGraphTraceMode>('all')
+  const [goalTaskId, setGoalTaskId] = useState<string | null>(null)
+  const navigationRef = useRef<LogicalTaskNavigation | null>(null)
+
+  const baseTaskIds = useMemo(
+    () => visibleTaskIds
+      ? new Set(visibleTaskIds)
+      : new Set(snapshot.tasks.map((task) => task.id)),
+    [snapshot.tasks, visibleTaskIds],
+  )
+  const model = useMemo(() => buildDependencyGraph(snapshot, baseTaskIds), [baseTaskIds, snapshot])
+  const traceModel = useMemo(
+    () => traceMode === 'all' || !selectedId ? model : directTraceModel(model, selectedId),
+    [model, selectedId, traceMode],
+  )
+  const trace = useMemo(
+    () => selectedId ? traceDependencyGraph(traceModel, selectedId) : EMPTY_TRACE,
+    [selectedId, traceModel],
+  )
+  const goalLeafIds = useMemo(
+    () => goalTaskId ? descendantLeafIds(snapshot, goalTaskId) : null,
+    [goalTaskId, snapshot],
+  )
+  const neighborhoodIds = useMemo(() => {
+    if (!selectedId) return null
+    return new Set([
+      selectedId,
+      ...trace.upstream,
+      ...trace.downstream,
+      ...trace.related,
+    ])
+  }, [selectedId, trace])
+  const listTaskIds = useMemo(() => {
+    if (goalLeafIds) return intersectTaskIds(baseTaskIds, goalLeafIds)
+    if (relatedOnly && neighborhoodIds) return intersectTaskIds(baseTaskIds, neighborhoodIds)
+    return baseTaskIds
+  }, [baseTaskIds, goalLeafIds, neighborhoodIds, relatedOnly])
+
+  const registerNavigation = useCallback((navigation: LogicalTaskNavigation | null) => {
+    navigationRef.current = navigation
+    onRegisterTaskNavigation?.(navigation)
+  }, [onRegisterTaskNavigation])
+
+  const revealListRow = useCallback((taskId: string) => {
+    const sequence = getNavigationSequence?.()
+    void afterVirtualMount().then(async () => {
+      if (sequence !== getNavigationSequence?.()) return
+      const navigation = navigationRef.current
+      if (!navigation?.taskIds.includes(taskId)) return
+      const row = await navigation.revealTask(taskId)
+      if (sequence !== getNavigationSequence?.() || !row?.isConnected) return
+      row.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    })
+  }, [getNavigationSequence])
+
+  const selectNode = useCallback((taskId: string) => {
+    if (onSelectTask) onSelectTask(taskId)
+    else selectTask(taskId, { inspector: false })
+  }, [onSelectTask, selectTask])
+
+  const openNode = useCallback((taskId: string) => {
+    if (onEditTask) onEditTask(taskId)
+    else selectTask(taskId, { inspector: true, action: 'details' })
+  }, [onEditTask, selectTask])
+
+  const handleGraphSelect = useCallback((taskId: string) => {
+    if (isParentTask(snapshot, taskId)) {
+      setGoalTaskId(taskId)
+      selectNode(taskId)
+      openNode(taskId)
+      return
+    }
+    setGoalTaskId(null)
+    selectNode(taskId)
+    revealListRow(taskId)
+  }, [openNode, revealListRow, selectNode, snapshot])
+
+  const handleListSelect = useCallback(() => setGoalTaskId(null), [])
+  const handleRelatedOnlyChange = useCallback((next: boolean) => setRelatedOnly(next), [])
+  const handleTraceModeChange = useCallback((next: DependencyGraphTraceMode) => setTraceMode(next), [])
+
+  return (
+    <section className="workspace-view-layout" aria-label="任务工作台">
+      <section className="workspace-graph view-panel" aria-label="工作台依赖图">
+        <DependencyGraph
+          model={model}
+          selectedTaskId={selectedId}
+          onSelectTask={handleGraphSelect}
+          onEditTask={openNode}
+          onClearFilters={onClearFilters}
+          revealRequest={revealRequest}
+          onRevealComplete={onRevealComplete}
+          traceMode={traceMode}
+          onTraceModeChange={handleTraceModeChange}
+        />
+      </section>
+      <section
+        className={`workspace-list view-panel${goalTaskId ? ' is-goal-focused' : ''}`}
+        aria-label="工作台清单"
+        data-goal-task-id={goalTaskId ?? undefined}
+      >
+        <ConciseList
+          snapshot={snapshot}
+          visibleTaskIds={listTaskIds}
+          selectedTaskId={selectedId}
+          onSelectTask={handleListSelect}
+          showCompareTray={false}
+          relatedOnly={relatedOnly}
+          onRelatedOnlyChange={handleRelatedOnlyChange}
+          onRegisterTaskNavigation={registerNavigation}
+          getNavigationSequence={getNavigationSequence}
+          trace={trace}
+          highlightedTaskIds={goalLeafIds ?? undefined}
+        />
+      </section>
+    </section>
+  )
+}

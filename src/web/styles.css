@@ -5502,3 +5502,84 @@ details.gantt-critical-summary {
     animation: none !important;
   }
 }
+
+/* Workspace split view: graph and concise list share one scope and selection */
+.workspace-view-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 56fr) minmax(0, 44fr);
+  align-items: start;
+  gap: 16px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.workspace-graph,
+.workspace-list {
+  min-width: 0;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgb(31 41 55 / 5%);
+}
+
+.workspace-list.is-goal-focused {
+  border-color: var(--accent);
+}
+
+.workspace-list .concise-list {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.dependency-graph-node.is-upstream > rect {
+  fill: #f0fdf4;
+  stroke: #15803d;
+}
+
+.dependency-graph-node.is-downstream > rect {
+  fill: #fffbeb;
+  stroke: #b45309;
+}
+
+.dependency-graph-node.is-related > rect {
+  fill: #f7f2fa;
+  stroke: #876a9e;
+}
+
+.dependency-graph-node.is-selected > rect,
+.dependency-graph-node:focus-visible > rect {
+  stroke: var(--accent);
+}
+
+.concise-row.is-upstream {
+  background: #f0fdf4;
+  box-shadow: inset 3px 0 0 var(--ok);
+}
+
+.concise-row.is-downstream {
+  background: #fffbeb;
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+
+.concise-row.is-related {
+  background: #f7f2fa;
+  box-shadow: inset 3px 0 0 #876a9e;
+}
+
+.concise-row.is-goal-highlight {
+  background: #eef2ff;
+}
+
+.concise-row.is-selected {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+@media (max-width: 800px) {
+  .workspace-view-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

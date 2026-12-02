@@ -1,6 +1,6 @@
 import type { WorkflowId } from '../../shared/model'
 
-export const WORKSPACE_VIEWS = ['execution', 'board', 'map', 'gantt', 'history'] as const
+export const WORKSPACE_VIEWS = ['execution', 'board', 'map', 'gantt', 'history', 'workspace'] as const
 export type WorkspaceView = (typeof WORKSPACE_VIEWS)[number]
 
 export const WORKSPACE_ACTIONS = ['progress', 'evidence', 'waiting', 'details', 'stage', 'complete'] as const

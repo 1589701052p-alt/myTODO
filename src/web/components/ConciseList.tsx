@@ -8,6 +8,7 @@ import {
   classifyExecutionRow,
   sortExecutionRowsByAttention,
 } from '../view-models/execution-row'
+import type { DependencyGraphTrace } from '../view-models/dependency-graph'
 import { getSnapshotPerformanceSelectors } from '../view-models/performance-selectors'
 import { readWipLimit, validWipLimit, writeWipLimit } from '../view-models/wip-limit'
 import { afterVirtualMount, type RegisterTaskNavigation } from '../workspace/task-navigation'
@@ -45,6 +46,9 @@ export interface ConciseListProps {
   /** Task 3 owns the neighborhood filter; this placeholder only exposes the toggle state. */
   relatedOnly?: boolean
   onRelatedOnlyChange?: (relatedOnly: boolean) => void
+  /** Shared graph trace and goal-focus row highlighting. */
+  trace?: DependencyGraphTrace
+  highlightedTaskIds?: ReadonlySet<string>
 }
 
 export function ConciseList({
@@ -59,6 +63,8 @@ export function ConciseList({
   showCompareTray = true,
   relatedOnly = false,
   onRelatedOnlyChange,
+  trace,
+  highlightedTaskIds,
 }: ConciseListProps) {
   const { state, preferences, setTaskFocused } = useWorkspace()
   const viewRef = useRef<HTMLElement>(null)
@@ -69,6 +75,11 @@ export function ConciseList({
   const [chip, setChip] = useState<ChipKey>('all')
   const [wipLimit, setWipLimit] = useState(readWipLimit)
   const resolvedSelectedId = selectedTaskId !== undefined ? selectedTaskId : state.selectedTask
+  const rowSelection = selectedTaskId === undefined
+    ? undefined
+    : resolvedSelectedId === null
+      ? false
+      : resolvedSelectedId
 
   const selectors = useMemo(() => getSnapshotPerformanceSelectors(snapshot), [snapshot])
   const rows = useMemo(() => {
@@ -215,7 +226,9 @@ export function ConciseList({
             label="简洁清单"
             onToggleFocus={toggleFocus}
             onSelectTask={onSelectTask}
-            selectedTaskId={resolvedSelectedId}
+            selectedTaskId={rowSelection}
+            trace={trace}
+            highlightedTaskIds={highlightedTaskIds}
             rowVariant="concise"
             longScene={displayRows.length > 24}
           />

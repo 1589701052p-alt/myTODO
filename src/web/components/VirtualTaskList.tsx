@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { defaultRangeExtractor, useWindowVirtualizer, windowScroll } from '@tanstack/react-virtual'
-import { ConciseRow } from './ConciseRow'
+import type { DependencyGraphTrace } from '../view-models/dependency-graph'
+import { ConciseRow, type ConciseTraceRole } from './ConciseRow'
 import { TaskRow, type ExecutionRowData } from './TaskRow'
 
 export interface VirtualTaskListHandle {
@@ -15,8 +16,11 @@ export interface VirtualTaskListProps {
   onToggleFocus: (taskId: string, focused: boolean) => void
   longScene?: boolean
   rowVariant?: TaskRowVariant
-  selectedTaskId?: string | null
+  /** Undefined uses the workspace context; null/false clears row highlighting explicitly. */
+  selectedTaskId?: string | null | false
   onSelectTask?: (taskId: string) => void
+  trace?: DependencyGraphTrace
+  highlightedTaskIds?: ReadonlySet<string>
 }
 
 function estimateDenseRowHeight(): number {
@@ -35,6 +39,14 @@ function estimateRowHeight(variant: TaskRowVariant): number {
   return variant === 'concise' ? estimateConciseRowHeight() : estimateDenseRowHeight()
 }
 
+function traceRoleFor(trace: DependencyGraphTrace | undefined, taskId: string): ConciseTraceRole | undefined {
+  if (!trace) return undefined
+  if (trace.upstream.has(taskId)) return 'upstream'
+  if (trace.downstream.has(taskId)) return 'downstream'
+  if (trace.related.has(taskId)) return 'related'
+  return undefined
+}
+
 export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskListProps>(function VirtualTaskList({
   rows,
   label,
@@ -43,6 +55,8 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
   rowVariant = 'dense',
   selectedTaskId,
   onSelectTask,
+  trace,
+  highlightedTaskIds,
 }, forwardedRef) {
   const listRef = useRef<HTMLDivElement | null>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
@@ -91,6 +105,12 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
     >
       {virtualizer.getVirtualItems().map((virtualRow) => {
         const row = rows[virtualRow.index]
+        const taskId = row.item.task.id
+        const selected = selectedTaskId === undefined
+          ? undefined
+          : selectedTaskId === null || selectedTaskId === false
+            ? false
+            : selectedTaskId === taskId
         return (
           <div
             key={virtualRow.key}
@@ -113,7 +133,9 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
                 data={row}
                 onToggleFocus={onToggleFocus}
                 onSelectTask={onSelectTask}
-                selected={selectedTaskId == null ? undefined : selectedTaskId === row.item.task.id}
+                selected={selected}
+                traceRole={traceRoleFor(trace, taskId)}
+                highlighted={highlightedTaskIds?.has(taskId) ?? false}
               />
               : <TaskRow data={row} onToggleFocus={onToggleFocus} />}
           </div>

@@ -3,12 +3,22 @@ import { useWorkspace } from '../workspace/WorkspaceContext'
 import type { ExecutionRowData } from './TaskRow'
 import { FocusToggle } from './FocusToggle'
 
+export type ConciseTraceRole = 'upstream' | 'downstream' | 'related'
+
+const TRACE_LABELS: Record<ConciseTraceRole, string> = {
+  upstream: '上游任务',
+  downstream: '下游任务',
+  related: '关联任务',
+}
+
 export interface ConciseRowProps {
   data: ExecutionRowData
   onToggleFocus: (taskId: string, focused: boolean) => void
   /** Optional notification for graph linkage; the row always selects through the workspace context. */
   onSelectTask?: (taskId: string) => void
   selected?: boolean
+  traceRole?: ConciseTraceRole
+  highlighted?: boolean
 }
 
 function isInteractiveTarget(target: EventTarget): boolean {
@@ -21,13 +31,23 @@ function isEditableTarget(target: EventTarget): boolean {
   return target.closest('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]') !== null
 }
 
-export function ConciseRow({ data, onToggleFocus, onSelectTask, selected }: ConciseRowProps) {
+export function ConciseRow({
+  data,
+  onToggleFocus,
+  onSelectTask,
+  selected,
+  traceRole,
+  highlighted = false,
+}: ConciseRowProps) {
   const { state, preferences, selectTask, toggleCompareTask } = useWorkspace()
   const { task } = data.item
   const focused = preferences.focusTaskIds.includes(task.id)
   const compared = state.compareSet.includes(task.id)
   const isSelected = selected ?? state.selectedTask === task.id
   const nextAction = data.needsClarification ? '需要澄清：请先补充具体行动' : data.nextActionLabel
+  const hiddenContext = [traceRole ? TRACE_LABELS[traceRole] : null, highlighted ? '目标子项' : null]
+    .filter(Boolean)
+    .join('，')
 
   const open = () => {
     selectTask(task.id, { inspector: true })
@@ -55,7 +75,7 @@ export function ConciseRow({ data, onToggleFocus, onSelectTask, selected }: Conc
 
   return (
     <article
-      className={`concise-row${focused ? ' is-focused' : ''}${isSelected ? ' is-selected' : ''}`}
+      className={`concise-row${focused ? ' is-focused' : ''}${isSelected ? ' is-selected' : ''}${traceRole ? ` is-${traceRole}` : ''}${highlighted ? ' is-goal-highlight' : ''}`}
       data-task-id={task.id}
       data-primary-task={task.id}
       aria-label={`简洁项：${data.title}`}
@@ -68,6 +88,7 @@ export function ConciseRow({ data, onToggleFocus, onSelectTask, selected }: Conc
         <span className={`concise-status-dot ${data.availability.status}`} aria-hidden="true" />
         <span className="visually-hidden">状态：{data.statusLabel}</span>
       </span>
+      {hiddenContext && <span className="visually-hidden">{hiddenContext}</span>}
       <span className="concise-title" title={data.title}>{data.title}</span>
       <span className="concise-next-action" title={nextAction}>{nextAction}</span>
       {data.dueLabel && <span className="concise-due" title={data.dueLabel}>{data.dueLabel}</span>}

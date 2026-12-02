@@ -31,6 +31,7 @@ import {
 } from './views/board-filters'
 import { GanttView } from './views/GanttView'
 import { TaskMapView } from './views/TaskMapView'
+import { WorkspaceView as WorkspacePane } from './views/WorkspaceView'
 import { WorkspaceProvider, useWorkspace } from './workspace/WorkspaceContext'
 import { applyTaskFilter } from './workspace/filter-tasks'
 import { DEFAULT_FILTER_STATE, type WorkspaceView } from './workspace/types'
@@ -837,6 +838,21 @@ function WorkspaceApp() {
             submitCommand={workbench.submitCommand}
             submitting={workbench.submitting}
             workspaceRevision={workbench.snapshot.revision}
+          />
+        )
+      case 'workspace':
+        return (
+          <WorkspacePane
+            snapshot={workbench.snapshot}
+            visibleTaskIds={visibleTaskIds}
+            selectedTaskId={state.selectedTask}
+            onSelectTask={(taskId) => selectTask(taskId, { inspector: false })}
+            onEditTask={openTask}
+            onClearFilters={clearFilters}
+            revealRequest={graphReveal ?? undefined}
+            onRevealComplete={() => setGraphReveal(null)}
+            onRegisterTaskNavigation={registerTaskNavigation}
+            getNavigationSequence={getNavigationSequence}
           />
         )
       case 'execution':

@@ -321,6 +321,31 @@ describe('ConciseList', () => {
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'ready-a', inspector: true })
   })
 
+  it('clears row highlighting for an explicit null selection even when the context has a selected task', () => {
+    window.history.replaceState(null, '', '/?selected=ready-a')
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList
+          snapshot={attentionSnapshot()}
+          visibleTaskIds={attentionIds()}
+          selectedTaskId={null}
+        />
+      </WorkspaceProvider>,
+    )
+    expect(container.querySelector('.concise-row[data-task-id="ready-a"]')).not.toHaveClass('is-selected')
+    expect(container.querySelectorAll('.concise-row.is-selected')).toHaveLength(0)
+  })
+
+  it('keeps the context fallback when selectedTaskId is omitted', () => {
+    window.history.replaceState(null, '', '/?selected=ready-a')
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={attentionSnapshot()} visibleTaskIds={attentionIds()} />
+      </WorkspaceProvider>,
+    )
+    expect(container.querySelector('.concise-row[data-task-id="ready-a"]')).toHaveClass('is-selected')
+  })
+
   it('only renders tasks in the supplied scope, including closed leaf tasks', () => {
     const input = snapshotOf([
       makeTask({ id: 'open', title: '开放任务', nextAction: '继续推进' }),

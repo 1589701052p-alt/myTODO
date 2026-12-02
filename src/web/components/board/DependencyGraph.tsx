@@ -18,14 +18,19 @@ import {
 } from '../../view-models/dependency-graph'
 import { loadDependencyGraphScene, saveDependencyGraphScene } from './dependency-graph-storage'
 
+export type DependencyGraphTraceMode = 'direct' | 'all'
+
 export interface DependencyGraphProps {
   model: DependencyGraphModel
-  selectedTaskId?: string
+  /** Null is an explicit controlled clear; undefined allows local fallback. */
+  selectedTaskId?: string | null
   onSelectTask?: (taskId: string) => void
   onEditTask?: (taskId: string) => void
   revealRequest?: { taskId: string; nonce: number }
   onRevealComplete?: () => void
   onClearFilters?: () => void
+  traceMode?: DependencyGraphTraceMode
+  onTraceModeChange?: (traceMode: DependencyGraphTraceMode) => void
 }
 
 interface ViewportSize { width: number; height: number }
@@ -73,6 +78,8 @@ export function DependencyGraph({
   revealRequest,
   onRevealComplete,
   onClearFilters,
+  traceMode: controlledTraceMode,
+  onTraceModeChange,
 }: DependencyGraphProps) {
   const markerId = `dependency-arrow-${useId().replace(/:/g, '')}`
   const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -80,12 +87,13 @@ export function DependencyGraph({
   const [scale, setScale] = useState(initialScene?.scale ?? 1)
   const [pan, setPan] = useState<Point>(initialScene?.pan ?? { x: 0, y: 0 })
   const [localSelected, setLocalSelected] = useState<string | null>(null)
-  const [traceMode, setTraceMode] = useState<'direct' | 'all'>('all')
+  const [internalTraceMode, setInternalTraceMode] = useState<DependencyGraphTraceMode>('all')
+  const traceMode = controlledTraceMode ?? internalTraceMode
   const [viewportSize, setViewportSize] = useState<ViewportSize>({ width: 900, height: 560 })
   const [revealedTaskId, setRevealedTaskId] = useState<string | null>(null)
   const lastRevealNonce = useRef<number | null>(null)
   const panning = useRef<{ pointerId: number; start: Point; origin: Point } | null>(null)
-  const effectiveSelected = selectedTaskId ?? localSelected
+  const effectiveSelected = selectedTaskId === null ? null : selectedTaskId ?? localSelected
   const nodeById = useMemo(() => new Map(model.nodes.map((node) => [node.taskId, node])), [model.nodes])
 
   const fitTo = useCallback((size: ViewportSize) => {
@@ -169,9 +177,9 @@ export function DependencyGraph({
 
   const select = useCallback((taskId: string) => {
     setRevealedTaskId(null)
-    setLocalSelected(taskId)
+    if (selectedTaskId === undefined) setLocalSelected(taskId)
     onSelectTask?.(taskId)
-  }, [onSelectTask])
+  }, [onSelectTask, selectedTaskId])
 
   const zoom = (factor: number) => setScale((current) => clampScale(current * factor))
   const reset = () => {
@@ -281,7 +289,7 @@ export function DependencyGraph({
 
   return (
     <section className="dependency-graph" aria-label="任务依赖总览">
-      <div className="dependency-graph-toolbar" aria-label="依赖图工具">
+      <div className="dependency-graph-toolbar" role="group" aria-label="依赖图工具">
         <div className="dependency-graph-zoom">
           <button type="button" className="secondary-button" onClick={() => zoom(1 / 1.2)} disabled={scale <= minimumScale}>缩小</button>
           <output aria-live="polite" aria-label="当前缩放">{Math.round(scale * 100)}%</output>
@@ -290,7 +298,11 @@ export function DependencyGraph({
           <button type="button" className="secondary-button" onClick={reset}>重置视图</button>
         </div>
         <label>追溯范围
-          <select aria-label="追溯范围" value={traceMode} onChange={(event) => setTraceMode(event.target.value as 'direct' | 'all')}>
+          <select aria-label="追溯范围" value={traceMode} onChange={(event) => {
+            const next = event.target.value as DependencyGraphTraceMode
+            if (controlledTraceMode === undefined) setInternalTraceMode(next)
+            onTraceModeChange?.(next)
+          }}>
             <option value="direct">直接关系</option>
             <option value="all">全部上下游</option>
           </select>
@@ -369,7 +381,7 @@ export function DependencyGraph({
               {model.nodes.map((node) => (
                 <g
                   key={node.taskId}
-                  className={`dependency-graph-node ${node.availability}${effectiveSelected === node.taskId ? ' is-selected' : ''}${isDimmed(node.taskId) ? ' is-dimmed' : ''}`}
+                  className={`dependency-graph-node ${node.availability}${effectiveSelected === node.taskId ? ' is-selected' : ''}${trace.upstream.has(node.taskId) ? ' is-upstream' : ''}${trace.downstream.has(node.taskId) ? ' is-downstream' : ''}${trace.related.has(node.taskId) ? ' is-related' : ''}${isDimmed(node.taskId) ? ' is-dimmed' : ''}`}
                   transform={`translate(${node.x} ${node.y})`}
                   data-graph-node={node.taskId}
                   role="button"
@@ -490,7 +502,7 @@ export function DependencyGraph({
                 ))}
               </div>
             )}
-            {onEditTask && nodeById.has(effectiveSelected) && (
+            {onEditTask && effectiveSelected && nodeById.has(effectiveSelected) && (
               <button type="button" className="secondary-button" onClick={() => onEditTask(effectiveSelected)}>打开所选任务详情</button>
             )}
           </>

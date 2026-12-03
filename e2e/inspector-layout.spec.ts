@@ -473,6 +473,54 @@ test('positions the hero card below the header and widens on section expand', as
   expect(pageErrors).toEqual([])
 })
 
+test('uses one discard confirm across the real WorkspaceContext + TaskInspector guard chain', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { confirmCalls: 0, confirmAccept: true })
+    window.confirm = () => {
+      const state = window as unknown as { confirmCalls: number; confirmAccept: boolean }
+      state.confirmCalls += 1
+      return state.confirmAccept
+    }
+  })
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  await expect(page.getByRole('complementary', { name: /任务检查器/ })).toBeVisible()
+  await page.getByRole('button', { name: '＋ 添加描述' }).click()
+  await page.getByLabel('任务描述').fill('未保存的描述草稿')
+
+  const readState = () => page.evaluate(() => {
+    const state = window as unknown as { confirmCalls: number }
+    return {
+      confirmCalls: state.confirmCalls,
+      action: new URL(location.href).searchParams.get('action'),
+      historyLength: history.length,
+      draft: document.querySelector<HTMLTextAreaElement>('textarea[aria-label="任务描述"]')?.value ?? null,
+    }
+  })
+  const before = await readState()
+  expect(before.confirmCalls).toBe(0)
+  expect(before.action).toBeNull()
+
+  await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = false })
+  await page.getByRole('button', { name: '打开所选任务详情' }).click()
+  const canceled = await readState()
+  await attachMeasurements(testInfo, 'single-confirm-cancel', { before, canceled })
+  expect(canceled.confirmCalls).toBe(1)
+  expect(canceled.action).toBeNull()
+  expect(canceled.historyLength).toBe(before.historyLength)
+  expect(canceled.draft).toBe('未保存的描述草稿')
+
+  await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = true })
+  await page.getByRole('button', { name: '打开所选任务详情' }).click()
+  await expect.poll(() => page.evaluate(() => new URL(location.href).searchParams.get('action'))).toBe('details')
+  await expect(page.getByLabel('任务描述')).toHaveCount(0)
+  const accepted = await readState()
+  await attachMeasurements(testInfo, 'single-confirm-accept', { before, accepted })
+  expect(accepted.confirmCalls).toBe(2)
+  expect(accepted.action).toBe('details')
+  expect(accepted.historyLength).toBe(before.historyLength + 1)
+  expect(accepted.draft).toBeNull()
+})
+
 test('keeps real card content read-first and grows to readable width before viewport-cap scrolling', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))

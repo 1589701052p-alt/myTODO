@@ -106,6 +106,8 @@ function WorkspaceApp() {
     setView,
     toggleCompareTask,
     registerSelectionGuard,
+    consumeConfirmedActionChange,
+    markConfirmedActionChange,
     removeDeletedTasksFromWorkspace,
   } = useWorkspace()
   const online = useOnlineStatus()
@@ -950,6 +952,8 @@ function WorkspaceApp() {
                 submitting={workbench.submitting}
                 commandError={workbench.errorKind === 'command' ? workbench.error : null}
                 registerSelectionGuard={registerSelectionGuard}
+                consumeConfirmedActionChange={consumeConfirmedActionChange}
+                markConfirmedActionChange={markConfirmedActionChange}
                 onActionChange={(action) => {
                   const expectedTaskId = state.selectedTask
                   const expectedAction = state.activeAction

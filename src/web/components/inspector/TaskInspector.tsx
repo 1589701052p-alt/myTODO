@@ -35,6 +35,9 @@ export interface TaskInspectorProps {
   onShowHistory: () => void
   onCreateRelated?: CreateRelatedTask
   registerSelectionGuard?: (guard: WorkspaceSelectionGuard) => () => void
+  /** Shared one-shot marker so URL-guarded action changes are not confirmed twice. */
+  consumeConfirmedActionChange?: (taskId: string | null, action: WorkspaceAction | null) => boolean
+  markConfirmedActionChange?: (taskId: string | null, action: WorkspaceAction | null) => void
   onRequestDelete?: (taskId: string) => void
 }
 
@@ -81,13 +84,16 @@ export function TaskInspector({
   onShowHistory,
   onCreateRelated,
   registerSelectionGuard,
+  consumeConfirmedActionChange,
+  markConfirmedActionChange,
   onRequestDelete,
 }: TaskInspectorProps) {
-  // A dirty inline description must survive a rejected URL action change. The hold is
-  // applied during render so deep-linked forms never flash before the confirm resolves.
+  // Any dirty draft must survive a rejected URL action change. The hold is applied
+  // during render so deep-linked forms never flash before the confirm resolves.
   const [, forceRender] = useState(0)
   const heldActionRef = useRef<{ action: WorkspaceAction | null } | null>(null)
   const pendingExternalActionRef = useRef<WorkspaceAction | null | undefined>(undefined)
+  const pendingConfirmedDropRef = useRef(false)
   const [dirty, setDirty] = useState(false)
   const [lifecycleDirty, setLifecycleDirty] = useState(false)
   const [moreOpen, setMoreOpen] = useState(() => activeAction !== null)
@@ -104,7 +110,12 @@ export function TaskInspector({
   const formRef = useRef<HTMLFormElement | null>(null)
   const descriptionFormRef = useRef<HTMLFormElement | null>(null)
   const inspectorRef = useRef<HTMLElement | null>(null)
-  const dirtyRef = useRef(dirty)
+  // Synchronous view of the dirty union: a just-saved legacy form can be marked clean
+  // before the guard runs, but no other dirty draft may be dropped without a confirm.
+  const dirtyStateRef = useRef({ dirty, lifecycleDirty, descriptionDirty, sectionsDirty })
+  dirtyStateRef.current = { dirty, lifecycleDirty, descriptionDirty, sectionsDirty }
+  const dirtyRef = useRef(false)
+  dirtyRef.current = dirty || lifecycleDirty || descriptionDirty || sectionsDirty
   const mountedRef = useRef(false)
   const identityRef = useRef<{ taskId: string | null; action: WorkspaceAction | null }>({
     taskId: null, action: null,
@@ -115,18 +126,27 @@ export function TaskInspector({
   const previousProp = previousPropActionRef.current
   if (previousProp !== activeAction) {
     previousPropActionRef.current = activeAction
+    const alreadyConfirmed = consumeConfirmedActionChange?.(task?.id ?? null, activeAction) ?? false
     if (activeAction === acceptedActionRef.current) {
       heldActionRef.current = null
       pendingExternalActionRef.current = undefined
+      pendingConfirmedDropRef.current = false
+    } else if (alreadyConfirmed) {
+      // WorkspaceContext already resolved this exact action change through the
+      // selection guard; accept it here without a second prompt.
+      heldActionRef.current = null
+      pendingExternalActionRef.current = undefined
+      pendingConfirmedDropRef.current = true
+      acceptedActionRef.current = activeAction
     } else {
-      heldActionRef.current = descriptionDraft !== null && descriptionDirty
+      heldActionRef.current = dirtyRef.current
         ? { action: acceptedActionRef.current }
         : null
       pendingExternalActionRef.current = activeAction
+      pendingConfirmedDropRef.current = false
     }
   }
   const currentAction = heldActionRef.current ? heldActionRef.current.action : activeAction
-  dirtyRef.current = dirty || lifecycleDirty || descriptionDirty || sectionsDirty
   identityRef.current = { taskId: task?.id ?? null, action: currentAction }
   const title = task ? formatTaskTitle(task) : '任务检查器'
   const summary = useMemo(() => task ? summarizeTaskProgress(snapshot, task.id) : null, [snapshot, task])
@@ -296,14 +316,9 @@ export function TaskInspector({
     return acquireScrollLock()
   }, [mobile])
 
-  const hasDirtyDraft = () => dirty || lifecycleDirty || descriptionDirty || sectionsDirty
-  const hasDirtyDescription = () => descriptionDraft !== null && descriptionDirty
-  const clearActionDrafts = () => {
-    setDirty(false)
-    setLifecycleDirty(false)
-    setDescriptionDraft(null)
-    setDescriptionDirty(false)
-    setDescriptionPending(false)
+  const hasDirtyDraft = () => {
+    const pending = dirtyStateRef.current
+    return pending.dirty || pending.lifecycleDirty || pending.descriptionDirty || pending.sectionsDirty
   }
   const dropDrafts = () => {
     // A confirmed discard of an inline section draft remounts only those forms.
@@ -318,8 +333,6 @@ export function TaskInspector({
 
   const confirmDiscard = () => !hasDirtyDraft()
     || window.confirm('当前操作有未保存修改，确定放弃吗？')
-  const confirmDescriptionDiscard = () => !hasDirtyDescription()
-    || window.confirm('当前操作有未保存修改，确定放弃吗？')
 
   const changeAction = (action: WorkspaceAction | null) => {
     if (action === currentAction) return
@@ -327,22 +340,31 @@ export function TaskInspector({
     dropDrafts()
     heldActionRef.current = null
     pendingExternalActionRef.current = undefined
+    pendingConfirmedDropRef.current = false
     acceptedActionRef.current = action
     onActionChange(action)
   }
 
   // Deep links and programmatic URL changes arrive as props, bypassing changeAction.
-  // Guard them with the same discard confirm; cancel keeps the draft and the current action.
+  // The URL selection guard may already have confirmed the transition; otherwise every
+  // dirty draft gets the same discard confirm. Cancel keeps the drafts and the action.
   useEffect(() => {
+    if (pendingConfirmedDropRef.current) {
+      pendingConfirmedDropRef.current = false
+      dropDrafts()
+      return
+    }
     if (pendingExternalActionRef.current === undefined) return
     pendingExternalActionRef.current = undefined
-    if (!confirmDescriptionDiscard()) {
+    if (!confirmDiscard()) {
       const previous = acceptedActionRef.current
       heldActionRef.current = { action: previous }
+      // Defensive: if the revert ever becomes a guarded URL update, do not prompt again.
+      markConfirmedActionChange?.(task?.id ?? null, previous)
       onActionChange(previous)
       return
     }
-    clearActionDrafts()
+    dropDrafts()
     heldActionRef.current = null
     acceptedActionRef.current = activeAction
     forceRender((current) => current + 1)
@@ -376,11 +398,18 @@ export function TaskInspector({
   const handleSaved = (taskId: string, action: WorkspaceAction) => {
     const current = identityRef.current
     if (!mountedRef.current || current.taskId !== taskId || current.action !== action) return
-    // A save-closing transition would end an open description draft: ask first.
-    if (!confirmDescriptionDiscard()) return
-    clearActionDrafts()
+    // The form that just saved is clean even though its dirty flag may be stale in
+    // this render; every other dirty draft still needs the shared discard confirm.
+    const savedDirty = dirtyStateRef.current.dirty
+    dirtyStateRef.current.dirty = false
+    if (!confirmDiscard()) {
+      dirtyStateRef.current.dirty = savedDirty
+      return
+    }
+    dropDrafts()
     heldActionRef.current = null
     pendingExternalActionRef.current = undefined
+    pendingConfirmedDropRef.current = false
     acceptedActionRef.current = null
     onActionChange(null)
   }

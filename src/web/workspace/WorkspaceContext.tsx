@@ -156,6 +156,9 @@ export interface WorkspaceContextValue {
   preferenceError: string | null
   updateState: (update: WorkspaceStateUpdate, options?: UpdateOptions) => void
   registerSelectionGuard: (guard: WorkspaceSelectionGuard) => () => void
+  /** One-shot confirmation marker shared by the URL guard and the card's prop-change guard. */
+  consumeConfirmedActionChange: (taskId: string | null, action: WorkspaceAction | null) => boolean
+  markConfirmedActionChange: (taskId: string | null, action: WorkspaceAction | null) => void
   setView: (view: WorkspaceView) => void
   setSearch: (search: string) => void
   setFilter: (filter: Partial<FilterState>) => void
@@ -225,6 +228,21 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
   const stateRef = useRef(state)
   const preferencesRef = useRef(preferences)
   const selectionGuardRef = useRef<WorkspaceSelectionGuard | null>(null)
+  // One-shot marker shared by the URL selection guard and the card's prop-change guard:
+  // whichever confirms first marks the transition, the other consumes it and skips.
+  const confirmedActionChangeRef = useRef<{
+    taskId: string | null
+    action: WorkspaceAction | null
+  } | null>(null)
+  const consumeConfirmedActionChange = useCallback((taskId: string | null, action: WorkspaceAction | null) => {
+    const pending = confirmedActionChangeRef.current
+    if (!pending || pending.taskId !== taskId || pending.action !== action) return false
+    confirmedActionChangeRef.current = null
+    return true
+  }, [])
+  const markConfirmedActionChange = useCallback((taskId: string | null, action: WorkspaceAction | null) => {
+    confirmedActionChangeRef.current = { taskId, action }
+  }, [])
   const historyIndexRef = useRef<number | null>(null)
   const historyEntryIdRef = useRef<string | null>(null)
   const browserNavigationIndexRef = useRef<number | null>(null)
@@ -237,7 +255,15 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     const current = stateRef.current
     const next = typeof update === 'function' ? update(current) : { ...current, ...update }
     const replacesSelection = replacesInspectorSelection(current, next)
-    if (options.guardSelection && replacesSelection && selectionGuardRef.current
+    const actionChanged = current.activeAction !== next.activeAction
+    if (options.guardSelection && replacesSelection && actionChanged) {
+      // The card may have already confirmed this exact action change (or the URL
+      // guard is confirming it now). Only one prompt is allowed.
+      const alreadyConfirmed = consumeConfirmedActionChange(next.selectedTask, next.activeAction)
+      if (!alreadyConfirmed && selectionGuardRef.current
+        && !selectionGuardRef.current(next, current)) return
+      markConfirmedActionChange(next.selectedTask, next.activeAction)
+    } else if (options.guardSelection && replacesSelection && selectionGuardRef.current
       && !selectionGuardRef.current(next, current)) return
     stateRef.current = next
     setState(next)
@@ -262,7 +288,7 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     browserNavigationIndexRef.current = readBrowserNavigationIndex()
     currentHistoryUrlRef.current = nextUrl
     if (nextIndex !== null) rememberHistoryUrl(historyUrlIndicesRef.current, nextUrl, nextIndex)
-  }, [])
+  }, [consumeConfirmedActionChange, markConfirmedActionChange])
 
   const registerSelectionGuard = useCallback((guard: WorkspaceSelectionGuard) => {
     selectionGuardRef.current = guard
@@ -346,8 +372,17 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
       const next = parseWorkspaceUrl(window.location.href)
       const canonicalRestoredUrl = serializeWorkspaceUrl(next, restoredUrl)
       const destinationUrls = [restoredUrl, canonicalRestoredUrl]
-      if (replacesInspectorSelection(current, next) && selectionGuardRef.current
-        && !selectionGuardRef.current(next, current)) {
+      const selectionReplaced = replacesInspectorSelection(current, next)
+      const actionChanged = current.activeAction !== next.activeAction
+      let guardRejected = false
+      if (selectionReplaced && actionChanged) {
+        const alreadyConfirmed = consumeConfirmedActionChange(next.selectedTask, next.activeAction)
+        if (!alreadyConfirmed && selectionGuardRef.current
+          && !selectionGuardRef.current(next, current)) guardRejected = true
+        else markConfirmedActionChange(next.selectedTask, next.activeAction)
+      } else if (selectionReplaced && selectionGuardRef.current
+        && !selectionGuardRef.current(next, current)) guardRejected = true
+      if (guardRejected) {
         const currentIndex = historyIndexRef.current
         const currentBrowserIndex = browserNavigationIndexRef.current
         const destinationBrowserIndex = readBrowserNavigationIndex()
@@ -403,7 +438,7 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
       historyCompensationRef.current = null
       window.removeEventListener('popstate', restoreFromUrl)
     }
-  }, [])
+  }, [consumeConfirmedActionChange, markConfirmedActionChange])
 
   const setView = useCallback((view: WorkspaceView) => {
     updateState((current) => ({ ...current, view }))
@@ -549,6 +584,8 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     preferenceError,
     updateState,
     registerSelectionGuard,
+    consumeConfirmedActionChange,
+    markConfirmedActionChange,
     setView,
     setSearch,
     setFilter,
@@ -571,6 +608,8 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     preferenceError,
     updateState,
     registerSelectionGuard,
+    consumeConfirmedActionChange,
+    markConfirmedActionChange,
     setView,
     setSearch,
     setFilter,

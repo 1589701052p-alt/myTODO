@@ -582,6 +582,59 @@ describe('floating task card shell', () => {
     expect(screen.getByLabelText('进展来源')).toBeVisible()
   })
 
+  it('confirms a programmatic action change before dropping a dirty legacy form without a description draft', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const onActionChange = vi.fn()
+    const user = userEvent.setup()
+    const fixture = richFixture()
+    const submitCommand = successfulSubmit()
+    const renderWithDeepLink = (deepLinkAction: WorkspaceAction | null) => (
+      <DeepLinkInspector
+        deepLinkAction={deepLinkAction}
+        task={fixture.task}
+        snapshot={fixture.snapshot}
+        submitCommand={submitCommand}
+        onActionChange={onActionChange}
+      />
+    )
+    const view = render(renderWithDeepLink('progress'))
+
+    const summary = screen.getByLabelText('汇报说明')
+    await user.type(summary, '未保存的进展草稿')
+    const rerenderWithAction = async (action: WorkspaceAction | null) => {
+      await act(async () => { view.rerender(renderWithDeepLink(action)) })
+    }
+
+    await rerenderWithAction('evidence')
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onActionChange).toHaveBeenCalledWith('progress')
+    expect(screen.getByLabelText('汇报说明')).toHaveValue('未保存的进展草稿')
+
+    confirm.mockReturnValue(true)
+    await rerenderWithAction('waiting')
+    expect(confirm).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(screen.getByLabelText('等待说明')).toBeVisible())
+  })
+
+  it('confirms before a successful legacy save drops an unrelated lifecycle draft, keeping it on cancel', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const submitCommand = successfulSubmit()
+    const onActionChange = vi.fn()
+    const user = userEvent.setup()
+    renderInspector({ action: 'details', submitCommand, onActionChange, onRequestDelete: vi.fn() })
+
+    await user.click(screen.getByRole('button', { name: '废弃' }))
+    await user.type(screen.getByLabelText('废弃原因（可选）'), '未提交的废弃原因')
+    await user.type(screen.getByLabelText('任务标题'), '刚改好的标题')
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    expect(onActionChange).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('废弃原因（可选）')).toHaveValue('未提交的废弃原因')
+    expect(screen.getByLabelText('任务标题')).toBeInTheDocument()
+  })
+
   it('keeps a dirty legacy form guarded and keyboard-submittable after cancelling inline description', async () => {
     const submitCommand = successfulSubmit()
     const onClose = vi.fn()

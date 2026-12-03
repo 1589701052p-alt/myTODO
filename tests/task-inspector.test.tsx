@@ -74,6 +74,25 @@ function liveMedia(initialMatches: boolean) {
 const CARD_POSITION_KEY = 'local-workbench.card.pos'
 const originalInnerWidth = window.innerWidth
 const originalInnerHeight = window.innerHeight
+const resizeObserverCallbacks = new Set<() => void>()
+
+function stubResizeObserver() {
+  class StubResizeObserver {
+    private readonly callback: () => void
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = () => callback([], this as unknown as ResizeObserver)
+    }
+    observe(_target: Element) { resizeObserverCallbacks.add(this.callback) }
+    unobserve(_target: Element) { /* not needed by the card */ }
+    disconnect() { resizeObserverCallbacks.delete(this.callback) }
+  }
+  vi.stubGlobal('ResizeObserver', StubResizeObserver)
+  return () => {
+    act(() => {
+      for (const callback of [...resizeObserverCallbacks]) callback()
+    })
+  }
+}
 
 function setViewport(width: number, height: number) {
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
@@ -85,6 +104,8 @@ interface CardGeometryStub {
   height?: number
   expandedWidth?: number
   expandedHeight?: number
+  /** Height while sections are open, keyed by the number of expanded section heads. */
+  heightForExpanded?: (expandedCount: number) => number
   defaultLeft?: number
   defaultTop?: number
 }
@@ -104,9 +125,12 @@ function stubCardGeometry(options: CardGeometryStub = {}) {
     const rawTop = Number.parseFloat(card.style.top)
     const left = Number.isFinite(rawLeft) ? rawLeft : defaultLeft
     const top = Number.isFinite(rawTop) ? rawTop : defaultTop
-    const expanded = card.classList.contains('is-expanded')
+    const expandedCount = card.querySelectorAll('.task-card-section-head[aria-expanded="true"]').length
+    const expanded = card.classList.contains('is-expanded') || expandedCount > 0
     const actualWidth = expanded ? expandedWidth : width
-    const actualHeight = expanded ? expandedHeight : height
+    const actualHeight = expanded
+      ? options.heightForExpanded?.(expandedCount) ?? expandedHeight
+      : height
     return {
       x: left, y: top, left, top,
       right: left + actualWidth, bottom: top + actualHeight,
@@ -360,6 +384,7 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  resizeObserverCallbacks.clear()
   try { window.localStorage.clear() } catch { /* privacy mode may block storage */ }
   setViewport(originalInnerWidth, originalInnerHeight)
   window.history.replaceState(null, '', '/')
@@ -2884,11 +2909,85 @@ describe('draggable floating card', () => {
     pointerDown(title, 110, 110)
     pointerMove(hero, 300, 250)
     pointerUp(hero, 300, 250)
-    fireEvent.click(background)
+    fireEvent.click(background, { detail: 1 })
     expect(onClose).not.toHaveBeenCalled()
     expect(confirm).not.toHaveBeenCalled()
 
-    fireEvent.click(background)
+    fireEvent.click(background, { detail: 1 })
+    expect(onClose).toHaveBeenCalledWith('click-away')
+    background.remove()
+  })
+
+  it('re-clamps when a second section expands and the card grows again', () => {
+    const triggerResize = stubResizeObserver()
+    setViewport(1000, 900)
+    renderInspector({ openMenu: false })
+    const { card, hero } = stubCardGeometry({
+      width: 520,
+      height: 400,
+      expandedWidth: 620,
+      heightForExpanded: (count) => count === 1 ? 520 : 700,
+    })
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+    pointerDown(title, 110, 110)
+    pointerMove(hero, 310, 490)
+    pointerUp(hero, 310, 490)
+    expect(card.style.top).toBe('480px')
+
+    const heads = document.querySelectorAll<HTMLElement>('.task-card-section-head')
+    fireEvent.click(heads[0])
+    triggerResize()
+    expect(card).toHaveClass('is-expanded')
+    expect(card.style.top).toBe('372px')
+    expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(892)
+
+    fireEvent.click(heads[1])
+    triggerResize()
+    expect(heads[1]).toHaveAttribute('aria-expanded', 'true')
+    expect(card.getBoundingClientRect().height).toBe(700)
+    expect(card.style.top).toBe('192px')
+    expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(892)
+  })
+
+  it('clears the drag-click guard after pointercancel so a later click-away closes', () => {
+    const onClose = vi.fn()
+    setViewport(1200, 900)
+    renderInspector({ onClose, openMenu: false })
+    const { hero } = stubCardGeometry()
+    const background = document.createElement('div')
+    background.className = 'workspace-background'
+    document.body.appendChild(background)
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+
+    pointerDown(title, 110, 110)
+    pointerMove(hero, 300, 250)
+    pointerCancel(hero, 300, 250)
+    fireEvent.click(background, { detail: 0 })
+    expect(onClose).toHaveBeenCalledWith('click-away')
+    background.remove()
+  })
+
+  it('does not swallow a keyboard-originated background click after a drag', () => {
+    const onClose = vi.fn()
+    const activated = vi.fn()
+    setViewport(1200, 900)
+    renderInspector({ onClose, openMenu: false })
+    const { hero } = stubCardGeometry()
+    const background = document.createElement('div')
+    background.className = 'workspace-background'
+    const control = document.createElement('button')
+    control.type = 'button'
+    control.textContent = '键盘背景控件'
+    control.addEventListener('click', activated)
+    background.appendChild(control)
+    document.body.appendChild(background)
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+
+    pointerDown(title, 110, 110)
+    pointerMove(hero, 300, 250)
+    pointerUp(hero, 300, 250)
+    fireEvent.click(control, { detail: 0 })
+    expect(activated).toHaveBeenCalledTimes(1)
     expect(onClose).toHaveBeenCalledWith('click-away')
     background.remove()
   })

@@ -218,8 +218,8 @@ export function TaskInspector({
     return () => window.removeEventListener('resize', handleResize)
   }, [mobile, reclampCardPosition])
 
-  // The click synthesized by a drag must not dismiss the card. The very next
-  // pointerdown belongs to a deliberate new interaction, so it clears the guard.
+  // The click synthesized by a drag must not dismiss the card. A new pointerdown
+  // is a deliberate interaction, so it clears any guard left by a drag with no click.
   useEffect(() => {
     const clearDragClickGuard = () => { dragClickGuardRef.current = false }
     document.addEventListener('pointerdown', clearDragClickGuard, true)
@@ -316,6 +316,17 @@ export function TaskInspector({
   useLayoutEffect(() => () => {
     portalHost.remove()
   }, [portalHost])
+
+  // A second section, a composer or new content can grow the card without the
+  // is-expanded boolean changing. Re-clamp on real size changes instead.
+  useEffect(() => {
+    if (mobile || typeof ResizeObserver === 'undefined') return
+    const card = inspectorRef.current
+    if (!card) return
+    const observer = new ResizeObserver(() => reclampCardPosition())
+    observer.observe(card)
+    return () => observer.disconnect()
+  }, [mobile, reclampCardPosition])
 
   useEffect(() => {
     const viewport = window.visualViewport
@@ -508,7 +519,9 @@ export function TaskInspector({
     const handleClickAway = (event: MouseEvent) => {
       if (dragClickGuardRef.current) {
         dragClickGuardRef.current = false
-        return
+        // detail 0 marks a keyboard/programmatic click: deliberate, not the
+        // mouse click synthesized immediately after this drag's pointerup.
+        if (event.detail > 0) return
       }
       if (!(event.target instanceof Element)) return
       const target = event.target
@@ -622,14 +635,19 @@ export function TaskInspector({
     applyCardPosition(event.clientX - drag.offsetX, event.clientY - drag.offsetY)
   }
 
-  const endCardDrag = (event: ReactPointerEvent<HTMLElement>) => {
+  const finishCardDrag = (event: ReactPointerEvent<HTMLElement>, cancelled: boolean) => {
     if (!dragRef.current) return
     dragRef.current = null
     setDragging(false)
     try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* already released */ }
     writeCardPosition(cardPositionRef.current)
-    dragClickGuardRef.current = true
+    // Only pointerup is followed by a synthetic mouse click. A cancel produces
+    // no click, so no guard may linger for the next deliberate interaction.
+    dragClickGuardRef.current = !cancelled
   }
+
+  const endCardDrag = (event: ReactPointerEvent<HTMLElement>) => finishCardDrag(event, false)
+  const cancelCardDrag = (event: ReactPointerEvent<HTMLElement>) => finishCardDrag(event, true)
 
   const handleHeroDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
     if (mobile || obscured) return
@@ -686,7 +704,7 @@ export function TaskInspector({
         onPointerDown={handleHeroPointerDown}
         onPointerMove={handleHeroPointerMove}
         onPointerUp={endCardDrag}
-        onPointerCancel={endCardDrag}
+        onPointerCancel={cancelCardDrag}
         onDoubleClick={handleHeroDoubleClick}
       >
         <div className="task-card-hero-top">

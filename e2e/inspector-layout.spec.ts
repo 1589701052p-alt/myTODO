@@ -144,7 +144,7 @@ async function cardBounds(page: Page) {
   })
 }
 
-async function dragHero(page: Page, dx: number, dy: number) {
+async function beginHeroDrag(page: Page, dx: number, dy: number) {
   const title = page.locator('.task-card-hero .task-card-title')
   const box = await title.boundingBox()
   if (!box) throw new Error('Missing hero title')
@@ -156,7 +156,27 @@ async function dragHero(page: Page, dx: number, dy: number) {
   await page.mouse.move(startX, startY)
   await page.mouse.down()
   await page.mouse.move(endX, endY, { steps: 8 })
+  return { endX, endY }
+}
+
+async function dragHero(page: Page, dx: number, dy: number) {
+  await beginHeroDrag(page, dx, dy)
   await page.mouse.up()
+}
+
+async function cancelHeroDrag(page: Page, endX: number, endY: number) {
+  await page.locator('.task-card-hero').evaluate((element, coords) => {
+    element.dispatchEvent(new PointerEvent('pointercancel', {
+      bubbles: true,
+      cancelable: true,
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: coords.x,
+      clientY: coords.y,
+    }))
+  }, { x: endX, y: endY })
+  // Intentionally do not release the physical mouse: a browser click after
+  // pointercancel would consume the guard before the deliberate click under test.
 }
 
 async function measureExpandedReadability(page: Page) {
@@ -1137,4 +1157,65 @@ test('keeps the mobile sheet inert to dragging and ignores a saved card position
   await expect(page.locator('.task-card')).not.toHaveClass(/is-dragging/)
   expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden')
   expect(await page.evaluate(() => localStorage.getItem('local-workbench.card.pos'))).toBe(JSON.stringify({ x: 120, y: 140 }))
+})
+
+test('re-clamps again when a second section grows the dragged card', async ({ page }) => {
+  await startWithoutCardPosition(page)
+  await openWorkspace(page, 1440, 1400, '/?selected=layout-goal&inspector=1')
+  await dragHero(page, -100, 1000)
+  const dragged = await cardBounds(page)
+  expect(dragged.bottom).toBeLessThanOrEqual(1392)
+
+  const heads = page.locator('.task-card-section-head')
+  await heads.nth(0).click()
+  await expect(page.locator('.task-card')).toHaveClass(/is-expanded/)
+  await expect.poll(async () => (await cardBounds(page)).bottom).toBeLessThanOrEqual(1392)
+  const first = await cardBounds(page)
+
+  await heads.nth(1).click()
+  await expect(heads.nth(1)).toHaveAttribute('aria-expanded', 'true')
+  await expect.poll(async () => (await cardBounds(page)).bottom).toBeLessThanOrEqual(1392)
+  const second = await cardBounds(page)
+  expect(second.height).toBeGreaterThan(first.height)
+  expect(second.y).toBeLessThan(first.y)
+  expect(second.bottom).toBeLessThanOrEqual(1392)
+})
+
+test('clears the drag-click guard after pointercancel so a later background click deselects', async ({ page }) => {
+  await startWithoutCardPosition(page)
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  const { endX, endY } = await beginHeroDrag(page, -60, 40)
+  const moved = await cardBounds(page)
+  expect(moved.inlineLeft).not.toBe('')
+  await cancelHeroDrag(page, endX, endY)
+
+  // No pointerdown: a programmatic/keyboard-originated click must not be eaten.
+  await page.evaluate(() => document.querySelector<HTMLElement>('.view-kicker')!.click())
+  await expect(page.locator('.task-card')).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.get('selected')).toBeNull()
+})
+
+test('does not swallow a keyboard-activated background control after a cancelled drag', async ({ page }) => {
+  await startWithoutCardPosition(page)
+  await page.addInitScript(() => { Object.assign(window, { keyboardBackgroundActivated: false }) })
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  const { endX, endY } = await beginHeroDrag(page, -60, 40)
+  const moved = await cardBounds(page)
+  expect(moved.inlineLeft).not.toBe('')
+  await cancelHeroDrag(page, endX, endY)
+
+  await page.evaluate(() => {
+    const background = document.querySelector<HTMLElement>('.workspace-background')!
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.id = 'keyboard-background-control'
+    button.textContent = '键盘背景控件'
+    button.addEventListener('click', () => { Object.assign(window, { keyboardBackgroundActivated: true }) })
+    background.appendChild(button)
+    button.focus()
+  })
+  await page.keyboard.press('Enter')
+  expect(await page.evaluate(() => (window as unknown as { keyboardBackgroundActivated: boolean }).keyboardBackgroundActivated)).toBe(true)
+  await expect(page.locator('.task-card')).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.get('selected')).toBeNull()
 })

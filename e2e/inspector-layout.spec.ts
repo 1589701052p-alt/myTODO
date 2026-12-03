@@ -70,6 +70,8 @@ async function measureCardGeometry(page: Page) {
   return page.evaluate(() => {
     const header = document.querySelector<HTMLElement>('.app-header')!
     const headerBounds = header.getBoundingClientRect()
+    const layout = document.querySelector<HTMLElement>('.workspace-layout')!
+    const primary = document.querySelector<HTMLElement>('.workspace-primary')!
     const card = document.querySelector<HTMLElement>('.task-card')!
     const bounds = card.getBoundingClientRect()
     const cardStyle = getComputedStyle(card)
@@ -80,6 +82,8 @@ async function measureCardGeometry(page: Page) {
       viewport: { width: window.innerWidth, height: window.innerHeight },
       headerBottom: headerBounds.bottom,
       headerHeight: headerBounds.height,
+      layoutWidth: layout.getBoundingClientRect().width,
+      primaryWidth: primary.getBoundingClientRect().width,
       cardTop: bounds.top,
       cardRight: bounds.right,
       cardBottom: bounds.bottom,
@@ -439,6 +443,8 @@ test('positions the hero card below the header and widens on section expand', as
   await page.screenshot({ path: testInfo.outputPath('floating-card-desktop-1440x900.png') })
 
   for (const geometry of [collapsed, expanded]) {
+    // The card overlays the workspace; the primary area still fills the full layout width.
+    expect.soft(geometry.primaryWidth).toBeGreaterThanOrEqual(geometry.layoutWidth - 1)
     expect.soft(geometry.cardTop).toBeGreaterThanOrEqual(geometry.headerBottom + 16)
     expect.soft(geometry.cardTop).toBeLessThanOrEqual(geometry.headerBottom + 28)
     expect.soft(1440 - geometry.cardRight).toBeGreaterThanOrEqual(20)

@@ -37,7 +37,7 @@ export function CardMenu({
   onRequestDelete,
 }: CardMenuProps) {
   const [pending, setPending] = useState(false)
-  const { canArchive, canDiscard, canRestore, canComplete } = lifecyclePermissions(task)
+  const { canArchive, canDiscard, canRestore, canReopen, canComplete } = lifecyclePermissions(task)
   const disabled = pending || submitting
 
   const runLifecycle = async (kind: 'archive' | 'restore' | 'reopen' | 'discard') => {
@@ -75,6 +75,10 @@ export function CardMenu({
       </div>
       <div className="card-menu-group" role="group" aria-label="生命周期">
         <span className="card-menu-label" aria-hidden="true">生命周期</span>
+        {canReopen && (
+          <button type="button" className="card-menu-item" disabled={disabled}
+            onClick={() => { void runLifecycle('reopen') }}>重开任务</button>
+        )}
         {canComplete && (
           <button type="button" className="card-menu-item" data-inspector-action="complete"
             onClick={() => onSelectAction('complete')}>完成任务</button>

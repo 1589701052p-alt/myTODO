@@ -50,6 +50,21 @@ describe('snapshot-level performance selectors', () => {
     expect(getSnapshotPerformanceSelectors(scaleSnapshot)).toBe(first)
   })
 
+  it('picks a ready blank-next leaf as the parent next action', () => {
+    const goal = makeTask({ id: 'goal', title: '目标', nextAction: '' })
+    const blank = makeTask({ id: 'blank-step', parentId: 'goal', title: '空白下一步', nextAction: '' })
+    const input: WorkspaceSnapshot = {
+      revision: 1, tasks: [goal, blank], dependencies: [], progressEntries: [],
+    }
+
+    const selectors = getSnapshotPerformanceSelectors(input)
+
+    expect(selectors.agenda.ready.map((item) => item.task.id)).toEqual(['blank-step'])
+    expect(selectors.agenda.blocked.map((item) => item.task.id)).toEqual([])
+    expect(selectors.agenda.ready[0]?.reasons).toContain('下一行动可选：可稍后补一句')
+    expect(selectors.summaryById.get('goal')?.nextActionTaskId).toBe('blank-step')
+  })
+
   it('inherits blocking dependencies from parents and grandparents exactly like the shared projection', () => {
     const tasks = [
       makeTask({ id: 'root', title: '总目标' }),

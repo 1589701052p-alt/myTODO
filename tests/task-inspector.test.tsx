@@ -2,6 +2,7 @@
 
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation } from '../src/shared/commands'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model'
@@ -184,6 +185,40 @@ function renderInspector(options: RenderInspectorOptions = {}) {
     if (more && more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more)
   }
   return { ...utils, fixture, task, snapshot, submitCommand }
+}
+
+/** Mimics the URL-driven action prop: deep links bypass the card, and onActionChange reverts it. */
+function DeepLinkInspector({
+  deepLinkAction,
+  task,
+  snapshot,
+  submitCommand,
+  onActionChange,
+}: {
+  deepLinkAction: WorkspaceAction | null
+  task: Task | null
+  snapshot: WorkspaceSnapshot
+  submitCommand: ReturnType<typeof successfulSubmit>
+  onActionChange: (action: WorkspaceAction | null) => void
+}) {
+  const [action, setAction] = useState(deepLinkAction)
+  const [lastDeepLink, setLastDeepLink] = useState(deepLinkAction)
+  if (lastDeepLink !== deepLinkAction) {
+    setLastDeepLink(deepLinkAction)
+    setAction(deepLinkAction)
+  }
+  return (
+    <TaskInspector
+      task={task}
+      snapshot={snapshot}
+      activeAction={action}
+      submitCommand={submitCommand}
+      onActionChange={(next) => { setAction(next); onActionChange(next) }}
+      onClose={vi.fn()}
+      onSelectTask={vi.fn()}
+      onShowHistory={vi.fn()}
+    />
+  )
 }
 
 function cardSectionHead(name: string): HTMLElement {
@@ -492,6 +527,61 @@ describe('floating task card shell', () => {
     expect(screen.getByLabelText('任务描述')).toHaveValue('联调真实鉴权链路未保存草稿')
   })
 
+  it('confirms before a successful legacy save discards a dirty inline description, keeping the draft and action on cancel', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const submitCommand = successfulSubmit()
+    const onActionChange = vi.fn()
+    const user = userEvent.setup()
+    renderInspector({ action: 'details', submitCommand, onActionChange })
+
+    await user.click(screen.getByRole('button', { name: /编辑描述/ }))
+    await user.type(screen.getByLabelText('任务描述'), '未保存的描述草稿')
+    await user.type(screen.getByLabelText('任务标题'), '刚改好的标题')
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    expect(onActionChange).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('任务描述')).toHaveValue('联调真实鉴权链路未保存的描述草稿')
+    expect(screen.getByLabelText('任务标题')).toBeInTheDocument()
+  })
+
+  it('confirms a deep-link action change before discarding a dirty inline description, keeping the draft and action on cancel', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const onActionChange = vi.fn()
+    const user = userEvent.setup()
+    const fixture = richFixture()
+    const submitCommand = successfulSubmit()
+    const renderWithDeepLink = (deepLinkAction: WorkspaceAction | null) => (
+      <DeepLinkInspector
+        deepLinkAction={deepLinkAction}
+        task={fixture.task}
+        snapshot={fixture.snapshot}
+        submitCommand={submitCommand}
+        onActionChange={onActionChange}
+      />
+    )
+    const view = render(renderWithDeepLink(null))
+
+    await user.click(screen.getByRole('button', { name: /编辑描述/ }))
+    await user.type(screen.getByLabelText('任务描述'), '深链草稿')
+    const rerenderWithAction = async (action: WorkspaceAction | null) => {
+      await act(async () => { view.rerender(renderWithDeepLink(action)) })
+    }
+
+    await rerenderWithAction('progress')
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onActionChange).toHaveBeenCalledWith(null)
+    expect(screen.getByLabelText('任务描述')).toHaveValue('联调真实鉴权链路深链草稿')
+    await waitFor(() => expect(screen.queryByLabelText('汇报说明')).not.toBeInTheDocument())
+
+    confirm.mockReturnValue(true)
+    await rerenderWithAction('evidence')
+    expect(confirm).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument())
+    expect(screen.getByLabelText('进展来源')).toBeVisible()
+  })
+
   it('keeps a dirty legacy form guarded and keyboard-submittable after cancelling inline description', async () => {
     const submitCommand = successfulSubmit()
     const onClose = vi.fn()
@@ -705,7 +795,7 @@ describe('truthful inspector reading and deep-linked sections', () => {
     expect(inspector).toHaveTextContent('完成受保护接口联调')
     expect(inspector).toHaveTextContent('待验收')
     expect(inspector.querySelector('.availability-badge')).toHaveTextContent(/^阻塞$/)
-    expect(inspector).toHaveTextContent('补充失败用例并重新验收')
+    expect(inspector).toHaveTextContent('下一步：补齐联调记录（自动取自步骤）')
     expect(inspector).toHaveTextContent('紧急')
     expect(inspector).toHaveTextContent('2026-11-25')
     expect(inspector).toHaveTextContent('剩余 90 分钟')
@@ -1142,7 +1232,7 @@ describe('read-only default detail and more menu', () => {
     await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
     expect(screen.getByRole('button', { name: '管理关系' })).toBeVisible()
     expect(screen.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
-    expect(inspector).toHaveTextContent('补充失败用例并重新验收')
+    expect(inspector).toHaveTextContent('下一步：补齐联调记录（自动取自步骤）')
     expect(screen.getByRole('button', { name: '记录进展' })).toBeVisible()
     expect(screen.getByRole('button', { name: '记进展（外部来源）' })).toBeVisible()
     expect(screen.getByRole('button', { name: '设置等待' })).toBeVisible()
@@ -2192,16 +2282,16 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
 
   it.each([
     {
-      lifecycle: 'done' as const, present: ['卡片永久删除'], absent: ['完成任务', '归档任务', '恢复任务', '废弃任务'],
+      lifecycle: 'done' as const, present: ['重开任务', '卡片永久删除'], absent: ['完成任务', '归档任务', '恢复任务', '废弃任务'],
     },
     {
-      lifecycle: 'active' as const, present: ['完成任务', '归档任务', '废弃任务', '卡片永久删除'], absent: ['恢复任务'],
+      lifecycle: 'active' as const, present: ['完成任务', '归档任务', '废弃任务', '卡片永久删除'], absent: ['恢复任务', '重开任务'],
     },
     {
-      lifecycle: 'archived' as const, present: ['恢复任务', '废弃任务', '卡片永久删除'], absent: ['完成任务', '归档任务'],
+      lifecycle: 'archived' as const, present: ['恢复任务', '废弃任务', '卡片永久删除'], absent: ['完成任务', '归档任务', '重开任务'],
     },
     {
-      lifecycle: 'discarded' as const, present: ['恢复任务', '卡片永久删除'], absent: ['完成任务', '归档任务', '废弃任务'],
+      lifecycle: 'discarded' as const, present: ['恢复任务', '卡片永久删除'], absent: ['完成任务', '归档任务', '废弃任务', '重开任务'],
     },
   ])('shows only legal lifecycle actions for $lifecycle', async ({ lifecycle, present, absent }) => {
     const user = userEvent.setup()

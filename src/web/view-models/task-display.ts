@@ -100,5 +100,5 @@ export function formatCriteriaProgress(
 
 export function formatNextAction(task: Pick<Task, 'nextAction'>): string {
   const nextAction = task.nextAction.trim()
-  return nextAction ? `下一行动：${nextAction}` : '下一行动：可选补一句'
+  return nextAction ? `下一步：${nextAction}` : ''
 }

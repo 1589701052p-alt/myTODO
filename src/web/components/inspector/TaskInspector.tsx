@@ -83,6 +83,11 @@ export function TaskInspector({
   registerSelectionGuard,
   onRequestDelete,
 }: TaskInspectorProps) {
+  // A dirty inline description must survive a rejected URL action change. The hold is
+  // applied during render so deep-linked forms never flash before the confirm resolves.
+  const [, forceRender] = useState(0)
+  const heldActionRef = useRef<{ action: WorkspaceAction | null } | null>(null)
+  const pendingExternalActionRef = useRef<WorkspaceAction | null | undefined>(undefined)
   const [dirty, setDirty] = useState(false)
   const [lifecycleDirty, setLifecycleDirty] = useState(false)
   const [moreOpen, setMoreOpen] = useState(() => activeAction !== null)
@@ -105,8 +110,24 @@ export function TaskInspector({
     taskId: null, action: null,
   })
   const previousActionRef = useRef<WorkspaceAction | null>(activeAction)
+  const acceptedActionRef = useRef<WorkspaceAction | null>(activeAction)
+  const previousPropActionRef = useRef<WorkspaceAction | null>(activeAction)
+  const previousProp = previousPropActionRef.current
+  if (previousProp !== activeAction) {
+    previousPropActionRef.current = activeAction
+    if (activeAction === acceptedActionRef.current) {
+      heldActionRef.current = null
+      pendingExternalActionRef.current = undefined
+    } else {
+      heldActionRef.current = descriptionDraft !== null && descriptionDirty
+        ? { action: acceptedActionRef.current }
+        : null
+      pendingExternalActionRef.current = activeAction
+    }
+  }
+  const currentAction = heldActionRef.current ? heldActionRef.current.action : activeAction
   dirtyRef.current = dirty || lifecycleDirty || descriptionDirty || sectionsDirty
-  identityRef.current = { taskId: task?.id ?? null, action: activeAction }
+  identityRef.current = { taskId: task?.id ?? null, action: currentAction }
   const title = task ? formatTaskTitle(task) : '任务检查器'
   const summary = useMemo(() => task ? summarizeTaskProgress(snapshot, task.id) : null, [snapshot, task])
   const entries = useMemo(() => task
@@ -195,10 +216,12 @@ export function TaskInspector({
     return !dirtyRef.current || window.confirm('当前操作有未保存修改，确定放弃吗？')
   }), [registerSelectionGuard])
 
+  // Task switches are guarded upstream by the selection guard; action changes are
+  // accepted explicitly below so an open inline description draft is never dropped silently.
   useEffect(() => {
     setDirty(false)
     setLifecycleDirty(false)
-  }, [activeAction, task?.id])
+  }, [task?.id])
 
   useEffect(() => {
     setSectionsDirty(false)
@@ -210,12 +233,13 @@ export function TaskInspector({
     if (activeAction) setMoreOpen(true)
   }, [activeAction])
 
-  // Switching tasks or entering a legacy action form ends the inline description edit.
+  // Switching tasks ends the inline description edit; action changes go through the
+  // guarded transitions below (confirm, then discard, or keep the draft and action).
   useEffect(() => {
     setDescriptionDraft(null)
     setDescriptionDirty(false)
     setDescriptionPending(false)
-  }, [activeAction, task?.id])
+  }, [task?.id])
 
   const beginDescriptionEdit = () => {
     if (!task || submitting) return
@@ -250,22 +274,22 @@ export function TaskInspector({
     if (obscured) return
     const dialog = inspectorRef.current
     if (!dialog || dialog.contains(document.activeElement)) return
-    const target = activeAction
+    const target = currentAction
       ? dialog.querySelector<HTMLElement>('.inspector-action-form input, .inspector-action-form textarea, .inspector-action-form select')
       : dialog.querySelector<HTMLElement>('.inspector-close')
     target?.focus({ preventScroll: true })
-  }, [activeAction, mobile, obscured, task?.id])
+  }, [currentAction, mobile, obscured, task?.id])
 
   useLayoutEffect(() => {
     const previousAction = previousActionRef.current
-    previousActionRef.current = activeAction
-    if (!previousAction || activeAction) return
+    previousActionRef.current = currentAction
+    if (!previousAction || currentAction) return
     const dialog = inspectorRef.current
     if (!dialog) return
     const target = dialog.querySelector<HTMLElement>(`[data-inspector-action="${previousAction}"]`)
       ?? dialog.querySelector<HTMLElement>('.task-card-primary')
     target?.focus({ preventScroll: true })
-  }, [activeAction])
+  }, [currentAction])
 
   useEffect(() => {
     if (!mobile) return
@@ -273,24 +297,56 @@ export function TaskInspector({
   }, [mobile])
 
   const hasDirtyDraft = () => dirty || lifecycleDirty || descriptionDirty || sectionsDirty
+  const hasDirtyDescription = () => descriptionDraft !== null && descriptionDirty
+  const clearActionDrafts = () => {
+    setDirty(false)
+    setLifecycleDirty(false)
+    setDescriptionDraft(null)
+    setDescriptionDirty(false)
+    setDescriptionPending(false)
+  }
   const dropDrafts = () => {
     // A confirmed discard of an inline section draft remounts only those forms.
     if (sectionsDirty) setDiscardNonce((current) => current + 1)
     setDirty(false)
     setLifecycleDirty(false)
+    setDescriptionDraft(null)
+    setDescriptionPending(false)
     setDescriptionDirty(false)
     setSectionsDirty(false)
   }
 
   const confirmDiscard = () => !hasDirtyDraft()
     || window.confirm('当前操作有未保存修改，确定放弃吗？')
+  const confirmDescriptionDiscard = () => !hasDirtyDescription()
+    || window.confirm('当前操作有未保存修改，确定放弃吗？')
 
   const changeAction = (action: WorkspaceAction | null) => {
-    if (action === activeAction) return
+    if (action === currentAction) return
     if (!confirmDiscard()) return
     dropDrafts()
+    heldActionRef.current = null
+    pendingExternalActionRef.current = undefined
+    acceptedActionRef.current = action
     onActionChange(action)
   }
+
+  // Deep links and programmatic URL changes arrive as props, bypassing changeAction.
+  // Guard them with the same discard confirm; cancel keeps the draft and the current action.
+  useEffect(() => {
+    if (pendingExternalActionRef.current === undefined) return
+    pendingExternalActionRef.current = undefined
+    if (!confirmDescriptionDiscard()) {
+      const previous = acceptedActionRef.current
+      heldActionRef.current = { action: previous }
+      onActionChange(previous)
+      return
+    }
+    clearActionDrafts()
+    heldActionRef.current = null
+    acceptedActionRef.current = activeAction
+    forceRender((current) => current + 1)
+  }, [activeAction])
 
   const close = useCallback((reason?: 'click-away') => {
     if (!hasDirtyDraft() || window.confirm('当前操作有未保存修改，确定放弃吗？')) {
@@ -320,7 +376,12 @@ export function TaskInspector({
   const handleSaved = (taskId: string, action: WorkspaceAction) => {
     const current = identityRef.current
     if (!mountedRef.current || current.taskId !== taskId || current.action !== action) return
-    setDirty(false)
+    // A save-closing transition would end an open description draft: ask first.
+    if (!confirmDescriptionDiscard()) return
+    clearActionDrafts()
+    heldActionRef.current = null
+    pendingExternalActionRef.current = undefined
+    acceptedActionRef.current = null
     onActionChange(null)
   }
 
@@ -353,7 +414,7 @@ export function TaskInspector({
     if (event.defaultPrevented) return
     if (event.nativeEvent.isComposing) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's'
-      && (activeAction || descriptionDraft !== null || sectionsDirty)) {
+      && (currentAction || descriptionDraft !== null || sectionsDirty)) {
       event.preventDefault()
       const target = event.target instanceof Element ? event.target : null
       const composerForms = Array.from(inspectorRef.current?.querySelectorAll<HTMLFormElement>('form.card-composer') ?? [])
@@ -381,7 +442,7 @@ export function TaskInspector({
     if (event.key !== 'Escape' && event.key !== 'Esc') return
     event.preventDefault()
     event.stopPropagation()
-    if (activeAction) changeAction(null)
+    if (currentAction) changeAction(null)
     else close()
   }
 
@@ -403,7 +464,7 @@ export function TaskInspector({
   const inspector = (
     <aside
       ref={inspectorRef}
-      className={`task-inspector task-card${mobile ? ' is-mobile' : ''}${activeAction ? ' has-active-action' : ''}${sectionsExpanded ? ' is-expanded' : ''}`}
+      className={`task-inspector task-card${mobile ? ' is-mobile' : ''}${currentAction ? ' has-active-action' : ''}${sectionsExpanded ? ' is-expanded' : ''}`}
       role={mobile ? 'dialog' : undefined}
       aria-modal={mobile ? 'true' : undefined}
       inert={obscured ? true : undefined}
@@ -423,7 +484,7 @@ export function TaskInspector({
           <button
             type="button"
             className="secondary-button inspector-close task-card-close"
-            autoFocus={!activeAction}
+            autoFocus={!currentAction}
             aria-label="关闭任务检查器"
             onClick={() => close()}
           >✕</button>
@@ -508,7 +569,7 @@ export function TaskInspector({
               className="primary-button task-card-primary"
               data-inspector-action={primary?.action}
               aria-label={primary?.operation ? `主操作：${primary.label}` : undefined}
-              aria-pressed={Boolean(primary?.action && activeAction === primary.action)}
+              aria-pressed={Boolean(primary?.action && currentAction === primary.action)}
               disabled={submitting && !primary?.action}
               onClick={runPrimary}
             >{primary?.label}</button>
@@ -533,28 +594,28 @@ export function TaskInspector({
             />
           )}
           <div className="inspector-content">
-            {activeAction && activeAction !== 'details' && (
+            {currentAction && currentAction !== 'details' && (
               <QuickActions
-                key={`${task.id}-${activeAction}`}
+                key={`${task.id}-${currentAction}`}
                 task={task}
-                action={activeAction}
+                action={currentAction}
                 submitCommand={submitCommand}
                 submitting={submitting}
                 blocked={getAvailability(snapshot, task.id).status === 'blocked'}
                 onCancel={() => changeAction(null)}
-                onSaved={() => handleSaved(task.id, activeAction)}
+                onSaved={() => handleSaved(task.id, currentAction)}
                 onDirtyChange={setDirty}
                 registerForm={registerForm}
               />
             )}
-            {activeAction === 'details' && (
+            {currentAction === 'details' && (
               <SectionEditor
                 key={task.id}
                 task={task}
                 submitCommand={submitCommand}
                 submitting={submitting}
                 onCancel={() => changeAction(null)}
-                onSaved={() => handleSaved(task.id, activeAction)}
+                onSaved={() => handleSaved(task.id, currentAction)}
                 onDirtyChange={setDirty}
                 registerForm={registerForm}
               />
@@ -572,7 +633,7 @@ export function TaskInspector({
               onExpandedChange={reportSectionsExpanded}
               resetKey={discardNonce}
             />
-            {moreOpen && relationsOpen && !activeAction && (
+            {moreOpen && relationsOpen && !currentAction && (
               <div className="task-card-relations-panel" id="card-relations-panel" role="region" aria-label="管理任务关系">
                 <InspectorRelations
                   snapshot={snapshot}
@@ -586,7 +647,7 @@ export function TaskInspector({
                 />
               </div>
             )}
-            {moreOpen && (!activeAction || activeAction === 'details') && (
+            {moreOpen && (!currentAction || currentAction === 'details') && (
               <div className="task-card-advanced">
                 {advancedActions.length > 0 && (
                   <div className="task-card-advanced-actions" role="group" aria-label="高级操作">

@@ -466,8 +466,10 @@ test.describe('generic guided tasks on real SQLite', () => {
       }
     })
     expect(geometry.fullyVisible).toBe(true)
-    // Creation reveal keeps the exact nonzero scene while making the new row fully visible.
-    expect(geometry.scrollY).toBe(preCreationScrollY)
+    // M5: a blank-next task now lands in agenda.ready, so creation reveal scrolls
+    // to the exact offset that keeps the new ready row fully visible (no scene replay later).
+    expect(geometry.scrollY).toBe(549)
+    expect(geometry.scrollY).toBeGreaterThan(preCreationScrollY)
     expect(geometry.scrollY).toBeGreaterThan(0)
     expect(geometry.top).toBeGreaterThanOrEqual(0)
     expect(geometry.bottom).toBeLessThanOrEqual(900)

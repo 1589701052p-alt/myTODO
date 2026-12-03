@@ -1,6 +1,7 @@
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { useWorkspace } from '../workspace/WorkspaceContext'
 import type { ExecutionRowData } from '../view-models/execution-row'
+import { nextActionDisplayText } from '../view-models/next-action'
 import { FocusToggle } from './FocusToggle'
 
 export type ConciseTraceRole = 'upstream' | 'downstream' | 'related'
@@ -44,11 +45,7 @@ export function ConciseRow({
   const focused = preferences.focusTaskIds.includes(task.id)
   const compared = state.compareSet.includes(task.id)
   const isSelected = selected ?? state.selectedTask === task.id
-  const nextAction = data.missingNextAction
-    ? '下一行动：可选补一句'
-    : data.nextActionLabel
-      ? `下一行动：${data.nextActionLabel}${data.nextIsAuto ? '（自动取自步骤）' : ''}`
-      : '下一行动：—'
+  const nextAction = nextActionDisplayText(data.nextActionLabel, data.nextIsAuto, data.missingNextAction)
   const nextActionClass = `concise-next-action${data.missingNextAction ? ' is-optional' : ''}`
   const hiddenContext = [traceRole ? TRACE_LABELS[traceRole] : null, highlighted ? '目标子项' : null]
     .filter(Boolean)

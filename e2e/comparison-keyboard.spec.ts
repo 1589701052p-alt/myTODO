@@ -497,7 +497,7 @@ test('keeps the populated comparison scannable at 390px with 44px actions and no
   expect(sticky.laterHeader.text).toContain('MR !103')
   expect(sticky.laterHeader.right).toBeGreaterThan(sticky.labels[0].right)
   expect(sticky.laterHeader.left).toBeLessThan(sticky.scroller.right)
-  expect(sticky.laterFact.text).toContain('可选补一句')
+  expect(sticky.laterFact.text).toContain('下一行动：可选补一句')
   expect(sticky.laterFact.right).toBeGreaterThan(sticky.labels[0].right)
   expect(sticky.laterFact.left).toBeLessThan(sticky.scroller.right)
   await expect(page.locator('body')).toHaveCSS('overflow', 'hidden')

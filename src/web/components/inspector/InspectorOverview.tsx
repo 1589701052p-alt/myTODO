@@ -1,5 +1,6 @@
 import { getAvailability } from '../../../shared/availability'
 import type { Task, WorkspaceSnapshot } from '../../../shared/model'
+import { isClosedLifecycle } from '../../../shared/model'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
 import {
   formatAvailabilityReasons,
@@ -8,6 +9,7 @@ import {
   formatNextAction,
   formatTaskStage,
 } from '../../view-models/task-display'
+import { deriveNextAction } from '../../view-models/next-action'
 
 const priorityLabels: Record<Task['priority'], string> = {
   low: '低', normal: '普通', high: '高', urgent: '紧急',
@@ -26,6 +28,13 @@ export function InspectorOverview({ snapshot, task }: { snapshot: WorkspaceSnaps
   const reasons = formatAvailabilityReasons(snapshot, task.id)
   const summary = summarizeTaskProgress(snapshot, task.id)
   const hasChildren = snapshot.tasks.some((candidate) => candidate.parentId === task.id)
+  const derivedNext = deriveNextAction(snapshot, task)
+  const plainNextAction = isClosedLifecycle(task.lifecycle)
+    ? ''
+    : formatNextAction({ nextAction: derivedNext.label })
+  const nextActionLine = plainNextAction && derivedNext.auto
+    ? `${plainNextAction}（自动取自步骤）`
+    : plainNextAction
 
   return (
     <section className="inspector-section inspector-overview" aria-labelledby="inspector-overview-heading">
@@ -36,7 +45,7 @@ export function InspectorOverview({ snapshot, task }: { snapshot: WorkspaceSnaps
         <span>{formatTaskStage(task)}</span>
       </div>
       {reasons.length > 0 && <p className="inspector-availability-reasons">{reasons.join('；')}</p>}
-      <p className="inspector-next-action">{formatNextAction(task)}</p>
+      {nextActionLine && <p className="inspector-next-action">{nextActionLine}</p>}
       {task.description.trim() && <p>{task.description}</p>}
       <dl className="inspector-facts">
         <div><dt>优先级</dt><dd>{priorityLabels[task.priority]}</dd></div>

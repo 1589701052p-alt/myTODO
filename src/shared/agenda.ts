@@ -121,9 +121,8 @@ export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {
     reasons.push(...availability.reasons)
     const missingNextAction = !task.nextAction.trim()
     if (missingNextAction) reasons.push('下一行动可选：可稍后补一句')
-    const section = availability.status === 'ready' && missingNextAction
-      ? 'blocked'
-      : availability.status
+    // A blank next action is an optional field hint, never a readiness status.
+    const section = availability.status
 
     sections[section].push({
       task,

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { ExternalRef, Task, WorkspaceSnapshot } from '../../shared/model'
+import { isClosedLifecycle } from '../../shared/model'
 import { getAvailability } from '../../shared/availability'
 import { summarizeTaskProgress } from '../../shared/progress-summary'
 import {
@@ -8,6 +9,7 @@ import {
   formatTaskStage,
   formatTaskTitle,
 } from '../view-models/task-display'
+import { deriveNextAction, nextActionDisplayText } from '../view-models/next-action'
 import { acquireScrollLock } from '../workspace/scroll-lock'
 import { useMediaQuery } from '../workspace/use-media-query'
 
@@ -76,6 +78,14 @@ function criteriaText(task: Task): string {
   return required.map((criterion) => `${criterion.text.trim() || '未命名条件'}（${criterion.satisfied ? '已满足' : '未满足'}）`).join('；')
 }
 
+function nextActionText(snapshot: WorkspaceSnapshot, task: Task): string {
+  const derived = deriveNextAction(snapshot, task)
+  const missing = !isClosedLifecycle(task.lifecycle)
+    && !derived.auto
+    && derived.label === ''
+  return nextActionDisplayText(derived.label, derived.auto, missing)
+}
+
 function externalRefsText(task: Task): string {
   if (task.externalRefs.length === 0) return '暂无外部引用'
   return task.externalRefs.map((reference) => externalRefText(reference)).join('；')
@@ -85,7 +95,7 @@ function buildRows(snapshot: WorkspaceSnapshot, tasks: Array<Task | null>): Comp
   const definitions: Array<{ id: string; label: string; value: (task: Task) => string }> = [
     { id: 'stage', label: '阶段', value: formatTaskStage },
     { id: 'availability', label: '执行状态', value: (task) => formatAvailabilityStatus(getAvailability(snapshot, task.id).status) },
-    { id: 'next-action', label: '下一行动', value: (task) => task.nextAction.trim() || '可选补一句' },
+    { id: 'next-action', label: '下一行动', value: (task) => nextActionText(snapshot, task) },
     { id: 'blocking', label: '阻塞 / 等待', value: (task) => waitingAndBlockingText(snapshot, task) },
     { id: 'evidence', label: '最近进展记录', value: (task) => evidenceText(snapshot, task) },
     { id: 'criteria', label: '必需完成条件', value: criteriaText },

@@ -192,9 +192,9 @@ describe('aligned read-only comparison', () => {
     expect(within(row('执行状态')).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
       '可推进差异', '等待中差异', '阻塞差异',
     ])
-    expect(row('下一行动')).toHaveTextContent('补充批量查询测试')
-    expect(row('下一行动')).toHaveTextContent('处理权限检视意见')
-    expect(row('下一行动')).toHaveTextContent('可选补一句')
+    expect(row('下一行动')).toHaveTextContent('下一行动：补充批量查询测试')
+    expect(row('下一行动')).toHaveTextContent('下一行动：处理权限检视意见')
+    expect(row('下一行动')).toHaveTextContent('下一行动：可选补一句')
     expect(row('阻塞 / 等待')).toHaveTextContent('王检视')
     expect(row('阻塞 / 等待')).toHaveTextContent('鉴权负责人')
     expect(row('阻塞 / 等待')).toHaveTextContent('鉴权前置任务')

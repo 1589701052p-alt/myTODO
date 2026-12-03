@@ -170,8 +170,8 @@ describe('Chinese task display helpers', () => {
   it('formats required criteria and next actions without fake completion or percentages', () => {
     expect(formatCriteriaProgress({ criteriaSatisfied: 0, criteriaRequired: 0 })).toBe('必需完成条件：未设置（0/0）')
     expect(formatCriteriaProgress({ criteriaSatisfied: 2, criteriaRequired: 3 })).toBe('必需完成条件：2/3 项已满足')
-    expect(formatNextAction(makeTask({ nextAction: '  处理检视意见  ' }))).toBe('下一行动：处理检视意见')
-    expect(formatNextAction(makeTask({ nextAction: '  ' }))).toBe('下一行动：可选补一句')
+    expect(formatNextAction(makeTask({ nextAction: '  处理检视意见  ' }))).toBe('下一步：处理检视意见')
+    expect(formatNextAction(makeTask({ nextAction: '  ' }))).toBe('')
     expect([
       formatCriteriaProgress({ criteriaSatisfied: 0, criteriaRequired: 0 }),
       formatCriteriaProgress({ criteriaSatisfied: 2, criteriaRequired: 3 }),

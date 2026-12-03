@@ -10,6 +10,7 @@ import { ConciseList } from '../src/web/components/ConciseList'
 import { ConciseRow } from '../src/web/components/ConciseRow'
 import {
   buildExecutionRow,
+  buildExecutionRows,
   classifyExecutionRow,
   type ExecutionRowData,
 } from '../src/web/view-models/execution-row'
@@ -345,13 +346,32 @@ describe('closed lifecycle never asks for a next action', () => {
 })
 
 describe('ConciseList', () => {
+  it('keeps a blank-next ready task among ready rows instead of after the waiting bucket', () => {
+    const input = snapshotOf([
+      makeTask({ id: 'ready-a', title: '可推进任务', order: 0, nextAction: '推进' }),
+      makeTask({ id: 'blank-next', title: '缺下一步任务', order: 1, nextAction: '' }),
+      makeTask({
+        id: 'waiting', title: '等待任务', order: 2, nextAction: '跟进',
+        waitingFor: { person: '检视者', since: '2026-11-01', nextFollowUp: null, note: '' },
+      }),
+    ])
+
+    const rows = buildExecutionRows(
+      input, getSnapshotPerformanceSelectors(input), undefined, new Date(2026, 11, 3, 12),
+    )
+
+    expect(rows.map((row) => row.item.task.id)).toEqual(['ready-a', 'blank-next', 'waiting'])
+    expect(rows[1]).toMatchObject({ missingNextAction: true, statusLabel: '可推进' })
+    expect(rows[1]?.availability.status).toBe('ready')
+  })
+
   it('sorts intervention to the top without section headings and leaves a missing next action in ready', () => {
     const { container } = render(
       <WorkspaceProvider>
         <ConciseList snapshot={attentionSnapshot()} visibleTaskIds={attentionIds()} />
       </WorkspaceProvider>,
     )
-    expect(rowIds(container)).toEqual(['intervention', 'ready-a', 'missing-next', 'waiting'])
+    expect(rowIds(container)).toEqual(['intervention', 'missing-next', 'ready-a', 'waiting'])
     expect(container.querySelector('.concise-row[data-task-id="missing-next"] .concise-next-action'))
       .toHaveClass('is-optional')
     expect(screen.queryByRole('heading', { name: /需要干预|需要澄清/ })).not.toBeInTheDocument()
@@ -375,13 +395,13 @@ describe('ConciseList', () => {
     expect(all).toHaveAttribute('aria-pressed', 'false')
 
     fireEvent.click(within(chips).getByRole('button', { name: '可推进' }))
-    expect(rowIds(container)).toEqual(['ready-a', 'missing-next'])
+    expect(rowIds(container)).toEqual(['missing-next', 'ready-a'])
 
     fireEvent.click(within(chips).getByRole('button', { name: '等待' }))
     expect(rowIds(container)).toEqual(['waiting'])
 
     fireEvent.click(all)
-    expect(rowIds(container)).toEqual(['intervention', 'ready-a', 'missing-next', 'waiting'])
+    expect(rowIds(container)).toEqual(['intervention', 'missing-next', 'ready-a', 'waiting'])
   })
 
   it('keeps blocked and overdue waiting in 需要处理 but not a task that only lacks a next action', () => {
@@ -495,7 +515,7 @@ describe('ConciseList', () => {
     )
     expect(container.querySelector('.concise-row[data-task-id="ready-a"]')).toHaveClass('is-selected')
     const navigation = onRegisterTaskNavigation.mock.calls.at(-1)?.[0]
-    expect(navigation.taskIds).toEqual(['intervention', 'ready-a', 'missing-next', 'waiting'])
+    expect(navigation.taskIds).toEqual(['intervention', 'missing-next', 'ready-a', 'waiting'])
     const firstRow = container.querySelector<HTMLElement>('.concise-row[data-task-id="intervention"]')!
     fireEvent.keyDown(firstRow, { key: 'x' })
     expect(screen.getByRole('complementary', { name: '比较选择' })).toHaveTextContent('已选 1 项')
@@ -591,7 +611,7 @@ describe('ConciseList', () => {
       </WorkspaceProvider>,
     )
     const navigation = onRegisterTaskNavigation.mock.calls.at(-1)?.[0]
-    expect(navigation.taskIds).toEqual(['intervention', 'ready-a', 'missing-next', 'waiting'])
+    expect(navigation.taskIds).toEqual(['intervention', 'missing-next', 'ready-a', 'waiting'])
     const revealed = await navigation.revealTask('waiting')
     expect(revealed).toHaveAttribute('data-task-id', 'waiting')
     expect(await navigation.revealTask('not-in-list')).toBeNull()

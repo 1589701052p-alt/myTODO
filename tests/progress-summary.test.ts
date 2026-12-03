@@ -266,14 +266,14 @@ describe('summarizeTaskProgress', () => {
     })
   })
 
-  it('does not treat a blank next action as actionable even though availability is ready', () => {
+  it('keeps a ready blank-next task as real next work without changing its availability', () => {
     const leaf = makeTask({ id: 'blank', nextAction: '  \n' })
 
     expect(summarizeTaskProgress(snapshot([leaf]), 'blank')).toMatchObject({
       total: 1,
       ready: 1,
       blocked: 0,
-      nextActionTaskId: null,
+      nextActionTaskId: 'blank',
     })
   })
 

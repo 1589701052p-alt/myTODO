@@ -29,7 +29,7 @@ async function openPrimaryEditor(page: Page, taskId: string): Promise<void> {
   if (await page.getByLabel('任务标题').count() === 0) {
     const more = page.locator('.task-card-more')
     if (await more.getAttribute('aria-expanded') !== 'true') await more.click()
-    const edit = page.getByRole('button', { name: '编辑详情' })
+    const edit = page.getByRole('button', { name: '打开完整编辑器' })
     await edit.focus()
     await page.keyboard.press('Enter')
   }
@@ -209,7 +209,7 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await page.keyboard.press('Control+s')
   await page.keyboard.press('Control+s')
   await expect.poll(() => commands.length).toBe(1)
-  await expect(page.getByRole('button', { name: '编辑详情' })).toBeFocused()
+  await expect(page.getByRole('button', { name: '打开完整编辑器' })).toBeFocused()
   expect(new URL(page.url()).searchParams.get('action')).toBeNull()
   expect(commands[0].operations).toEqual([{
     type: 'task.update', taskId: comparedMrIds[0], patch: { nextAction: '键盘保存：完成真实路由验收' },
@@ -338,7 +338,7 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   expect(inspectorOrigin).not.toBeNull()
   await openPrimaryEditor(page, inspectorOrigin!)
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: '编辑详情' })).toBeFocused()
+  await expect(page.getByRole('button', { name: '打开完整编辑器' })).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
   expect(await activePrimaryTask(page)).toBe(inspectorOrigin)
@@ -405,7 +405,7 @@ test('keeps same-view shortcuts and IME Escape from stealing focus or closing ed
   expect(await page.evaluate(() => (window as unknown as { compositionConfirmCalls: number }).compositionConfirmCalls)).toBe(0)
   await title.fill('MR !101：批量查询接口')
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: '编辑详情' })).toBeFocused()
+  await expect(page.getByRole('button', { name: '打开完整编辑器' })).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
 
@@ -497,7 +497,7 @@ test('keeps the populated comparison scannable at 390px with 44px actions and no
   expect(sticky.laterHeader.text).toContain('MR !103')
   expect(sticky.laterHeader.right).toBeGreaterThan(sticky.labels[0].right)
   expect(sticky.laterHeader.left).toBeLessThan(sticky.scroller.right)
-  expect(sticky.laterFact.text).toContain('尚未填写')
+  expect(sticky.laterFact.text).toContain('可选补一句')
   expect(sticky.laterFact.right).toBeGreaterThan(sticky.labels[0].right)
   expect(sticky.laterFact.left).toBeLessThan(sticky.scroller.right)
   await expect(page.locator('body')).toHaveCSS('overflow', 'hidden')
@@ -777,8 +777,8 @@ test('guards a dirty Inspector across real Forward cancellation and acceptance i
   const firstEditorUrl = page.url()
   await openConciseEditor(page, 'MR !102：权限检视')
   await expect(page.getByLabel('任务标题')).toBeVisible()
-  await openCardAction(page, '添加证据')
-  await expect(page.getByLabel('证据来源')).toBeVisible()
+  await openCardAction(page, '记进展（外部来源）')
+  await expect(page.getByLabel('进展来源')).toBeVisible()
   const forwardUrl = page.url()
   const originalHistoryLength = await page.evaluate(() => window.history.length)
 
@@ -808,7 +808,7 @@ test('guards a dirty Inspector across real Forward cancellation and acceptance i
 
   await setHistoryConfirmDecision(page, true)
   await page.goForward()
-  await expect(page.getByLabel('证据来源')).toBeVisible()
+  await expect(page.getByLabel('进展来源')).toBeVisible()
   expect(page.url()).toBe(forwardUrl)
   expect(new URL(page.url()).searchParams.get('selected')).toBe(comparedMrIds[1])
   expect(new URL(page.url()).searchParams.get('action')).toBe('evidence')
@@ -873,8 +873,8 @@ test('guards a dirty Inspector across real Forward cancellation into a legacy no
   const firstEditorUrl = page.url()
   await openConciseEditor(page, 'MR !102：权限检视')
   await expect(page.getByLabel('任务标题')).toBeVisible()
-  await openCardAction(page, '添加证据')
-  await expect(page.getByLabel('证据来源')).toBeVisible()
+  await openCardAction(page, '记进展（外部来源）')
+  await expect(page.getByLabel('进展来源')).toBeVisible()
   const forwardUrl = page.url()
   const originalHistoryLength = await page.evaluate(() => window.history.length)
   await page.evaluate(() => window.history.replaceState(null, '', window.location.href))
@@ -903,7 +903,7 @@ test('guards a dirty Inspector across real Forward cancellation into a legacy no
 
   await setHistoryConfirmDecision(page, true)
   await page.goForward()
-  await expect(page.getByLabel('证据来源')).toBeVisible()
+  await expect(page.getByLabel('进展来源')).toBeVisible()
   expect(page.url()).toBe(forwardUrl)
   expect(new URL(page.url()).searchParams.get('selected')).toBe(comparedMrIds[1])
   expect(new URL(page.url()).searchParams.get('action')).toBe('evidence')
@@ -920,8 +920,8 @@ async function acceptLegacyEvidenceAndReplace(page: Page) {
   const firstEditorUrl = page.url()
   await openConciseEditor(page, 'MR !102：权限检视')
   await expect(page.getByLabel('任务标题')).toBeVisible()
-  await openCardAction(page, '添加证据')
-  await expect(page.getByLabel('证据来源')).toBeVisible()
+  await openCardAction(page, '记进展（外部来源）')
+  await expect(page.getByLabel('进展来源')).toBeVisible()
   await page.evaluate(() => window.history.replaceState(null, '', window.location.href))
 
   await page.goBack()
@@ -930,10 +930,10 @@ async function acceptLegacyEvidenceAndReplace(page: Page) {
   await page.getByLabel('任务标题').fill('MR !101：接受 legacy 的临时草稿')
   await setHistoryConfirmDecision(page, true)
   await page.goForward()
-  await expect(page.getByLabel('证据来源')).toBeVisible()
+  await expect(page.getByLabel('进展来源')).toBeVisible()
   await setHistoryConfirmDecision(page, false)
   await page.getByLabel('搜索任务').fill('权限')
-  await expect(page.getByLabel('证据来源')).toBeVisible()
+  await expect(page.getByLabel('进展来源')).toBeVisible()
   return {
     firstEditorUrl,
     evidenceUrl: page.url(),
@@ -957,7 +957,7 @@ for (const navigationApi of ['available', 'unavailable'] as const) {
     const scene = await acceptLegacyEvidenceAndReplace(page)
 
     if (direction === 'Back') {
-      await page.getByLabel('证据来源').fill('CI legacy replace Back 完整草稿')
+      await page.getByLabel('进展来源').fill('CI legacy replace Back 完整草稿')
     } else {
       await page.goBack()
       await expect(page.getByLabel('任务标题')).toBeVisible()
@@ -994,7 +994,7 @@ for (const navigationApi of ['available', 'unavailable'] as const) {
       expect(page.url()).toBe(scene.firstEditorUrl)
     } else {
       await page.goForward()
-      await expect(page.getByLabel('证据来源')).toBeVisible()
+      await expect(page.getByLabel('进展来源')).toBeVisible()
       expect(page.url()).toBe(scene.evidenceUrl)
     }
     expect(await page.evaluate(() => window.history.length)).toBe(scene.historyLength)

@@ -487,7 +487,7 @@ describe('inspector integration', () => {
     expect(screen.getByRole('button', { name: '记录进展' })).toBeVisible()
   })
 
-  it.each(['progress', 'details'] as const)('hides the lifecycle area while the %s action is active', (activeAction) => {
+  it.each(['progress', 'evidence', 'waiting'] as const)('hides the lifecycle area while the %s action is active', (activeAction) => {
     renderInspectorWithLifecycle({ activeAction })
 
     expect(screen.queryByRole('heading', { name: '生命周期' })).not.toBeInTheDocument()

@@ -425,7 +425,7 @@ describe('workspace state feedback', () => {
 
     const row = await screen.findByRole('article', { name: '简洁项：待编辑任务' })
     await user.click(row)
-    await openCardAction(user, '编辑详情')
+    await openCardAction(user, '打开完整编辑器')
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
     await user.type(title, '尚未保存的标题')

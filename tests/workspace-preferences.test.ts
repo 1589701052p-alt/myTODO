@@ -64,7 +64,7 @@ describe('workspace preferences', () => {
       '未合入 MR',
       '本周截止',
       '等待超期',
-      '证据超过 3 天',
+      '进展超过 3 天',
       '缺下一行动',
     ])
     expect(BUILT_IN_FILTERS.every((filter) => filter.builtIn)).toBe(true)

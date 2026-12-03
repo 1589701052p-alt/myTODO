@@ -130,17 +130,17 @@ describe('Chinese task display helpers', () => {
   })
 
   it.each([
-    [null, '暂无外部证据'],
-    [undefined, '暂无外部证据'],
-    ['not-a-time', '证据观察时间无效'],
-    ['2026-02-30T00:00:00.000Z', '证据观察时间无效'],
-    ['2026-11-19T09:00:00', '证据观察时间无效'],
-    ['2023-02-29T00:00:00.000Z', '证据观察时间无效'],
-    ['2026-13-01T00:00:00.000Z', '证据观察时间无效'],
-    ['2026-11-19T24:00:00.000Z', '证据观察时间无效'],
-    ['2026-11-19T12:00:00.000+24:00', '证据观察时间无效'],
-    ['2026-11-19T12:00:00.000+08:60', '证据观察时间无效'],
-    ['2026-11-19T12:00:00.001Z', '证据观察时间晚于当前时间'],
+    [null, '暂无进展记录'],
+    [undefined, '暂无进展记录'],
+    ['not-a-time', '进展记录时间无效'],
+    ['2026-02-30T00:00:00.000Z', '进展记录时间无效'],
+    ['2026-11-19T09:00:00', '进展记录时间无效'],
+    ['2023-02-29T00:00:00.000Z', '进展记录时间无效'],
+    ['2026-13-01T00:00:00.000Z', '进展记录时间无效'],
+    ['2026-11-19T24:00:00.000Z', '进展记录时间无效'],
+    ['2026-11-19T12:00:00.000+24:00', '进展记录时间无效'],
+    ['2026-11-19T12:00:00.000+08:60', '进展记录时间无效'],
+    ['2026-11-19T12:00:00.001Z', '进展记录时间晚于当前时间'],
     ['2026-11-19T12:00:00.000Z', '0 天前'],
     ['2026-11-19T20:00:00+08:00', '0 天前'],
     ['2026-11-16T11:59:00.000Z', '3 天前'],
@@ -155,23 +155,23 @@ describe('Chinese task display helpers', () => {
   })
 
   it('does not invent an evidence age when the injected current time is invalid', () => {
-    expect(formatEvidenceAge('2026-11-19T12:00:00.000Z', new Date('invalid'))).toBe('证据观察时间无效')
+    expect(formatEvidenceAge('2026-11-19T12:00:00.000Z', new Date('invalid'))).toBe('进展记录时间无效')
   })
 
   it('preserves external source, observation time, age, and conflict in the latest-evidence display', () => {
     expect(formatLatestEvidence(evidence({ conflict: true }), NOW)).toBe(
-      '最近外部证据：CI 流水线；观察时间：2026-11-16T11:59:00.000Z；3 天前；证据存在冲突，需人工核对',
+      '最近进展记录：CI 流水线；观察时间：2026-11-16T11:59:00.000Z；3 天前；进展记录存在冲突，需人工核对',
     )
-    expect(formatLatestEvidence(null, NOW)).toBe('最近外部证据：暂无外部证据')
-    expect(formatLatestEvidence(evidence({ kind: 'human-report' }), NOW)).toBe('最近外部证据：暂无外部证据')
-    expect(formatLatestEvidence(evidence({ kind: 'ai-note' }), NOW)).toBe('最近外部证据：暂无外部证据')
+    expect(formatLatestEvidence(null, NOW)).toBe('最近进展记录：暂无进展记录')
+    expect(formatLatestEvidence(evidence({ kind: 'human-report' }), NOW)).toBe('最近进展记录：暂无进展记录')
+    expect(formatLatestEvidence(evidence({ kind: 'ai-note' }), NOW)).toBe('最近进展记录：暂无进展记录')
   })
 
   it('formats required criteria and next actions without fake completion or percentages', () => {
     expect(formatCriteriaProgress({ criteriaSatisfied: 0, criteriaRequired: 0 })).toBe('必需完成条件：未设置（0/0）')
     expect(formatCriteriaProgress({ criteriaSatisfied: 2, criteriaRequired: 3 })).toBe('必需完成条件：2/3 项已满足')
     expect(formatNextAction(makeTask({ nextAction: '  处理检视意见  ' }))).toBe('下一行动：处理检视意见')
-    expect(formatNextAction(makeTask({ nextAction: '  ' }))).toBe('下一行动：尚未填写')
+    expect(formatNextAction(makeTask({ nextAction: '  ' }))).toBe('下一行动：可选补一句')
     expect([
       formatCriteriaProgress({ criteriaSatisfied: 0, criteriaRequired: 0 }),
       formatCriteriaProgress({ criteriaSatisfied: 2, criteriaRequired: 3 }),

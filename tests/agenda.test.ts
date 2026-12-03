@@ -122,7 +122,7 @@ describe('buildAgenda ordering and explanations', () => {
       .not.toContain('b')
   })
 
-  it('keeps blank next actions out of ready and surfaces them for clarification', () => {
+  it('keeps blank next actions out of ready with a neutral optional hint', () => {
     const blank = makeTask({ id: 'blank', title: '待澄清', nextAction: '  \n' })
     const actionable = makeTask({ id: 'actionable', title: '可执行', nextAction: '编写测试' })
 
@@ -130,7 +130,7 @@ describe('buildAgenda ordering and explanations', () => {
 
     expect(agenda.ready.map((item) => item.task.id)).toEqual(['actionable'])
     expect(agenda.blocked.map((item) => item.task.id)).toEqual(['blank'])
-    expect(agenda.blocked[0]?.reasons).toContain('缺少下一行动，请先补充具体行动')
+    expect(agenda.blocked[0]?.reasons).toContain('下一行动可选：可稍后补一句')
   })
 
   it('sorts by priority, hard deadline, transitive unlock count, then sibling order', () => {

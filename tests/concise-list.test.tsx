@@ -149,7 +149,7 @@ describe('ConciseRow', () => {
     expect(formatTaskStage(data.item.task)).toBe('他人检视')
     expect(row).not.toHaveTextContent('他人检视')
     expect(row).not.toHaveTextContent('必需完成条件')
-    expect(row).not.toHaveTextContent('最近外部证据')
+    expect(row).not.toHaveTextContent('最近进展记录')
     expect(row).not.toHaveTextContent('CI 来源')
     expect(row.querySelectorAll('div')).toHaveLength(0)
     expect(screen.getByRole('button', { name: '加入聚焦：简洁任务' })).toBeInTheDocument()

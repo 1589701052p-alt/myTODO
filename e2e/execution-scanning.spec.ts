@@ -186,7 +186,7 @@ for (const scenario of [
 
     expectText(measurements.next, '下一行动：完成第 1 个接口的自动化验收')
     expectText(measurements.due, '硬截止：2999-12-31')
-    expect(measurements.evidence).toContain('最近外部证据：CI #800')
+    expect(measurements.evidence).toContain('最近进展记录：CI #800')
     expect(measurements.evidence).toContain('0 天前')
     expect(measurements.rows.fullyVisibleRows).toBeGreaterThanOrEqual(8)
     expect(measurements.rows.minimumRowHeight).toBeGreaterThanOrEqual(44)
@@ -225,7 +225,7 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
   expect.soft(initial.rows.overlaps).toEqual([])
   expectText(initial.next, '下一行动：补充第 13 个接口的自动化验收')
   expectText(initial.due, '计划结束：2026-11-14')
-  expect(initial.evidence).toContain('最近外部证据：CI #5060')
+  expect(initial.evidence).toContain('最近进展记录：CI #5060')
   expect(initial.evidence).toContain('0 天前')
 
   await page.goto(`/?q=${encodeURIComponent('规模任务 059')}`)
@@ -236,7 +236,7 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
   const conflictEvidence = await page.locator('.inspector-progress').textContent()
   await attach(testInfo, 'concise-scale-conflict-evidence', { text: conflictEvidence })
   await page.screenshot({ path: testInfo.outputPath('scale-concise-conflict-1440x900.png') })
-  expect(conflictEvidence).toContain('最近外部证据：CI #5290')
+  expect(conflictEvidence).toContain('最近进展记录：CI #5290')
   expect(conflictEvidence).toContain('需人工核对')
 
   await page.goto(`/?q=${encodeURIComponent('规模任务 011')}`)
@@ -282,7 +282,7 @@ test('keeps concise facts and inspector evidence visible in the docked narrow-de
 
     expectText(measurements.next, '下一行动：完成第 1 个接口的自动化验收')
     expectText(measurements.due, '硬截止：2999-12-31')
-    expect(measurements.evidence).toContain('最近外部证据：CI #800')
+    expect(measurements.evidence).toContain('最近进展记录：CI #800')
     expect(measurements.evidence).toContain('0 天前')
     expect(measurements.rows.minimumRowHeight).toBeGreaterThanOrEqual(44)
     expect(measurements.rows.rootWidth).toBeLessThanOrEqual(width)

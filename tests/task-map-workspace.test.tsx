@@ -78,7 +78,7 @@ async function openConciseEditor(user: ReturnType<typeof userEvent.setup>, title
   row.focus()
   await user.keyboard('{Enter}')
   if (!screen.queryByLabelText('任务标题')) {
-    await user.click(screen.getByRole('button', { name: '编辑详情' }))
+    await user.click(screen.getByRole('button', { name: '打开完整编辑器' }))
   }
   return row
 }
@@ -227,7 +227,7 @@ describe('workspace graph and concise-list integration', () => {
     confirm.mockReturnValue(true)
     await user.click(targetRow)
     if (!screen.queryByLabelText('任务标题')) {
-      await openCardAction(user, '编辑详情')
+      await openCardAction(user, '打开完整编辑器')
     }
     expect(await screen.findByLabelText('任务标题')).toHaveValue('地图任务乙')
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))

@@ -130,7 +130,7 @@ async function openTaskEditor(user: ReturnType<typeof userEvent.setup>, taskId: 
   primary.focus()
   await user.keyboard('{Enter}')
   if (!screen.queryByLabelText('任务标题')) {
-    await user.click(screen.getByRole('button', { name: '编辑详情' }))
+    await user.click(screen.getByRole('button', { name: '打开完整编辑器' }))
   }
   return primary
 }
@@ -194,13 +194,13 @@ describe('aligned read-only comparison', () => {
     ])
     expect(row('下一行动')).toHaveTextContent('补充批量查询测试')
     expect(row('下一行动')).toHaveTextContent('处理权限检视意见')
-    expect(row('下一行动')).toHaveTextContent('尚未填写')
+    expect(row('下一行动')).toHaveTextContent('可选补一句')
     expect(row('阻塞 / 等待')).toHaveTextContent('王检视')
     expect(row('阻塞 / 等待')).toHaveTextContent('鉴权负责人')
     expect(row('阻塞 / 等待')).toHaveTextContent('鉴权前置任务')
-    expect(row('最近外部证据')).toHaveTextContent('CI 就绪 #101')
-    expect(row('最近外部证据')).toHaveTextContent('CI 等待 #102')
-    expect(row('最近外部证据')).toHaveTextContent('暂无外部证据')
+    expect(row('最近进展记录')).toHaveTextContent('CI 就绪 #101')
+    expect(row('最近进展记录')).toHaveTextContent('CI 等待 #102')
+    expect(row('最近进展记录')).toHaveTextContent('暂无进展记录')
     expect(row('必需完成条件')).toHaveTextContent('批量查询测试通过（未满足）')
     expect(row('必需完成条件')).toHaveTextContent('权限测试通过（已满足）')
     expect(row('必需完成条件')).toHaveTextContent('未设置必需完成条件')
@@ -290,7 +290,7 @@ describe('aligned read-only comparison', () => {
     expect(references).toHaveTextContent('暂无外部引用')
     expect(latestEvidence).toHaveTextContent('外部编号：未提供')
     expect(latestEvidence).toHaveTextContent('链接：未提供')
-    expect(latestEvidence).toHaveTextContent('暂无外部证据')
+    expect(latestEvidence).toHaveTextContent('暂无进展记录')
   })
 
   it('shows an explicit missing-task column without inventing values or marking equal values different', async () => {
@@ -538,7 +538,7 @@ describe('central keyboard workflow', () => {
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
     await user.keyboard('{Enter}')
     if (!screen.queryByLabelText('任务标题')) {
-      await user.click(screen.getByRole('button', { name: '编辑详情' }))
+      await user.click(screen.getByRole('button', { name: '打开完整编辑器' }))
     }
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({
       selectedTask: 'task-1', inspector: true, activeAction: 'details',
@@ -600,7 +600,7 @@ describe('central keyboard workflow', () => {
     confirm.mockReturnValue(true)
     await user.keyboard('{Escape}')
     expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '编辑详情' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: '打开完整编辑器' })).toHaveFocus()
 
     await user.click(screen.getByRole('button', { name: '打开比较（2 项）' }))
     await user.keyboard('{Escape}')

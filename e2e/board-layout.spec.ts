@@ -183,12 +183,13 @@ test('submits the exact stage command from a keyboard-operated inspector stage a
   await expect(page.getByRole('dialog', { name: /任务检查器：/ })).toBeVisible()
   const stageAction = page.getByRole('button', { name: '推进阶段', exact: true })
   await stageAction.focus()
+  // The card folds its advanced action bar once the stage form opens; measure the keyboard target first.
+  const actionBounds = await stageAction.boundingBox()
   await page.keyboard.press('Enter')
   const stageSelect = page.getByLabel('推进至阶段')
   await stageSelect.selectOption('verify')
   const submit = page.getByRole('button', { name: '确认推进' })
   await submit.focus()
-  const actionBounds = await stageAction.boundingBox()
   await page.screenshot({ path: testInfo.outputPath('workspace-mobile-stage-action-390x844.png') })
 
   const commandRequest = page.waitForRequest('**/api/commands')

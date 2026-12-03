@@ -63,7 +63,7 @@ async function openFirstConciseInspector(page: Page) {
 
 async function openFirstConciseEditor(page: Page) {
   await openFirstConciseInspector(page)
-  if (await page.getByLabel('任务标题').count() === 0) await openCardAction(page, '编辑详情')
+  if (await page.getByLabel('任务标题').count() === 0) await openCardAction(page, '打开完整编辑器')
   await page.getByLabel('任务标题').focus()
 }
 
@@ -193,10 +193,10 @@ test('preserves exact dirty sectional and quick-action DOM state across live des
   await page.reload()
   await expect(page.locator('.concise-row').first()).toBeVisible()
   await openFirstConciseInspector(page)
-  await openCardAction(page, '添加证据')
-  await page.getByLabel('证据说明').fill('跨断点浏览器证据')
-  await page.getByLabel('证据来源').fill('CI 跨断点 #200')
-  await page.getByLabel('证据观察时间').fill('2030-01-02T03:04')
+  await openCardAction(page, '记进展（外部来源）')
+  await page.getByLabel('进展说明').fill('跨断点浏览器证据')
+  await page.getByLabel('进展来源').fill('CI 跨断点 #200')
+  await page.getByLabel('进展记录时间').fill('2030-01-02T03:04')
   await page.evaluate(() => Object.assign(window, { liveEditorForm: document.querySelector('.task-inspector form.inspector-action-form') }))
   const readEvidence = () => page.evaluate(() => ({
     summary: document.querySelector<HTMLTextAreaElement>('.inspector-action-form textarea')?.value,

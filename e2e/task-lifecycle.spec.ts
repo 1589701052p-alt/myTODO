@@ -348,7 +348,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await capture(page, testInfo, 'lifecycle-deleted-state-1440x900.png')
 
     // The delete reason, complete before-records and all earlier audit entries remain available.
-    await page.getByRole('button', { name: '修改历史', exact: true }).click()
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '修改历史', exact: true }).click()
     await expect(page.locator('.history-panel')).toBeVisible()
     const deleteEntry = page.locator('.history-entry').filter({ hasText: '原因：永久删除任务' }).first()
     await expect(deleteEntry).toBeVisible()

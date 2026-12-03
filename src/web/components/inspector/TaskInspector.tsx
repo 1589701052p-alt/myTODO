@@ -5,6 +5,7 @@ import { getAvailability, type Availability } from '../../../shared/availability
 import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
 import { deriveNextAction } from '../../view-models/next-action'
+import { localDay } from '../../view-models/execution-row'
 import { formatAvailabilityStatus, formatTaskTitle } from '../../view-models/task-display'
 import type { WorkspaceAction } from '../../workspace/types'
 import type { WorkspaceSelectionGuard } from '../../workspace/WorkspaceContext'
@@ -55,13 +56,12 @@ function primaryAction(task: Task): PrimaryAction {
   return { label: '推进阶段', action: 'stage' }
 }
 
-function dueLine(task: Task, now: Date): string {
+export function dueLine(task: Task, now: Date): string {
   const facts: string[] = []
   if (task.hardDue) facts.push(`截止 ${task.hardDue}`)
   else if (task.softDue) facts.push(`软提醒 ${task.softDue}`)
   else if (task.plannedEnd) facts.push(`计划结束 ${task.plannedEnd}`)
-  else facts.push('截止 未设置')
-  if (task.plannedStart && task.plannedStart > now.toISOString().slice(0, 10)) {
+  if (task.plannedStart && task.plannedStart > localDay(now)) {
     facts.push(`未来 · 计划开始：${task.plannedStart}`)
   }
   return facts.join(' · ')
@@ -348,16 +348,18 @@ export function TaskInspector({
     if (event.defaultPrevented) return
     if (event.nativeEvent.isComposing) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's'
-      && (activeAction || descriptionDraft !== null)) {
+      && (activeAction || descriptionDraft !== null || sectionsDirty)) {
       event.preventDefault()
       const target = event.target instanceof Element ? event.target : null
+      const focusedComposer = target?.closest<HTMLFormElement>('form.card-composer') ?? null
+      const firstComposer = inspectorRef.current?.querySelector<HTMLFormElement>('form.card-composer') ?? null
       const descriptionForm = descriptionFormRef.current
       const legacyForm = formRef.current
       const form = descriptionForm && target && descriptionForm.contains(target)
         ? descriptionForm
         : legacyForm && target && legacyForm.contains(target)
           ? legacyForm
-          : descriptionForm ?? legacyForm
+          : focusedComposer ?? (sectionsDirty ? firstComposer : descriptionForm ?? legacyForm)
       if (!form) return
       if (typeof form.requestSubmit === 'function') form.requestSubmit()
       else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
@@ -379,13 +381,11 @@ export function TaskInspector({
     if (primary.operation) void submitCommand([primary.operation], primary.reason)
   }
 
-  const nextActionText = !task || !derivedNext || isClosedLifecycle(task.lifecycle)
-    ? '下一步：—'
-    : derivedNext.label
-      ? `下一步：${derivedNext.label}${derivedNext.auto ? '（自动取自步骤）' : ''}`
-      : derivedNext.auto ? '下一步：—（自动取自步骤）' : '下一步：可选补一句'
-  const nextIsLink = Boolean(task && derivedNext?.auto && derivedNext.stepId && !isClosedLifecycle(task.lifecycle))
-  const nextIsOptional = Boolean(task && !derivedNext?.auto && !derivedNext?.label && !isClosedLifecycle(task.lifecycle))
+  const nextClosed = !task || isClosedLifecycle(task.lifecycle)
+  const nextLabel = task && !nextClosed && derivedNext?.label ? `下一步：${derivedNext.label}` : null
+  const nextIsChip = Boolean(task && !nextClosed && derivedNext?.auto && derivedNext.stepId)
+  const nextNeedsAdd = Boolean(task && !nextClosed && !derivedNext?.auto && !derivedNext?.label)
+  const dueText = task ? dueLine(task, new Date()) : ''
 
   const inspector = (
     <aside
@@ -417,13 +417,22 @@ export function TaskInspector({
         </div>
         <h2 className="task-card-title">{task ? title : '所选任务不可用'}</h2>
         {task && (descriptionDraft === null ? (
-          <button
-            type="button"
-            className="task-card-desc task-card-desc-trigger"
-            aria-label={`编辑描述：${task.description.trim() || '暂无描述'}`}
-            title="点击编辑描述"
-            onClick={beginDescriptionEdit}
-          >{task.description.trim() || '暂无描述'}</button>
+          task.description.trim() ? (
+            <button
+              type="button"
+              className="task-card-desc task-card-desc-trigger"
+              aria-label={`编辑描述：${task.description.trim()}`}
+              title="点击编辑描述"
+              onClick={beginDescriptionEdit}
+            >{task.description.trim()}</button>
+          ) : (
+            <button
+              type="button"
+              className="task-card-desc task-card-desc-add"
+              title="添加任务描述"
+              onClick={beginDescriptionEdit}
+            >＋ 添加描述</button>
+          )
         ) : (
           <form className="task-card-desc-form inspector-action-form" ref={registerDescriptionForm} onSubmit={submitDescription}>
             <textarea
@@ -439,19 +448,32 @@ export function TaskInspector({
             </div>
           </form>
         ))}
-        {task && (
+        {task && (nextLabel || nextNeedsAdd || dueText) && (
           <div className="task-card-meta">
-            {nextIsLink ? (
-              <button
-                type="button"
-                className="task-card-next task-card-next-link"
-                title="自动取自下一个未完成步骤，点击选中该步骤"
-                onClick={() => onSelectTask(derivedNext!.stepId!)}
-              >{nextActionText}</button>
-            ) : (
-              <span className={`task-card-next${nextIsOptional ? ' is-optional' : ''}`}>{nextActionText}</span>
+            {(nextLabel || nextNeedsAdd) && (
+              <div className="task-card-next-row">
+                {nextLabel && <span className="task-card-next">{nextLabel}</span>}
+                {nextIsChip && (
+                  <button
+                    type="button"
+                    className="task-card-next-chip"
+                    title={`打开自动步骤：${derivedNext!.label}`}
+                    onClick={() => onSelectTask(derivedNext!.stepId!)}
+                  >
+                    <span>打开步骤</span>
+                    <span className="task-card-next-auto">自动取自步骤</span>
+                  </button>
+                )}
+                {nextNeedsAdd && (
+                  <button
+                    type="button"
+                    className="task-card-next-add"
+                    onClick={() => changeAction('details')}
+                  >＋ 添加下一行动</button>
+                )}
+              </div>
             )}
-            <span className="task-card-due">{dueLine(task, new Date())}</span>
+            {dueText && <span className="task-card-due">{dueText}</span>}
           </div>
         )}
       </header>

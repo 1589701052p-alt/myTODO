@@ -158,6 +158,26 @@ test('contains the mobile Inspector as a modal and isolates background focus, sh
   await expect(page.locator('.workspace-background')).not.toHaveAttribute('inert')
 })
 
+test('keeps an expanded task-card section and its revealed composer axe-clean', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  const selectedId = responsiveSnapshot.tasks[0].id
+  await open(page, 390, 844, `/?selected=${selectedId}&inspector=1`, responsiveSnapshot)
+  await page.getByRole('dialog', { name: /任务检查器：/ }).waitFor()
+  const head = page.locator('.task-card-section-head').first()
+  await head.click()
+  await expect(head).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('.card-composer')).toHaveCount(0)
+  await page.locator('.card-section-edit-toggle').filter({ hasText: '记进展' }).click()
+  await expect(page.locator('.card-composer')).toHaveCount(1)
+  await expect(page.getByLabel('记进展', { exact: true })).toBeVisible()
+  await axe(page, testInfo, 'expanded-task-card-section')
+  const layout = await layoutAndTouch(page, 390)
+  await attach(testInfo, 'expanded-task-card-touch', layout)
+  expect(layout.undersized).toEqual([])
+  expect(pageErrors).toEqual([])
+})
+
 test('preserves exact dirty sectional and quick-action DOM state across live desktop/mobile transitions', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))

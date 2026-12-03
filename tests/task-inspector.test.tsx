@@ -7,7 +7,7 @@ import type { Operation } from '../src/shared/commands'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model'
 import App from '../src/web/App'
 import { executeCommand, getSnapshot } from '../src/web/api'
-import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
+import { TaskInspector, dueLine } from '../src/web/components/inspector/TaskInspector'
 import type { CreateRelatedTask } from '../src/web/components/inspector/types'
 import { buildSequenceReorderOperations } from '../src/web/components/create/create-operations'
 import { useInspectorSubmission } from '../src/web/components/inspector/useInspectorSubmission'
@@ -198,6 +198,26 @@ function expandCardSection(name: string): void {
   if (head.getAttribute('aria-expanded') !== 'true') fireEvent.click(head)
 }
 
+function openCardComposer(name: string, action: string): void {
+  expandCardSection(name)
+  fireEvent.click(screen.getByRole('button', { name: action }))
+}
+
+async function revealCardComposer(user: ReturnType<typeof userEvent.setup>, name: string, action: string): Promise<void> {
+  expandCardSection(name)
+  await user.click(screen.getByRole('button', { name: action }))
+}
+
+function cardBadges(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.task-card-section-badge'))
+    .map((badge) => badge.textContent?.trim() ?? '')
+}
+
+function cardSectionNames(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.task-card-section-name'))
+    .map((name) => name.textContent?.trim() ?? '')
+}
+
 async function openCardAction(user: ReturnType<typeof userEvent.setup>, label: string): Promise<void> {
   await openCardMenu(user)
   if (!screen.queryByRole('button', { name: label })) {
@@ -238,38 +258,47 @@ describe('floating task card shell', () => {
     expect(within(hero).getByText('阻塞')).toBeInTheDocument()
     expect(within(hero).getByRole('heading', { name: '完成受保护接口联调' })).toBeInTheDocument()
     expect(within(hero).getByText('联调真实鉴权链路')).toBeInTheDocument()
-    expect(within(hero).getByRole('button', { name: '下一步：补齐联调记录（自动取自步骤）' })).toBeInTheDocument()
+    expect(within(hero).getByText('下一步：补齐联调记录')).toBeInTheDocument()
+    expect(within(hero).getByRole('button', { name: /自动取自步骤/ })).toBeInTheDocument()
     expect(within(hero).getByText(/截止 2026-11-25/)).toBeInTheDocument()
     expect(within(hero).getByRole('button', { name: '关闭任务检查器' })).toBeInTheDocument()
     expect(fixture.task.title).toBe('完成受保护接口联调')
   })
 
-  it('selects the auto-derived step from the hero next-action link', async () => {
+  it('selects the auto-derived step from a subtle hero chip', async () => {
     const onSelectTask = vi.fn()
     const user = userEvent.setup()
     renderInspector({ onSelectTask })
 
-    await user.click(screen.getByRole('button', { name: /下一步：补齐联调记录/ }))
+    await user.click(screen.getByRole('button', { name: /自动取自步骤/ }))
     expect(onSelectTask).toHaveBeenCalledWith('child')
   })
 
-  it('keeps four sections collapsed with summary badges and reveals read-only content on expand', async () => {
+  it('shows real section summaries at rest and readable facts before any composer on expand', async () => {
     const user = userEvent.setup()
-    renderInspector()
+    renderInspector({ openMenu: false })
     const heads = Array.from(document.querySelectorAll<HTMLButtonElement>('.task-card-section-head'))
-    expect(heads.map((head) => head.querySelector('.task-card-section-name')?.textContent?.trim())).toEqual([
-      '进展与验收', '等待与阻塞', '步骤（目标）', '修改历史',
-    ])
-    for (const head of heads) {
-      expect(head).toHaveAttribute('aria-expanded', 'false')
-      expect(head.querySelector('.task-card-section-badge')?.textContent?.trim()).not.toBe('')
-    }
+    expect(cardSectionNames()).toEqual(['进展与验收', '等待与阻塞', '步骤（目标）', '修改历史'])
+    for (const head of heads) expect(head).toHaveAttribute('aria-expanded', 'false')
+    const badges = cardBadges()
+    expect(badges).toHaveLength(4)
+    expect(badges.some((badge) => badge.includes('流水线通过但覆盖阶段较旧'))).toBe(true)
+    expect(badges.some((badge) => badge.includes('完成鉴权开发'))).toBe(true)
+    expect(badges).toContain('0/1 完成')
+    expect(badges).toContain('共2条')
     expect(screen.queryByRole('region', { name: '真实进展与验收' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '查看完整修改历史' })).not.toBeInTheDocument()
 
     await user.click(heads[0])
     expect(heads[0]).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByRole('region', { name: '真实进展与验收' })).toBeVisible()
+    const progress = screen.getByRole('region', { name: '真实进展与验收' })
+    expect(progress).toBeVisible()
+    expect(within(progress).getByText('流水线通过但覆盖阶段较旧')).toBeVisible()
+    expect(progress.querySelector('.inspector-latest-evidence')).toHaveTextContent('CI 构建 #88')
+    expect(screen.queryByLabelText('记进展')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '记进展' }))
+    expect(screen.getByLabelText('记进展')).toBeVisible()
+    expect(screen.getByLabelText('记进展')).not.toHaveAttribute('aria-label')
     expect(heads[1]).toHaveAttribute('aria-expanded', 'false')
 
     await user.click(heads[3])
@@ -277,10 +306,99 @@ describe('floating task card shell', () => {
     expect(screen.getByRole('button', { name: '查看完整修改历史' })).toBeVisible()
   })
 
+  it('keeps strict UTC evidence and progress class hooks readable in the read-first facts', () => {
+    renderInspector({ openMenu: false })
+    const progress = document.querySelector<HTMLElement>('.card-facts.inspector-progress')!
+    expect(progress).toBeInTheDocument()
+    expect(progress.querySelector('.inspector-latest-evidence')).toHaveTextContent('最近进展记录：CI 构建 #88')
+    expect(progress.querySelector('.inspector-latest-evidence')).toHaveTextContent('2026-11-19T10:00:00.000Z')
+    expect(progress.querySelectorAll('.inspector-progress-line')).toHaveLength(2)
+    const activity = document.querySelector<HTMLElement>('.card-facts.inspector-activity')!
+    expect(activity).toHaveTextContent('完成接口联调')
+    expect(activity.querySelector('.inspector-activity-list')).toBeInTheDocument()
+  })
+
   it('omits the goal-only steps section for a leaf task', () => {
     const task = makeTask({ id: 'card-leaf', title: '叶子任务', nextAction: '推进' })
     renderInspector({ task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } })
     expect(document.querySelectorAll('.task-card-section-head')).toHaveLength(3)
+  })
+
+  it('hides empty field placeholders and offers ghost add actions instead', async () => {
+    const user = userEvent.setup()
+    const onActionChange = vi.fn()
+    const task = makeTask({ id: 'empty-card', title: '空任务', nextAction: '' })
+    renderInspector({
+      task, onActionChange, openMenu: false,
+      snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
+    })
+    const card = document.querySelector<HTMLElement>('.task-card')!
+    expect(card.textContent).not.toContain('暂无描述')
+    expect(card.textContent).not.toContain('截止 未设置')
+    expect(card.textContent).not.toContain('暂无记录')
+    expect(card.textContent).not.toContain('无')
+    expect(card.textContent).not.toContain('暂无等待或阻塞原因')
+    expect(card.textContent).not.toContain('下一步：—')
+    expect(card.querySelector('.task-card-due')).toBeNull()
+    expect(cardBadges()).toEqual([])
+    expect(cardSectionNames()).toEqual(['进展与验收', '等待与阻塞', '修改历史'])
+
+    const addDescription = screen.getByRole('button', { name: /添加描述/ })
+    const addNext = screen.getByRole('button', { name: /添加下一行动/ })
+    expect(addDescription).toHaveClass('task-card-desc-add')
+    expect(addNext).toHaveClass('task-card-next-add')
+    await user.click(addDescription)
+    expect(screen.getByLabelText('任务描述')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '取消描述' }))
+    await user.click(addNext)
+    expect(onActionChange).toHaveBeenCalledWith('details')
+  })
+
+  it('uses the shared local day and omits the due line when no date fact exists', () => {
+    const localMidnight = new Date(2026, 11, 3, 0, 30)
+    const task = makeTask({ id: 'local-day', title: '本地日期', plannedStart: '2026-12-03' })
+    expect(dueLine(task, localMidnight)).toBe('')
+    expect(dueLine({ ...task, plannedStart: '2026-12-04' }, localMidnight))
+      .toBe('未来 · 计划开始：2026-12-04')
+    expect(dueLine({ ...task, hardDue: '2026-12-05' }, localMidnight))
+      .toContain('截止 2026-12-05')
+  })
+
+  it('shows a waiting person and follow-up as the section summary when present', () => {
+    const task = makeTask({
+      id: 'waiting-summary', title: '等待摘要', nextAction: '跟进',
+      waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-11-20', note: '第二轮意见' },
+    })
+    renderInspector({
+      task, openMenu: false,
+      snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
+    })
+    expect(cardBadges()).toContain('等待 王检视 · 跟进 2026-11-20')
+  })
+
+  it('keeps empty expanded sections to one clean line plus an explicit add action', async () => {
+    const user = userEvent.setup()
+    const task = makeTask({ id: 'empty-sections', title: '空分区', nextAction: '推进' })
+    renderInspector({
+      task, openMenu: false,
+      snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
+    })
+
+    expandCardSection('进展与验收')
+    expect(screen.getByText('当前没有可阅读的进展记录。')).toBeVisible()
+    expect(screen.queryByLabelText('记进展')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '记进展' }))
+    expect(screen.getByLabelText('记进展')).toBeVisible()
+
+    expandCardSection('等待与阻塞')
+    expect(screen.getByText('当前没有等待或阻塞事实。')).toBeVisible()
+    expect(screen.queryByLabelText('等待谁（人名）')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '设置等待' }))
+    expect(screen.getByLabelText('等待谁（人名）')).toBeVisible()
+
+    expandCardSection('修改历史')
+    expect(screen.getByText('当前没有修改记录。')).toBeVisible()
+    expect(screen.getByRole('button', { name: '查看完整修改历史' })).toBeVisible()
   })
 
   it('edits the hero description inline through the existing task.update command', async () => {
@@ -553,25 +671,33 @@ describe('truthful inspector reading and deep-linked sections', () => {
   })
 
   it('shows the latest real descendant evidence for a parent without inventing parent activity', () => {
-    const { fixture } = renderInspector()
-    cleanup()
-    renderInspector({ task: fixture.parent, snapshot: fixture.snapshot })
-
-    expect(screen.getByText('来源：CI 构建 #88')).toBeInTheDocument()
-    expect(screen.getByText('暂无任务活动')).toBeInTheDocument()
+    const fixture = richFixture()
+    renderInspector({ task: fixture.parent, snapshot: fixture.snapshot, openMenu: false })
+    expandCardSection('进展与验收')
+    const progress = screen.getByRole('region', { name: '真实进展与验收' })
+    expect(progress.querySelector('.inspector-latest-evidence')).toHaveTextContent('CI 构建 #88')
+    expect(within(progress).getByText('流水线通过但覆盖阶段较旧')).toBeVisible()
+    expandCardSection('修改历史')
+    expect(screen.getByText('当前没有修改记录。')).toBeVisible()
+    expect(screen.queryByText('暂无任务活动')).not.toBeInTheDocument()
   })
 
-  it('uses explicit Chinese empty states instead of fabricating records', () => {
+  it('omits empty placeholders while keeping empty facts truthful and actions explicit', () => {
     const task = makeTask({ id: 'empty', title: '空任务', nextAction: '' })
-    renderInspector({ task, snapshot: { revision: 0, tasks: [task], dependencies: [], progressEntries: [] } })
-
-    expect(screen.getByText('下一行动：可选补一句')).toBeInTheDocument()
-    expect(screen.getByText('暂无进展记录')).toBeInTheDocument()
-    const relations = screen.getByRole('region', { name: '任务关系与外部引用' })
-    expect(within(relations).getByText('暂无子任务')).toBeInTheDocument()
-    expect(within(relations).getByText('暂无依赖关系')).toBeInTheDocument()
-    expect(within(relations).getByText('暂无外部引用')).toBeInTheDocument()
-    expect(screen.getByText('暂无任务活动')).toBeInTheDocument()
+    renderInspector({
+      task, openMenu: false,
+      snapshot: { revision: 0, tasks: [task], dependencies: [], progressEntries: [] },
+    })
+    const card = document.querySelector<HTMLElement>('.task-card')!
+    expect(card.textContent).not.toContain('暂无')
+    expect(card.textContent).not.toContain('未设置')
+    expect(card.textContent).not.toContain('可选补一句')
+    expect(card.querySelectorAll('.card-fact-entry')).toHaveLength(0)
+    expect(card.textContent).not.toContain('dependency-')
+    expect(screen.getByRole('button', { name: /添加下一行动/ })).toBeVisible()
+    expandCardSection('进展与验收')
+    expect(screen.getByRole('button', { name: '记进展' })).toBeVisible()
+    expect(screen.queryByLabelText('记进展')).not.toBeInTheDocument()
   })
 
   it('explains a missing selected task and leaves close available without fake actions', async () => {
@@ -884,7 +1010,7 @@ describe('goal detail step reordering', () => {
     const user = userEvent.setup()
     const { goal, snapshot } = goalFixture()
     renderInspector({ task: goal, snapshot, submitCommand })
-    expandCardSection('步骤（目标）')
+    openCardComposer('步骤（目标）', '调整顺序')
 
     await user.click(screen.getByRole('button', { name: '下移步骤：步骤A' }))
     expect(submitCommand).toHaveBeenCalledWith(buildSequenceReorderOperations(snapshot, 'goal', ['step-b', 'step-a']), '调整步骤顺序')
@@ -893,7 +1019,7 @@ describe('goal detail step reordering', () => {
   it('disables step moves at the boundaries', () => {
     const { goal, snapshot } = goalFixture()
     renderInspector({ task: goal, snapshot })
-    expandCardSection('步骤（目标）')
+    openCardComposer('步骤（目标）', '调整顺序')
     expect(screen.getByRole('button', { name: '上移步骤：步骤A' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '下移步骤：步骤B' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '下移步骤：步骤A' })).toBeEnabled()
@@ -902,7 +1028,7 @@ describe('goal detail step reordering', () => {
   it('disables all step moves while submitting', () => {
     const { goal, snapshot } = goalFixture()
     renderInspector({ task: goal, snapshot, submitting: true })
-    expandCardSection('步骤（目标）')
+    openCardComposer('步骤（目标）', '调整顺序')
     expect(screen.getByRole('button', { name: '下移步骤：步骤A' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '上移步骤：步骤B' })).toBeDisabled()
   })
@@ -911,7 +1037,7 @@ describe('goal detail step reordering', () => {
     const goal = makeTask({ id: 'goal', title: '交付目标', lifecycle: 'active' })
     const step = makeTask({ id: 'step', parentId: 'goal', title: '步骤', order: 0, lifecycle: 'done', stageId: 'acceptance' })
     renderInspector({ task: goal, snapshot: { revision: 1, tasks: [goal, step], dependencies: [], progressEntries: [] } })
-    expandCardSection('步骤（目标）')
+    openCardComposer('步骤（目标）', '调整顺序')
     expect(screen.getByText('所有步骤已完成，待确认完成')).toBeInTheDocument()
   })
 })
@@ -926,7 +1052,7 @@ describe('intervention facts and closed-lifecycle gating', () => {
     renderInspector({ task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } })
     const inspector = screen.getByRole('complementary', { name: '任务检查器：等待任务' })
     expect(inspector).toHaveTextContent('等待 客户张三')
-    expect(inspector).toHaveTextContent('阻塞的人或工作：法务李四')
+    expect(inspector).toHaveTextContent('受阻的人或工作：法务李四')
   })
 
   it('hides stage and completion quick actions for closed-lifecycle tasks', () => {
@@ -1776,9 +1902,9 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     const submitCommand = successfulSubmit()
     const user = userEvent.setup()
     const { task } = renderInspector({ submitCommand, openMenu: false })
-    expandCardSection('进展与验收')
+    await revealCardComposer(user, '进展与验收', '记进展')
 
-    const note = screen.getByLabelText('记一条进展')
+    const note = screen.getByLabelText('记进展')
     const link = screen.getByLabelText('进展链接（可选）')
     expect(note).toBeVisible()
     expect(link).toBeVisible()
@@ -1792,7 +1918,7 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     }], '记进展')
     expect(note).toHaveValue('')
 
-    await user.type(screen.getByLabelText('记一条进展'), '截图已归档')
+    await user.type(screen.getByLabelText('记进展'), '截图已归档')
     await user.type(screen.getByLabelText('进展链接（可选）'), 'https://example.test/ci/901')
     await user.click(screen.getByRole('button', { name: '提交进展' }))
     const [operations, reason] = submitCommand.mock.calls.at(-1)!
@@ -1817,8 +1943,8 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
     const { task } = renderInspector({ onClose, openMenu: false })
-    expandCardSection('进展与验收')
-    const note = screen.getByLabelText('记一条进展')
+    await revealCardComposer(user, '进展与验收', '记进展')
+    const note = screen.getByLabelText('记进展')
     await user.type(note, '未保存的进展')
 
     await user.click(screen.getByRole('button', { name: /编辑描述/ }))
@@ -1843,7 +1969,7 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
       task, submitCommand, openMenu: false,
       snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
     })
-    expandCardSection('等待与阻塞')
+    await revealCardComposer(user, '等待与阻塞', '设置等待')
 
     await user.type(screen.getByLabelText('等待谁（人名）'), '王检视')
     await user.type(screen.getByLabelText('跟进日期'), '2026-12-05')
@@ -1864,6 +1990,113 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     }], '更新等待与跟进')
   })
 
+  it('resyncs a clean inline waiting editor to external waitingFor changes and inline save does not revert', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const initial = makeTask({
+      id: 'resync-wait', title: '等待同步', nextAction: '跟进',
+      waitingFor: { person: '原等待人', since: '2026-11-18', nextFollowUp: '2026-11-20', note: '' },
+    })
+    const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [initial], dependencies: [], progressEntries: [] }
+    const view = renderInspector({ task: initial, snapshot, submitCommand, openMenu: false })
+    await revealCardComposer(user, '等待与阻塞', '设置等待')
+    expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('原等待人')
+
+    const external = {
+      ...initial,
+      waitingFor: { person: '外部更新人', since: '2026-11-18', nextFollowUp: '2026-12-06', note: '外部表单更新' },
+    }
+    view.rerender(
+      <TaskInspector
+        task={external}
+        snapshot={snapshot}
+        activeAction={null}
+        submitCommand={submitCommand}
+        onActionChange={vi.fn()}
+        onClose={vi.fn()}
+        onSelectTask={vi.fn()}
+        onShowHistory={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('外部更新人')
+    expect(screen.getByLabelText('跟进日期')).toHaveValue('2026-12-06')
+    await user.click(screen.getByRole('button', { name: '保存等待' }))
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('外部更新人')
+  })
+
+  it('keeps a dirty inline waiting draft when external waitingFor changes', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const initial = makeTask({
+      id: 'dirty-wait', title: '等待草稿', nextAction: '跟进',
+      waitingFor: { person: '原等待人', since: '2026-11-18', nextFollowUp: '2026-11-20', note: '' },
+    })
+    const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [initial], dependencies: [], progressEntries: [] }
+    const view = renderInspector({ task: initial, snapshot, submitCommand, openMenu: false })
+    await revealCardComposer(user, '等待与阻塞', '设置等待')
+    await user.clear(screen.getByLabelText('等待谁（人名）'))
+    await user.type(screen.getByLabelText('等待谁（人名）'), '内联草稿人')
+
+    const external = {
+      ...initial,
+      waitingFor: { person: '外部更新人', since: '2026-11-18', nextFollowUp: '2026-12-06', note: '外部表单更新' },
+    }
+    view.rerender(
+      <TaskInspector
+        task={external}
+        snapshot={snapshot}
+        activeAction={null}
+        submitCommand={submitCommand}
+        onActionChange={vi.fn()}
+        onClose={vi.fn()}
+        onSelectTask={vi.fn()}
+        onShowHistory={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('内联草稿人')
+    await user.click(screen.getByRole('button', { name: '保存等待' }))
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(submitCommand.mock.calls[0][0])).toContain('内联草稿人')
+    expect(JSON.stringify(submitCommand.mock.calls[0][0])).not.toContain('原等待人')
+  })
+
+  it.each([
+    { name: 'Ctrl', keyOptions: { ctrlKey: true } },
+    { name: 'Cmd', keyOptions: { metaKey: true } },
+  ])('submits a focused inline composer with $name+S', async ({ keyOptions }) => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ submitCommand, openMenu: false })
+    await revealCardComposer(user, '进展与验收', '记进展')
+    const note = screen.getByLabelText('记进展')
+    await user.type(note, '键盘保存的进展')
+
+    fireEvent.keyDown(note, { key: 's', ...keyOptions })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'progress.add',
+      taskId: task!.id,
+      moveToStage: false,
+      entry: { kind: 'human-report', summary: '键盘保存的进展', observedStageId: task!.stageId },
+    }], '记进展'))
+  })
+
+  it('submits a dirty inline composer with Cmd+S when focus is outside the form', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ submitCommand, openMenu: false })
+    await revealCardComposer(user, '进展与验收', '记进展')
+    await user.type(screen.getByLabelText('记进展'), '失焦键盘保存')
+
+    fireEvent.keyDown(document.querySelector<HTMLElement>('.task-card')!, { key: 's', metaKey: true })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'progress.add',
+      taskId: task!.id,
+      moveToStage: false,
+      entry: { kind: 'human-report', summary: '失焦键盘保存', observedStageId: task!.stageId },
+    }], '记进展'))
+  })
+
   it('reorders goal steps with arrow buttons that still emit task.move', async () => {
     const submitCommand = successfulSubmit()
     const user = userEvent.setup()
@@ -1872,7 +2105,7 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     const stepB = makeTask({ id: 'arrow-b', parentId: 'arrow-goal', title: '步骤乙', order: 1 })
     const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [goal, stepA, stepB], dependencies: [], progressEntries: [] }
     renderInspector({ task: goal, snapshot, submitCommand, openMenu: false })
-    expandCardSection('步骤（目标）')
+    openCardComposer('步骤（目标）', '调整顺序')
 
     const down = screen.getByRole('button', { name: '下移步骤：步骤甲' })
     expect(down).toHaveTextContent('↓')

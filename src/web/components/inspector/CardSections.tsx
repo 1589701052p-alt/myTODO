@@ -1,13 +1,11 @@
-import { useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { Operation } from '../../../shared/commands'
 import { getAvailability } from '../../../shared/availability'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../../../shared/model'
 import type { ProgressSummary } from '../../../shared/progress-summary'
-import { formatAvailabilityReasons } from '../../view-models/task-display'
+import { formatAvailabilityReasons, formatLatestEvidence } from '../../view-models/task-display'
 import { orderedSteps } from '../../view-models/next-action'
-import { GoalChildren } from './GoalChildren'
-import { InspectorActivity } from './InspectorActivity'
-import { InspectorProgress } from './InspectorProgress'
+import { GoalChildren, StepReorderComposer } from './GoalChildren'
 import {
   buildEvidenceOperation,
   buildProgressOperation,
@@ -39,7 +37,36 @@ interface InlineFormProps {
   onDirtyChange: (dirty: boolean) => void
 }
 
+const progressKindLabels: Record<ProgressEntry['kind'], string> = {
+  'human-report': '人工汇报',
+  'ai-note': 'AI 记录',
+  'external-evidence': '外部进展',
+}
+
+function orderedEntries(entries: ProgressEntry[]): ProgressEntry[] {
+  return [...entries].sort((left, right) =>
+    right.createdAt.localeCompare(left.createdAt)
+    || right.observedAt.localeCompare(left.observedAt)
+    || right.id.localeCompare(left.id))
+}
+
+function progressEntries(entries: ProgressEntry[], latestEvidence: ProgressEntry | null): ProgressEntry[] {
+  const combined = [...entries]
+  if (latestEvidence && !combined.some((entry) => entry.id === latestEvidence.id)) combined.push(latestEvidence)
+  return orderedEntries(combined)
+}
+
+function Fact({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="card-fact">
+      <b>{label}</b>
+      <span>{value}</span>
+    </div>
+  )
+}
+
 function ProgressComposer({ task, submitCommand, submitting, onDirtyChange }: InlineFormProps) {
+  const noteId = useId().replace(/:/g, '')
   const [note, setNote] = useState('')
   const [link, setLink] = useState('')
   const [error, setError] = useState('')
@@ -94,10 +121,9 @@ function ProgressComposer({ task, submitCommand, submitting, onDirtyChange }: In
 
   return (
     <form className="card-composer" noValidate onSubmit={(event) => { void save(event) }}>
-      <label className="card-composer-label" htmlFor="card-progress-note">记进展</label>
+      <label className="card-composer-label" htmlFor={noteId}>记进展</label>
       <textarea
-        id="card-progress-note"
-        aria-label="记一条进展"
+        id={noteId}
         placeholder="做了什么、结果如何…"
         disabled={pending || submitting}
         value={note}
@@ -122,17 +148,36 @@ function ProgressComposer({ task, submitCommand, submitting, onDirtyChange }: In
   )
 }
 
-function WaitingEditor({ task, submitCommand, submitting, onDirtyChange }: InlineFormProps) {
-  const [baseline, setBaseline] = useState(() => ({
+function waitingBaseline(task: Task): { person: string; followUp: string } {
+  return {
     person: task.waitingFor?.person ?? '',
     followUp: task.waitingFor?.nextFollowUp ?? '',
-  }))
-  const [person, setPerson] = useState(baseline.person)
-  const [followUp, setFollowUp] = useState(baseline.followUp)
+  }
+}
+
+function WaitingEditor({ task, submitCommand, submitting, onDirtyChange }: InlineFormProps) {
+  const initial = waitingBaseline(task)
+  const externalIdentity = JSON.stringify(task.waitingFor)
+  const lastExternalIdentityRef = useRef(externalIdentity)
+  const [baseline, setBaseline] = useState(initial)
+  const [person, setPerson] = useState(initial.person)
+  const [followUp, setFollowUp] = useState(initial.followUp)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
   const dirty = person !== baseline.person || followUp !== baseline.followUp
+
+  // A clean composer always follows the latest task snapshot; a dirty draft keeps the user's edits.
+  useEffect(() => {
+    if (dirty || lastExternalIdentityRef.current === externalIdentity) return
+    lastExternalIdentityRef.current = externalIdentity
+    const next = waitingBaseline(task)
+    setBaseline(next)
+    setPerson(next.person)
+    setFollowUp(next.followUp)
+    setError('')
+    setNotice('')
+  }, [dirty, externalIdentity, task])
 
   useEffect(() => {
     onDirtyChange(dirty)
@@ -147,6 +192,7 @@ function WaitingEditor({ task, submitCommand, submitting, onDirtyChange }: Inlin
     setPerson(next.person)
     setFollowUp(next.followUp)
     setBaseline(next)
+    lastExternalIdentityRef.current = externalIdentity
     setError('')
     setNotice(next.person ? '等待与跟进已更新。' : '等待已解除。')
   }
@@ -211,27 +257,125 @@ function WaitingEditor({ task, submitCommand, submitting, onDirtyChange }: Inlin
   )
 }
 
+function ProgressFacts({
+  task,
+  summary,
+  entries,
+  headingId,
+}: {
+  task: Task
+  summary: ProgressSummary
+  entries: ProgressEntry[]
+  headingId: string
+}) {
+  const records = progressEntries(entries, summary.latestEvidence)
+  const evidence = summary.latestEvidence ?? records.find((record) => record.kind === 'external-evidence') ?? null
+  const checklistDone = task.checklist.filter((item) => item.done).length
+  const criteriaSatisfied = task.criteria.filter((criterion) => criterion.satisfied).length
+  const hasFacts = records.length > 0 || task.checklist.length > 0 || task.criteria.length > 0
+
+  return (
+    <section className="inspector-section card-facts inspector-progress" aria-labelledby={headingId}>
+      <h3 id={headingId}>真实进展与验收</h3>
+      {hasFacts ? (
+        <>
+          {evidence && (
+            <p className="card-fact-line inspector-latest-evidence">
+              {formatLatestEvidence(evidence, new Date())}
+            </p>
+          )}
+          {records.length > 0 && (
+            <ol className="card-fact-list">
+              {records.map((record) => (
+                <li className="card-fact-entry" key={record.id}>
+                  <strong>{progressKindLabels[record.kind]}</strong>
+                  <span>{record.summary}</span>
+                  {record.externalRef?.label.trim() && <span>来源：{record.externalRef.label}</span>}
+                  <time dateTime={record.observedAt}>观察时间：{record.observedAt}</time>
+                  {record.conflict && <span className="inspector-conflict">进展记录存在冲突，需人工核对</span>}
+                </li>
+              ))}
+            </ol>
+          )}
+          {task.checklist.length > 0 && (
+            <p className="card-fact-line inspector-progress-line">执行清单：{checklistDone}/{task.checklist.length} 已完成</p>
+          )}
+          {task.criteria.length > 0 && (
+            <p className="card-fact-line inspector-progress-line">完成条件：{criteriaSatisfied}/{task.criteria.length} 已满足</p>
+          )}
+        </>
+      ) : <p className="card-empty">当前没有可阅读的进展记录。</p>}
+    </section>
+  )
+}
+
 function WaitingFacts({ snapshot, task, headingId }: { snapshot: WorkspaceSnapshot; task: Task; headingId: string }) {
   const reasons = formatAvailabilityReasons(snapshot, task.id)
   const waiting = task.waitingFor
+  const blocked = getAvailability(snapshot, task.id).status === 'blocked'
+  const hasFacts = blocked || reasons.length > 0 || waiting !== null || task.blockedPeople.length > 0
+
   return (
-    <section className="inspector-section card-waiting-facts" aria-labelledby={headingId}>
+    <section className="inspector-section card-facts" aria-labelledby={headingId}>
       <h3 id={headingId}>等待与阻塞事实</h3>
-      {getAvailability(snapshot, task.id).status === 'blocked' && (
-        <p>当前状态：被未完成的前置任务阻塞</p>
-      )}
-      {reasons.length > 0
-        ? reasons.map((reason) => <p key={reason}>原因：{reason}</p>)
-        : <p>暂无等待或阻塞原因</p>}
-      {waiting && (
-        <p>
-          等待对象：{waiting.person} · 开始于 {waiting.since} · 下次跟进：{waiting.nextFollowUp ?? '未设置'}
-          {waiting.note ? ` · ${waiting.note}` : ''}
-        </p>
-      )}
-      {task.blockedPeople.length > 0 && <p>受阻的人或工作：{task.blockedPeople.join('、')}</p>}
+      {hasFacts ? (
+        <div className="card-fact-grid">
+          {blocked && <Fact label="当前状态" value="被未完成的前置任务阻塞" />}
+          {waiting && <Fact label="等待对象" value={`${waiting.person} · 开始于 ${waiting.since}`} />}
+          {waiting?.nextFollowUp && <Fact label="下次跟进" value={waiting.nextFollowUp} />}
+          {waiting?.note && <Fact label="说明" value={waiting.note} />}
+          {reasons.map((reason) => <Fact label="事实" value={reason} key={reason} />)}
+          {task.blockedPeople.length > 0 && (
+            <p className="card-fact-line">受阻的人或工作：{task.blockedPeople.join('、')}</p>
+          )}
+        </div>
+      ) : <p className="card-empty">当前没有等待或阻塞事实。</p>}
     </section>
   )
+}
+
+function ActivityFacts({
+  entries,
+  onShowHistory,
+  headingId,
+}: {
+  entries: ProgressEntry[]
+  onShowHistory: () => void
+  headingId: string
+}) {
+  const ordered = orderedEntries(entries)
+  return (
+    <section className="inspector-section card-facts inspector-activity" aria-labelledby={headingId}>
+      <div className="inspector-section-heading">
+        <h3 id={headingId}>实际任务活动</h3>
+        <button type="button" className="secondary-button" onClick={onShowHistory}>查看完整修改历史</button>
+      </div>
+      {ordered.length > 0 ? (
+        <ol className="card-fact-list inspector-activity-list">
+          {ordered.map((entry) => (
+            <li className="card-fact-entry" key={entry.id}>
+              <strong>{progressKindLabels[entry.kind]}</strong>
+              <span>{entry.summary}</span>
+              {entry.externalRef?.label.trim() && <span>来源：{entry.externalRef.label}</span>}
+              {entry.observedStageId && <span>观察阶段：{entry.observedStageId}</span>}
+              <time dateTime={entry.observedAt}>观察时间：{entry.observedAt}</time>
+              <time dateTime={entry.createdAt}>记录时间：{entry.createdAt}</time>
+              {entry.conflict && <span className="inspector-conflict">进展记录存在冲突，需人工核对</span>}
+            </li>
+          ))}
+        </ol>
+      ) : <p className="card-empty">当前没有修改记录。</p>}
+    </section>
+  )
+}
+
+interface CardSection {
+  id: string
+  name: string
+  badge: string | null
+  facts: ReactNode
+  actionLabel?: string
+  composer?: ReactNode
 }
 
 export function CardSections({
@@ -248,9 +392,17 @@ export function CardSections({
 }: CardSectionsProps) {
   const baseId = useId().replace(/:/g, '')
   const [openSections, setOpenSections] = useState<ReadonlySet<string>>(() => new Set())
+  const [composerOpen, setComposerOpen] = useState<Record<string, boolean>>({})
   const [dirtyForms, setDirtyForms] = useState<Record<string, boolean>>({})
-  useEffect(() => setOpenSections(new Set()), [task.id])
-  useEffect(() => setDirtyForms({}), [resetKey])
+  useEffect(() => {
+    setOpenSections(new Set())
+    setComposerOpen({})
+    setDirtyForms({})
+  }, [task.id])
+  useEffect(() => {
+    setComposerOpen({})
+    setDirtyForms({})
+  }, [resetKey])
 
   const reportProgress = useCallback((dirty: boolean) => setDirtyForms((current) =>
     current.progress === dirty ? current : { ...current, progress: dirty }), [])
@@ -263,93 +415,115 @@ export function CardSections({
   const criteriaSatisfied = task.criteria.filter((criterion) => criterion.satisfied).length
   const checklistDone = task.checklist.filter((item) => item.done).length
   const reasons = formatAvailabilityReasons(snapshot, task.id)
-  const progressBadge = task.criteria.length > 0
-    ? `${criteriaSatisfied}/${task.criteria.length} 条件`
-    : task.checklist.length > 0
-      ? `${checklistDone}/${task.checklist.length} 清单`
-      : '暂无记录'
+  const latest = progressEntries(entries, summary.latestEvidence)[0] ?? null
+  const progressBadge = latest
+    ? `最近：${latest.summary}`
+    : task.criteria.length > 0
+      ? `${criteriaSatisfied}/${task.criteria.length} 条件`
+      : task.checklist.length > 0
+        ? `${checklistDone}/${task.checklist.length} 清单`
+        : null
   const waitingBadge = task.waitingFor
-    ? `等待 ${task.waitingFor.person}`
-    : reasons.length > 0 ? `阻塞 ${reasons.length}` : '无'
+    ? [
+        `等待 ${task.waitingFor.person}`,
+        task.waitingFor.nextFollowUp ? `跟进 ${task.waitingFor.nextFollowUp}` : null,
+      ].filter(Boolean).join(' · ')
+    : reasons.length > 0 ? `阻塞原因：${reasons[0]}` : null
   const activityBadge = entries.length > 3
     ? `最近3条/共${entries.length}条`
-    : entries.length > 0 ? `共${entries.length}条` : '暂无记录'
-  const sections: Array<{
-    id: string
-    name: string
-    badge: string
-    content: ReactNode
-  }> = [
+    : entries.length > 0 ? `共${entries.length}条` : null
+  const sections: CardSection[] = [
     {
       id: 'progress',
       name: '进展与验收',
       badge: progressBadge,
-      content: (
-        <>
-          <InspectorProgress task={task} summary={summary} />
-          <ProgressComposer
-            key={`progress-${task.id}-${resetKey}`}
-            task={task}
-            submitCommand={submitCommand}
-            submitting={submitting}
-            onDirtyChange={reportProgress}
-          />
-        </>
-      ),
+      facts: <ProgressFacts task={task} summary={summary} entries={entries} headingId={`${baseId}-progress-heading`} />,
+      actionLabel: '记进展',
+      composer: composerOpen.progress ? (
+        <ProgressComposer
+          key={`progress-${task.id}-${resetKey}`}
+          task={task}
+          submitCommand={submitCommand}
+          submitting={submitting}
+          onDirtyChange={reportProgress}
+        />
+      ) : null,
     },
     {
       id: 'waiting',
       name: '等待与阻塞',
       badge: waitingBadge,
-      content: (
-        <>
-          <WaitingFacts snapshot={snapshot} task={task} headingId={`${baseId}-waiting-heading`} />
-          <WaitingEditor
-            key={`waiting-${task.id}-${resetKey}`}
-            task={task}
-            submitCommand={submitCommand}
-            submitting={submitting}
-            onDirtyChange={reportWaiting}
-          />
-        </>
-      ),
+      facts: <WaitingFacts snapshot={snapshot} task={task} headingId={`${baseId}-waiting-heading`} />,
+      actionLabel: '设置等待',
+      composer: composerOpen.waiting ? (
+        <WaitingEditor
+          key={`waiting-${task.id}-${resetKey}`}
+          task={task}
+          submitCommand={submitCommand}
+          submitting={submitting}
+          onDirtyChange={reportWaiting}
+        />
+      ) : null,
     },
     {
       id: 'steps',
       name: '步骤（目标）',
-      badge: `${steps.filter((step) => step.lifecycle === 'done').length}/${steps.length} 完成`,
-      content: (
+      badge: steps.length > 0 ? `${steps.filter((step) => step.lifecycle === 'done').length}/${steps.length} 完成` : null,
+      facts: (
         <GoalChildren
           task={task}
           snapshot={snapshot}
           submitCommand={submitCommand}
           submitting={submitting}
           onSelectTask={onSelectTask}
+          readOnly
         />
       ),
+      actionLabel: '调整顺序',
+      composer: composerOpen.steps ? (
+        <StepReorderComposer
+          task={task}
+          snapshot={snapshot}
+          steps={steps}
+          submitCommand={submitCommand}
+          submitting={submitting}
+        />
+      ) : null,
     },
     {
       id: 'activity',
       name: '修改历史',
       badge: activityBadge,
-      content: <InspectorActivity task={task} entries={entries} onShowHistory={onShowHistory} />,
+      facts: (
+        <ActivityFacts
+          entries={entries}
+          onShowHistory={onShowHistory}
+          headingId={`${baseId}-activity-heading`}
+        />
+      ),
     },
   ].filter((section) => section.id !== 'steps' || steps.length > 0)
 
   const toggle = (id: string) => {
+    const closing = openSections.has(id)
     setOpenSections((current) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return next
     })
+    if (closing) setComposerOpen((current) => ({ ...current, [id]: false }))
   }
+
+  const toggleComposer = (id: string) => setComposerOpen((current) => ({ ...current, [id]: !current[id] }))
 
   return (
     <div className="task-card-sections">
       {sections.map((section) => {
         const isOpen = openSections.has(section.id)
         const bodyId = `${baseId}-${section.id}-body`
+        const composerId = `${bodyId}-composer`
+        const composerExpanded = Boolean(composerOpen[section.id])
         return (
           <section className="task-card-section" key={section.id}>
             <button
@@ -361,10 +535,22 @@ export function CardSections({
             >
               <span className="task-card-section-caret" aria-hidden="true">▶</span>
               <span className="task-card-section-name">{section.name}</span>
-              <span className="task-card-section-badge">{section.badge}</span>
+              {section.badge && <span className="task-card-section-badge" title={section.badge}>{section.badge}</span>}
             </button>
             <div id={bodyId} className="task-card-section-body" hidden={!isOpen}>
-              {section.content}
+              {section.facts}
+              {section.actionLabel && (
+                <div className="card-section-edit-bar">
+                  <button
+                    type="button"
+                    className="card-section-edit-toggle"
+                    aria-expanded={composerExpanded}
+                    aria-controls={composerId}
+                    onClick={() => toggleComposer(section.id)}
+                  >{section.actionLabel}</button>
+                </div>
+              )}
+              <div id={composerId} className="card-section-composer-slot">{section.composer}</div>
             </div>
           </section>
         )

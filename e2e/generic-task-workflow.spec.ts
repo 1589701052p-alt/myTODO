@@ -286,7 +286,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(current.tasks).toHaveLength(3)
     expect(current.dependencies).toHaveLength(1)
 
-    await page.getByRole('button', { name: '修改历史', exact: true }).click()
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '修改历史', exact: true }).click()
     const entry = page.locator('.history-entry').filter({ hasText: '原因：引导创建任务' }).first()
     await expect(entry).toContainText('原子批次，共 4 项操作')
     await submitCommand(page, () => entry.getByRole('button', { name: '撤销此变更' }).click())

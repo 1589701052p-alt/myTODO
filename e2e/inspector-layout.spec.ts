@@ -398,6 +398,58 @@ test('floats the hero card over a full-width workspace with collapsed sections',
   expect(pageErrors).toEqual([])
 })
 
+test('keeps real card content read-first, placeholder-free and bounded with internal scroll', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  const card = page.locator('.task-card')
+  const atRest = await card.textContent() ?? ''
+  for (const placeholder of ['暂无描述', '截止 未设置', '暂无记录', '暂无等待或阻塞原因', '可选补一句']) {
+    expect(atRest).not.toContain(placeholder)
+  }
+  const badges = await card.locator('.task-card-section-badge').allTextContents()
+  expect(badges.some((badge) => badge.includes('流水线完成'))).toBe(true)
+  expect(badges).toContain('0/18 完成')
+  await expect(card.locator('.task-card-due')).toHaveCount(0)
+  await expect(card.locator('.task-card-next-chip')).toBeVisible()
+
+  const heads = card.locator('.task-card-section-head')
+  await heads.first().click()
+  await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
+  await expect(page.getByText('流水线完成').first()).toBeVisible()
+  await expect(page.getByLabel('记进展')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '记进展' })).toBeVisible()
+  for (const index of [1, 2, 3]) await heads.nth(index).click()
+  await page.getByRole('button', { name: '记进展' }).click()
+  await expect(page.getByLabel('记进展')).toBeVisible()
+
+  const geometry = await page.evaluate(() => {
+    const cardElement = document.querySelector<HTMLElement>('.task-card')!
+    const sections = document.querySelector<HTMLElement>('.task-card-sections')!
+    const bounds = cardElement.getBoundingClientRect()
+    const style = getComputedStyle(sections)
+    return {
+      cardWidth: bounds.width,
+      cardHeight: bounds.height,
+      cardBottom: bounds.bottom,
+      sectionsMaxHeight: Number.parseFloat(style.maxHeight),
+      sectionsOverflowY: style.overflowY,
+      sectionsClientHeight: sections.clientHeight,
+      sectionsScrollHeight: sections.scrollHeight,
+    }
+  })
+  await attachMeasurements(testInfo, 'read-first-bounded-card', geometry)
+  expect(geometry.cardWidth).toBeGreaterThanOrEqual(380)
+  expect(geometry.cardWidth).toBeLessThanOrEqual(420)
+  expect(geometry.cardHeight).toBeLessThanOrEqual(520)
+  expect(geometry.cardBottom).toBeLessThanOrEqual(900)
+  expect(geometry.sectionsMaxHeight).toBeGreaterThan(0)
+  expect(geometry.sectionsOverflowY).toBe('auto')
+  expect(geometry.sectionsScrollHeight).toBeGreaterThan(geometry.sectionsClientHeight)
+  await page.screenshot({ path: testInfo.outputPath('read-first-bounded-card-1440x900.png') })
+  expect(pageErrors).toEqual([])
+})
+
 test('keeps the card collapsed at rest and reveals legacy panels only through ⋯', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
@@ -539,8 +591,11 @@ test('records inline progress with and without a link through the real command p
   const stageId = populatedExecutionSnapshot.tasks.find((task) => task.id === 'layout-task-1')!.stageId
 
   await page.locator('.task-card-section-head').first().click()
-  await expect(page.getByLabel('记一条进展')).toBeVisible()
-  await page.getByLabel('记一条进展').fill('浏览器内联进展')
+  await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
+  await expect(page.getByLabel('记进展')).toHaveCount(0)
+  await page.getByRole('button', { name: '记进展' }).click()
+  await expect(page.getByLabel('记进展')).toBeVisible()
+  await page.getByLabel('记进展').fill('浏览器内联进展')
   await page.getByRole('button', { name: '提交进展' }).click()
   await expect.poll(() => commands.length).toBe(1)
   expect(commands[0].reason).toBe('记进展')
@@ -548,9 +603,9 @@ test('records inline progress with and without a link through the real command p
     type: 'progress.add', taskId: 'layout-task-1', moveToStage: false,
     entry: { kind: 'human-report', summary: '浏览器内联进展', observedStageId: stageId },
   }])
-  await expect(page.getByLabel('记一条进展')).toHaveValue('')
+  await expect(page.getByLabel('记进展')).toHaveValue('')
 
-  await page.getByLabel('记一条进展').fill('浏览器带链接的进展')
+  await page.getByLabel('记进展').fill('浏览器带链接的进展')
   await page.getByLabel('进展链接（可选）').fill('https://example.test/ci/901')
   await page.getByRole('button', { name: '提交进展' }).click()
   await expect.poll(() => commands.length).toBe(2)
@@ -571,6 +626,8 @@ test('saves and clears an external wait inline through the real command path', a
   const commands = await captureCardCommands(page, populatedExecutionSnapshot)
 
   await page.locator('.task-card-section-head').nth(1).click()
+  await expect(page.getByLabel('等待谁（人名）')).toHaveCount(0)
+  await page.getByRole('button', { name: '设置等待' }).click()
   await expect(page.getByLabel('等待谁（人名）')).toBeVisible()
   await page.getByLabel('等待谁（人名）').fill('王检视')
   await page.getByLabel('跟进日期').fill('2026-12-05')

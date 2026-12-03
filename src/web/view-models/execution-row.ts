@@ -38,7 +38,7 @@ export interface ExecutionRowData {
 
 const STALE_EVIDENCE_MS = 3 * 86_400_000
 
-function localDay(now: Date): string {
+export function localDay(now: Date): string {
   const year = now.getFullYear()
   const month = String(now.getMonth() + 1).padStart(2, '0')
   const day = String(now.getDate()).padStart(2, '0')

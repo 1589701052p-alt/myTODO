@@ -2983,6 +2983,53 @@ details.gantt-critical-summary {
   line-height: 1.5;
 }
 
+.task-card-desc-trigger {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 6px;
+  text-align: left;
+  background: transparent;
+  border: 1px dashed transparent;
+  border-radius: 6px;
+  font: inherit;
+  cursor: text;
+}
+
+.task-card-desc-trigger:hover,
+.task-card-desc-trigger:focus-visible {
+  border-color: #9cb1d0;
+  background: #f4f7fc;
+}
+
+.task-card-desc-form {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.task-card-desc-form textarea {
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 10px;
+  color: #172033;
+  background: #ffffff;
+  border: 1px solid #c7d2e5;
+  border-radius: 6px;
+  font: inherit;
+  resize: vertical;
+}
+
+.task-card-desc-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.task-card-desc-form-actions button {
+  min-height: 36px;
+}
+
 .task-card-meta {
   display: flex;
   flex-wrap: wrap;
@@ -3142,6 +3189,20 @@ details.gantt-critical-summary {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.task-card-advanced {
+  border-top: 1px solid #dce3ee;
+}
+
+.task-card-relations {
+  margin: 0;
+  padding: 10px 16px 14px;
+  color: #52637e;
+  background: #f8fafc;
+  border-top: 1px solid #e0e5ee;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .inspector-section,
@@ -3519,6 +3580,8 @@ details.gantt-critical-summary {
   .inspector-close,
   .task-card-primary,
   .task-card-more,
+  .task-card-desc-trigger,
+  .task-card-desc-form-actions button,
   .task-card-next-link,
   .task-card-section-head,
   .task-card-more-menu button,

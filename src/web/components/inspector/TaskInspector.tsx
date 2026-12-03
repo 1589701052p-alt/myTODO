@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { Operation } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
@@ -27,7 +27,7 @@ export interface TaskInspectorProps {
   submitting?: boolean
   commandError?: string | null
   onActionChange: (action: WorkspaceAction | null) => void
-  onClose: () => void
+  onClose: (reason?: 'click-away') => void
   obscured?: boolean
   onSelectTask: (taskId: string) => void
   onShowHistory: () => void
@@ -58,7 +58,7 @@ function primaryAction(task: Task): PrimaryAction {
   if (task.lifecycle === 'archived' || task.lifecycle === 'discarded') {
     return { label: '恢复', operation: { type: 'task.restore', taskId: task.id }, reason: '恢复任务' }
   }
-  if (task.stageId === 'acceptance') return { label: '确认完成', action: 'complete' }
+  if (task.stageId === 'acceptance') return { label: '完成', action: 'complete' }
   return { label: '推进阶段', action: 'stage' }
 }
 
@@ -93,6 +93,8 @@ export function TaskInspector({
   const [dirty, setDirty] = useState(false)
   const [lifecycleDirty, setLifecycleDirty] = useState(false)
   const [moreOpen, setMoreOpen] = useState(() => activeAction !== null)
+  const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null)
+  const [descriptionPending, setDescriptionPending] = useState(false)
   const mobile = useMediaQuery('(max-width: 800px)')
   const [portalHost] = useState(() => document.createElement('div'))
   const [visualViewportStyle, setVisualViewportStyle] = useState<CSSProperties>({})
@@ -114,6 +116,10 @@ export function TaskInspector({
   const status: Availability = task ? getAvailability(snapshot, task.id).status : 'inactive'
   const primary = task ? primaryAction(task) : null
   const derivedNext = task ? deriveNextAction(snapshot, task) : null
+  const relations = useMemo(() => ({
+    upstream: task ? snapshot.dependencies.filter((dependency) => dependency.successorId === task.id).length : 0,
+    downstream: task ? snapshot.dependencies.filter((dependency) => dependency.predecessorId === task.id).length : 0,
+  }), [snapshot.dependencies, task])
   // Acceptance tasks still need the stage form reachable even though their primary is completion.
   const moreActions = [...legacyActions]
   if (task && task.stageId === 'acceptance' && !isClosedLifecycle(task.lifecycle)) {
@@ -184,6 +190,43 @@ export function TaskInspector({
     if (activeAction) setMoreOpen(true)
   }, [activeAction])
 
+  // Switching tasks or entering a legacy action form ends the inline description edit.
+  useEffect(() => {
+    setDescriptionDraft(null)
+    setDescriptionPending(false)
+  }, [activeAction, task?.id])
+
+  const beginDescriptionEdit = () => {
+    if (!task || submitting) return
+    setDescriptionDraft(task.description)
+    setDirty(true)
+    dirtyRef.current = true
+  }
+
+  const cancelDescriptionEdit = () => {
+    setDescriptionDraft(null)
+    setDirty(false)
+    dirtyRef.current = false
+  }
+
+  const saveDescription = async () => {
+    if (!task || descriptionDraft === null || descriptionPending) return
+    setDescriptionPending(true)
+    const succeeded = await submitCommand([{
+      type: 'task.update', taskId: task.id, patch: { description: descriptionDraft.trim() },
+    }], '编辑任务描述')
+    setDescriptionPending(false)
+    if (!succeeded) return
+    setDescriptionDraft(null)
+    setDirty(false)
+    dirtyRef.current = false
+  }
+
+  const submitDescription = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    void saveDescription()
+  }
+
   useLayoutEffect(() => {
     if (obscured) return
     const dialog = inspectorRef.current
@@ -220,13 +263,13 @@ export function TaskInspector({
     onActionChange(action)
   }
 
-  const close = useCallback(() => {
+  const close = useCallback((reason?: 'click-away') => {
     if (!(dirty || lifecycleDirty) || window.confirm('当前操作有未保存修改，确定放弃吗？')) {
       setDirty(false)
       setLifecycleDirty(false)
       // The confirmed discard is already resolved; do not ask again through the selection guard.
       dirtyRef.current = false
-      onClose()
+      onClose(reason)
     }
   }, [dirty, lifecycleDirty, onClose])
 
@@ -236,10 +279,11 @@ export function TaskInspector({
     const handleClickAway = (event: MouseEvent) => {
       if (!(event.target instanceof Element)) return
       const target = event.target
-      if (target.closest('.task-inspector, [data-primary-task], [data-graph-node]')) return
-      if (target.closest('button, input, select, textarea, summary, a[href], [role="dialog"], .saved-filter-popover, .task-create-menu')) return
+      // Only selection-switching and overlay-launching surfaces are exempt: ordinary outside controls dismiss.
+      if (target.closest('.task-inspector, [data-primary-task], [data-graph-node], .dependency-graph-list, .gantt-relationship-navigator, .compare-tray')) return
+      if (target.closest('[role="dialog"], .comparison-view, .guided-create-backdrop, .delete-task-backdrop')) return
       if (!target.closest('.workspace-background')) return
-      close()
+      close('click-away')
     }
     document.addEventListener('click', handleClickAway)
     return () => document.removeEventListener('click', handleClickAway)
@@ -280,7 +324,8 @@ export function TaskInspector({
     trapMobileFocus(event)
     if (event.defaultPrevented) return
     if (event.nativeEvent.isComposing) return
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && activeAction) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's'
+      && (activeAction || descriptionDraft !== null)) {
       event.preventDefault()
       const form = formRef.current
       if (!form) return
@@ -335,11 +380,33 @@ export function TaskInspector({
             className="secondary-button inspector-close task-card-close"
             autoFocus={!activeAction}
             aria-label="关闭任务检查器"
-            onClick={close}
+            onClick={() => close()}
           >✕</button>
         </div>
         <h2 className="task-card-title">{task ? title : '所选任务不可用'}</h2>
-        <p className="task-card-desc">{task?.description.trim() || '暂无描述'}</p>
+        {task && (descriptionDraft === null ? (
+          <button
+            type="button"
+            className="task-card-desc task-card-desc-trigger"
+            aria-label={`编辑描述：${task.description.trim() || '暂无描述'}`}
+            title="点击编辑描述"
+            onClick={beginDescriptionEdit}
+          >{task.description.trim() || '暂无描述'}</button>
+        ) : (
+          <form className="task-card-desc-form inspector-action-form" ref={registerForm} onSubmit={submitDescription}>
+            <textarea
+              aria-label="任务描述"
+              autoFocus
+              disabled={descriptionPending || submitting}
+              value={descriptionDraft}
+              onChange={(event) => setDescriptionDraft(event.target.value)}
+            />
+            <div className="task-card-desc-form-actions">
+              <button type="submit" className="primary-button" disabled={descriptionPending || submitting}>保存描述</button>
+              <button type="button" className="secondary-button" disabled={descriptionPending} onClick={cancelDescriptionEdit}>取消描述</button>
+            </div>
+          </form>
+        ))}
         {task && (
           <div className="task-card-meta">
             {nextIsLink ? (
@@ -436,9 +503,9 @@ export function TaskInspector({
               onSelectTask={onSelectTask}
               onShowHistory={onShowHistory}
             />
-            <InspectorOverview snapshot={snapshot} task={task} />
-            {!activeAction && (
-              <>
+            {moreOpen && !activeAction && (
+              <div className="task-card-advanced">
+                <InspectorOverview snapshot={snapshot} task={task} />
                 <InspectorRelations
                   snapshot={snapshot}
                   task={task}
@@ -465,8 +532,9 @@ export function TaskInspector({
                     onDirtyChange={setLifecycleDirty}
                   />
                 )}
-              </>
+              </div>
             )}
+            <p className="task-card-relations">关系见左侧图 · 上游 {relations.upstream} · 下游 {relations.downstream}</p>
           </div>
         </>
       )}

@@ -9,6 +9,12 @@ export function expandCardSection(name: string): void {
   if (head.getAttribute('aria-expanded') !== 'true') fireEvent.click(head)
 }
 
+/** The ⋯ menu keeps the legacy action forms and reading panels reachable until Task 3. */
+export function openCardMenu(): void {
+  const more = screen.queryByRole('button', { name: '卡片更多操作' })
+  if (more && more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more)
+}
+
 /** The ⋯ menu keeps the legacy action forms reachable until Task 3 replaces it. */
 export async function openCardAction(
   user: ReturnType<typeof userEvent.setup>,

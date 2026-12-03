@@ -105,7 +105,8 @@ test('gives the mobile advanced-filter disclosure a 44px touch target without ov
 test('restores deep-link state and retains it through navigation and browser back', async ({ page }) => {
   await page.goto('/?q=MR-42&selected=task-2&compare=task-1&compare=task-2&inspector=1&action=evidence&mr=1')
   await expect(page.getByLabel('搜索任务')).toHaveValue('MR-42')
-  await page.getByRole('button', { name: '甘特图', exact: true }).click()
+  // A real nav button is click-away and clears the floating-card selection; use the keyboard switch.
+  await page.keyboard.press('2')
 
   const navigated = new URL(page.url())
   expect(navigated.searchParams.get('view')).toBe('gantt')

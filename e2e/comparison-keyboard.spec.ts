@@ -3,6 +3,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import type { CommandEnvelope } from '../src/shared/commands'
 import type { WorkspaceSnapshot } from '../src/shared/model'
+import { GANTT_HEADER_HEIGHT } from '../src/web/view-models/gantt-layout'
 import { comparisonBrowserSnapshot, comparedMrIds } from './comparison-fixture'
 
 async function tabUntil(page: Page, selector: string, maximum = 24) {
@@ -295,39 +296,41 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await expect(page.locator('.gantt-planning-scroll')).toBeVisible()
   const ganttScroller = page.locator('.gantt-planning-scroll')
   await ganttScroller.focus()
-  await page.evaluate(() => {
+  // Seed the original 64px gantt scene. Full-width focus restoration aligns it to exactly
+  // one 44px header row; every checkpoint below pins that exact restored offset (no tolerance).
+  const seededGanttScrollTop = 64
+  const expectedGanttScrollTop = GANTT_HEADER_HEIGHT
+  const ganttMaximumScrollTop = await ganttScroller.evaluate((element) => Math.max(0, element.scrollHeight - element.clientHeight))
+  expect(expectedGanttScrollTop).toBeGreaterThan(0)
+  expect(expectedGanttScrollTop).toBeLessThan(seededGanttScrollTop)
+  expect(ganttMaximumScrollTop).toBeGreaterThanOrEqual(seededGanttScrollTop)
+  await page.evaluate((scrollTop) => {
     window.scrollTo({ top: 220, behavior: 'auto' })
     const scroller = document.querySelector<HTMLElement>('.gantt-planning-scroll')
     if (scroller) {
       scroller.scrollLeft = 0
-      scroller.scrollTop = 64
+      scroller.scrollTop = scrollTop
       scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
     }
-  })
+  }, seededGanttScrollTop)
   await page.keyboard.press('/')
   await tabUntil(page, '.gantt-zoom-controls button:nth-child(1)')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('button', { name: '按日显示' })).toHaveAttribute('aria-pressed', 'true')
-  await page.evaluate(() => {
+  await page.evaluate((scrollTop) => {
     window.scrollTo({ top: 310, behavior: 'auto' })
     const scroller = document.querySelector<HTMLElement>('.gantt-planning-scroll')
     if (scroller) {
       scroller.scrollLeft = 0
-      scroller.scrollTop = 64
+      scroller.scrollTop = scrollTop
       scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
     }
-  })
-  // With the full-width workspace the gantt scroller can clamp this offset; assert the real value.
-  const ganttScrollTop = await page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)
-  expect(ganttScrollTop).toBeGreaterThan(0)
+  }, seededGanttScrollTop)
   await page.keyboard.press('1')
   await expect(page.locator('.workspace-view-layout')).toBeVisible()
   await page.keyboard.press('2')
   await expect(page.locator('.gantt-planning-scroll')).toBeVisible()
-  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-  // Focus restoration can align the gantt by one 44px row; keep the offset within one row.
-  const restoredScrollTop = await page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)
-  expect(Math.abs(restoredScrollTop - ganttScrollTop)).toBeLessThanOrEqual(44)
+  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBe(expectedGanttScrollTop)
   await expect(page.getByRole('button', { name: '按日显示' })).toHaveAttribute('aria-pressed', 'true')
 
   await page.keyboard.press('j')
@@ -342,21 +345,18 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   expect(await page.evaluate(() => window.scrollY)).toBe(310)
   const sceneMeasurements = await attach(page, testInfo, 'scene-restoration-measurements')
   await page.screenshot({ path: testInfo.outputPath('scene-restoration-gantt-1440x900.png') })
-  // Closing the card returns focus to the origin row, which can align the gantt scroller by one row.
-  const sceneScrollTop = sceneMeasurements.ganttScroller!.scrollTop
-  expect(sceneScrollTop).toBeGreaterThan(0)
-  expect(Math.abs(sceneScrollTop - restoredScrollTop)).toBeLessThanOrEqual(44)
-  expect(sceneMeasurements.ganttScroller).toEqual({ scrollLeft: 0, scrollTop: sceneScrollTop })
+  expect(sceneMeasurements.ganttScroller).toEqual({ scrollLeft: 0, scrollTop: expectedGanttScrollTop })
 
   await page.reload()
   await expect(page.locator('.gantt-planning-scroll')).toBeVisible()
-  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBe(sceneScrollTop)
+  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBe(expectedGanttScrollTop)
   expect(new URL(page.url()).searchParams.getAll('compare')).toEqual([...comparedMrIds])
   expect(new URL(page.url()).searchParams.get('inspector')).toBeNull()
   expect(new URL(page.url()).searchParams.get('q')).toBeNull()
   await expect(page.getByRole('button', { name: '按日显示' })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('#task-comparison')).toHaveCount(0)
-  await expect(page.locator(`[data-primary-task="${inspectorOrigin}"]`).first()).toBeFocused()
+  // No selected task survives the reload URL, so keyboard focus returns to the first navigation row.
+  await expect(page.locator(`[data-primary-task="${comparedMrIds[2]}"]`).first()).toBeFocused()
   expect(await page.evaluate(() => window.scrollY)).toBe(310)
 
   await page.keyboard.press('Enter')
@@ -364,8 +364,8 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await page.goBack()
   await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
   expect(new URL(page.url()).searchParams.getAll('compare')).toEqual([...comparedMrIds])
-  expect(await activePrimaryTask(page)).toBe(inspectorOrigin)
-  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBe(sceneScrollTop)
+  expect(await activePrimaryTask(page)).toBe(comparedMrIds[2])
+  await expect.poll(() => page.locator('.gantt-planning-scroll').evaluate((element) => element.scrollTop)).toBe(expectedGanttScrollTop)
   expect(commands).toHaveLength(1)
   expect(pageErrors).toEqual([])
 })

@@ -113,7 +113,7 @@ function ConnectedWorkspaceView({
       selectedTaskId={state.selectedTask}
       onSelectTask={(taskId) => {
         onSelectTask(taskId)
-        selectTask(taskId, { inspector: false })
+        selectTask(taskId, { inspector: true, action: null })
       }}
       onEditTask={(taskId) => {
         onEditTask(taskId)
@@ -331,6 +331,20 @@ describe('App workspace navigation and scope', () => {
 })
 
 describe('App graph selection and floating card lifecycle', () => {
+  it('opens the floating card on a cold leaf graph node click', async () => {
+    getSnapshotMock.mockResolvedValue(chainSnapshot())
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByRole('region', { name: '工作台清单' })
+    expect(document.querySelector('.task-card')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: /图节点：准备装备/ }))
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'b', inspector: true })
+    expect(document.querySelector('.task-card')).toBeInTheDocument()
+    expect(document.querySelector('.task-card-hero')).toHaveTextContent('准备装备')
+    expect(graphNode('b')).toHaveClass('is-selected')
+  })
+
   it('deselects and clears the graph highlight when the same graph node is clicked twice', async () => {
     getSnapshotMock.mockResolvedValue(chainSnapshot())
     const user = userEvent.setup()
@@ -340,6 +354,8 @@ describe('App graph selection and floating card lifecycle', () => {
     await user.click(screen.getByRole('button', { name: /图节点：准备装备/ }))
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBe('b')
     expect(graphNode('b')).toHaveClass('is-selected')
+    expect(document.querySelector('.task-card')).toBeInTheDocument()
+    expect(document.querySelector('.task-card-hero')).toHaveTextContent('准备装备')
 
     await user.click(screen.getByRole('button', { name: /图节点：准备装备/ }))
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
@@ -351,14 +367,16 @@ describe('App graph selection and floating card lifecycle', () => {
     getSnapshotMock.mockResolvedValue(chainSnapshot())
     const user = userEvent.setup()
     render(<App />)
-    const rowC = await screen.findByRole('article', { name: '简洁项：采购食物' })
+    await screen.findByRole('region', { name: '工作台清单' })
 
-    await user.click(rowC)
+    await user.click(screen.getByRole('button', { name: /图节点：采购食物/ }))
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'c', inspector: true })
+    expect(document.querySelector('.task-card')).toBeInTheDocument()
     expect(document.querySelector('.task-card-hero')).toHaveTextContent('采购食物')
 
     await user.click(screen.getByRole('button', { name: /图节点：准备装备/ }))
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'b', inspector: true })
+    expect(document.querySelector('.task-card')).toBeInTheDocument()
     expect(document.querySelector('.task-card-hero')).toHaveTextContent('准备装备')
     expect(document.querySelector('.task-card-hero')).not.toHaveTextContent('采购食物')
   })

@@ -154,6 +154,7 @@ interface RenderInspectorOptions {
   onShowHistory?: () => void
   onRequestDelete?: (taskId: string) => void
   onCreateRelated?: CreateRelatedTask
+  openMenu?: boolean
 }
 
 function renderInspector(options: RenderInspectorOptions = {}) {
@@ -177,6 +178,11 @@ function renderInspector(options: RenderInspectorOptions = {}) {
       onCreateRelated={options.onCreateRelated}
     />,
   )
+  // Legacy capability panels live behind ⋯; most existing capability tests open it first.
+  if ((options.openMenu ?? true) && task) {
+    const more = screen.queryByRole('button', { name: '卡片更多操作' })
+    if (more && more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more)
+  }
   return { ...utils, fixture, task, snapshot, submitCommand }
 }
 
@@ -193,9 +199,13 @@ function expandCardSection(name: string): void {
 }
 
 async function openCardAction(user: ReturnType<typeof userEvent.setup>, label: string): Promise<void> {
+  await openCardMenu(user)
+  await user.click(screen.getByRole('button', { name: label }))
+}
+
+async function openCardMenu(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   const more = screen.getByRole('button', { name: '卡片更多操作' })
   if (more.getAttribute('aria-expanded') !== 'true') await user.click(more)
-  await user.click(screen.getByRole('button', { name: label }))
 }
 
 beforeEach(() => {
@@ -269,15 +279,69 @@ describe('floating task card shell', () => {
     expect(document.querySelectorAll('.task-card-section-head')).toHaveLength(3)
   })
 
+  it('edits the hero description inline through the existing task.update command', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { fixture } = renderInspector({ submitCommand })
+
+    await user.click(screen.getByRole('button', { name: /编辑描述：联调真实鉴权链路/ }))
+    const editor = screen.getByLabelText('任务描述')
+    expect(editor).toHaveValue('联调真实鉴权链路')
+    await user.clear(editor)
+    await user.type(editor, '联调真实鉴权链路与回滚预案')
+    await user.click(screen.getByRole('button', { name: '保存描述' }))
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.update', taskId: fixture.task.id,
+      patch: { description: '联调真实鉴权链路与回滚预案' },
+    }], '编辑任务描述')
+    expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
+  })
+
+  it('guards an unsaved inline description when the card closes', async () => {
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderInspector({ onClose })
+
+    await user.click(screen.getByRole('button', { name: /编辑描述/ }))
+    await user.type(screen.getByLabelText('任务描述'), '未保存草稿')
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('任务描述')).toHaveValue('联调真实鉴权链路未保存草稿')
+  })
+
+  it('shows only hero, one primary, ⋯, collapsed sections and a relation hint at rest', async () => {
+    const user = userEvent.setup()
+    renderInspector({ onRequestDelete: vi.fn(), onCreateRelated: vi.fn(), openMenu: false })
+    const card = document.querySelector<HTMLElement>('.task-card')!
+
+    expect(card.querySelector('.task-card-hero')).toBeInTheDocument()
+    expect(card.querySelectorAll('.task-card-actions button')).toHaveLength(2)
+    expect(card.querySelector('.task-card-relations')).toHaveTextContent('关系见左侧图 · 上游 1 · 下游 1')
+    expect(card.querySelectorAll('.task-card-section-head')).toHaveLength(4)
+    expect(screen.queryByRole('heading', { name: '概览与下一行动' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '任务关系与外部引用' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '更多任务操作' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '生命周期' })).not.toBeInTheDocument()
+
+    await openCardMenu(user)
+    expect(screen.getByRole('heading', { name: '概览与下一行动' })).toBeVisible()
+    expect(screen.getByRole('region', { name: '任务关系与外部引用' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '更多任务操作' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: '生命周期' })).toBeVisible()
+  })
+
   it('offers exactly one contextual primary action and a more-actions placeholder', async () => {
     const onActionChange = vi.fn()
     const user = userEvent.setup()
-    renderInspector({ onActionChange })
+    renderInspector({ onActionChange, openMenu: false })
     const actions = document.querySelector<HTMLElement>('.task-card-actions')!
     expect(actions).toBeInTheDocument()
     expect(within(actions).getAllByRole('button')).toHaveLength(2)
 
-    const primary = within(actions).getByRole('button', { name: '确认完成' })
+    const primary = within(actions).getByRole('button', { name: '完成' })
     expect(primary).toHaveClass('task-card-primary')
     await user.click(primary)
     expect(onActionChange).toHaveBeenCalledWith('complete')
@@ -358,6 +422,12 @@ describe('floating task card shell', () => {
     await user.click(rowA)
     expect(document.querySelector('.task-card')).toBeInTheDocument()
     fireEvent.click(document.querySelector<HTMLElement>('.view-heading')!)
+    expect(document.querySelector('.task-card')).toBeNull()
+    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
+
+    await user.click(rowA)
+    expect(document.querySelector('.task-card')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '甘特图' }))
     expect(document.querySelector('.task-card')).toBeNull()
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
   })
@@ -733,11 +803,11 @@ describe('stage-advance and completion quick actions', () => {
   it('offers the completion quick action only for open acceptance tasks', () => {
     const acceptance = makeTask({ id: 'acc', title: '待验收', templateId: 'simple', stageId: 'acceptance', nextAction: '完成' })
     const view = renderInspector({ task: acceptance, snapshot: { revision: 1, tasks: [acceptance], dependencies: [], progressEntries: [] } })
-    expect(screen.getByRole('button', { name: '确认完成' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '完成' })).toBeInTheDocument()
     view.unmount()
     const working = makeTask({ id: 'work', title: '执行中', templateId: 'simple', stageId: 'work', nextAction: '做' })
     renderInspector({ task: working, snapshot: { revision: 1, tasks: [working], dependencies: [], progressEntries: [] } })
-    expect(screen.queryByRole('button', { name: '确认完成' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '完成' })).not.toBeInTheDocument()
   })
 })
 
@@ -805,7 +875,7 @@ describe('intervention facts and closed-lifecycle gating', () => {
       const task = makeTask({ id: 'closed', title: '已结束任务', templateId: 'simple', stageId: 'acceptance', lifecycle, nextAction: 'x' })
       const view = renderInspector({ task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } })
       expect(screen.queryByRole('button', { name: '推进阶段' })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: '确认完成' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '完成' })).not.toBeInTheDocument()
       view.unmount()
     }
   })
@@ -814,19 +884,20 @@ describe('intervention facts and closed-lifecycle gating', () => {
 describe('read-only default detail and more menu', () => {
   it('keeps the default card read-only with one primary action and legacy writes behind the ⋯ menu', async () => {
     const user = userEvent.setup()
-    renderInspector({ onRequestDelete: vi.fn(), onCreateRelated: vi.fn() })
+    renderInspector({ onRequestDelete: vi.fn(), onCreateRelated: vi.fn(), openMenu: false })
     const inspector = screen.getByRole('complementary', { name: '任务检查器：完成受保护接口联调' })
-    expect(inspector).toHaveTextContent('补充失败用例并重新验收')
+    expect(inspector).toHaveTextContent('关系见左侧图 · 上游 1 · 下游 1')
     expect(inspector).toHaveTextContent('查看完整修改历史')
     expect(screen.queryByRole('button', { name: '确认完成任务' })).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: '清单项：运行集成测试' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '新建子任务' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '确认完成' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '完成' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '推进阶段' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '编辑详情' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
+    expect(inspector).toHaveTextContent('补充失败用例并重新验收')
     expect(screen.getByRole('button', { name: '编辑详情' })).toBeVisible()
     expect(screen.getByRole('button', { name: '记录进展' })).toBeVisible()
     expect(screen.getByRole('button', { name: '添加证据' })).toBeVisible()
@@ -836,8 +907,9 @@ describe('read-only default detail and more menu', () => {
   it('reveals relation writes through the more menu', async () => {
     const submitCommand = successfulSubmit()
     const user = userEvent.setup()
-    renderInspector({ onCreateRelated: vi.fn(), submitCommand })
+    renderInspector({ onCreateRelated: vi.fn(), submitCommand, openMenu: false })
 
+    await openCardMenu(user)
     await user.click(screen.getByRole('button', { name: '更多任务操作' }))
     expect(screen.getByRole('button', { name: '新建子任务' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' }))
@@ -1544,10 +1616,11 @@ describe('dirty selection guards and origin restoration', () => {
     render(<App />)
 
     const originalRow = await openTaskEditor(user, '重挂载任务')
+    // Filter without a real pointer click: click-away now intentionally dismisses on outside controls.
     const search = screen.getByLabelText('搜索任务')
-    await user.type(search, '完全无匹配')
+    fireEvent.change(search, { target: { value: '完全无匹配' } })
     expect(originalRow.isConnected).toBe(false)
-    await user.clear(search)
+    fireEvent.change(search, { target: { value: '' } })
 
     const replacementRow = await screen.findByRole('article', { name: '简洁项：重挂载任务' })
     expect(replacementRow).not.toBe(originalRow)
@@ -1566,7 +1639,8 @@ describe('dirty selection guards and origin restoration', () => {
 
     await openTaskEditor(user, '来源任务 A')
     await user.click(screen.getByRole('button', { name: '取消编辑' }))
-    await user.type(screen.getByLabelText('搜索任务'), '保留任务 B')
+    // Keep the card open for the focus-origin test by filtering without an outside pointer click.
+    fireEvent.change(screen.getByLabelText('搜索任务'), { target: { value: '保留任务 B' } })
     expect(screen.queryByRole('article', { name: '简洁项：来源任务 A' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
 

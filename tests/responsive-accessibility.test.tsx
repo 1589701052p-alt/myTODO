@@ -10,6 +10,7 @@ import { executeCommand, getChangeSets, getSnapshot } from '../src/web/api'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
 import { makeTask } from './factories'
+import { openCardMenu } from './card-actions'
 
 vi.mock('../src/web/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/web/api')>()
@@ -138,6 +139,7 @@ describe('responsive accessibility and Inspector containment', () => {
     expect(longRow.querySelector('.concise-next-action')?.getAttribute('title')).toMatch(/截断文本访问$/)
 
     await user.click(screen.getByRole('article', { name: '简洁项：可访问任务 2' }))
+    openCardMenu()
     const inspector = screen.getByRole('complementary', { name: '任务检查器：可访问任务 2' })
     expect(within(inspector).getByText(/阻塞的人或工作：检视负责人/)).toBeInTheDocument()
   })
@@ -148,6 +150,7 @@ describe('responsive accessibility and Inspector containment', () => {
     await renderApp()
     const waitingRow = screen.getByRole('article', { name: '简洁项：可访问任务 3' })
     await user.click(waitingRow)
+    openCardMenu()
 
     const inspector = screen.getByRole('complementary', { name: '任务检查器：可访问任务 3' })
     const waitingFact = inspector.querySelector('.inspector-waiting-fact')!
@@ -172,6 +175,7 @@ describe('lifecycle and danger zone containment', () => {
         onRequestDelete={onRequestDelete}
       />,
     )
+    openCardMenu()
     return { task, onRequestDelete, submitCommand }
   }
 

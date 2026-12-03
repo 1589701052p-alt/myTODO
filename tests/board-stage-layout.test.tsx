@@ -7,6 +7,7 @@ import type { Dependency, ProgressEntry, Task, WorkspaceSnapshot } from '../src/
 import App from '../src/web/App'
 import { getSnapshot } from '../src/web/api'
 import { makeTask } from './factories'
+import { openCardMenu } from './card-actions'
 
 vi.mock('../src/web/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/web/api')>()
@@ -59,6 +60,7 @@ describe('App workspace scope', () => {
     const row = await screen.findByRole('article', { name: '简洁项：独特子任务可见' })
     expect(document.querySelectorAll('.concise-row')).toHaveLength(1)
     await user.click(row)
+    openCardMenu()
     const inspector = screen.getByRole('complementary', { name: '任务检查器：独特子任务可见' })
     expect(within(inspector).getByRole('button', { name: '上级任务：完全过滤目标' })).toBeInTheDocument()
     expect(within(inspector).getByRole('button', { name: '该任务依赖于：隐藏前置' })).toBeInTheDocument()

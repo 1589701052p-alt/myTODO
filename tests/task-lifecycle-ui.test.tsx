@@ -10,7 +10,7 @@ import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
 import type { WorkspaceSelectionGuard } from '../src/web/workspace/WorkspaceContext'
 import { DEADLINE_FILTERS, WORKSPACE_VIEWS, type WorkspaceViewState } from '../src/web/workspace/types'
 import { makeTask } from './factories'
-import { expandCardSection } from './card-actions'
+import { expandCardSection, openCardMenu } from './card-actions'
 
 const guardViewState: WorkspaceViewState = {
   view: WORKSPACE_VIEWS[0],
@@ -99,6 +99,7 @@ function renderInspectorWithLifecycle(options: InspectorRenderOptions = {}) {
       registerSelectionGuard={options.registerSelectionGuard}
     />,
   )
+  openCardMenu()
   return { ...utils, task, submitCommand, onRequestDelete }
 }
 
@@ -482,7 +483,7 @@ describe('inspector integration', () => {
     expect(screen.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
     expandCardSection('修改历史')
     expect(screen.getByRole('heading', { name: '实际任务活动' })).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: '卡片更多操作' }))
+    expect(screen.getByRole('button', { name: '卡片更多操作' })).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('button', { name: '记录进展' })).toBeVisible()
   })
 

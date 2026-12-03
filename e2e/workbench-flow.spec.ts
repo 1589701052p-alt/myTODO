@@ -3,7 +3,7 @@ import type { ChangeSet, Operation } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
 import { getAvailability } from '../src/shared/availability'
-import { e2eDatabasePath, openCardAction } from './fixtures'
+import { e2eDatabasePath, openCardAction, openCardMenu } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 const parentTitle = '开发者并行工作台：鉴权、批量查询与发布验收的真实交付目标'
@@ -314,8 +314,10 @@ test.describe('real SQLite browser acceptance', () => {
     await capture(page, testInfo, '01-real-workspace-ready-waiting-blocked-1440x900.png')
 
     await page.goto(`/?selected=${mr2.id}&inspector=1`)
+    await openCardMenu(page)
     await expect(page.locator('.inspector-waiting-fact')).toContainText('下次跟进：2026-11-21')
     await page.goto(`/?selected=${parent.id}&inspector=1`)
+    await openCardMenu(page)
     await expect(page.locator('.inspector-child-summary')).toHaveText('子项实际进展：0/3 项完成；1 项可推进，1 项等待，1 项阻塞。')
     await capture(page, testInfo, '02-real-inspector-child-summary-1440x900.png')
 
@@ -398,6 +400,7 @@ test.describe('real SQLite browser acceptance', () => {
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
     await expect(page.locator('.inspector-latest-evidence')).toContainText('CI 构建 #901（UTC 严格证据）')
     await page.goto(`/?selected=${parent.id}&inspector=1`)
+    await openCardMenu(page)
     await expect(page.locator('.inspector-child-summary')).toContainText('子项实际进展')
     const persistedEvidence = (await snapshot(request)).progressEntries.find((entry) => entry.id === strictEvidence?.id)
     expect(persistedEvidence).toEqual(strictEvidence)
@@ -431,10 +434,11 @@ test.describe('real SQLite browser acceptance', () => {
     await reportStage(page, mr2.id, 'acceptance', '权限检视收尾，等待记录保留并由所有者验收')
     await page.goto(`/?selected=${mr2.id}&inspector=1`)
     await toggleRealCheckbox(page, '条件 1 已满足')
-    await page.getByRole('button', { name: '确认完成', exact: true }).click()
+    await page.getByRole('button', { name: '完成', exact: true }).click()
     await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
     await expect(page.getByText('任务已由所有者确认完成')).toBeVisible()
     await page.goto(`/?selected=${mr3.id}&inspector=1`)
+    await openCardMenu(page)
     await expect(page.locator('.inspector-status-line')).toContainText('可推进')
     await expect(page.locator('.dependency-graph-blockers')).toHaveCount(0)
     await expect(page.locator('.inspector-availability-reasons')).toHaveCount(0)
@@ -448,7 +452,7 @@ test.describe('real SQLite browser acceptance', () => {
     await capture(page, testInfo, '06b-real-confirmed-unblock-ai-active-1440x900.png')
 
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
-    await page.getByRole('button', { name: '确认完成', exact: true }).click()
+    await page.getByRole('button', { name: '完成', exact: true }).click()
     await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('必需完成条件尚未全部满足')
     expect(taskByTitle(await snapshot(request), mr1Title).lifecycle).toBe('active')
@@ -484,6 +488,7 @@ test.describe('real SQLite browser acceptance', () => {
     }
     await page.goto(`/?selected=${mr3.id}&inspector=1`)
     await expect(page.getByRole('dialog', { name: `任务检查器：${mr3Title}` })).toBeVisible()
+    await openCardMenu(page)
     await expect(page.locator('.inspector-relations')).toContainText('AI 建议')
     await expect(page.locator('.inspector-relations')).toContainText(mr1Title)
     await capture(page, testInfo, '11-real-inspector-mobile-390x844.png', false)
@@ -518,6 +523,7 @@ test.describe('real SQLite browser acceptance', () => {
       .find((change) => change.entityType === 'progress-entry' && change.entityId === strictEvidence?.id)
     expect(persistedHistoryEvidence?.after).toEqual(strictEvidence)
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
+    await openCardMenu(page)
     await expect(page.locator('.inspector-status-line')).toContainText('进行中')
     await expect(page.locator('.inspector-status-line')).toContainText('待验收')
     await expect(page.locator('.inspector-activity')).toContainText('严格 UTC 证据可追溯')
@@ -824,7 +830,7 @@ test.describe('real SQLite browser acceptance', () => {
 
 async function submitActiveCompletion(page: Page): Promise<CommandResponse> {
   const submitted = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
-  await page.getByRole('button', { name: '确认完成', exact: true }).click()
+  await page.getByRole('button', { name: '完成', exact: true }).click()
   await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
   const response = await submitted
   expect(response.ok(), await response.text()).toBe(true)

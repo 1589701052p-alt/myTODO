@@ -153,7 +153,7 @@ export function WorkspaceView({
 
   const selectNode = useCallback((taskId: string) => {
     if (onSelectTask) onSelectTask(taskId)
-    else selectTask(taskId, { inspector: false })
+    else selectTask(taskId, { inspector: true, action: null })
   }, [onSelectTask, selectTask])
 
   const openNode = useCallback((taskId: string) => {

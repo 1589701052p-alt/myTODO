@@ -101,12 +101,13 @@ test('dependency overview supports real zoom, pan, minimap, tracing, keyboard an
   expect((await transform(page)).x).not.toBe(pointerPan.x)
 
   await page.getByRole('button', { name: /图节点：准备装备/ }).click()
-  await expect(page.getByText(/上游 1/)).toBeVisible()
-  await expect(page.getByText(/下游 2/)).toBeVisible()
-  await expect(page.getByText(/关联 1/)).toBeVisible()
+  const traceHeading = page.locator('.dependency-graph-list-heading')
+  await expect(traceHeading.getByText(/上游 1/)).toBeVisible()
+  await expect(traceHeading.getByText(/下游 2/)).toBeVisible()
+  await expect(traceHeading.getByText(/关联 1/)).toBeVisible()
   await expect(page.getByRole('button', { name: '全部下游任务：装车出发', exact: true })).toBeVisible()
   await page.getByLabel('追溯范围').selectOption('direct')
-  await expect(page.getByText(/下游 1/)).toBeVisible()
+  await expect(traceHeading.getByText(/下游 1/)).toBeVisible()
   await capture(page, testInfo, 'dependency-selected-trace-1440x900.png')
 
   await page.getByRole('button', { name: /图节点：准备装备/ }).focus()

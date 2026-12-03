@@ -144,6 +144,7 @@ function WorkspaceApp() {
   const inspectorOrigin = useRef<InspectorOrigin | null>(null)
   const capturedInspectorOrigin = useRef<InspectorOrigin | null>(null)
   const wasInspectorOpen = useRef(false)
+  const skipInspectorFocusRestore = useRef(false)
   const activeView = WORKSPACE_NAV_ITEMS.find((view) => view.id === state.view) ?? WORKSPACE_NAV_ITEMS[0]
   const selectedTask = state.inspector && state.selectedTask && workbench.snapshot
     ? workbench.snapshot.tasks.find((task) => task.id === state.selectedTask) ?? null
@@ -320,6 +321,12 @@ function WorkspaceApp() {
       }
     }
     if (!inspectorOpen && wasInspectorOpen.current) {
+      const skipFocusRestore = skipInspectorFocusRestore.current
+      skipInspectorFocusRestore.current = false
+      if (skipFocusRestore) {
+        wasInspectorOpen.current = inspectorOpen
+        return
+      }
       const origin = inspectorOrigin.current
       inspectorOrigin.current = null
       if (origin) {
@@ -781,7 +788,7 @@ function WorkspaceApp() {
             selectedTaskId={state.selectedTask}
             onSelectTask={(taskId) => {
               if (taskId === state.selectedTask) selectTask(null)
-              else selectTask(taskId, { inspector: false })
+              else selectTask(taskId, { inspector: true, action: null })
             }}
             onEditTask={openTask}
             onClearFilters={clearFilters}
@@ -952,7 +959,10 @@ function WorkspaceApp() {
                     return { ...current, inspector: true, activeAction: action }
                   }, { replace: true })
                 }}
-                onClose={() => selectTask(null)}
+                onClose={(reason) => {
+                  skipInspectorFocusRestore.current = reason === 'click-away'
+                  selectTask(null)
+                }}
                 obscured={comparisonOpen || createRequest !== null || deleteDialogOpen}
                 onSelectTask={(taskId) => selectTask(taskId, { inspector: true, action: null })}
                 onRequestDelete={requestTaskDeletion}

@@ -103,8 +103,9 @@ test('opens the selected path and performs real dependency navigation without du
   expect(measurements.rootWidth).toBeLessThanOrEqual(1440)
   expect(measurements.bodyWidth).toBeLessThanOrEqual(1440)
 
-  await page.getByRole('button', { name: '甘特图', exact: true }).click()
-  await page.getByRole('button', { name: '任务工作台', exact: true }).click()
+  // Keyboard view switches preserve the floating-card selection; real nav buttons dismiss it.
+  await page.keyboard.press('2')
+  await page.keyboard.press('1')
   await expect.poll(() => new URL(page.url()).searchParams.get('selected')).toBe('map-predecessor')
   await expect(page.locator('.dependency-graph-node.is-selected')).toHaveAttribute('data-graph-node', 'map-predecessor')
   expect(new URL(page.url()).searchParams.get('view')).toBeNull()

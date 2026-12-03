@@ -12,6 +12,7 @@ import { loadPreferences, WORKSPACE_PREFERENCES_STORAGE_KEY } from '../src/web/w
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import { useWorkspace, WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
 import { makeTask } from './factories'
+import { openCardMenu } from './card-actions'
 import { MemoryStore } from './harness'
 
 vi.mock('../src/web/api', async (importOriginal) => {
@@ -90,6 +91,7 @@ function appWith(tasks: ReturnType<typeof makeTask>[]) {
 
 async function requestDeletion(user: ReturnType<typeof userEvent.setup>, taskTitle: string) {
   const inspector = await screen.findByRole('complementary', { name: `任务检查器：${taskTitle}` })
+  openCardMenu()
   await user.click(within(inspector).getByRole('button', { name: '永久删除任务' }))
   return screen.getByRole('dialog', { name: '永久删除任务' })
 }
@@ -173,6 +175,15 @@ describe('task deletion in App', () => {
     const workflowFilter = screen.getByRole('combobox', { name: '按工作流' })
     await user.selectOptions(goalFilter, 'root')
     await user.selectOptions(workflowFilter, 'simple')
+    // Ordinary filter controls dismiss the floating card; restore the URL-selected card
+    // without another outside click so the deletion flow still starts from the real inspector.
+    await act(async () => {
+      const url = new URL(window.location.href)
+      url.searchParams.set('selected', 'root')
+      url.searchParams.set('inspector', '1')
+      window.history.replaceState(null, '', `${url.pathname}${url.search}`)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
 
     const dialog = await requestDeletion(user, '待删除根任务')
     expect(document.querySelector('.workspace-background')).toHaveAttribute('inert')
@@ -278,6 +289,7 @@ describe('task deletion in App', () => {
     const user = userEvent.setup()
     render(<App />)
     const inspector = await screen.findByRole(mobile ? 'dialog' : 'complementary', { name: '任务检查器：冲突焦点任务' })
+    openCardMenu()
     const trigger = within(inspector).getByRole('button', { name: '永久删除任务' })
     await user.click(trigger)
     await confirmDeletion(user)

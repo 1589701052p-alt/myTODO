@@ -3,7 +3,7 @@ import { getAvailability } from '../src/shared/availability'
 import type { ChangeSet, CommandResult } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
-import { dismissFloatingCard, e2eDatabasePath, openCardAction } from './fixtures'
+import { dismissFloatingCard, e2eDatabasePath, openCardAction, openCardMenu } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 async function snapshot(request: APIRequestContext): Promise<WorkspaceSnapshot> {
@@ -26,8 +26,15 @@ async function submitCommand(page: Page, action: () => Promise<void>): Promise<C
   return await response.json() as CommandResponse
 }
 
-async function createThroughUi(page: Page, title: string, steps: string[] = []): Promise<CommandResult> {
-  await page.getByRole('button', { name: '新建任务', exact: true }).click()
+async function createThroughUi(
+  page: Page,
+  title: string,
+  steps: string[] = [],
+  options: { preserveWindowScroll?: boolean } = {},
+): Promise<CommandResult> {
+  const trigger = page.getByRole('button', { name: '新建任务', exact: true })
+  if (options.preserveWindowScroll) await trigger.evaluate((element) => (element as HTMLElement).click())
+  else await trigger.click()
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(title)
@@ -77,9 +84,9 @@ async function completeLeaf(page: Page, title: string, request: APIRequestContex
     await page.getByLabel('推进至阶段').selectOption('acceptance')
     await page.getByRole('button', { name: '确认推进' }).click()
   })
-  await expect(page.getByRole('button', { name: '确认完成', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '完成', exact: true })).toBeVisible()
   await submitCommand(page, async () => {
-    await page.getByRole('button', { name: '确认完成', exact: true }).click()
+    await page.getByRole('button', { name: '完成', exact: true }).click()
     await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
   })
   await expect.poll(async () => taskByTitle(await snapshot(request), title).lifecycle).toBe('done')
@@ -139,6 +146,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await capture(page, testInfo, 'generic-created-graph-1440x900.png')
     // A new predecessor is explicitly “parent depends on new task”.
     await openParent(page, parent.title)
+    await openCardMenu(page)
     await page.getByRole('button', { name: '更多任务操作', exact: true }).click()
     await page.getByRole('button', { name: '新建前置任务', exact: true }).click()
     let dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
@@ -152,6 +160,7 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     // A successor has the opposite direction and remains blocked until explicit parent completion.
     await openParent(page, parent.title)
+    await openCardMenu(page)
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '更多任务操作', exact: true }).click()
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '新建后续任务', exact: true }).click()
     dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
@@ -165,6 +174,7 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     // Related tasks are navigable in both directions but never block.
     await openParent(page, parent.title)
+    await openCardMenu(page)
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '更多任务操作', exact: true }).click()
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '新建关联任务', exact: true }).click()
     dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
@@ -178,9 +188,11 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(relatedLink).toBeDefined()
     expect(getAvailability(current, related.id).status).toBe('ready')
     await openParent(page, parent.title)
+    await openCardMenu(page)
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` })
       .getByRole('button', { name: '关联任务：露营清单', exact: true }).click()
     await expect(page.getByRole('complementary', { name: '任务检查器：露营清单' })).toBeVisible()
+    await openCardMenu(page)
     await page.getByRole('complementary', { name: '任务检查器：露营清单' }).getByRole('button', { name: '关联任务：准备周末露营', exact: true }).click()
     await expect(page.getByRole('complementary', { name: '任务检查器：准备周末露营' })).toBeVisible()
     await closeInspector(page)
@@ -256,7 +268,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await submitCommand(page, () => page.getByRole('button', { name: '提交人工汇报' }).click())
     await page.getByRole('button', { name: '取消操作', exact: true }).click()
     await submitCommand(page, async () => {
-    await page.getByRole('button', { name: '确认完成', exact: true }).click()
+    await page.getByRole('button', { name: '完成', exact: true }).click()
     await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
   })
     current = await snapshot(request)
@@ -431,8 +443,14 @@ test.describe('generic guided tasks on real SQLite', () => {
     await expect(page.getByRole('heading', { name: '甘特图', level: 2 })).toBeVisible()
     await page.getByRole('button', { name: '任务工作台', exact: true }).click()
     await expect(page.getByRole('heading', { name: '任务工作台', level: 2 })).toBeVisible()
+    // Seed a nonzero scene immediately before creation without Playwright's auto-scroll.
+    await page.locator('.workspace-list').hover()
+    await page.evaluate(() => window.scrollTo({ top: 360, behavior: 'auto' }))
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(360)
+    const preCreationScrollY = await page.evaluate(() => window.scrollY)
+    expect(preCreationScrollY).toBe(360)
 
-    await createThroughUi(page, '溢出后的新任务')
+    await createThroughUi(page, '溢出后的新任务', [], { preserveWindowScroll: true })
     const created = page.getByRole('article', { name: '简洁项：溢出后的新任务' })
     await expect(created).toBeFocused()
     await page.evaluate(() => new Promise<void>((resolve) => {
@@ -448,14 +466,18 @@ test.describe('generic guided tasks on real SQLite', () => {
       }
     })
     expect(geometry.fullyVisible).toBe(true)
+    // Creation reveal keeps the exact nonzero scene while making the new row fully visible.
+    expect(geometry.scrollY).toBe(preCreationScrollY)
+    expect(geometry.scrollY).toBeGreaterThan(0)
+    expect(geometry.top).toBeGreaterThanOrEqual(0)
+    expect(geometry.bottom).toBeLessThanOrEqual(900)
 
-    // The full-width workspace can reveal the new row at the top; move down to a new offset
-    // and verify view navigation restores that newer offset instead of replaying creation reveal.
+    // A different exact window offset must survive view navigation instead of replaying creation reveal.
     await page.locator('.workspace-list').hover()
-    await page.evaluate(() => window.scrollTo({ top: 360, behavior: 'auto' }))
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(geometry.scrollY)
+    await page.evaluate(() => window.scrollTo({ top: 120, behavior: 'auto' }))
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(120)
     const changedOffset = await page.evaluate(() => window.scrollY)
-    await page.keyboard.press('2')
+    await page.getByRole('button', { name: '甘特图', exact: true }).click()
     await expect(page.getByRole('heading', { name: '甘特图', level: 2 })).toBeVisible()
     await page.goBack()
     await expect(page.getByRole('heading', { name: '任务工作台', level: 2 })).toBeVisible()
@@ -463,6 +485,6 @@ test.describe('generic guided tasks on real SQLite', () => {
     await page.evaluate(() => new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
     }))
-    expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(changedOffset, 0)
+    expect(await page.evaluate(() => window.scrollY)).toBe(changedOffset)
   })
 })

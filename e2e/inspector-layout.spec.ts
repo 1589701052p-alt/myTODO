@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { openCardAction, openConciseInspector, revealWorkspaceList } from './fixtures'
+import { openCardAction, openCardMenu, openConciseInspector, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
 async function openWorkspace(
@@ -224,7 +224,7 @@ test('measures the real owner completion control in the mobile default reading v
     '/?selected=layout-task-1&inspector=1',
     acceptanceSnapshot,
   )
-  const completion = page.getByRole('button', { name: '确认完成' })
+  const completion = page.getByRole('button', { name: '完成', exact: true })
   await completion.scrollIntoViewIfNeeded()
   await expect(completion).toBeVisible()
   const bounds = await completion.boundingBox()
@@ -292,6 +292,8 @@ for (const scenario of [
     await page.locator('.task-card-section-head').first().click()
     await expect(page.locator('.task-card-section-head').first()).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
+    // The legacy reading panels are intentionally behind ⋯; reveal them for the scroll-capability pin.
+    await openCardMenu(page)
 
     const measurements = await measureInspector(page)
     const scrolling = await page.locator('.inspector-content').evaluate((content) => {
@@ -396,6 +398,61 @@ test('floats the hero card over a full-width workspace with collapsed sections',
   expect(pageErrors).toEqual([])
 })
 
+test('keeps the card collapsed at rest and reveals legacy panels only through ⋯', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+
+  await expect(page.locator('.task-card-hero')).toBeVisible()
+  await expect(page.locator('.task-card-actions button')).toHaveCount(2)
+  await expect(page.locator('.task-card-relations')).toContainText('关系见左侧图')
+  await expect(page.locator('.task-card-section-head')).toHaveCount(4)
+  for (const selector of ['.inspector-overview', '.inspector-relations', '.inspector-more-menu', '.inspector-lifecycle']) {
+    await expect(page.locator(selector)).toHaveCount(0)
+  }
+  await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
+
+  await page.locator('.task-card-more').click()
+  await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'true')
+  for (const selector of ['.inspector-overview', '.inspector-relations', '.inspector-more-menu', '.inspector-lifecycle']) {
+    await expect(page.locator(selector)).toHaveCount(1)
+  }
+  expect(pageErrors).toEqual([])
+})
+
+test('edits the hero description inline through the real command path', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  const updated = structuredClone(populatedExecutionSnapshot)
+  updated.revision = 43
+  updated.tasks = updated.tasks.map((candidate) => candidate.id === 'layout-goal'
+    ? { ...candidate, description: '真实浏览器内联描述' }
+    : candidate)
+  await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  await page.route('**/api/commands', async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      operations: [{ type: 'task.update', taskId: 'layout-goal', patch: { description: '真实浏览器内联描述' } }],
+    })
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        result: { revision: 43, changeSetId: 'e2e-card-description', changedTaskIds: ['layout-goal'] },
+        snapshot: updated,
+      }),
+    })
+  })
+
+  await page.getByRole('button', { name: /编辑描述/ }).click()
+  const editor = page.getByLabel('任务描述')
+  await expect(editor).toBeVisible()
+  await editor.fill('真实浏览器内联描述')
+  const saved = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+  await page.getByRole('button', { name: '保存描述' }).click()
+  expect((await saved).ok()).toBe(true)
+  await expect(page.getByRole('button', { name: /编辑描述：真实浏览器内联描述/ })).toBeVisible()
+  expect(pageErrors).toEqual([])
+})
+
 test('toggles a graph node off, closes on Escape and click-away, and clears the highlight', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
@@ -405,9 +462,20 @@ test('toggles a graph node off, closes on Escape and click-away, and clears the 
   await node.click()
   await expect(node).toHaveClass(/is-selected/)
   expect(new URL(page.url()).searchParams.get('selected')).toBe('layout-task-1')
+  await expect(page.locator('.task-card')).toBeVisible()
+  await expect(page.locator('.task-card-hero')).toContainText('接口 01：实现批量查询')
   await node.click()
   await expect(node).not.toHaveClass(/is-selected/)
   expect(new URL(page.url()).searchParams.get('selected')).toBeNull()
+  await expect(page.locator('.task-card')).toHaveCount(0)
+
+  const otherNode = page.locator('[data-graph-node="layout-task-2"]')
+  await otherNode.click()
+  await expect(page.locator('.task-card')).toBeVisible()
+  await expect(page.locator('.task-card-hero')).toContainText('接口 02：实现批量查询')
+  await node.click()
+  await expect(page.locator('.task-card')).toBeVisible()
+  await expect(page.locator('.task-card-hero')).toContainText('接口 01：实现批量查询')
 
   await page.goto('/?selected=layout-task-1&inspector=1')
   await expect(page.locator('.task-card')).toBeVisible()
@@ -418,6 +486,12 @@ test('toggles a graph node off, closes on Escape and click-away, and clears the 
   await page.goto('/?selected=layout-task-1&inspector=1')
   await expect(page.locator('.task-card')).toBeVisible()
   await page.locator('.view-kicker').click()
+  await expect(page.locator('.task-card')).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.get('selected')).toBeNull()
+
+  await page.goto('/?selected=layout-task-1&inspector=1')
+  await expect(page.locator('.task-card')).toBeVisible()
+  await page.getByRole('button', { name: '甘特图', exact: true }).click()
   await expect(page.locator('.task-card')).toHaveCount(0)
   expect(new URL(page.url()).searchParams.get('selected')).toBeNull()
   expect(pageErrors).toEqual([])

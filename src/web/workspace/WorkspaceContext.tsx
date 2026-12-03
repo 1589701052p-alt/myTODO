@@ -432,8 +432,8 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
   const selectTask = useCallback((taskId: string | null, options: SelectTaskOptions = {}) => {
     const selectedTask = taskId?.trim() || null
     updateState((current) => {
-      // A graph node only traces selection; an already-open floating card stays open and
-      // simply switches its content when a different task is selected.
+      // A graph/row click opens the floating card; options.inspector false preserves
+      // the current inspector only for selection-only flows.
       const inspector = selectedTask !== null
         && (options.inspector === false ? current.inspector : options.inspector ?? true)
       return {

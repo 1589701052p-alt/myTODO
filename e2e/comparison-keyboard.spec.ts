@@ -731,10 +731,7 @@ test('guards a dirty Inspector across real Back cancellation and a later accepte
   await page.getByLabel('任务标题').fill('MR !101：批量查询接口：Back 完整草稿')
 
   await page.goBack()
-  await page.waitForFunction(({ original, editor }) => {
-    const calls = (window as unknown as { historyConfirmCalls: string[] }).historyConfirmCalls.length
-    return (calls > 0 && window.location.href === editor) || (calls === 0 && window.location.href === original)
-  }, { original: originalUrl, editor: editorUrl })
+  await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(1)
   const canceled = await historyDirtyState(page)
   console.log('dirty-back-canceled:', JSON.stringify(canceled))
   await testInfo.attach('dirty-back-canceled', { body: JSON.stringify(canceled, null, 2), contentType: 'application/json' })
@@ -789,10 +786,7 @@ test('guards a dirty Inspector across real Forward cancellation and acceptance i
   await page.getByLabel('任务标题').fill('MR !101：批量查询接口：Forward 完整草稿')
 
   await page.goForward()
-  await page.waitForFunction(({ first, forward }) => {
-    const calls = (window as unknown as { historyConfirmCalls: string[] }).historyConfirmCalls.length
-    return (calls > 0 && window.location.href === first) || (calls === 0 && window.location.href === forward)
-  }, { first: firstEditorUrl, forward: forwardUrl })
+  await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(1)
   const canceled = await historyDirtyState(page)
   console.log('dirty-forward-canceled:', JSON.stringify(canceled))
   await testInfo.attach('dirty-forward-canceled', { body: JSON.stringify(canceled, null, 2), contentType: 'application/json' })

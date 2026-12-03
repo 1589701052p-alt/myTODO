@@ -66,6 +66,69 @@ async function measureInspector(page: Page) {
   })
 }
 
+async function measureCardGeometry(page: Page) {
+  return page.evaluate(() => {
+    const header = document.querySelector<HTMLElement>('.app-header')!
+    const headerBounds = header.getBoundingClientRect()
+    const card = document.querySelector<HTMLElement>('.task-card')!
+    const bounds = card.getBoundingClientRect()
+    const cardStyle = getComputedStyle(card)
+    const sections = document.querySelector<HTMLElement>('.task-card-sections')!
+    const sectionsStyle = getComputedStyle(sections)
+    const content = document.querySelector<HTMLElement>('.inspector-content')!
+    return {
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      headerBottom: headerBounds.bottom,
+      headerHeight: headerBounds.height,
+      cardTop: bounds.top,
+      cardRight: bounds.right,
+      cardBottom: bounds.bottom,
+      cardWidth: bounds.width,
+      cardClassName: card.className,
+      cardComputedWidth: Number.parseFloat(cardStyle.width),
+      cardHeight: bounds.height,
+      cardMaxHeight: Number.parseFloat(cardStyle.maxHeight),
+      cardOverflowY: cardStyle.overflowY,
+      cardClientHeight: card.clientHeight,
+      cardScrollHeight: card.scrollHeight,
+      sectionsMaxHeight: sectionsStyle.maxHeight,
+      sectionsOverflowY: sectionsStyle.overflowY,
+      sectionsClientHeight: sections.clientHeight,
+      sectionsScrollHeight: sections.scrollHeight,
+      contentOverflowY: getComputedStyle(content).overflowY,
+      rootWidth: document.documentElement.scrollWidth,
+      bodyWidth: document.body.scrollWidth,
+      dockCount: document.querySelectorAll('.task-inspector-desktop-dock').length,
+    }
+  })
+}
+
+async function measureExpandedReadability(page: Page) {
+  return page.evaluate(() => {
+    const card = document.querySelector<HTMLElement>('.task-card')!
+    const cardWidth = card.getBoundingClientRect().width
+    const fact = document.querySelector<HTMLElement>('.card-fact-entry')!
+    const factStyle = getComputedStyle(fact)
+    const factList = document.querySelector<HTMLElement>('.card-fact-list')!
+    const stepRow = document.querySelector<HTMLElement>('.card-step-reorder-row')!
+    const stepBounds = stepRow.getBoundingClientRect()
+    const actions = stepRow.querySelector<HTMLElement>('.goal-children-actions')!
+    const actionsBounds = actions.getBoundingClientRect()
+    const composer = document.querySelector<HTMLElement>('form.card-composer')!
+    const composerBounds = composer.getBoundingClientRect()
+    return {
+      cardWidth,
+      factFontSize: Number.parseFloat(factStyle.fontSize),
+      factLineHeight: Number.parseFloat(factStyle.lineHeight) / Number.parseFloat(factStyle.fontSize),
+      factRowGap: Number.parseFloat(getComputedStyle(factList).rowGap),
+      stepRowWidth: stepBounds.width,
+      actionsAtRight: actionsBounds.right >= stepBounds.right - 4
+        && actionsBounds.left > stepBounds.left + stepBounds.width / 2,
+      composerWidth: composerBounds.width,
+    }
+  })
+}
+
 async function measureGlobalFilterLayout(page: Page) {
   return page.evaluate(() => {
     const measure = (selector: string) => {
@@ -289,26 +352,27 @@ for (const scenario of [
     page.on('pageerror', (error) => pageErrors.push(error.message))
     await openWorkspace(page, 1100, 900, `/?view=${scenario.slug}&selected=layout-task-1&inspector=1`)
     await expect(page.locator('.task-card')).toBeVisible()
-    await page.locator('.task-card-section-head').first().click()
-    await expect(page.locator('.task-card-section-head').first()).toHaveAttribute('aria-expanded', 'true')
+    const heads = page.locator('.task-card-section-head')
+    const headCount = await heads.count()
+    for (let index = 0; index < headCount; index += 1) await heads.nth(index).click()
     await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
-    // The legacy reading panels are intentionally behind ⋯; reveal them for the scroll-capability pin.
+    // The legacy reading panels are intentionally behind ⋯; reveal them for the viewport-cap scroll pin.
     await openCardMenu(page)
 
     const measurements = await measureInspector(page)
-    const scrolling = await page.locator('.inspector-content').evaluate((content) => {
-      const maximum = content.scrollHeight - content.clientHeight
-      content.scrollTop = content.scrollHeight
+    const scrolling = await page.locator('.task-card').evaluate((card) => {
+      const maximum = card.scrollHeight - card.clientHeight
+      card.scrollTop = card.scrollHeight
       return {
-        clientHeight: content.clientHeight,
-        scrollHeight: content.scrollHeight,
+        clientHeight: card.clientHeight,
+        scrollHeight: card.scrollHeight,
         maximum,
-        reachedScrollTop: content.scrollTop,
+        reachedScrollTop: card.scrollTop,
       }
     })
     await attachMeasurements(testInfo, `${scenario.slug}-default-inspector-measurements`, { ...measurements, scrolling })
     if (scenario.slug === 'workspace') {
-      await page.locator('.inspector-content').evaluate((content) => { content.scrollTop = 0 })
+      await page.locator('.task-card').evaluate((card) => { card.scrollTop = 0 })
       // The card overlays the right edge of the full-width workspace; dismiss it before
       // measuring pointer operability of the global filters underneath.
       await page.getByRole('button', { name: '关闭任务检查器' }).click()
@@ -347,7 +411,7 @@ for (const scenario of [
   })
 }
 
-test('floats the hero card over a full-width workspace with collapsed sections', async ({ page }, testInfo) => {
+test('positions the hero card below the header and widens on section expand', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
@@ -363,42 +427,47 @@ test('floats the hero card over a full-width workspace with collapsed sections',
   for (const index of [0, 1, 2, 3]) {
     await expect(heads.nth(index)).toHaveAttribute('aria-expanded', 'false')
   }
+  const collapsed = await measureCardGeometry(page)
+  await attachMeasurements(testInfo, 'collapsed-card-geometry', collapsed)
+
   await heads.first().click()
   await expect(heads.first()).toHaveAttribute('aria-expanded', 'true')
   await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
-
-  const geometry = await page.evaluate(() => {
-    const layout = document.querySelector<HTMLElement>('.workspace-layout')!
-    const primary = document.querySelector<HTMLElement>('.workspace-primary')!
-    const card = document.querySelector<HTMLElement>('.task-card')!
-    const layoutBounds = layout.getBoundingClientRect()
-    const primaryBounds = primary.getBoundingClientRect()
-    const cardBounds = card.getBoundingClientRect()
-    return {
-      layoutWidth: layoutBounds.width,
-      primaryWidth: primaryBounds.width,
-      cardWidth: cardBounds.width,
-      cardRight: cardBounds.right,
-      cardBottom: cardBounds.bottom,
-      rootWidth: document.documentElement.scrollWidth,
-      bodyWidth: document.body.scrollWidth,
-      dockCount: document.querySelectorAll('.task-inspector-desktop-dock').length,
-    }
-  })
-  await attachMeasurements(testInfo, 'floating-card-geometry', geometry)
-  expect(geometry.primaryWidth).toBeGreaterThanOrEqual(geometry.layoutWidth - 1)
-  expect(geometry.cardWidth).toBeGreaterThanOrEqual(380)
-  expect(geometry.cardWidth).toBeLessThanOrEqual(420)
-  expect(geometry.cardRight).toBeLessThanOrEqual(1440)
-  expect(geometry.cardBottom).toBeLessThanOrEqual(900)
-  expect(geometry.rootWidth).toBeLessThanOrEqual(1440)
-  expect(geometry.bodyWidth).toBeLessThanOrEqual(1440)
-  expect(geometry.dockCount).toBe(0)
+  await expect(page.locator('.task-card')).toHaveClass(/is-expanded/)
+  const expanded = await measureCardGeometry(page)
+  await attachMeasurements(testInfo, 'expanded-card-geometry', expanded)
   await page.screenshot({ path: testInfo.outputPath('floating-card-desktop-1440x900.png') })
+
+  for (const geometry of [collapsed, expanded]) {
+    expect.soft(geometry.cardTop).toBeGreaterThanOrEqual(geometry.headerBottom + 16)
+    expect.soft(geometry.cardTop).toBeLessThanOrEqual(geometry.headerBottom + 28)
+    expect.soft(1440 - geometry.cardRight).toBeGreaterThanOrEqual(20)
+    expect.soft(1440 - geometry.cardRight).toBeLessThanOrEqual(28)
+    expect.soft(geometry.cardBottom).toBeLessThanOrEqual(876)
+    expect.soft(geometry.cardMaxHeight).toBeGreaterThan(650)
+    expect.soft(geometry.cardTop + geometry.cardMaxHeight).toBeGreaterThan(870)
+    expect.soft(geometry.cardTop + geometry.cardMaxHeight).toBeLessThanOrEqual(880)
+    expect.soft(geometry.cardHeight).toBeLessThanOrEqual(geometry.cardMaxHeight + 2)
+    expect.soft(geometry.cardOverflowY).toBe('auto')
+    expect.soft(geometry.contentOverflowY).toBe('visible')
+    expect.soft(geometry.sectionsMaxHeight).toBe('none')
+    expect.soft(geometry.sectionsOverflowY).toBe('visible')
+    expect.soft(geometry.sectionsScrollHeight).toBeLessThanOrEqual(geometry.sectionsClientHeight + 2)
+    expect.soft(geometry.rootWidth).toBeLessThanOrEqual(1440)
+    expect.soft(geometry.bodyWidth).toBeLessThanOrEqual(1440)
+    expect.soft(geometry.dockCount).toBe(0)
+  }
+  expect(collapsed.cardWidth).toBeGreaterThanOrEqual(500)
+  expect(collapsed.cardWidth).toBeLessThanOrEqual(540)
+  expect(expanded.cardWidth).toBeGreaterThanOrEqual(600)
+  expect(expanded.cardWidth).toBeLessThanOrEqual(640)
+  expect(expanded.cardWidth).toBeGreaterThan(collapsed.cardWidth + 60)
+  expect(expanded.cardHeight).toBeGreaterThan(collapsed.cardHeight + 80)
+  expect(await page.locator('.task-card').getAttribute('class')).toContain('is-expanded')
   expect(pageErrors).toEqual([])
 })
 
-test('keeps real card content read-first, placeholder-free and bounded with internal scroll', async ({ page }, testInfo) => {
+test('keeps real card content read-first and grows to readable width before viewport-cap scrolling', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
@@ -413,40 +482,64 @@ test('keeps real card content read-first, placeholder-free and bounded with inte
   await expect(card.locator('.task-card-due')).toHaveCount(0)
   await expect(card.locator('.task-card-next-chip')).toBeVisible()
 
+  const collapsed = await measureCardGeometry(page)
   const heads = card.locator('.task-card-section-head')
   await heads.first().click()
   await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
   await expect(page.getByText('流水线完成').first()).toBeVisible()
   await expect(page.getByLabel('记进展')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '记进展' })).toBeVisible()
+  await expect(card).toHaveClass(/is-expanded/)
+  const firstExpanded = await measureCardGeometry(page)
+  await attachMeasurements(testInfo, 'grow-on-expand', { collapsed, firstExpanded })
+  expect(firstExpanded.cardWidth).toBeGreaterThanOrEqual(600)
+  expect(firstExpanded.cardWidth).toBeLessThanOrEqual(640)
+  expect(firstExpanded.cardHeight).toBeGreaterThan(collapsed.cardHeight + 80)
+  expect(firstExpanded.cardHeight).toBeGreaterThan(520)
+  expect(firstExpanded.cardBottom).toBeLessThanOrEqual(876)
+  expect(firstExpanded.sectionsMaxHeight).toBe('none')
+  expect(firstExpanded.sectionsOverflowY).toBe('visible')
+  const firstAtViewportCap = firstExpanded.cardHeight >= firstExpanded.cardMaxHeight - 2
+  if (firstAtViewportCap) expect(firstExpanded.cardScrollHeight).toBeGreaterThan(firstExpanded.cardClientHeight)
+  else expect(firstExpanded.cardScrollHeight).toBeLessThanOrEqual(firstExpanded.cardClientHeight + 2)
+
   for (const index of [1, 2, 3]) await heads.nth(index).click()
   await page.getByRole('button', { name: '记进展' }).click()
   await expect(page.getByLabel('记进展')).toBeVisible()
+  await page.getByRole('button', { name: '调整顺序' }).click()
+  await expect(page.locator('.card-step-reorder-row').first()).toBeVisible()
+  const readability = await measureExpandedReadability(page)
+  await attachMeasurements(testInfo, 'expanded-card-readability', readability)
+  expect(readability.factFontSize).toBeGreaterThanOrEqual(13)
+  expect(readability.factLineHeight).toBeGreaterThanOrEqual(1.45)
+  expect(readability.factLineHeight).toBeLessThanOrEqual(1.65)
+  expect(readability.factRowGap).toBeGreaterThanOrEqual(8)
+  expect(readability.stepRowWidth).toBeGreaterThanOrEqual(readability.cardWidth - 44)
+  expect(readability.actionsAtRight).toBe(true)
+  expect(readability.composerWidth).toBeGreaterThanOrEqual(readability.cardWidth - 4)
 
-  const geometry = await page.evaluate(() => {
-    const cardElement = document.querySelector<HTMLElement>('.task-card')!
-    const sections = document.querySelector<HTMLElement>('.task-card-sections')!
-    const bounds = cardElement.getBoundingClientRect()
-    const style = getComputedStyle(sections)
-    return {
-      cardWidth: bounds.width,
-      cardHeight: bounds.height,
-      cardBottom: bounds.bottom,
-      sectionsMaxHeight: Number.parseFloat(style.maxHeight),
-      sectionsOverflowY: style.overflowY,
-      sectionsClientHeight: sections.clientHeight,
-      sectionsScrollHeight: sections.scrollHeight,
-    }
+  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(axe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
+
+  await openCardMenu(page)
+  await page.setViewportSize({ width: 1440, height: 620 })
+  const capped = await measureCardGeometry(page)
+  const scrolling = await card.evaluate((element) => {
+    const maximum = element.scrollHeight - element.clientHeight
+    element.scrollTop = element.scrollHeight
+    return { clientHeight: element.clientHeight, scrollHeight: element.scrollHeight, maximum, reachedScrollTop: element.scrollTop }
   })
-  await attachMeasurements(testInfo, 'read-first-bounded-card', geometry)
-  expect(geometry.cardWidth).toBeGreaterThanOrEqual(380)
-  expect(geometry.cardWidth).toBeLessThanOrEqual(420)
-  expect(geometry.cardHeight).toBeLessThanOrEqual(520)
-  expect(geometry.cardBottom).toBeLessThanOrEqual(900)
-  expect(geometry.sectionsMaxHeight).toBeGreaterThan(0)
-  expect(geometry.sectionsOverflowY).toBe('auto')
-  expect(geometry.sectionsScrollHeight).toBeGreaterThan(geometry.sectionsClientHeight)
-  await page.screenshot({ path: testInfo.outputPath('read-first-bounded-card-1440x900.png') })
+  await attachMeasurements(testInfo, 'viewport-cap-card-scroll', { ...capped, scrolling })
+  expect(capped.cardTop).toBeGreaterThanOrEqual(capped.headerBottom + 16)
+  expect(capped.cardHeight).toBeGreaterThanOrEqual(capped.cardMaxHeight - 2)
+  expect(capped.cardBottom).toBeLessThanOrEqual(600)
+  expect(capped.cardTop + capped.cardMaxHeight).toBeLessThanOrEqual(600)
+  expect(capped.cardOverflowY).toBe('auto')
+  expect(capped.sectionsMaxHeight).toBe('none')
+  expect(capped.sectionsOverflowY).toBe('visible')
+  expect(scrolling.maximum).toBeGreaterThan(0)
+  expect(scrolling.reachedScrollTop).toBe(scrolling.maximum)
+  await page.screenshot({ path: testInfo.outputPath('read-first-grown-card-1440x900.png') })
   expect(pageErrors).toEqual([])
 })
 

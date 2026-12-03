@@ -274,6 +274,64 @@ describe('floating task card shell', () => {
     expect(onSelectTask).toHaveBeenCalledWith('child')
   })
 
+  it('marks the card expanded while any card section is open and clears it when all sections close', () => {
+    renderInspector({ openMenu: false })
+    const card = document.querySelector<HTMLElement>('.task-card')!
+    const heads = Array.from(document.querySelectorAll<HTMLButtonElement>('.task-card-section-head'))
+    expect(card).not.toHaveClass('is-expanded')
+
+    fireEvent.click(heads[0])
+    expect(card).toHaveClass('is-expanded')
+    fireEvent.click(heads[1])
+    expect(card).toHaveClass('is-expanded')
+
+    fireEvent.click(heads[0])
+    fireEvent.click(heads[1])
+    expect(card).not.toHaveClass('is-expanded')
+  })
+
+  it('renders human stage labels instead of raw workflow ids in read-first activity entries', async () => {
+    const user = userEvent.setup()
+    const snapshot = richFixture().snapshot
+    snapshot.progressEntries = [entry({ id: 'acceptance-activity', observedStageId: 'acceptance', summary: '验收记录' })]
+    renderInspector({ snapshot, openMenu: false })
+    await user.click(cardSectionHead('修改历史'))
+    const activity = screen.getByRole('region', { name: '实际任务活动' })
+    expect(within(activity).getByText('观察阶段：待验收')).toBeVisible()
+    expect(activity.textContent).not.toContain('acceptance')
+  })
+
+  it('keeps a dirty inline composer draft through section collapse and edit toggle', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    renderInspector({ openMenu: false, onClose })
+    await revealCardComposer(user, '进展与验收', '记进展')
+    const note = screen.getByLabelText('记进展')
+    await user.type(note, '未保存的进展草稿')
+
+    const head = cardSectionHead('进展与验收')
+    await user.click(head)
+    expect(head).toHaveAttribute('aria-expanded', 'false')
+    expect(note).not.toBeVisible()
+    expect(note).toHaveValue('未保存的进展草稿')
+    await user.click(head)
+    expect(note).toBeVisible()
+    expect(note).toHaveValue('未保存的进展草稿')
+
+    const editToggle = document.querySelector<HTMLButtonElement>('.card-section-edit-toggle')!
+    await user.click(editToggle)
+    expect(note).not.toBeVisible()
+    expect(note).toHaveValue('未保存的进展草稿')
+    await user.click(editToggle)
+    expect(note).toBeVisible()
+    expect(note).toHaveValue('未保存的进展草稿')
+
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
   it('shows real section summaries at rest and readable facts before any composer on expand', async () => {
     const user = userEvent.setup()
     renderInspector({ openMenu: false })
@@ -2095,6 +2153,22 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
       moveToStage: false,
       entry: { kind: 'human-report', summary: '失焦键盘保存', observedStageId: task!.stageId },
     }], '记进展'))
+  })
+
+  it('targets the dirty composer when two inline composers are open with Ctrl+S', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderInspector({ submitCommand, openMenu: false })
+    await revealCardComposer(user, '进展与验收', '记进展')
+    await revealCardComposer(user, '等待与阻塞', '设置等待')
+    const cleanNote = screen.getByLabelText('记进展')
+    await user.type(screen.getByLabelText('等待谁（人名）'), '王检视')
+
+    cleanNote.focus()
+    fireEvent.keyDown(cleanNote, { key: 's', ctrlKey: true })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    expect(submitCommand.mock.calls[0][1]).toBe('更新等待与跟进')
+    expect(JSON.stringify(submitCommand.mock.calls[0][0])).toContain('王检视')
   })
 
   it('reorders goal steps with arrow buttons that still emit task.move', async () => {

@@ -3,7 +3,7 @@ import type { Operation } from '../../../shared/commands'
 import { getAvailability } from '../../../shared/availability'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../../../shared/model'
 import type { ProgressSummary } from '../../../shared/progress-summary'
-import { formatAvailabilityReasons, formatLatestEvidence } from '../../view-models/task-display'
+import { formatAvailabilityReasons, formatLatestEvidence, formatTaskStage } from '../../view-models/task-display'
 import { orderedSteps } from '../../view-models/next-action'
 import { GoalChildren, StepReorderComposer } from './GoalChildren'
 import {
@@ -26,6 +26,8 @@ export interface CardSectionsProps {
   onShowHistory: () => void
   /** Aggregate dirty state of the inline forms; the card's close guard owns the confirm. */
   onDirtyChange?: (dirty: boolean) => void
+  /** Reports whether any read-first section is expanded so the card can widen. */
+  onExpandedChange?: (expanded: boolean) => void
   /** Incremented by the card after a confirmed discard so inline drafts are dropped. */
   resetKey?: number
 }
@@ -35,6 +37,7 @@ interface InlineFormProps {
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
   submitting: boolean
   onDirtyChange: (dirty: boolean) => void
+  hidden?: boolean
 }
 
 const progressKindLabels: Record<ProgressEntry['kind'], string> = {
@@ -65,7 +68,7 @@ function Fact({ label, value }: { label: string; value: ReactNode }) {
   )
 }
 
-function ProgressComposer({ task, submitCommand, submitting, onDirtyChange }: InlineFormProps) {
+function ProgressComposer({ task, submitCommand, submitting, onDirtyChange, hidden }: InlineFormProps) {
   const noteId = useId().replace(/:/g, '')
   const [note, setNote] = useState('')
   const [link, setLink] = useState('')
@@ -120,7 +123,7 @@ function ProgressComposer({ task, submitCommand, submitting, onDirtyChange }: In
   }
 
   return (
-    <form className="card-composer" noValidate onSubmit={(event) => { void save(event) }}>
+    <form className="card-composer" noValidate hidden={hidden} data-composer-dirty={dirty || undefined} onSubmit={(event) => { void save(event) }}>
       <label className="card-composer-label" htmlFor={noteId}>记进展</label>
       <textarea
         id={noteId}
@@ -155,7 +158,7 @@ function waitingBaseline(task: Task): { person: string; followUp: string } {
   }
 }
 
-function WaitingEditor({ task, submitCommand, submitting, onDirtyChange }: InlineFormProps) {
+function WaitingEditor({ task, submitCommand, submitting, onDirtyChange, hidden }: InlineFormProps) {
   const initial = waitingBaseline(task)
   const externalIdentity = JSON.stringify(task.waitingFor)
   const lastExternalIdentityRef = useRef(externalIdentity)
@@ -229,7 +232,7 @@ function WaitingEditor({ task, submitCommand, submitting, onDirtyChange }: Inlin
   }
 
   return (
-    <form className="card-composer" noValidate onSubmit={save}>
+    <form className="card-composer" noValidate hidden={hidden} data-composer-dirty={dirty || undefined} onSubmit={save}>
       <div className="card-composer-row">
         <input
           aria-label="等待谁（人名）"
@@ -335,10 +338,12 @@ function WaitingFacts({ snapshot, task, headingId }: { snapshot: WorkspaceSnapsh
 }
 
 function ActivityFacts({
+  task,
   entries,
   onShowHistory,
   headingId,
 }: {
+  task: Task
   entries: ProgressEntry[]
   onShowHistory: () => void
   headingId: string
@@ -357,7 +362,7 @@ function ActivityFacts({
               <strong>{progressKindLabels[entry.kind]}</strong>
               <span>{entry.summary}</span>
               {entry.externalRef?.label.trim() && <span>来源：{entry.externalRef.label}</span>}
-              {entry.observedStageId && <span>观察阶段：{entry.observedStageId}</span>}
+              {entry.observedStageId && <span>观察阶段：{formatTaskStage({ ...task, stageId: entry.observedStageId })}</span>}
               <time dateTime={entry.observedAt}>观察时间：{entry.observedAt}</time>
               <time dateTime={entry.createdAt}>记录时间：{entry.createdAt}</time>
               {entry.conflict && <span className="inspector-conflict">进展记录存在冲突，需人工核对</span>}
@@ -388,6 +393,7 @@ export function CardSections({
   onSelectTask,
   onShowHistory,
   onDirtyChange,
+  onExpandedChange,
   resetKey = 0,
 }: CardSectionsProps) {
   const baseId = useId().replace(/:/g, '')
@@ -410,6 +416,7 @@ export function CardSections({
     current.waiting === dirty ? current : { ...current, waiting: dirty }), [])
   const sectionsDirty = Object.values(dirtyForms).some(Boolean)
   useEffect(() => onDirtyChange?.(sectionsDirty), [sectionsDirty, onDirtyChange])
+  useEffect(() => onExpandedChange?.(openSections.size > 0), [openSections, onExpandedChange])
 
   const steps = orderedSteps(snapshot, task.id)
   const criteriaSatisfied = task.criteria.filter((criterion) => criterion.satisfied).length
@@ -439,13 +446,14 @@ export function CardSections({
       badge: progressBadge,
       facts: <ProgressFacts task={task} summary={summary} entries={entries} headingId={`${baseId}-progress-heading`} />,
       actionLabel: '记进展',
-      composer: composerOpen.progress ? (
+      composer: composerOpen.progress || dirtyForms.progress ? (
         <ProgressComposer
           key={`progress-${task.id}-${resetKey}`}
           task={task}
           submitCommand={submitCommand}
           submitting={submitting}
           onDirtyChange={reportProgress}
+          hidden={!composerOpen.progress}
         />
       ) : null,
     },
@@ -455,13 +463,14 @@ export function CardSections({
       badge: waitingBadge,
       facts: <WaitingFacts snapshot={snapshot} task={task} headingId={`${baseId}-waiting-heading`} />,
       actionLabel: '设置等待',
-      composer: composerOpen.waiting ? (
+      composer: composerOpen.waiting || dirtyForms.waiting ? (
         <WaitingEditor
           key={`waiting-${task.id}-${resetKey}`}
           task={task}
           submitCommand={submitCommand}
           submitting={submitting}
           onDirtyChange={reportWaiting}
+          hidden={!composerOpen.waiting}
         />
       ) : null,
     },
@@ -496,6 +505,7 @@ export function CardSections({
       badge: activityBadge,
       facts: (
         <ActivityFacts
+          task={task}
           entries={entries}
           onShowHistory={onShowHistory}
           headingId={`${baseId}-activity-heading`}
@@ -512,7 +522,9 @@ export function CardSections({
       else next.add(id)
       return next
     })
-    if (closing) setComposerOpen((current) => ({ ...current, [id]: false }))
+    // Report with the click so the card widens in the same render as the section body.
+    onExpandedChange?.(closing ? openSections.size > 1 : true)
+    if (closing && !dirtyForms[id]) setComposerOpen((current) => ({ ...current, [id]: false }))
   }
 
   const toggleComposer = (id: string) => setComposerOpen((current) => ({ ...current, [id]: !current[id] }))

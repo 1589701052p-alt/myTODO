@@ -88,6 +88,7 @@ export function TaskInspector({
   const [moreOpen, setMoreOpen] = useState(() => activeAction !== null)
   const [relationsOpen, setRelationsOpen] = useState(false)
   const [sectionsDirty, setSectionsDirty] = useState(false)
+  const [sectionsExpanded, setSectionsExpanded] = useState(false)
   const [discardNonce, setDiscardNonce] = useState(0)
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null)
   const [descriptionDirty, setDescriptionDirty] = useState(false)
@@ -138,6 +139,10 @@ export function TaskInspector({
 
   const registerDescriptionForm = useCallback((form: HTMLFormElement | null) => {
     descriptionFormRef.current = form
+  }, [])
+
+  const reportSectionsExpanded = useCallback((expanded: boolean) => {
+    setSectionsExpanded((current) => current === expanded ? current : expanded)
   }, [])
 
   useEffect(() => {
@@ -351,15 +356,23 @@ export function TaskInspector({
       && (activeAction || descriptionDraft !== null || sectionsDirty)) {
       event.preventDefault()
       const target = event.target instanceof Element ? event.target : null
+      const composerForms = Array.from(inspectorRef.current?.querySelectorAll<HTMLFormElement>('form.card-composer') ?? [])
       const focusedComposer = target?.closest<HTMLFormElement>('form.card-composer') ?? null
-      const firstComposer = inspectorRef.current?.querySelector<HTMLFormElement>('form.card-composer') ?? null
+      const activeElement = document.activeElement instanceof Element ? document.activeElement : null
+      const activeComposer = composerForms.find((form) => activeElement && form.contains(activeElement)) ?? focusedComposer
+      const dirtyComposers = composerForms.filter((form) => form.dataset.composerDirty === 'true')
+      const activeDirtyComposer = activeComposer && dirtyComposers.includes(activeComposer) ? activeComposer : null
+      const firstOpenComposer = composerForms.find((form) => !form.hidden) ?? null
       const descriptionForm = descriptionFormRef.current
       const legacyForm = formRef.current
+      const composerFallback = sectionsDirty
+        ? activeDirtyComposer ?? dirtyComposers[0] ?? focusedComposer ?? firstOpenComposer ?? descriptionForm ?? legacyForm
+        : focusedComposer ?? descriptionForm ?? legacyForm
       const form = descriptionForm && target && descriptionForm.contains(target)
         ? descriptionForm
         : legacyForm && target && legacyForm.contains(target)
           ? legacyForm
-          : focusedComposer ?? (sectionsDirty ? firstComposer : descriptionForm ?? legacyForm)
+          : composerFallback
       if (!form) return
       if (typeof form.requestSubmit === 'function') form.requestSubmit()
       else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
@@ -390,7 +403,7 @@ export function TaskInspector({
   const inspector = (
     <aside
       ref={inspectorRef}
-      className={`task-inspector task-card${mobile ? ' is-mobile' : ''}${activeAction ? ' has-active-action' : ''}`}
+      className={`task-inspector task-card${mobile ? ' is-mobile' : ''}${activeAction ? ' has-active-action' : ''}${sectionsExpanded ? ' is-expanded' : ''}`}
       role={mobile ? 'dialog' : undefined}
       aria-modal={mobile ? 'true' : undefined}
       inert={obscured ? true : undefined}
@@ -556,6 +569,7 @@ export function TaskInspector({
               onSelectTask={onSelectTask}
               onShowHistory={onShowHistory}
               onDirtyChange={setSectionsDirty}
+              onExpandedChange={reportSectionsExpanded}
               resetKey={discardNonce}
             />
             {moreOpen && relationsOpen && !activeAction && (

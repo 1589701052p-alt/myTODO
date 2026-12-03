@@ -96,6 +96,7 @@ describe('responsive accessibility and Inspector containment', () => {
     expect(close).toHaveFocus()
 
     const controls = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')]
+      .filter((control) => !control.closest('[hidden], [inert]'))
     const first = controls[0]
     const last = controls.at(-1)!
     last.focus()

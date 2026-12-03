@@ -25,6 +25,8 @@ export interface DependencyGraphProps {
   /** Null is an explicit controlled clear; undefined allows local fallback. */
   selectedTaskId?: string | null
   onSelectTask?: (taskId: string) => void
+  /** Re-clicking the selected node toggles selection off; null clears the shared highlight. */
+  onDeselectTask?: () => void
   onEditTask?: (taskId: string) => void
   revealRequest?: { taskId: string; nonce: number }
   onRevealComplete?: () => void
@@ -74,6 +76,7 @@ export function DependencyGraph({
   model,
   selectedTaskId,
   onSelectTask,
+  onDeselectTask,
   onEditTask,
   revealRequest,
   onRevealComplete,
@@ -175,11 +178,16 @@ export function DependencyGraph({
     saveDependencyGraphScene({ scale, pan })
   }, [pan, scale])
 
-  const select = useCallback((taskId: string) => {
+  const select = useCallback((taskId: string, allowDeselect = true) => {
     setRevealedTaskId(null)
+    if (allowDeselect && taskId === effectiveSelected) {
+      if (selectedTaskId === undefined) setLocalSelected(null)
+      onDeselectTask?.()
+      return
+    }
     if (selectedTaskId === undefined) setLocalSelected(taskId)
     onSelectTask?.(taskId)
-  }, [onSelectTask, selectedTaskId])
+  }, [effectiveSelected, onDeselectTask, onSelectTask, selectedTaskId])
 
   const zoom = (factor: number) => setScale((current) => clampScale(current * factor))
   const reset = () => {
@@ -393,7 +401,7 @@ export function DependencyGraph({
                     if (event.key === 'Enter') {
                       event.preventDefault()
                       event.stopPropagation()
-                      select(node.taskId)
+                      select(node.taskId, false)
                       onEditTask?.(node.taskId)
                     } else if (event.key === ' ') {
                       event.preventDefault()

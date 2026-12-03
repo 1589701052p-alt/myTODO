@@ -149,6 +149,8 @@ export function WorkspaceView({
     })
   }, [getNavigationSequence])
 
+  const deselectNode = useCallback(() => selectTask(null), [selectTask])
+
   const selectNode = useCallback((taskId: string) => {
     if (onSelectTask) onSelectTask(taskId)
     else selectTask(taskId, { inspector: false })
@@ -182,6 +184,7 @@ export function WorkspaceView({
           model={model}
           selectedTaskId={selectedId}
           onSelectTask={handleGraphSelect}
+          onDeselectTask={deselectNode}
           onEditTask={openNode}
           onClearFilters={onClearFilters}
           revealRequest={revealRequest}

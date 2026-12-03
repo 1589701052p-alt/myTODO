@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import type { Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
 export const workbenchBaseUrl = 'http://127.0.0.1:3210'
 export const e2eDatabasePath = resolve('data', 'workbench.e2e.db')
@@ -11,6 +11,24 @@ export async function revealWorkspaceList(page: Page): Promise<void> {
   }))
 }
 
+export async function openCardAction(page: Page, name: string): Promise<void> {
+  const button = page.getByRole('button', { name, exact: true })
+  // Deep-linked forms auto-open the ⋯ menu; tolerate the React effect landing one frame later.
+  await expect.poll(async () => {
+    if (await button.count() > 0) return 'ready'
+    const more = page.locator('.task-card-more')
+    if (await more.getAttribute('aria-expanded') !== 'true') await more.click()
+    return 'pending'
+  }, { timeout: 5000 }).toBe('ready')
+  await button.click()
+}
+
+export async function dismissFloatingCard(page: Page): Promise<void> {
+  if (await page.locator('.task-card').count() === 0) return
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.task-card')).toHaveCount(0)
+}
+
 export async function openConciseInspector(page: Page, title: string): Promise<void> {
   const row = page.getByRole('article', { name: `简洁项：${title}` })
   await row.focus()
@@ -20,7 +38,6 @@ export async function openConciseInspector(page: Page, title: string): Promise<v
 
 export async function openConciseEditor(page: Page, title: string): Promise<void> {
   await openConciseInspector(page, title)
-  const edit = page.getByRole('button', { name: '编辑详情' })
-  if (await edit.getAttribute('aria-pressed') !== 'true') await edit.click()
+  if (await page.getByLabel('任务标题').count() === 0) await openCardAction(page, '编辑详情')
   await page.getByLabel('任务标题').focus()
 }

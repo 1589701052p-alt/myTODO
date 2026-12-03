@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { openConciseInspector, revealWorkspaceList } from './fixtures'
+import { openCardAction, openConciseInspector, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
 async function openWorkspace(
@@ -127,7 +127,7 @@ async function expectUsableGlobalFilters(page: Page) {
   return layout
 }
 
-test('docks a populated desktop inspector beside concise rows with an active progress form', async ({ page }, testInfo) => {
+test('floats a populated desktop card over concise rows with an active progress form', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1440, 900)
@@ -135,7 +135,7 @@ test('docks a populated desktop inspector beside concise rows with an active pro
 
   const title = '接口 01：实现批量查询'
   await openConciseInspector(page, title)
-  await page.getByRole('button', { name: '记录进展', exact: true }).click()
+  await openCardAction(page, '记录进展')
   await expect(page.getByRole('complementary', { name: `任务检查器：${title}` })).toBeVisible()
   await expect(page.getByLabel('汇报说明')).toBeVisible()
   await expect(page.locator('.concise-row[data-task-id="layout-task-1"]')).toBeVisible()
@@ -163,7 +163,7 @@ test('uses a genuinely full-screen mobile evidence inspector and returns to the 
   const origin = page.getByRole('article', { name: `简洁项：${title}` })
   await openConciseInspector(page, title)
   await expect(page.getByRole('dialog', { name: `任务检查器：${title}` })).toBeVisible()
-  await page.getByRole('button', { name: '添加证据', exact: true }).click()
+  await openCardAction(page, '添加证据')
   await expect(page.getByLabel('证据来源')).toBeVisible()
 
   const measurements = await measureInspector(page)
@@ -186,14 +186,14 @@ test('uses a genuinely full-screen mobile evidence inspector and returns to the 
   expect(pageErrors).toEqual([])
 })
 
-test('keeps the narrow desktop dock boundary free of root and body overflow', async ({ page }) => {
+test('keeps the floating card boundary free of root and body overflow', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1100, 900)
   await revealWorkspaceList(page)
   const title = '接口 01：实现批量查询'
   await openConciseInspector(page, title)
-  await page.getByRole('button', { name: '记录进展', exact: true }).click()
+  await openCardAction(page, '记录进展')
   await expect(page.getByLabel('汇报说明')).toBeVisible()
 
   const measurements = await measureInspector(page)
@@ -288,6 +288,9 @@ for (const scenario of [
     const pageErrors: string[] = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
     await openWorkspace(page, 1100, 900, `/?view=${scenario.slug}&selected=layout-task-1&inspector=1`)
+    await expect(page.locator('.task-card')).toBeVisible()
+    await page.locator('.task-card-section-head').first().click()
+    await expect(page.locator('.task-card-section-head').first()).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
 
     const measurements = await measureInspector(page)
@@ -304,6 +307,10 @@ for (const scenario of [
     await attachMeasurements(testInfo, `${scenario.slug}-default-inspector-measurements`, { ...measurements, scrolling })
     if (scenario.slug === 'workspace') {
       await page.locator('.inspector-content').evaluate((content) => { content.scrollTop = 0 })
+      // The card overlays the right edge of the full-width workspace; dismiss it before
+      // measuring pointer operability of the global filters underneath.
+      await page.getByRole('button', { name: '关闭任务检查器' }).click()
+      await expect(page.locator('.task-card')).toHaveCount(0)
       const globalFilters = await measureGlobalFilterLayout(page)
       await attachMeasurements(testInfo, 'workspace-docked-filter-layout-1100', globalFilters)
       await page.screenshot({ path: testInfo.outputPath('inspector-workspace-default-1100x900.png') })
@@ -337,6 +344,84 @@ for (const scenario of [
     expect(pageErrors).toEqual([])
   })
 }
+
+test('floats the hero card over a full-width workspace with collapsed sections', async ({ page }, testInfo) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  await expect(page.locator('.task-card')).toBeVisible()
+  await expect(page.locator('.task-card-hero .task-card-status-dot')).toBeAttached()
+  await expect(page.locator('.task-card-hero .task-card-title')).toBeVisible()
+  await expect(page.locator('.task-card-hero .task-card-next')).toBeVisible()
+  await expect(page.locator('.task-card-actions .task-card-primary')).toBeVisible()
+  await expect(page.locator('.task-card-actions .task-card-more')).toBeVisible()
+
+  const heads = page.locator('.task-card-section-head')
+  await expect(heads).toHaveCount(4)
+  for (const index of [0, 1, 2, 3]) {
+    await expect(heads.nth(index)).toHaveAttribute('aria-expanded', 'false')
+  }
+  await heads.first().click()
+  await expect(heads.first()).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
+
+  const geometry = await page.evaluate(() => {
+    const layout = document.querySelector<HTMLElement>('.workspace-layout')!
+    const primary = document.querySelector<HTMLElement>('.workspace-primary')!
+    const card = document.querySelector<HTMLElement>('.task-card')!
+    const layoutBounds = layout.getBoundingClientRect()
+    const primaryBounds = primary.getBoundingClientRect()
+    const cardBounds = card.getBoundingClientRect()
+    return {
+      layoutWidth: layoutBounds.width,
+      primaryWidth: primaryBounds.width,
+      cardWidth: cardBounds.width,
+      cardRight: cardBounds.right,
+      cardBottom: cardBounds.bottom,
+      rootWidth: document.documentElement.scrollWidth,
+      bodyWidth: document.body.scrollWidth,
+      dockCount: document.querySelectorAll('.task-inspector-desktop-dock').length,
+    }
+  })
+  await attachMeasurements(testInfo, 'floating-card-geometry', geometry)
+  expect(geometry.primaryWidth).toBeGreaterThanOrEqual(geometry.layoutWidth - 1)
+  expect(geometry.cardWidth).toBeGreaterThanOrEqual(380)
+  expect(geometry.cardWidth).toBeLessThanOrEqual(420)
+  expect(geometry.cardRight).toBeLessThanOrEqual(1440)
+  expect(geometry.cardBottom).toBeLessThanOrEqual(900)
+  expect(geometry.rootWidth).toBeLessThanOrEqual(1440)
+  expect(geometry.bodyWidth).toBeLessThanOrEqual(1440)
+  expect(geometry.dockCount).toBe(0)
+  await page.screenshot({ path: testInfo.outputPath('floating-card-desktop-1440x900.png') })
+  expect(pageErrors).toEqual([])
+})
+
+test('toggles a graph node off, closes on Escape and click-away, and clears the highlight', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openWorkspace(page, 1440, 900)
+
+  const node = page.locator('[data-graph-node="layout-task-1"]')
+  await node.click()
+  await expect(node).toHaveClass(/is-selected/)
+  expect(new URL(page.url()).searchParams.get('selected')).toBe('layout-task-1')
+  await node.click()
+  await expect(node).not.toHaveClass(/is-selected/)
+  expect(new URL(page.url()).searchParams.get('selected')).toBeNull()
+
+  await page.goto('/?selected=layout-task-1&inspector=1')
+  await expect(page.locator('.task-card')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.task-card')).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.get('selected')).toBeNull()
+
+  await page.goto('/?selected=layout-task-1&inspector=1')
+  await expect(page.locator('.task-card')).toBeVisible()
+  await page.locator('.view-kicker').click()
+  await expect(page.locator('.task-card')).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.get('selected')).toBeNull()
+  expect(pageErrors).toEqual([])
+})
 
 test('restores every URL-selected inspector action after reload', async ({ page }) => {
   const pageErrors: string[] = []

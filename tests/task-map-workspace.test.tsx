@@ -8,6 +8,7 @@ import { executeCommand, getSnapshot } from '../src/web/api'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import { makeTask } from './factories'
+import { openCardAction } from './card-actions'
 
 vi.mock('../src/web/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/web/api')>()
@@ -165,7 +166,7 @@ describe('workspace graph and concise-list integration', () => {
     expect(graphNode('sibling-a')).not.toHaveClass('is-selected')
   })
 
-  it('jumps through graph relations, opens the real target, and preserves selection across converged views', async () => {
+  it('jumps through graph relations, opens the real target, and clears selection when its card closes', async () => {
     const goalA = task({ id: 'goal-a', title: '目标甲', order: 0 })
     const successor = task({ id: 'successor', parentId: goalA.id, title: '受阻接口 MR', order: 0 })
     const goalB = task({ id: 'goal-b', title: '目标乙', order: 1 })
@@ -198,8 +199,8 @@ describe('workspace graph and concise-list integration', () => {
     await user.keyboard('2')
     expect(parseWorkspaceUrl(window.location.href).view).toBe('gantt')
     await user.keyboard('1')
-    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ view: 'workspace', selectedTask: 'predecessor' })
-    expect(graphNode('predecessor')).toHaveClass('is-selected')
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ view: 'workspace', selectedTask: null })
+    expect(graphNode('predecessor')).not.toHaveClass('is-selected')
   })
 
   it('uses the existing dirty-selection guard and restores focus to the originating concise row', async () => {
@@ -226,7 +227,7 @@ describe('workspace graph and concise-list integration', () => {
     confirm.mockReturnValue(true)
     await user.click(targetRow)
     if (!screen.queryByLabelText('任务标题')) {
-      await user.click(screen.getByRole('button', { name: '编辑详情' }))
+      await openCardAction(user, '编辑详情')
     }
     expect(await screen.findByLabelText('任务标题')).toHaveValue('地图任务乙')
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))

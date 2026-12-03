@@ -3,7 +3,7 @@ import type { ChangeSet, Operation } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
 import { getAvailability } from '../src/shared/availability'
-import { e2eDatabasePath } from './fixtures'
+import { e2eDatabasePath, openCardAction } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 const parentTitle = '开发者并行工作台：鉴权、批量查询与发布验收的真实交付目标'
@@ -61,7 +61,7 @@ async function createThroughUi(page: Page, input: {
   await expect(dialog).toHaveCount(0)
 
   await page.getByRole('button', { name: '查看任务', exact: true }).click()
-  await page.getByRole('button', { name: '编辑详情', exact: true }).click()
+  await openCardAction(page, '编辑详情')
   await page.getByLabel('补充说明（可选）').fill('真实任务、依赖、证据、历史和撤销在刷新后保持一致。')
   await page.getByRole('textbox', { name: '下一行动', exact: true }).fill(input.nextAction)
   await page.getByLabel('计划开始', { exact: true }).fill(input.plannedStart)
@@ -94,7 +94,7 @@ async function reportStage(page: Page, taskId: string, stageId: string, summary:
 }
 
 async function toggleRealCheckbox(page: Page, editorLabel: string): Promise<void> {
-  await page.getByRole('button', { name: '编辑详情', exact: true }).click()
+  await openCardAction(page, '编辑详情')
   const checkbox = page.getByRole('checkbox', { name: editorLabel, exact: true })
   await checkbox.check()
   await submitActiveForm(page, '保存修改')
@@ -154,7 +154,7 @@ async function measureRealScene(page: Page): Promise<RealSceneMeasurement> {
 async function expectRealContextIdentity(page: Page, view: ConvergedView): Promise<RealSceneMeasurement> {
   await expect.poll(async () => (await measureRealScene(page)).view).toBe(view)
   const scene = await measureRealScene(page)
-  expect(scene.selected).toBe('keyboard-mr-1')
+  expect(scene.selected).toBeNull()
   expect(scene.search).toBe('MR !91')
   expect(scene.compare).toEqual(['keyboard-mr-1', 'keyboard-mr-2', 'keyboard-mr-3'])
   return scene
@@ -353,7 +353,7 @@ test.describe('real SQLite browser acceptance', () => {
     expect((await editResponse).ok()).toBe(true)
     await expect(page.locator('.inspector-action-form')).toHaveCount(0)
 
-    await page.getByRole('button', { name: '添加证据', exact: true }).click()
+    await openCardAction(page, '添加证据')
     await page.getByLabel('证据说明').fill('鉴权与批量查询回归全部通过，严格 UTC 证据可追溯')
     await page.getByLabel('证据来源').fill('CI 构建 #901（UTC 严格证据）')
     await page.getByLabel('来源类型').selectOption('ci')
@@ -365,6 +365,8 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(page.getByText('外部证据已提交，来源与观察时间已记录。')).toBeVisible()
     await page.getByRole('button', { name: '取消操作', exact: true }).click()
     await expect(page.locator('.inspector-action-form')).toHaveCount(0)
+    await page.locator('.task-card-section-head').first().click()
+    await expect(page.locator('.task-card-section-head').first()).toHaveAttribute('aria-expanded', 'true')
     const strictEvidence = evidenceResponse.snapshot.progressEntries.find((entry) => entry.summary === '鉴权与批量查询回归全部通过，严格 UTC 证据可追溯')
     expect(strictEvidence).toMatchObject({
       taskId: mr1.id, kind: 'external-evidence', observedAt: '2026-11-19T09:30:00.000Z', conflict: false,
@@ -376,7 +378,7 @@ test.describe('real SQLite browser acceptance', () => {
     await capture(page, testInfo, '06-real-inspector-strict-evidence-1440x900.png')
 
     const progressCountBeforeInvalid = (await snapshot(request)).progressEntries.length
-    await page.getByRole('button', { name: '添加证据', exact: true }).click()
+    await openCardAction(page, '添加证据')
     await page.getByLabel('证据说明').fill('无效观察时间必须被拒绝')
     await page.getByLabel('证据来源').fill('CI 无效时间')
     await page.getByLabel('证据观察时间').fill('')
@@ -493,6 +495,8 @@ test.describe('real SQLite browser acceptance', () => {
 
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
+    await page.locator('.task-card-section-head').last().click()
+    await expect(page.locator('.task-card-section-head').last()).toHaveAttribute('aria-expanded', 'true')
     await page.getByRole('button', { name: '查看完整修改历史', exact: true }).click()
     await expect(page.locator('.history-panel')).toBeVisible()
     await expect(page.locator('.history-panel')).toContainText('鉴权与批量查询回归全部通过，严格 UTC 证据可追溯')
@@ -596,7 +600,7 @@ test.describe('real SQLite browser acceptance', () => {
     expect(browserCommands.filter((operations) => operations.some((operation) => operation.type === 'task.update'))).toHaveLength(1)
     expect(taskByTitle(await snapshot(request), 'MR !911：键盘批量查询').nextAction).toBe('键盘真实 SQLite 保存后的下一行动')
 
-    for (let index = 0; index < 4; index += 1) await page.keyboard.press('Shift+Tab')
+    for (let index = 0; index < 3; index += 1) await page.keyboard.press('Shift+Tab')
     await expect(page.getByRole('button', { name: '记录进展', exact: true })).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page.getByLabel('汇报说明')).toBeFocused()

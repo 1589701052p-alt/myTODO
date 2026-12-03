@@ -1,20 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { Operation } from '../../../shared/commands'
-import { getAvailability } from '../../../shared/availability'
+import { getAvailability, type Availability } from '../../../shared/availability'
 import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
-import { formatTaskTitle } from '../../view-models/task-display'
+import { deriveNextAction } from '../../view-models/next-action'
+import { formatAvailabilityStatus, formatTaskTitle } from '../../view-models/task-display'
 import type { WorkspaceAction } from '../../workspace/types'
 import type { WorkspaceSelectionGuard } from '../../workspace/WorkspaceContext'
 import { acquireScrollLock } from '../../workspace/scroll-lock'
 import { useMediaQuery } from '../../workspace/use-media-query'
 import type { CreateRelatedTask } from './types'
-import { InspectorActivity } from './InspectorActivity'
-import { GoalChildren } from './GoalChildren'
+import { CardSections } from './CardSections'
 import { InspectorMoreMenu } from './InspectorMoreMenu'
 import { InspectorOverview } from './InspectorOverview'
-import { InspectorProgress } from './InspectorProgress'
 import { InspectorRelations } from './InspectorRelations'
 import { LifecycleActions } from './LifecycleActions'
 import { QuickActions } from './QuickActions'
@@ -37,11 +36,43 @@ export interface TaskInspectorProps {
   onRequestDelete?: (taskId: string) => void
 }
 
-const quickActions: Array<{ action: Exclude<WorkspaceAction, 'details'>; label: string }> = [
+/** Legacy action forms stay reachable until Task 3 replaces the ⋯ placeholder with its final menu. */
+const legacyActions: Array<{ action: WorkspaceAction; label: string }> = [
   { action: 'progress', label: '记录进展' },
   { action: 'evidence', label: '添加证据' },
   { action: 'waiting', label: '设置等待' },
+  { action: 'details', label: '编辑详情' },
 ]
+
+interface PrimaryAction {
+  label: string
+  action?: WorkspaceAction
+  operation?: Operation
+  reason?: string
+}
+
+function primaryAction(task: Task): PrimaryAction {
+  if (task.lifecycle === 'done') {
+    return { label: '重开', operation: { type: 'task.reopen', taskId: task.id }, reason: '重开任务' }
+  }
+  if (task.lifecycle === 'archived' || task.lifecycle === 'discarded') {
+    return { label: '恢复', operation: { type: 'task.restore', taskId: task.id }, reason: '恢复任务' }
+  }
+  if (task.stageId === 'acceptance') return { label: '确认完成', action: 'complete' }
+  return { label: '推进阶段', action: 'stage' }
+}
+
+function dueLine(task: Task, now: Date): string {
+  const facts: string[] = []
+  if (task.hardDue) facts.push(`截止 ${task.hardDue}`)
+  else if (task.softDue) facts.push(`软提醒 ${task.softDue}`)
+  else if (task.plannedEnd) facts.push(`计划结束 ${task.plannedEnd}`)
+  else facts.push('截止 未设置')
+  if (task.plannedStart && task.plannedStart > now.toISOString().slice(0, 10)) {
+    facts.push(`未来 · 计划开始：${task.plannedStart}`)
+  }
+  return facts.join(' · ')
+}
 
 export function TaskInspector({
   task,
@@ -61,10 +92,10 @@ export function TaskInspector({
 }: TaskInspectorProps) {
   const [dirty, setDirty] = useState(false)
   const [lifecycleDirty, setLifecycleDirty] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(() => activeAction !== null)
   const mobile = useMediaQuery('(max-width: 800px)')
   const [portalHost] = useState(() => document.createElement('div'))
   const [visualViewportStyle, setVisualViewportStyle] = useState<CSSProperties>({})
-  const desktopDockRef = useRef<HTMLDivElement | null>(null)
   const formRef = useRef<HTMLFormElement | null>(null)
   const inspectorRef = useRef<HTMLElement | null>(null)
   const dirtyRef = useRef(dirty)
@@ -80,6 +111,14 @@ export function TaskInspector({
   const entries = useMemo(() => task
     ? snapshot.progressEntries.filter((entry) => entry.taskId === task.id)
     : [], [snapshot.progressEntries, task])
+  const status: Availability = task ? getAvailability(snapshot, task.id).status : 'inactive'
+  const primary = task ? primaryAction(task) : null
+  const derivedNext = task ? deriveNextAction(snapshot, task) : null
+  // Acceptance tasks still need the stage form reachable even though their primary is completion.
+  const moreActions = [...legacyActions]
+  if (task && task.stageId === 'acceptance' && !isClosedLifecycle(task.lifecycle)) {
+    moreActions.splice(3, 0, { action: 'stage', label: '推进阶段' })
+  }
 
   const registerForm = useCallback((form: HTMLFormElement | null) => {
     formRef.current = form
@@ -90,11 +129,11 @@ export function TaskInspector({
     return () => { mountedRef.current = false }
   }, [])
 
+  // The card is a floating overlay: its portal lives on the body on both desktop and mobile.
   useLayoutEffect(() => {
     portalHost.className = 'task-inspector-portal-host'
-    const parent = mobile ? document.body : desktopDockRef.current
-    parent?.appendChild(portalHost)
-  }, [mobile, portalHost])
+    document.body.appendChild(portalHost)
+  }, [portalHost])
 
   useLayoutEffect(() => () => {
     portalHost.remove()
@@ -140,6 +179,11 @@ export function TaskInspector({
     setLifecycleDirty(false)
   }, [activeAction, task?.id])
 
+  // Deep links and keyboard shortcuts can activate a form without opening ⋯ first.
+  useEffect(() => {
+    if (activeAction) setMoreOpen(true)
+  }, [activeAction])
+
   useLayoutEffect(() => {
     if (obscured) return
     const dialog = inspectorRef.current
@@ -154,7 +198,11 @@ export function TaskInspector({
     const previousAction = previousActionRef.current
     previousActionRef.current = activeAction
     if (!previousAction || activeAction) return
-    inspectorRef.current?.querySelector<HTMLElement>(`[data-inspector-action="${previousAction}"]`)?.focus({ preventScroll: true })
+    const dialog = inspectorRef.current
+    if (!dialog) return
+    const target = dialog.querySelector<HTMLElement>(`[data-inspector-action="${previousAction}"]`)
+      ?? dialog.querySelector<HTMLElement>('.task-card-primary')
+    target?.focus({ preventScroll: true })
   }, [activeAction])
 
   useEffect(() => {
@@ -172,12 +220,30 @@ export function TaskInspector({
     onActionChange(action)
   }
 
-  const close = () => {
-    if (!confirmDiscard()) return
-    setDirty(false)
-    setLifecycleDirty(false)
-    onClose()
-  }
+  const close = useCallback(() => {
+    if (!(dirty || lifecycleDirty) || window.confirm('当前操作有未保存修改，确定放弃吗？')) {
+      setDirty(false)
+      setLifecycleDirty(false)
+      // The confirmed discard is already resolved; do not ask again through the selection guard.
+      dirtyRef.current = false
+      onClose()
+    }
+  }, [dirty, lifecycleDirty, onClose])
+
+  // Click-away closes the desktop card and clears the selection; task controls switch content instead.
+  useEffect(() => {
+    if (mobile || obscured) return
+    const handleClickAway = (event: MouseEvent) => {
+      if (!(event.target instanceof Element)) return
+      const target = event.target
+      if (target.closest('.task-inspector, [data-primary-task], [data-graph-node]')) return
+      if (target.closest('button, input, select, textarea, summary, a[href], [role="dialog"], .saved-filter-popover, .task-create-menu')) return
+      if (!target.closest('.workspace-background')) return
+      close()
+    }
+    document.addEventListener('click', handleClickAway)
+    return () => document.removeEventListener('click', handleClickAway)
+  }, [close, mobile, obscured])
 
   const handleSaved = (taskId: string, action: WorkspaceAction) => {
     const current = identityRef.current
@@ -229,10 +295,27 @@ export function TaskInspector({
     else close()
   }
 
+  const runPrimary = () => {
+    if (!primary) return
+    if (primary.action) {
+      changeAction(primary.action)
+      return
+    }
+    if (primary.operation) void submitCommand([primary.operation], primary.reason)
+  }
+
+  const nextActionText = !task || !derivedNext || isClosedLifecycle(task.lifecycle)
+    ? '下一步：—'
+    : derivedNext.label
+      ? `下一步：${derivedNext.label}${derivedNext.auto ? '（自动取自步骤）' : ''}`
+      : derivedNext.auto ? '下一步：—（自动取自步骤）' : '下一步：可选补一句'
+  const nextIsLink = Boolean(task && derivedNext?.auto && derivedNext.stepId && !isClosedLifecycle(task.lifecycle))
+  const nextIsOptional = Boolean(task && !derivedNext?.auto && !derivedNext?.label && !isClosedLifecycle(task.lifecycle))
+
   const inspector = (
     <aside
       ref={inspectorRef}
-      className={`task-inspector${mobile ? ' is-mobile' : ''}${activeAction ? ' has-active-action' : ''}`}
+      className={`task-inspector task-card${mobile ? ' is-mobile' : ''}${activeAction ? ' has-active-action' : ''}`}
       role={mobile ? 'dialog' : undefined}
       aria-modal={mobile ? 'true' : undefined}
       inert={obscured ? true : undefined}
@@ -241,16 +324,43 @@ export function TaskInspector({
       style={visualViewportStyle}
       onKeyDown={handleKeyDown}
     >
-      <header className="inspector-header">
-        <div>
-          <p className="inspector-kicker">任务检查器</p>
-          <h2>{task ? title : '所选任务不可用'}</h2>
+      <header className="inspector-header task-card-hero">
+        <div className="task-card-hero-top">
+          <span className="task-card-status-pill" data-status={status}>
+            <span className={`task-card-status-dot ${status}`} aria-hidden="true" />
+            <span>{formatAvailabilityStatus(status)}</span>
+          </span>
+          <button
+            type="button"
+            className="secondary-button inspector-close task-card-close"
+            autoFocus={!activeAction}
+            aria-label="关闭任务检查器"
+            onClick={close}
+          >✕</button>
         </div>
-        <button type="button" className="secondary-button inspector-close" autoFocus={!activeAction} aria-label="关闭任务检查器" onClick={close}>
-          关闭
-        </button>
+        <h2 className="task-card-title">{task ? title : '所选任务不可用'}</h2>
+        <p className="task-card-desc">{task?.description.trim() || '暂无描述'}</p>
+        {task && (
+          <div className="task-card-meta">
+            {nextIsLink ? (
+              <button
+                type="button"
+                className="task-card-next task-card-next-link"
+                title="自动取自下一个未完成步骤，点击选中该步骤"
+                onClick={() => onSelectTask(derivedNext!.stepId!)}
+              >{nextActionText}</button>
+            ) : (
+              <span className={`task-card-next${nextIsOptional ? ' is-optional' : ''}`}>{nextActionText}</span>
+            )}
+            <span className="task-card-due">{dueLine(task, new Date())}</span>
+          </div>
+        )}
       </header>
-      {commandError && <div className="inspector-command-error" role="alert"><strong>保存失败</strong><p>{commandError}</p><p>草稿和当前数据已保留，请根据提示重试。</p></div>}
+      {commandError && (
+        <div className="inspector-command-error" role="alert">
+          <strong>保存失败</strong><p>{commandError}</p><p>草稿和当前数据已保留，请根据提示重试。</p>
+        </div>
+      )}
       {!task || !summary ? (
         <section className="inspector-missing" role="status">
           <h3>未找到所选任务</h3>
@@ -258,24 +368,37 @@ export function TaskInspector({
         </section>
       ) : (
         <>
-          <nav className="inspector-quick-actions" aria-label="任务快速行动">
-            {quickActions.map(({ action, label }) => (
-              <button
-                type="button"
-                key={action}
-                data-inspector-action={action}
-                aria-pressed={activeAction === action}
-                onClick={() => changeAction(action)}
-              >{label}</button>
-            ))}
-            {!isClosedLifecycle(task.lifecycle) && (
-              <button type="button" data-inspector-action="stage" aria-pressed={activeAction === 'stage'} onClick={() => changeAction('stage')}>推进阶段</button>
-            )}
-            {task.stageId === 'acceptance' && !isClosedLifecycle(task.lifecycle) && (
-              <button type="button" data-inspector-action="complete" aria-pressed={activeAction === 'complete'} onClick={() => changeAction('complete')}>确认完成</button>
-            )}
-            <button type="button" data-inspector-action="details" aria-pressed={activeAction === 'details'} onClick={() => changeAction('details')}>编辑详情</button>
-          </nav>
+          <div className="task-card-actions">
+            <button
+              type="button"
+              className="primary-button task-card-primary"
+              data-inspector-action={primary?.action}
+              aria-label={primary?.operation ? `主操作：${primary.label}` : undefined}
+              aria-pressed={Boolean(primary?.action && activeAction === primary.action)}
+              disabled={submitting && !primary?.action}
+              onClick={runPrimary}
+            >{primary?.label}</button>
+            <button
+              type="button"
+              className="secondary-button task-card-more"
+              aria-label="卡片更多操作"
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((current) => !current)}
+            >⋯</button>
+          </div>
+          {moreOpen && (
+            <div className="task-card-more-menu" role="group" aria-label="任务操作">
+              {moreActions.map(({ action, label }) => (
+                <button
+                  type="button"
+                  key={action}
+                  data-inspector-action={action}
+                  aria-pressed={activeAction === action}
+                  onClick={() => changeAction(action)}
+                >{label}</button>
+              ))}
+            </div>
+          )}
           <div className="inspector-content">
             {activeAction && activeAction !== 'details' && (
               <QuickActions
@@ -303,24 +426,25 @@ export function TaskInspector({
                 registerForm={registerForm}
               />
             )}
+            <CardSections
+              task={task}
+              snapshot={snapshot}
+              summary={summary}
+              entries={entries}
+              submitCommand={submitCommand}
+              submitting={submitting}
+              onSelectTask={onSelectTask}
+              onShowHistory={onShowHistory}
+            />
             <InspectorOverview snapshot={snapshot} task={task} />
             {!activeAction && (
               <>
-                <InspectorProgress task={task} summary={summary} />
-                <GoalChildren
-                  task={task}
-                  snapshot={snapshot}
-                  submitCommand={submitCommand}
-                  submitting={submitting}
-                  onSelectTask={onSelectTask}
-                />
                 <InspectorRelations
                   snapshot={snapshot}
                   task={task}
                   onSelectTask={onSelectTask}
                   readOnly
                 />
-                <InspectorActivity task={task} entries={entries} onShowHistory={onShowHistory} />
                 <InspectorMoreMenu
                   task={task}
                   snapshot={snapshot}
@@ -349,10 +473,5 @@ export function TaskInspector({
     </aside>
   )
 
-  return (
-    <>
-      <div ref={desktopDockRef} className="task-inspector-desktop-dock" />
-      {createPortal(inspector, portalHost)}
-    </>
-  )
+  return createPortal(inspector, portalHost)
 }

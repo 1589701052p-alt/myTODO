@@ -10,6 +10,7 @@ import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
 import type { WorkspaceSelectionGuard } from '../src/web/workspace/WorkspaceContext'
 import { DEADLINE_FILTERS, WORKSPACE_VIEWS, type WorkspaceViewState } from '../src/web/workspace/types'
 import { makeTask } from './factories'
+import { expandCardSection } from './card-actions'
 
 const guardViewState: WorkspaceViewState = {
   view: WORKSPACE_VIEWS[0],
@@ -470,15 +471,18 @@ describe('inspector integration', () => {
     expect(screen.queryByRole('button', { name: '归档' })).not.toBeInTheDocument()
   })
 
-  it('mounts lifecycle and danger sections in the non-edit view while preserving existing sections', () => {
+  it('mounts lifecycle and danger sections in the non-edit view with card sections and the ⋯ menu', () => {
     renderInspectorWithLifecycle()
 
     expect(screen.getByRole('heading', { name: '生命周期' })).toBeVisible()
     expect(screen.getByRole('region', { name: '危险操作' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '概览与下一行动' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
     expect(screen.getByRole('heading', { name: '任务关系与外部引用' })).toBeVisible()
+    expandCardSection('进展与验收')
+    expect(screen.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
+    expandCardSection('修改历史')
     expect(screen.getByRole('heading', { name: '实际任务活动' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '卡片更多操作' }))
     expect(screen.getByRole('button', { name: '记录进展' })).toBeVisible()
   })
 

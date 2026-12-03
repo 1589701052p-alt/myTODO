@@ -330,6 +330,55 @@ describe('App workspace navigation and scope', () => {
   })
 })
 
+describe('App graph selection and floating card lifecycle', () => {
+  it('deselects and clears the graph highlight when the same graph node is clicked twice', async () => {
+    getSnapshotMock.mockResolvedValue(chainSnapshot())
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByRole('region', { name: '工作台清单' })
+
+    await user.click(screen.getByRole('button', { name: /图节点：准备装备/ }))
+    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBe('b')
+    expect(graphNode('b')).toHaveClass('is-selected')
+
+    await user.click(screen.getByRole('button', { name: /图节点：准备装备/ }))
+    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
+    expect(graphNode('b')).not.toHaveClass('is-selected')
+    expect(document.querySelector('.task-card')).toBeNull()
+  })
+
+  it('switches the card content when a different graph node is selected', async () => {
+    getSnapshotMock.mockResolvedValue(chainSnapshot())
+    const user = userEvent.setup()
+    render(<App />)
+    const rowC = await screen.findByRole('article', { name: '简洁项：采购食物' })
+
+    await user.click(rowC)
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'c', inspector: true })
+    expect(document.querySelector('.task-card-hero')).toHaveTextContent('采购食物')
+
+    await user.click(screen.getByRole('button', { name: /图节点：准备装备/ }))
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'b', inspector: true })
+    expect(document.querySelector('.task-card-hero')).toHaveTextContent('准备装备')
+    expect(document.querySelector('.task-card-hero')).not.toHaveTextContent('采购食物')
+  })
+
+  it('gives the workspace full width while the floating card is open', async () => {
+    getSnapshotMock.mockResolvedValue(chainSnapshot())
+    const user = userEvent.setup()
+    render(<App />)
+    const rowC = await screen.findByRole('article', { name: '简洁项：采购食物' })
+    await user.click(rowC)
+
+    const layout = document.querySelector<HTMLElement>('.workspace-layout')!
+    const primary = document.querySelector<HTMLElement>('.workspace-primary')!
+    expect(layout).not.toHaveClass('has-inspector')
+    expect(primary.parentElement).toBe(layout)
+    expect(layout.querySelectorAll(':scope > *')).toHaveLength(1)
+    expect(document.querySelector('.task-inspector-desktop-dock')).toBeNull()
+  })
+})
+
 describe('WorkspaceView layout and accessibility', () => {
   it('names both regions, keeps graph/list keyboard targets, and passes axe-core', async () => {
     const { container } = renderWorkspaceView({ snapshot: goalSnapshot() })

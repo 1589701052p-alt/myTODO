@@ -11,6 +11,7 @@ import { resolveWorkspaceShortcut } from '../src/web/workspace/keyboard'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { makeTask } from './factories'
+import { openCardAction } from './card-actions'
 
 vi.mock('../src/web/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/web/api')>()
@@ -424,7 +425,7 @@ describe('workspace state feedback', () => {
 
     const row = await screen.findByRole('article', { name: '简洁项：待编辑任务' })
     await user.click(row)
-    await user.click(screen.getByRole('button', { name: '编辑详情' }))
+    await openCardAction(user, '编辑详情')
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
     await user.type(title, '尚未保存的标题')

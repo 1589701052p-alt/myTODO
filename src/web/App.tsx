@@ -101,7 +101,6 @@ function WorkspaceApp() {
     state,
     preferenceError,
     selectTask,
-    closeInspector,
     clearFilters,
     updateState,
     setView,
@@ -607,7 +606,7 @@ function WorkspaceApp() {
         if (event.target instanceof Element && event.target.closest('.task-inspector')) return
         const inspector = document.querySelector<HTMLElement>('.task-inspector')
         const control = state.activeAction
-          ? inspector?.querySelector<HTMLButtonElement>('.inspector-quick-actions button[aria-pressed="true"]')
+          ? inspector?.querySelector<HTMLButtonElement>(`[data-inspector-action="${state.activeAction}"]`)
           : inspector?.querySelector<HTMLButtonElement>('.inspector-close')
         if (!control) return
         event.preventDefault()
@@ -780,7 +779,10 @@ function WorkspaceApp() {
             snapshot={workbench.snapshot}
             visibleTaskIds={visibleTaskIds}
             selectedTaskId={state.selectedTask}
-            onSelectTask={(taskId) => selectTask(taskId, { inspector: false })}
+            onSelectTask={(taskId) => {
+              if (taskId === state.selectedTask) selectTask(null)
+              else selectTask(taskId, { inspector: false })
+            }}
             onEditTask={openTask}
             onClearFilters={clearFilters}
             revealRequest={graphReveal ?? undefined}
@@ -817,7 +819,7 @@ function WorkspaceApp() {
         <div className="app-body">
         <WorkspaceNav onBeforeViewChange={captureCurrentViewScroll} />
         <main className="app-main">
-          <div className={`workspace-layout${inspectorOpen ? ' has-inspector' : ''}`}>
+          <div className="workspace-layout">
             <div className="workspace-primary">
               <div className="view-heading">
                 <div>
@@ -950,7 +952,7 @@ function WorkspaceApp() {
                     return { ...current, inspector: true, activeAction: action }
                   }, { replace: true })
                 }}
-                onClose={closeInspector}
+                onClose={() => selectTask(null)}
                 obscured={comparisonOpen || createRequest !== null || deleteDialogOpen}
                 onSelectTask={(taskId) => selectTask(taskId, { inspector: true, action: null })}
                 onRequestDelete={requestTaskDeletion}

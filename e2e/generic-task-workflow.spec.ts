@@ -3,7 +3,7 @@ import { getAvailability } from '../src/shared/availability'
 import type { ChangeSet, CommandResult } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
-import { e2eDatabasePath } from './fixtures'
+import { dismissFloatingCard, e2eDatabasePath, openCardAction } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 async function snapshot(request: APIRequestContext): Promise<WorkspaceSnapshot> {
@@ -121,6 +121,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(getAvailability(current, taskByTitle(current, '准备装备').id).status).toBe('blocked')
     await capture(page, testInfo, 'generic-created-stages-1440x900.png')
 
+    await dismissFloatingCard(page)
     await page.getByRole('button', { name: '在依赖总览中查看', exact: true }).click()
     await expect(page.getByRole('region', { name: '工作台依赖图' })).toBeVisible()
     await expect(page.getByLabel('选择追溯任务')).toHaveValue(parent.id)
@@ -200,7 +201,7 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     // Waiting is external-only, starts today, can be followed up and cleared.
     await openLeaf(page, related.title)
-    await page.getByRole('button', { name: '设置等待', exact: true }).click()
+    await openCardAction(page, '设置等待')
     await expect(page.getByLabel('等待开始')).toHaveValue(today)
     await page.getByLabel('等待对象').fill('同行伙伴')
     await page.getByLabel('下次跟进').fill('2026-11-30')
@@ -209,7 +210,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(taskByTitle(await snapshot(request), related.title).waitingFor).toEqual({
       person: '同行伙伴', since: today, nextFollowUp: '2026-11-30', note: '确认是否多带一把椅子',
     })
-    await page.getByRole('button', { name: '设置等待', exact: true }).click()
+    await openCardAction(page, '设置等待')
     await page.getByLabel('等待对象').clear()
     await page.getByLabel('等待开始').clear()
     await page.getByLabel('下次跟进').clear()
@@ -232,7 +233,7 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     // Record real progress, then complete sequence steps one at a time.
     await openLeaf(page, '确认日期')
-    await page.getByRole('button', { name: '记录进展', exact: true }).click()
+    await openCardAction(page, '记录进展')
     await page.getByLabel('汇报说明').fill('已与同行伙伴确认周六出发')
     await submitCommand(page, () => page.getByRole('button', { name: '提交人工汇报' }).click())
     await closeInspector(page)
@@ -249,7 +250,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(taskByTitle(await snapshot(request), parent.title).lifecycle).toBe('active')
     expect(getAvailability(await snapshot(request), successor.id).status).toBe('blocked')
     await openParent(page, parent.title)
-    await page.getByRole('button', { name: '记录进展', exact: true }).click()
+    await openCardAction(page, '记录进展')
     await page.getByLabel('汇报所达阶段').selectOption('acceptance')
     await page.getByLabel('汇报说明').fill('三个步骤均已完成，请所有者验收')
     await submitCommand(page, () => page.getByRole('button', { name: '提交人工汇报' }).click())
@@ -359,6 +360,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await page.goto('/')
     await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
     await createThroughUi(page, '顺序筹备', ['第一步', '第二步'])
+    await dismissFloatingCard(page)
     await page.getByRole('button', { name: '继续拆解', exact: true }).click()
     let dialog = page.getByRole('dialog', { name: /继续拆解：顺序筹备/ })
     await dialog.getByLabel('要做什么？').fill('第三步')
@@ -388,6 +390,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await dialog.getByLabel('第 2 步内容').fill('并行乙')
     await dialog.getByLabel('可以并行').check()
     await submitCommand(page, () => dialog.getByRole('button', { name: '创建并查看' }).click())
+    await dismissFloatingCard(page)
     await page.getByRole('button', { name: '继续拆解', exact: true }).click()
     dialog = page.getByRole('dialog', { name: /继续拆解：并行筹备/ })
     await dialog.getByLabel('要做什么？').fill('并行丙')
@@ -445,14 +448,14 @@ test.describe('generic guided tasks on real SQLite', () => {
       }
     })
     expect(geometry.fullyVisible).toBe(true)
-    expect(geometry.scrollY).toBeGreaterThan(0)
 
-    // Later navigation restores the newer window offset instead of replaying creation reveal.
+    // The full-width workspace can reveal the new row at the top; move down to a new offset
+    // and verify view navigation restores that newer offset instead of replaying creation reveal.
     await page.locator('.workspace-list').hover()
-    await page.mouse.wheel(0, -360)
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(geometry.scrollY)
+    await page.evaluate(() => window.scrollTo({ top: 360, behavior: 'auto' }))
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(geometry.scrollY)
     const changedOffset = await page.evaluate(() => window.scrollY)
-    await page.getByRole('button', { name: '甘特图', exact: true }).click()
+    await page.keyboard.press('2')
     await expect(page.getByRole('heading', { name: '甘特图', level: 2 })).toBeVisible()
     await page.goBack()
     await expect(page.getByRole('heading', { name: '任务工作台', level: 2 })).toBeVisible()

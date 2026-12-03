@@ -2,6 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { SCALE_CLOCK, scaleSnapshot } from './seed-scale'
+import { openCardAction } from './fixtures'
 
 const responsiveSnapshot: WorkspaceSnapshot = {
   ...scaleSnapshot,
@@ -62,8 +63,7 @@ async function openFirstConciseInspector(page: Page) {
 
 async function openFirstConciseEditor(page: Page) {
   await openFirstConciseInspector(page)
-  const edit = page.getByRole('button', { name: '编辑详情' })
-  if (await edit.getAttribute('aria-pressed') !== 'true') await edit.click()
+  if (await page.getByLabel('任务标题').count() === 0) await openCardAction(page, '编辑详情')
   await page.getByLabel('任务标题').focus()
 }
 
@@ -142,7 +142,7 @@ test('contains the mobile Inspector as a modal and isolates background focus, sh
     await expect(page.getByRole('button', { name: '关闭任务检查器' })).toBeFocused()
   }
   const close = page.getByRole('button', { name: '关闭任务检查器' })
-  const controls = dialog.locator('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex="0"]')
+  const controls = dialog.locator('button:not([disabled]):visible, input:not([disabled]):visible, textarea:not([disabled]):visible, select:not([disabled]):visible, a[href]:visible, [tabindex="0"]:visible')
   const last = controls.last()
   await last.focus()
   await page.keyboard.press('Tab')
@@ -193,7 +193,7 @@ test('preserves exact dirty sectional and quick-action DOM state across live des
   await page.reload()
   await expect(page.locator('.concise-row').first()).toBeVisible()
   await openFirstConciseInspector(page)
-  await page.getByRole('button', { name: '添加证据', exact: true }).click()
+  await openCardAction(page, '添加证据')
   await page.getByLabel('证据说明').fill('跨断点浏览器证据')
   await page.getByLabel('证据来源').fill('CI 跨断点 #200')
   await page.getByLabel('证据观察时间').fill('2030-01-02T03:04')

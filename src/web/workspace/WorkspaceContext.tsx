@@ -431,13 +431,19 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
 
   const selectTask = useCallback((taskId: string | null, options: SelectTaskOptions = {}) => {
     const selectedTask = taskId?.trim() || null
-    const inspector = selectedTask !== null && (options.inspector ?? true)
-    updateState((current) => ({
-      ...current,
-      selectedTask,
-      inspector,
-      activeAction: inspector ? options.action ?? null : null,
-    }), { guardSelection: true })
+    updateState((current) => {
+      // A graph node only traces selection; an already-open floating card stays open and
+      // simply switches its content when a different task is selected.
+      const inspector = selectedTask !== null
+        && (options.inspector === false ? current.inspector : options.inspector ?? true)
+      return {
+        ...current,
+        selectedTask,
+        inspector,
+        activeAction: inspector ? options.action ?? null : null,
+      }
+      // Deselection (card close / node toggle-off) is a transient UI state, like closeInspector.
+    }, { guardSelection: true, replace: selectedTask === null })
   }, [updateState])
 
   const closeInspector = useCallback(() => {

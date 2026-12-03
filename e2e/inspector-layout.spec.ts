@@ -696,6 +696,67 @@ test('toggles a graph node off, closes on Escape and click-away, and clears the 
   expect(pageErrors).toEqual([])
 })
 
+test('confirms exactly once before a dirty selection toggle-off discards a fresh draft', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await page.addInitScript(() => {
+    Object.assign(window, { confirmCalls: 0, confirmAccept: true })
+    window.confirm = () => {
+      const state = window as unknown as { confirmCalls: number; confirmAccept: boolean }
+      state.confirmCalls += 1
+      return state.confirmAccept
+    }
+  })
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1&action=details')
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  await page.getByLabel('任务标题').fill('第一次未保存标题')
+
+  // Accept the close confirm; the clean deselect must not leave a reusable marker.
+  await page.getByRole('button', { name: '关闭任务检查器' }).click()
+  await expect(page.locator('.task-card')).toHaveCount(0)
+
+  const node = page.locator('[data-graph-node="layout-task-1"]')
+  await node.click()
+  await expect(page.locator('.task-card')).toBeVisible()
+  await openCardAction(page, '打开完整编辑器')
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  await page.getByLabel('任务标题').fill('第二次未保存标题')
+
+  const readState = () => page.evaluate(() => {
+    const state = window as unknown as { confirmCalls: number }
+    return {
+      confirmCalls: state.confirmCalls,
+      selected: new URL(location.href).searchParams.get('selected'),
+      action: new URL(location.href).searchParams.get('action'),
+      card: Boolean(document.querySelector('.task-card')),
+      title: document.querySelector<HTMLInputElement>('.section-editor input')?.value ?? null,
+    }
+  })
+  const before = await readState()
+  expect(before.confirmCalls).toBe(1)
+  expect(before.selected).toBe('layout-task-1')
+  expect(before.action).toBe('details')
+
+  // Cancel: one confirm, draft and selection preserved, no stale marker skipped the guard.
+  await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = false })
+  await node.click()
+  const canceled = await readState()
+  expect(canceled.confirmCalls).toBe(2)
+  expect(canceled.selected).toBe('layout-task-1')
+  expect(canceled.action).toBe('details')
+  expect(canceled.card).toBe(true)
+  expect(canceled.title).toBe('第二次未保存标题')
+
+  // Accept: still exactly one more confirm, then the card closes.
+  await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = true })
+  await node.click()
+  const accepted = await readState()
+  expect(accepted.confirmCalls).toBe(3)
+  expect(accepted.selected).toBeNull()
+  expect(accepted.card).toBe(false)
+  expect(pageErrors).toEqual([])
+})
+
 test('restores every URL-selected inspector action after reload', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))

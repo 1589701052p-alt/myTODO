@@ -38,6 +38,7 @@ export interface TaskInspectorProps {
   /** Shared one-shot marker so URL-guarded action changes are not confirmed twice. */
   consumeConfirmedActionChange?: (taskId: string | null, action: WorkspaceAction | null) => boolean
   markConfirmedActionChange?: (taskId: string | null, action: WorkspaceAction | null) => void
+  clearConfirmedActionChange?: () => void
   onRequestDelete?: (taskId: string) => void
 }
 
@@ -86,6 +87,7 @@ export function TaskInspector({
   registerSelectionGuard,
   consumeConfirmedActionChange,
   markConfirmedActionChange,
+  clearConfirmedActionChange,
   onRequestDelete,
 }: TaskInspectorProps) {
   // Any dirty draft must survive a rejected URL action change. The hold is applied
@@ -232,9 +234,18 @@ export function TaskInspector({
     }
   }, [mobile])
 
-  useEffect(() => registerSelectionGuard?.(() => {
-    return !dirtyRef.current || window.confirm('当前操作有未保存修改，确定放弃吗？')
-  }), [registerSelectionGuard])
+  useEffect(() => registerSelectionGuard?.((next) => {
+    if (!dirtyRef.current) return true
+    if (!window.confirm('当前操作有未保存修改，确定放弃吗？')) return false
+    // Only a prompt that was really shown and accepted may suppress the card's
+    // prop-change confirm for this exact URL transition.
+    markConfirmedActionChange?.(next.selectedTask, next.activeAction)
+    return true
+  }), [registerSelectionGuard, markConfirmedActionChange])
+
+  // Deselection unmounts the card; a marker with no consumer must never leak into
+  // a later dirty toggle-off.
+  useEffect(() => () => clearConfirmedActionChange?.(), [clearConfirmedActionChange])
 
   // Task switches are guarded upstream by the selection guard; action changes are
   // accepted explicitly below so an open inline description draft is never dropped silently.
@@ -359,8 +370,6 @@ export function TaskInspector({
     if (!confirmDiscard()) {
       const previous = acceptedActionRef.current
       heldActionRef.current = { action: previous }
-      // Defensive: if the revert ever becomes a guarded URL update, do not prompt again.
-      markConfirmedActionChange?.(task?.id ?? null, previous)
       onActionChange(previous)
       return
     }

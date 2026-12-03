@@ -2,7 +2,7 @@
 
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation } from '../src/shared/commands'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model'
@@ -13,6 +13,11 @@ import type { CreateRelatedTask } from '../src/web/components/inspector/types'
 import { buildSequenceReorderOperations } from '../src/web/components/create/create-operations'
 import { useInspectorSubmission } from '../src/web/components/inspector/useInspectorSubmission'
 import type { WorkspaceAction } from '../src/web/workspace/types'
+import {
+  WorkspaceProvider,
+  useWorkspace,
+  type WorkspaceContextValue,
+} from '../src/web/workspace/WorkspaceContext'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import { makeTask } from './factories'
 
@@ -633,6 +638,23 @@ describe('floating task card shell', () => {
     expect(onActionChange).not.toHaveBeenCalled()
     expect(screen.getByLabelText('废弃原因（可选）')).toHaveValue('未提交的废弃原因')
     expect(screen.getByLabelText('任务标题')).toBeInTheDocument()
+  })
+
+  it('leaves no consumable confirmation marker after a clean guarded selection change', () => {
+    let workspace: WorkspaceContextValue | null = null
+    function Probe() {
+      const value = useWorkspace()
+      workspace = value
+      useEffect(() => value.registerSelectionGuard(() => true), [value.registerSelectionGuard])
+      return null
+    }
+    render(<WorkspaceProvider><Probe /></WorkspaceProvider>)
+
+    act(() => workspace!.selectTask('task-1', { inspector: true, action: 'details' }))
+    act(() => workspace!.selectTask(null))
+
+    expect(workspace!.consumeConfirmedActionChange('task-1', 'details')).toBe(false)
+    expect(workspace!.consumeConfirmedActionChange(null, null)).toBe(false)
   })
 
   it('keeps a dirty legacy form guarded and keyboard-submittable after cancelling inline description', async () => {

@@ -108,6 +108,7 @@ function WorkspaceApp() {
     registerSelectionGuard,
     consumeConfirmedActionChange,
     markConfirmedActionChange,
+    clearConfirmedActionChange,
     removeDeletedTasksFromWorkspace,
   } = useWorkspace()
   const online = useOnlineStatus()
@@ -954,6 +955,7 @@ function WorkspaceApp() {
                 registerSelectionGuard={registerSelectionGuard}
                 consumeConfirmedActionChange={consumeConfirmedActionChange}
                 markConfirmedActionChange={markConfirmedActionChange}
+                clearConfirmedActionChange={clearConfirmedActionChange}
                 onActionChange={(action) => {
                   const expectedTaskId = state.selectedTask
                   const expectedAction = state.activeAction

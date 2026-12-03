@@ -9,13 +9,13 @@ export function expandCardSection(name: string): void {
   if (head.getAttribute('aria-expanded') !== 'true') fireEvent.click(head)
 }
 
-/** The ⋯ menu keeps the legacy action forms and reading panels reachable until Task 3. */
+/** The ⋯ menu keeps the advanced reading/action panels reachable (collapsed at rest). */
 export function openCardMenu(): void {
   const more = screen.queryByRole('button', { name: '卡片更多操作' })
   if (more && more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more)
 }
 
-/** The ⋯ menu keeps the legacy action forms reachable until Task 3 replaces it. */
+/** Opens a label from the ⋯ menu, or from the advanced panel the menu reveals. */
 export async function openCardAction(
   user: ReturnType<typeof userEvent.setup>,
   label: string,
@@ -23,6 +23,10 @@ export async function openCardAction(
   if (!screen.queryByRole('button', { name: label })) {
     const more = screen.getByRole('button', { name: '卡片更多操作' })
     if (more.getAttribute('aria-expanded') !== 'true') await user.click(more)
+  }
+  if (!screen.queryByRole('button', { name: label })) {
+    const fullEditor = screen.queryByRole('button', { name: '打开完整编辑器' })
+    if (fullEditor) await user.click(fullEditor)
   }
   await user.click(screen.getByRole('button', { name: label }))
 }

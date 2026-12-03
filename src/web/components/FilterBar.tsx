@@ -78,7 +78,7 @@ export function FilterBar({ tasks }: FilterBarProps) {
             </select>
           </label>
           <label>
-            <span>证据超过（天）</span>
+            <span>进展超过（天）</span>
             <input
               type="number"
               min="1"

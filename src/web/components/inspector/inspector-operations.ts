@@ -163,6 +163,15 @@ export function buildTaskEditOperations(
   return operations
 }
 
+export function localDateInput(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+export function localDateTimeInput(date: Date): string {
+  return `${localDateInput(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
 export interface ProgressInput {
   summary: string
   stageId: string

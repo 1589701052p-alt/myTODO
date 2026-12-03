@@ -42,7 +42,7 @@ async function openTaskEditor(user: ReturnType<typeof userEvent.setup>, title: s
   row.focus()
   await user.keyboard('{Enter}')
   if (!screen.queryByLabelText('任务标题')) {
-    await openCardAction(user, '编辑详情')
+    await openCardAction(user, '打开完整编辑器')
   }
   return row
 }
@@ -200,6 +200,10 @@ function expandCardSection(name: string): void {
 
 async function openCardAction(user: ReturnType<typeof userEvent.setup>, label: string): Promise<void> {
   await openCardMenu(user)
+  if (!screen.queryByRole('button', { name: label })) {
+    const fullEditor = screen.queryByRole('button', { name: '打开完整编辑器' })
+    if (fullEditor) await user.click(fullEditor)
+  }
   await user.click(screen.getByRole('button', { name: label }))
 }
 
@@ -360,8 +364,9 @@ describe('floating task card shell', () => {
   })
 
   it('shows only hero, one primary, ⋯, collapsed sections and a relation hint at rest', async () => {
+    const onActionChange = vi.fn()
     const user = userEvent.setup()
-    renderInspector({ onRequestDelete: vi.fn(), onCreateRelated: vi.fn(), openMenu: false })
+    renderInspector({ onRequestDelete: vi.fn(), onCreateRelated: vi.fn(), onActionChange, openMenu: false })
     const card = document.querySelector<HTMLElement>('.task-card')!
 
     expect(card.querySelector('.task-card-hero')).toBeInTheDocument()
@@ -372,12 +377,19 @@ describe('floating task card shell', () => {
     expect(screen.queryByRole('region', { name: '任务关系与外部引用' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '更多任务操作' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '生命周期' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '管理关系' })).not.toBeInTheDocument()
 
     await openCardMenu(user)
+    expect(screen.getByRole('button', { name: '管理关系' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '完成任务' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '归档任务' })).toBeVisible()
     expect(screen.getByRole('heading', { name: '概览与下一行动' })).toBeVisible()
     expect(screen.getByRole('region', { name: '任务关系与外部引用' })).toBeVisible()
     expect(screen.getByRole('button', { name: '更多任务操作' })).toBeVisible()
     expect(screen.getByRole('heading', { name: '生命周期' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '打开完整编辑器' }))
+    expect(onActionChange).toHaveBeenCalledWith('details')
   })
 
   it('offers exactly one contextual primary action and a more-actions placeholder', async () => {
@@ -523,7 +535,7 @@ describe('truthful inspector reading and deep-linked sections', () => {
     expect(inspector).toHaveTextContent('剩余 90 分钟')
     expect(inspector).toHaveTextContent('CI 构建 #88')
     expect(inspector).toHaveTextContent('2026-11-19T10:00:00.000Z')
-    expect(inspector).toHaveTextContent('证据存在冲突')
+    expect(inspector).toHaveTextContent('进展记录存在冲突')
     expect(inspector).toHaveTextContent('必需完成条件：0/1 项已满足')
     expect(inspector).toHaveTextContent('工作台交付目标')
     expect(inspector).toHaveTextContent('补齐联调记录')
@@ -553,8 +565,8 @@ describe('truthful inspector reading and deep-linked sections', () => {
     const task = makeTask({ id: 'empty', title: '空任务', nextAction: '' })
     renderInspector({ task, snapshot: { revision: 0, tasks: [task], dependencies: [], progressEntries: [] } })
 
-    expect(screen.getByText('下一行动：尚未填写')).toBeInTheDocument()
-    expect(screen.getByText('暂无外部证据')).toBeInTheDocument()
+    expect(screen.getByText('下一行动：可选补一句')).toBeInTheDocument()
+    expect(screen.getByText('暂无进展记录')).toBeInTheDocument()
     const relations = screen.getByRole('region', { name: '任务关系与外部引用' })
     expect(within(relations).getByText('暂无子任务')).toBeInTheDocument()
     expect(within(relations).getByText('暂无依赖关系')).toBeInTheDocument()
@@ -575,7 +587,7 @@ describe('truthful inspector reading and deep-linked sections', () => {
 
   it.each([
     { action: 'progress' as const, label: '汇报说明', heading: '记录进展' },
-    { action: 'evidence' as const, label: '证据来源', heading: '添加外部证据' },
+    { action: 'evidence' as const, label: '进展来源', heading: '记进展（外部来源）' },
     { action: 'waiting' as const, label: '下次跟进', heading: '设置等待与跟进' },
     { action: 'details' as const, label: '任务标题', heading: '编辑任务详情' },
   ])('reveals the real $action section immediately for a deep link', ({ action, label, heading }) => {
@@ -622,15 +634,15 @@ describe('quick action command payloads', () => {
     const user = userEvent.setup()
     const { task } = renderInspector({ action: 'evidence', submitCommand })
 
-    await user.type(screen.getByLabelText('证据说明'), '流水线全部通过')
-    await user.type(screen.getByLabelText('证据来源'), 'CI 构建 #99')
+    await user.type(screen.getByLabelText('进展说明'), '流水线全部通过')
+    await user.type(screen.getByLabelText('进展来源'), 'CI 构建 #99')
     await user.selectOptions(screen.getByLabelText('来源类型'), 'ci')
     await user.type(screen.getByLabelText('外部链接'), 'https://example.test/ci/99')
     await user.type(screen.getByLabelText('外部编号'), '99')
-    fireEvent.change(screen.getByLabelText('证据观察时间'), { target: { value: '2026-11-19T08:30' } })
-    await user.selectOptions(screen.getByLabelText('证据所达阶段'), 'verify')
-    await user.click(screen.getByLabelText('按证据更新任务阶段'))
-    await user.click(screen.getByRole('button', { name: '提交外部证据' }))
+    fireEvent.change(screen.getByLabelText('进展记录时间'), { target: { value: '2026-11-19T08:30' } })
+    await user.selectOptions(screen.getByLabelText('进展所达阶段'), 'verify')
+    await user.click(screen.getByLabelText('按进展更新任务阶段'))
+    await user.click(screen.getByRole('button', { name: '提交进展记录' }))
 
     expect(submitCommand).toHaveBeenCalledWith([{
       type: 'progress.add',
@@ -645,7 +657,7 @@ describe('quick action command payloads', () => {
         },
         observedAt: new Date('2026-11-19T08:30').toISOString(),
       },
-    }], '提交外部证据')
+    }], '提交进展记录')
   })
 
   it('clears evidence dirty state after a successful nondefault-source submission', async () => {
@@ -655,11 +667,11 @@ describe('quick action command payloads', () => {
     const user = userEvent.setup()
     renderInspector({ action: 'evidence', submitCommand, onClose })
 
-    await user.type(screen.getByLabelText('证据说明'), '仓库提交已验证')
-    await user.type(screen.getByLabelText('证据来源'), '仓库提交 abc')
+    await user.type(screen.getByLabelText('进展说明'), '仓库提交已验证')
+    await user.type(screen.getByLabelText('进展来源'), '仓库提交 abc')
     await user.selectOptions(screen.getByLabelText('来源类型'), 'repository')
-    await user.click(screen.getByRole('button', { name: '提交外部证据' }))
-    expect(await screen.findByText('外部证据已提交，来源与观察时间已记录。')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '提交进展记录' }))
+    expect(await screen.findByText('进展记录已提交，来源与时间已保存。')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
     expect(confirm).not.toHaveBeenCalled()
@@ -941,23 +953,26 @@ describe('read-only default detail and more menu', () => {
     expect(screen.queryByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '完成' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '推进阶段' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '编辑详情' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '打开完整编辑器' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
+    expect(screen.getByRole('button', { name: '管理关系' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
     expect(inspector).toHaveTextContent('补充失败用例并重新验收')
-    expect(screen.getByRole('button', { name: '编辑详情' })).toBeVisible()
     expect(screen.getByRole('button', { name: '记录进展' })).toBeVisible()
-    expect(screen.getByRole('button', { name: '添加证据' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '记进展（外部来源）' })).toBeVisible()
     expect(screen.getByRole('button', { name: '设置等待' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '推进阶段' })).toBeVisible()
   })
 
-  it('reveals relation writes through the more menu', async () => {
+  it('reveals relation writes through the 管理关系 panel', async () => {
     const submitCommand = successfulSubmit()
     const user = userEvent.setup()
     renderInspector({ onCreateRelated: vi.fn(), submitCommand, openMenu: false })
 
     await openCardMenu(user)
-    await user.click(screen.getByRole('button', { name: '更多任务操作' }))
+    await user.click(screen.getByRole('button', { name: '管理关系' }))
+    expect(screen.getByRole('region', { name: '管理任务关系' })).toBeVisible()
     expect(screen.getByRole('button', { name: '新建子任务' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' }))
     expect(submitCommand).toHaveBeenCalledWith([{ type: 'dependency.remove', dependencyId: 'dependency-confirmed' }], '移除任务关系')
@@ -1123,7 +1138,7 @@ describe('section editing, keyboard, and concurrency', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
     renderInspector({ action: 'evidence', onClose })
-    const observedAt = screen.getByLabelText('证据观察时间')
+    const observedAt = screen.getByLabelText('进展记录时间')
     const originalTime = (observedAt as HTMLInputElement).value
 
     fireEvent.change(observedAt, { target: { value: '2026-11-20T09:30' } })
@@ -1233,7 +1248,7 @@ describe('section editing, keyboard, and concurrency', () => {
 describe('round-one submission and navigation regressions', () => {
   it.each([
     { action: 'progress' as const, label: '汇报说明', initial: '提交时说明', submit: '提交人工汇报' },
-    { action: 'evidence' as const, label: '证据说明', initial: '提交时证据', submit: '提交外部证据' },
+    { action: 'evidence' as const, label: '进展说明', initial: '提交时证据', submit: '提交进展记录' },
   ])('freezes the entire $action draft until a deferred submission settles', async ({ action, label, initial, submit }) => {
     const submission = deferred<boolean>()
     const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
@@ -1242,7 +1257,7 @@ describe('round-one submission and navigation regressions', () => {
     renderInspector({ action, submitCommand })
     const summary = screen.getByLabelText(label)
     await user.type(summary, initial)
-    if (action === 'evidence') await user.type(screen.getByLabelText('证据来源'), 'CI #100')
+    if (action === 'evidence') await user.type(screen.getByLabelText('进展来源'), 'CI #100')
 
     const save = screen.getByRole('button', { name: submit })
     fireEvent.click(save)
@@ -1371,14 +1386,14 @@ describe('live responsive editor continuity', () => {
     {
       action: 'evidence' as const,
       edit: async () => {
-        await userEvent.type(screen.getByLabelText('证据说明'), '跨断点证据草稿')
-        await userEvent.type(screen.getByLabelText('证据来源'), 'CI 跨断点 #200')
-        fireEvent.change(screen.getByLabelText('证据观察时间'), { target: { value: '2030-01-02T03:04' } })
+        await userEvent.type(screen.getByLabelText('进展说明'), '跨断点证据草稿')
+        await userEvent.type(screen.getByLabelText('进展来源'), 'CI 跨断点 #200')
+        fireEvent.change(screen.getByLabelText('进展记录时间'), { target: { value: '2030-01-02T03:04' } })
       },
       assert: () => {
-        expect(screen.getByLabelText('证据说明')).toHaveValue('跨断点证据草稿')
-        expect(screen.getByLabelText('证据来源')).toHaveValue('CI 跨断点 #200')
-        expect(screen.getByLabelText('证据观察时间')).toHaveValue('2030-01-02T03:04')
+        expect(screen.getByLabelText('进展说明')).toHaveValue('跨断点证据草稿')
+        expect(screen.getByLabelText('进展来源')).toHaveValue('CI 跨断点 #200')
+        expect(screen.getByLabelText('进展记录时间')).toHaveValue('2030-01-02T03:04')
       },
     },
     {
@@ -1533,8 +1548,8 @@ describe('late completion identity at the application boundary', () => {
     await user.click(screen.getByRole('button', { name: '保存修改' }))
     expect(executeCommandMock).toHaveBeenCalledTimes(1)
 
-    await openCardAction(user, '添加证据')
-    await openCardAction(user, '编辑详情')
+    await openCardAction(user, '记进展（外部来源）')
+    await openCardAction(user, '打开完整编辑器')
     const newerTitle = screen.getByLabelText('任务标题')
     await user.clear(newerTitle)
     await user.type(newerTitle, '返回详情后必须保留的新标题')
@@ -1572,15 +1587,15 @@ describe('late completion identity at the application boundary', () => {
     if (!sameTask) {
       await user.click(screen.getByRole('article', { name: '简洁项：任务 B' }))
     }
-    await openCardAction(user, '添加证据')
-    const summary = screen.getByLabelText('证据说明')
+    await openCardAction(user, '记进展（外部来源）')
+    const summary = screen.getByLabelText('进展说明')
     await user.type(summary, sameTask ? '同任务的新证据草稿' : '任务 B 的新证据草稿')
-    await user.type(screen.getByLabelText('证据来源'), 'CI #101')
+    await user.type(screen.getByLabelText('进展来源'), 'CI #101')
 
     const saved = { ...snapshot, revision: 1, tasks: [{ ...taskA, title: '任务 A 的已提交标题', revision: 1 }, taskB] }
     await act(async () => { submission.resolve(commandResponse(saved, [taskA.id])); await submission.promise })
-    await waitFor(() => expect(screen.getByLabelText('证据说明')).toHaveValue(sameTask ? '同任务的新证据草稿' : '任务 B 的新证据草稿'))
-    expect(screen.getByLabelText('证据来源')).toHaveValue('CI #101')
+    await waitFor(() => expect(screen.getByLabelText('进展说明')).toHaveValue(sameTask ? '同任务的新证据草稿' : '任务 B 的新证据草稿'))
+    expect(screen.getByLabelText('进展来源')).toHaveValue('CI #101')
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({
       selectedTask: sameTask ? taskA.id : taskB.id,
       inspector: true,
@@ -1612,7 +1627,7 @@ describe('dirty selection guards and origin restoration', () => {
     await user.click(targetRow)
     expect(confirm).toHaveBeenCalledTimes(2)
     if (!screen.queryByLabelText('任务标题')) {
-      await openCardAction(user, '编辑详情')
+      await openCardAction(user, '打开完整编辑器')
     }
     expect(await screen.findByLabelText('任务标题')).toHaveValue('任务 B')
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: taskB.id, activeAction: 'details' })
@@ -1746,12 +1761,247 @@ describe('application inspector integration', () => {
     getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [task], dependencies: [], progressEntries: [] })
     window.history.replaceState(null, '', '/?selected=deep-task&inspector=1&action=evidence')
     const first = render(<App />)
-    expect(await screen.findByLabelText('证据来源')).toBeVisible()
+    expect(await screen.findByLabelText('进展来源')).toBeVisible()
     first.unmount()
 
     window.history.replaceState(null, '', '/?selected=missing&inspector=1&action=details')
     render(<App />)
     expect(await screen.findByText('未找到所选任务')).toBeVisible()
     expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
+  })
+})
+
+describe('card inline editing, gated lifecycle menu and relation management', () => {
+  it('records a note-only progress inline and an optional link through the existing progress commands', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ submitCommand, openMenu: false })
+    expandCardSection('进展与验收')
+
+    const note = screen.getByLabelText('记一条进展')
+    const link = screen.getByLabelText('进展链接（可选）')
+    expect(note).toBeVisible()
+    expect(link).toBeVisible()
+    await user.type(note, '联调已通过')
+    await user.click(screen.getByRole('button', { name: '提交进展' }))
+    expect(submitCommand).toHaveBeenLastCalledWith([{
+      type: 'progress.add',
+      taskId: task!.id,
+      moveToStage: false,
+      entry: { kind: 'human-report', summary: '联调已通过', observedStageId: task!.stageId },
+    }], '记进展')
+    expect(note).toHaveValue('')
+
+    await user.type(screen.getByLabelText('记一条进展'), '截图已归档')
+    await user.type(screen.getByLabelText('进展链接（可选）'), 'https://example.test/ci/901')
+    await user.click(screen.getByRole('button', { name: '提交进展' }))
+    const [operations, reason] = submitCommand.mock.calls.at(-1)!
+    expect(reason).toBe('记进展')
+    expect(operations).toHaveLength(1)
+    expect(operations[0]).toMatchObject({
+      type: 'progress.add',
+      taskId: task!.id,
+      moveToStage: false,
+      entry: {
+        kind: 'external-evidence',
+        summary: '截图已归档',
+        observedStageId: task!.stageId,
+        externalRef: { kind: 'other', label: 'https://example.test/ci/901', url: 'https://example.test/ci/901' },
+        observedAt: expect.any(String),
+      },
+    })
+  })
+
+  it('guards an inline progress draft independently of the description editor', async () => {
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    const { task } = renderInspector({ onClose, openMenu: false })
+    expandCardSection('进展与验收')
+    const note = screen.getByLabelText('记一条进展')
+    await user.type(note, '未保存的进展')
+
+    await user.click(screen.getByRole('button', { name: /编辑描述/ }))
+    await user.click(screen.getByRole('button', { name: '取消描述' }))
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(note).toHaveValue('未保存的进展')
+    expect(task).not.toBeNull()
+
+    await user.clear(note)
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('saves and clears an external wait through the inline waiting editor', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const task = makeTask({ id: 'inline-wait', title: '内联等待', nextAction: '跟进' })
+    renderInspector({
+      task, submitCommand, openMenu: false,
+      snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
+    })
+    expandCardSection('等待与阻塞')
+
+    await user.type(screen.getByLabelText('等待谁（人名）'), '王检视')
+    await user.type(screen.getByLabelText('跟进日期'), '2026-12-05')
+    await user.click(screen.getByRole('button', { name: '保存等待' }))
+    expect(submitCommand).toHaveBeenLastCalledWith([{
+      type: 'task.update',
+      taskId: 'inline-wait',
+      patch: {
+        waitingFor: {
+          person: '王检视', since: expect.any(String), nextFollowUp: '2026-12-05', note: '',
+        },
+      },
+    }], '更新等待与跟进')
+
+    await user.click(screen.getByRole('button', { name: '解除等待' }))
+    expect(submitCommand).toHaveBeenLastCalledWith([{
+      type: 'task.update', taskId: 'inline-wait', patch: { waitingFor: null },
+    }], '更新等待与跟进')
+  })
+
+  it('reorders goal steps with arrow buttons that still emit task.move', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const goal = makeTask({ id: 'arrow-goal', title: '箭头目标', templateId: 'development' })
+    const stepA = makeTask({ id: 'arrow-a', parentId: 'arrow-goal', title: '步骤甲', order: 0 })
+    const stepB = makeTask({ id: 'arrow-b', parentId: 'arrow-goal', title: '步骤乙', order: 1 })
+    const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [goal, stepA, stepB], dependencies: [], progressEntries: [] }
+    renderInspector({ task: goal, snapshot, submitCommand, openMenu: false })
+    expandCardSection('步骤（目标）')
+
+    const down = screen.getByRole('button', { name: '下移步骤：步骤甲' })
+    expect(down).toHaveTextContent('↓')
+    expect(screen.getByRole('button', { name: '上移步骤：步骤乙' })).toHaveTextContent('↑')
+    await user.click(down)
+    expect(submitCommand).toHaveBeenCalledWith(
+      buildSequenceReorderOperations(snapshot, 'arrow-goal', ['arrow-b', 'arrow-a']), '调整步骤顺序',
+    )
+  })
+
+  it.each([
+    {
+      lifecycle: 'done' as const, present: ['卡片永久删除'], absent: ['完成任务', '归档任务', '恢复任务', '废弃任务'],
+    },
+    {
+      lifecycle: 'active' as const, present: ['完成任务', '归档任务', '废弃任务', '卡片永久删除'], absent: ['恢复任务'],
+    },
+    {
+      lifecycle: 'archived' as const, present: ['恢复任务', '废弃任务', '卡片永久删除'], absent: ['完成任务', '归档任务'],
+    },
+    {
+      lifecycle: 'discarded' as const, present: ['恢复任务', '卡片永久删除'], absent: ['完成任务', '归档任务', '废弃任务'],
+    },
+  ])('shows only legal lifecycle actions for $lifecycle', async ({ lifecycle, present, absent }) => {
+    const user = userEvent.setup()
+    const task = makeTask({ id: `gated-${lifecycle}`, title: '门控任务', lifecycle, stageId: 'acceptance', templateId: 'development' })
+    renderInspector({
+      task, openMenu: false, onRequestDelete: vi.fn(),
+      snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
+    })
+    await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
+    for (const label of present) expect(screen.getByRole('button', { name: label })).toBeVisible()
+    for (const label of absent) expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '管理关系' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
+  })
+
+  it('requires a second confirmation before the danger delete reaches the dialog', async () => {
+    const onRequestDelete = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    const task = makeTask({ id: 'danger-task', title: '危险任务', stageId: 'acceptance', templateId: 'development' })
+    renderInspector({
+      task, onRequestDelete, openMenu: false,
+      snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
+    })
+    await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
+    const danger = screen.getByRole('button', { name: '卡片永久删除' })
+    expect(danger).toHaveClass('card-menu-danger')
+    await user.click(danger)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onRequestDelete).not.toHaveBeenCalled()
+
+    confirm.mockReturnValue(true)
+    await user.click(danger)
+    expect(onRequestDelete).toHaveBeenCalledWith('danger-task')
+  })
+
+  it('opens the full editor from the ⋯ menu', async () => {
+    const onActionChange = vi.fn()
+    const user = userEvent.setup()
+    renderInspector({ onActionChange, openMenu: false })
+    await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
+    await user.click(screen.getByRole('button', { name: '打开完整编辑器' }))
+    expect(onActionChange).toHaveBeenCalledWith('details')
+  })
+
+  it('adds and removes dependencies through the 管理关系 panel', async () => {
+    const submitCommand = successfulSubmit()
+    const onCreateRelated = vi.fn()
+    const user = userEvent.setup()
+    const { fixture } = renderInspector({ submitCommand, onCreateRelated, openMenu: false })
+
+    await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
+    await user.click(screen.getByRole('button', { name: '管理关系' }))
+    const panel = screen.getByRole('region', { name: '管理任务关系' })
+    expect(within(panel).getByRole('button', { name: '新建前置任务' })).toBeVisible()
+    expect(panel).toBeVisible()
+
+    await user.click(within(panel).getByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' }))
+    expect(submitCommand).toHaveBeenCalledWith(
+      [{ type: 'dependency.remove', dependencyId: 'dependency-confirmed' }], '移除任务关系',
+    )
+    await user.click(within(panel).getByRole('button', { name: '新建前置任务' }))
+    expect(onCreateRelated).toHaveBeenCalledWith('predecessor', fixture.task.id)
+  })
+
+  it('scrubs jargon, separates related links in the hint, and keeps the activity badge truthful', () => {
+    const task = makeTask({ id: 'scrub-task', title: '干净任务', nextAction: '' })
+    const related = makeTask({ id: 'scrub-related', title: '关联任务' })
+    const entries = Array.from({ length: 5 }, (_, index) => entry({
+      id: `scrub-entry-${index}`, taskId: 'scrub-task', summary: `第 ${index} 条进展`,
+    }))
+    renderInspector({
+      task, openMenu: false,
+      snapshot: {
+        revision: 1,
+        tasks: [task, related],
+        dependencies: [{ id: 'scrub-link', predecessorId: task.id, successorId: related.id, kind: 'related', source: 'human-report', revision: 0 }],
+        progressEntries: entries,
+      },
+    })
+    const card = document.querySelector<HTMLElement>('.task-card')!
+    expect(card.textContent).not.toContain('添加证据')
+    expect(card.textContent).not.toContain('需要澄清')
+    expect(card.textContent).not.toContain('尚未填写')
+    expect(card.querySelector('.task-card-relations')).toHaveTextContent('关联 1')
+    expect(card.querySelector('.task-card-relations')).not.toHaveTextContent('上游 1')
+    expect(card.querySelector('.task-card-section-badge')).toBeInTheDocument()
+    expect(Array.from(card.querySelectorAll('.task-card-section-badge')).map((badge) => badge.textContent))
+      .toContain('最近3条/共5条')
+  })
+
+  it('omits the status pill when the selected task is unavailable', () => {
+    renderInspector({ task: null, openMenu: false })
+    expect(document.querySelector('.task-card-status-pill')).toBeNull()
+    expect(screen.getByText('所选任务不可用')).toBeInTheDocument()
+  })
+
+  it('keeps relation section ids unique when the management and advanced panels are both open', async () => {
+    const user = userEvent.setup()
+    renderInspector({ onCreateRelated: vi.fn(), openMenu: false })
+    await openCardMenu(user)
+    await user.click(screen.getByRole('button', { name: '管理关系' }))
+    await user.click(screen.getByRole('button', { name: '更多任务操作' }))
+    const headings = Array.from(document.querySelectorAll<HTMLElement>('.inspector-relations h3'))
+    expect(headings.length).toBeGreaterThan(1)
+    const ids = headings.map((heading) => heading.id)
+    for (const id of ids) expect(id).not.toBe('')
+    expect(new Set(ids).size).toBe(ids.length)
   })
 })

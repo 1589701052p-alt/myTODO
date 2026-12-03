@@ -44,6 +44,6 @@ export async function openConciseInspector(page: Page, title: string): Promise<v
 
 export async function openConciseEditor(page: Page, title: string): Promise<void> {
   await openConciseInspector(page, title)
-  if (await page.getByLabel('任务标题').count() === 0) await openCardAction(page, '编辑详情')
+  if (await page.getByLabel('任务标题').count() === 0) await openCardAction(page, '打开完整编辑器')
   await page.getByLabel('任务标题').focus()
 }

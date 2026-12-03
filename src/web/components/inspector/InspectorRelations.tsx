@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { isClosedLifecycle, type Dependency, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { formatTaskReference, formatTaskTitle } from '../../view-models/task-display'
 import type { CreateRelatedTask } from './types'
@@ -21,6 +22,7 @@ export function InspectorRelations({
   submitting = false,
   readOnly = false,
 }: InspectorRelationsProps) {
+  const headingId = useId()
   const parent = task.parentId ? snapshot.tasks.find((candidate) => candidate.id === task.parentId) : undefined
   const children = snapshot.tasks.filter((candidate) => candidate.parentId === task.id)
   const dependencies = snapshot.dependencies
@@ -77,8 +79,8 @@ export function InspectorRelations({
   }
 
   return (
-    <section className="inspector-section inspector-relations" aria-labelledby="inspector-relations-heading">
-      <h3 id="inspector-relations-heading">任务关系与外部引用</h3>
+    <section className="inspector-section inspector-relations" aria-labelledby={headingId}>
+      <h3 id={headingId}>任务关系与外部引用</h3>
       {!readOnly && onCreateRelated && (
         <div className="inspector-relation-actions" aria-label="新建相关任务">
           <button

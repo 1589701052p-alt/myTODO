@@ -54,8 +54,8 @@ export function GoalChildren({ task, snapshot, submitCommand, submitting, onSele
               {formatTaskTitle(child)}
             </button>
             <div className="goal-children-actions">
-              <button type="button" className="secondary-button" aria-label={`上移步骤：${formatTaskTitle(child)}`} disabled={submitting || index === 0} onClick={() => moveStep(index, -1)}>上移</button>
-              <button type="button" className="secondary-button" aria-label={`下移步骤：${formatTaskTitle(child)}`} disabled={submitting || index === children.length - 1} onClick={() => moveStep(index, 1)}>下移</button>
+              <button type="button" className="secondary-button goal-children-move" aria-label={`上移步骤：${formatTaskTitle(child)}`} disabled={submitting || index === 0} onClick={() => moveStep(index, -1)}>↑</button>
+              <button type="button" className="secondary-button goal-children-move" aria-label={`下移步骤：${formatTaskTitle(child)}`} disabled={submitting || index === children.length - 1} onClick={() => moveStep(index, 1)}>↓</button>
             </div>
           </li>
         ))}

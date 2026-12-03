@@ -1,7 +1,33 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import type { Operation } from '../../../shared/commands'
-import type { Task } from '../../../shared/model'
+import { isClosedLifecycle, type Task } from '../../../shared/model'
 import { useInspectorSubmission } from './useInspectorSubmission'
+
+/** The legal lifecycle transitions are shared by the full editor and the card's ⋯ menu. */
+export function lifecyclePermissions(task: Task) {
+  const canArchive = task.lifecycle === 'inbox' || task.lifecycle === 'active'
+  const canDiscard = canArchive || task.lifecycle === 'archived'
+  const canRestore = task.lifecycle === 'archived' || task.lifecycle === 'discarded'
+  const canReopen = task.lifecycle === 'done'
+  // Completion is only legal in acceptance; a discarded task must be restored first.
+  const canComplete = !isClosedLifecycle(task.lifecycle) && task.stageId === 'acceptance'
+  return { canArchive, canDiscard, canRestore, canReopen, canComplete }
+}
+
+export type LifecycleOperationKind = 'archive' | 'restore' | 'reopen' | 'discard'
+
+export function lifecycleOperation(
+  kind: LifecycleOperationKind,
+  taskId: string,
+  reason?: string,
+): Operation {
+  const trimmed = reason?.trim()
+  return {
+    type: `task.${kind}`,
+    taskId,
+    ...(kind === 'discard' && trimmed ? { reason: trimmed } : {}),
+  } as Operation
+}
 
 export interface LifecycleActionsProps {
   task: Task
@@ -28,11 +54,7 @@ export function LifecycleActions({
   const [notice, setNotice] = useState('')
   const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
   const disabled = submitting || pending
-
-  const canArchive = task.lifecycle === 'inbox' || task.lifecycle === 'active'
-  const canDiscard = canArchive || task.lifecycle === 'archived'
-  const canRestore = task.lifecycle === 'archived' || task.lifecycle === 'discarded'
-  const canReopen = task.lifecycle === 'done'
+  const { canArchive, canDiscard, canRestore, canReopen } = lifecyclePermissions(task)
 
   useEffect(() => {
     onDirtyChange(reason.length > 0)
@@ -66,12 +88,7 @@ export function LifecycleActions({
 
   const confirmDiscard = async (event: FormEvent) => {
     event.preventDefault()
-    const trimmed = reason.trim()
-    const operation: Operation = {
-      type: 'task.discard',
-      taskId: task.id,
-      reason: trimmed.length > 0 ? trimmed : undefined,
-    }
+    const operation = lifecycleOperation('discard', task.id, reason)
     if (await run([operation], '废弃任务', '任务已废弃，内容已保留。')) {
       setDiscardOpen(false)
       setReason('')

@@ -25,7 +25,7 @@ export const BUILT_IN_FILTERS: readonly SavedFilter[] = [
   },
   {
     id: 'stale-evidence-3-days',
-    name: '证据超过 3 天',
+    name: '进展超过 3 天',
     search: '',
     filter: { ...DEFAULT_FILTER_STATE, evidenceOlderThanDays: 3 },
     builtIn: true,

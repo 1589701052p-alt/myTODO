@@ -4,7 +4,7 @@ import { formatTaskStage } from '../../view-models/task-display'
 const kindLabels: Record<ProgressEntry['kind'], string> = {
   'human-report': '人工汇报',
   'ai-note': 'AI 记录',
-  'external-evidence': '外部证据',
+  'external-evidence': '外部进展',
 }
 
 export interface InspectorActivityProps {
@@ -24,7 +24,7 @@ export function InspectorActivity({ task, entries, onShowHistory }: InspectorAct
         <button type="button" className="secondary-button" onClick={onShowHistory}>查看完整修改历史</button>
       </div>
       {ordered.length === 0 ? (
-        <><p>暂无任务活动</p><p className="inspector-muted">进展、证据和验收记录将显示在这里。</p></>
+        <><p>暂无任务活动</p><p className="inspector-muted">进展、阶段与验收记录将显示在这里。</p></>
       ) : (
         <ol className="inspector-activity-list">
           {ordered.map((entry) => (
@@ -35,7 +35,7 @@ export function InspectorActivity({ task, entries, onShowHistory }: InspectorAct
               {entry.externalRef && <span>来源：{entry.externalRef.label || '未注明来源'}</span>}
               <time dateTime={entry.observedAt}>观察时间：{entry.observedAt}</time>
               <time dateTime={entry.createdAt}>记录时间：{entry.createdAt}</time>
-              {entry.conflict && <span className="inspector-conflict">证据存在冲突，需人工核对</span>}
+              {entry.conflict && <span className="inspector-conflict">进展记录存在冲突，需人工核对</span>}
             </li>
           ))}
         </ol>

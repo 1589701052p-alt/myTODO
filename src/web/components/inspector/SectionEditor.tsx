@@ -187,7 +187,7 @@ export function SectionEditor({
         {notice && <p className="inspector-notice" role="status">{notice}</p>}
         <div className="inspector-form-actions inspector-save-bar">
           <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在保存…' : '保存修改'}</button>
-          <button type="button" className="secondary-button" onClick={onCancel}>取消编辑</button>
+          <button type="button" className="secondary-button" data-inspector-action="details" onClick={onCancel}>取消编辑</button>
           <span>Ctrl/Cmd+S 保存，Esc 取消</span>
         </div>
       </form>

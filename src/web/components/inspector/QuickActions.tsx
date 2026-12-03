@@ -10,6 +10,8 @@ import {
   buildProgressOperation,
   buildTaskEditOperations,
   hasWaitingInput,
+  localDateInput,
+  localDateTimeInput,
   makeEditorDraft,
   validateWaitingDraft,
   type EditorDraft,
@@ -30,6 +32,7 @@ export interface QuickActionsProps {
 
 interface ActionFormProps extends Omit<QuickActionsProps, 'action'> {
   headingId: string
+  action: WorkspaceAction
 }
 
 function StageOptions({ task }: { task: Task }) {
@@ -101,21 +104,11 @@ function ProgressForm(props: ActionFormProps) {
       {notice && <p className="inspector-notice" role="status">{notice}</p>}
       <div className="inspector-form-actions">
         <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '提交人工汇报'}</button>
-        <button type="button" className="secondary-button" onClick={props.onCancel}>取消操作</button>
+        <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={props.onCancel}>取消操作</button>
       </div>
       <span className="visually-hidden" id={headingId}>记录进展</span>
     </form>
   )
-}
-
-function localDateInput(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
-
-function localDateTimeInput(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 function EvidenceForm(props: ActionFormProps) {
@@ -158,7 +151,7 @@ function EvidenceForm(props: ActionFormProps) {
     event.preventDefault()
     clearMessages()
     if (!summary.trim() || !label.trim()) {
-      setError('证据说明和证据来源不能为空。')
+      setError('进展说明和进展来源不能为空。')
       return
     }
     let operation: Operation
@@ -167,13 +160,13 @@ function EvidenceForm(props: ActionFormProps) {
         summary, stageId, moveToStage, label, kind, url, externalId, observedAt,
       })
     } catch {
-      setError('证据观察时间无效，请填写有效时间。')
+      setError('进展记录时间无效，请填写有效时间。')
       return
     }
     if (moveToStage
       && getStageRank(task.templateId, stageId) > getStageRank(task.templateId, task.stageId)
       && !confirmBlockedException('推进', blocked)) return
-    if (await submit([operation], '提交外部证据')) {
+    if (await submit([operation], '提交进展记录')) {
       setSummary('')
       setLabel('')
       setKind('ci')
@@ -184,29 +177,29 @@ function EvidenceForm(props: ActionFormProps) {
       setObservedAt(nextObservedAt)
       setStageTouched(false)
       setMoveToStage(false)
-      setNotice('外部证据已提交，来源与观察时间已记录。')
+      setNotice('进展记录已提交，来源与时间已保存。')
     }
   }
 
   return (
     <form ref={registerForm} className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
-      <label>证据说明<textarea required autoFocus disabled={controlsDisabled} value={summary} onChange={(event) => { setSummary(event.target.value); clearMessages() }} /></label>
-      <label>证据来源<input required disabled={controlsDisabled} value={label} onChange={(event) => { setLabel(event.target.value); clearMessages() }} placeholder="例如：CI 构建 #99" /></label>
+      <label>进展说明<textarea required autoFocus disabled={controlsDisabled} value={summary} onChange={(event) => { setSummary(event.target.value); clearMessages() }} /></label>
+      <label>进展来源<input required disabled={controlsDisabled} value={label} onChange={(event) => { setLabel(event.target.value); clearMessages() }} placeholder="例如：CI 构建 #99" /></label>
       <label>来源类型<select value={kind} disabled={controlsDisabled} onChange={(event) => setKind(event.target.value as ExternalRef['kind'])}>
         <option value="ci">CI / 流水线</option><option value="merge-request">合并请求</option>
         <option value="repository">代码仓库</option><option value="other">其他来源</option>
       </select></label>
       <label>外部链接<input type="url" disabled={controlsDisabled} value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://…" /></label>
       <label>外部编号<input disabled={controlsDisabled} value={externalId} onChange={(event) => setExternalId(event.target.value)} /></label>
-      <label>证据观察时间<input type="datetime-local" required disabled={controlsDisabled} value={observedAt} onChange={(event) => setObservedAt(event.target.value)} /></label>
-      <label>证据所达阶段<select value={stageId} disabled={controlsDisabled} onChange={(event) => { setStageTouched(true); setStageId(event.target.value) }}><StageOptions task={task} /></select></label>
-      <label className="inspector-checkbox-label"><input type="checkbox" checked={moveToStage} disabled={controlsDisabled} onChange={(event) => setMoveToStage(event.target.checked)} />按证据更新任务阶段</label>
+      <label>进展记录时间<input type="datetime-local" required disabled={controlsDisabled} value={observedAt} onChange={(event) => setObservedAt(event.target.value)} /></label>
+      <label>进展所达阶段<select value={stageId} disabled={controlsDisabled} onChange={(event) => { setStageTouched(true); setStageId(event.target.value) }}><StageOptions task={task} /></select></label>
+      <label className="inspector-checkbox-label"><input type="checkbox" checked={moveToStage} disabled={controlsDisabled} onChange={(event) => setMoveToStage(event.target.checked)} />按进展更新任务阶段</label>
       <p className="inspector-field-help">观察时间按当前浏览器时区转换并保存为带时区的 ISO 时间。</p>
       {error && <p className="field-error" role="alert">{error}</p>}
       {notice && <p className="inspector-notice" role="status">{notice}</p>}
       <div className="inspector-form-actions">
-        <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '提交外部证据'}</button>
-        <button type="button" className="secondary-button" onClick={props.onCancel}>取消操作</button>
+        <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '提交进展记录'}</button>
+        <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={props.onCancel}>取消操作</button>
       </div>
     </form>
   )
@@ -276,7 +269,7 @@ function WaitingForm(props: ActionFormProps) {
       {notice && <p className="inspector-notice" role="status">{notice}</p>}
       <div className="inspector-form-actions">
         <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在保存…' : '保存等待设置'}</button>
-        <button type="button" className="secondary-button" onClick={props.onCancel}>取消操作</button>
+        <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={props.onCancel}>取消操作</button>
       </div>
     </form>
   )
@@ -323,7 +316,7 @@ function StageForm(props: ActionFormProps) {
       {notice && <p className="inspector-notice" role="status">{notice}</p>}
       <div className="inspector-form-actions">
         <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '确认推进'}</button>
-        <button type="button" className="secondary-button" onClick={props.onCancel}>取消操作</button>
+        <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={props.onCancel}>取消操作</button>
       </div>
       <span className="visually-hidden" id={headingId}>推进阶段</span>
     </form>
@@ -371,14 +364,14 @@ function CompleteForm(props: ActionFormProps) {
       {notice && <p className="inspector-notice" role="status">{notice}</p>}
       <div className="inspector-form-actions">
         <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '确认完成任务'}</button>
-        <button type="button" className="secondary-button" onClick={props.onCancel}>取消操作</button>
+        <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={props.onCancel}>取消操作</button>
       </div>
     </form>
   )
 }
 
 const actionHeadings: Record<Exclude<WorkspaceAction, 'details'>, string> = {
-  progress: '记录进展', evidence: '添加外部证据', waiting: '设置等待与跟进', stage: '推进阶段', complete: '确认完成',
+  progress: '记录进展', evidence: '记进展（外部来源）', waiting: '设置等待与跟进', stage: '推进阶段', complete: '确认完成',
 }
 
 export function QuickActions(props: QuickActionsProps) {

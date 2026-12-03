@@ -392,23 +392,6 @@ button:disabled {
   font-size: 14px;
 }
 
-.task-card-heading {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.task-card-heading strong,
-.task-card-heading h5 {
-  flex: 1 1 auto;
-  margin: 0;
-}
-
-.task-card-heading .secondary-button {
-  padding: 5px 9px;
-}
-
 .availability-badge {
   display: inline-block;
   padding: 3px 7px;
@@ -2922,9 +2905,9 @@ details.gantt-critical-summary {
   max-height: min(620px, calc(100dvh - 32px));
   min-width: 0;
   overflow: hidden;
-  color: #172033;
-  background: #ffffff;
-  border: 1px solid #bcc8da;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: 0 18px 48px rgb(23 32 51 / 18%);
 }
@@ -2936,8 +2919,8 @@ details.gantt-critical-summary {
   align-items: stretch;
   gap: 8px;
   padding: 16px;
-  background: #f8fafc;
-  border-bottom: 1px solid #dce3ee;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
 }
 
 .task-card-hero-top {
@@ -2950,7 +2933,7 @@ details.gantt-critical-summary {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  color: #172033;
+  color: var(--text);
   font-size: 13px;
   font-weight: 700;
 }
@@ -2960,7 +2943,7 @@ details.gantt-critical-summary {
   height: 11px;
   flex: none;
   border-radius: 50%;
-  background: #bcc8da;
+  background: var(--border);
 }
 
 .task-card-status-dot.ready { background: #17803d; }
@@ -2978,7 +2961,7 @@ details.gantt-critical-summary {
 .task-card-desc {
   margin: 0;
   overflow-wrap: anywhere;
-  color: #52637e;
+  color: var(--text-2);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -2998,8 +2981,8 @@ details.gantt-critical-summary {
 
 .task-card-desc-trigger:hover,
 .task-card-desc-trigger:focus-visible {
-  border-color: #9cb1d0;
-  background: #f4f7fc;
+  border-color: var(--border);
+  background: var(--bg);
 }
 
 .task-card-desc-form {
@@ -3012,9 +2995,9 @@ details.gantt-critical-summary {
   width: 100%;
   min-height: 72px;
   padding: 8px 10px;
-  color: #172033;
-  background: #ffffff;
-  border: 1px solid #c7d2e5;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 6px;
   font: inherit;
   resize: vertical;
@@ -3034,24 +3017,24 @@ details.gantt-critical-summary {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 14px;
-  color: #52637e;
+  color: var(--text-2);
   font-size: 13px;
 }
 
 .task-card-next {
   min-width: 0;
   overflow-wrap: anywhere;
-  color: #172033;
+  color: var(--text);
 }
 
-.task-card-next.is-optional { color: #52637e; }
+.task-card-next.is-optional { color: var(--text-2); }
 
 .task-card-next-link {
   min-width: 0;
   padding: 0;
   overflow-wrap: anywhere;
   text-align: left;
-  color: #183d78;
+  color: var(--accent);
   background: none;
   border: 0;
   font: inherit;
@@ -3080,7 +3063,7 @@ details.gantt-critical-summary {
   align-items: center;
   gap: 8px;
   padding: 12px 16px;
-  border-bottom: 1px solid #dce3ee;
+  border-bottom: 1px solid var(--border);
 }
 
 .task-card-primary {
@@ -3098,29 +3081,142 @@ details.gantt-critical-summary {
 .task-card-more-menu {
   display: flex;
   flex: none;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 4px;
   padding: 8px 16px;
-  background: #f8fafc;
-  border-bottom: 1px solid #dce3ee;
+  color: var(--text);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
 }
 
-.task-card-more-menu button {
-  min-height: 44px;
+.card-menu-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.card-menu-label {
+  width: 100%;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.task-card-more-menu .card-menu-item {
+  min-height: 36px;
   padding: 6px 10px;
-  color: #33425e;
-  background: #ffffff;
-  border: 1px solid #c7d2e5;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 6px;
+  font-size: 12px;
+  text-align: left;
+}
+
+.task-card-more-menu .card-menu-item:hover { border-color: var(--accent); }
+
+.task-card-more-menu .card-menu-item[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--bg);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
+.task-card-more-menu .card-menu-item:disabled {
+  color: var(--text-2);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.task-card-more-menu .card-menu-danger {
+  color: #8b261f;
+  border-color: #f1c1ba;
+  background: #fff7f5;
+}
+
+.task-card-relations-panel {
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.task-card-advanced-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.task-card-advanced-actions button {
+  min-height: 36px;
+  padding: 6px 10px;
   font-size: 12px;
 }
 
-.task-card-more-menu button[aria-pressed="true"] {
-  color: #183d78;
-  background: #dfe9f8;
-  border-color: #739dd2;
-  font-weight: 700;
+.card-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px dashed var(--border);
 }
+
+.card-composer-label {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.card-composer textarea,
+.card-composer input {
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 9px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+
+.card-composer textarea {
+  min-height: 56px;
+  resize: vertical;
+}
+
+.card-composer-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.card-composer-row input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.card-composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.card-composer-actions button {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+.goal-children-move {
+  min-width: 36px;
+  padding: 4px 8px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.task-card-hero-spacer { flex: 1; }
 
 .task-card-sections {
   display: flex;
@@ -3129,7 +3225,7 @@ details.gantt-critical-summary {
 }
 
 .task-card-section {
-  border-bottom: 1px solid #e0e5ee;
+  border-bottom: 1px solid var(--border);
 }
 
 .task-card-section-head {
@@ -3140,7 +3236,7 @@ details.gantt-critical-summary {
   min-height: 44px;
   padding: 10px 16px;
   text-align: left;
-  color: #172033;
+  color: var(--text);
   background: none;
   border: 0;
   font: inherit;
@@ -3148,11 +3244,11 @@ details.gantt-critical-summary {
   cursor: pointer;
 }
 
-.task-card-section-head:hover { background: #f4f6fa; }
+.task-card-section-head:hover { background: var(--bg); }
 
 .task-card-section-caret {
   flex: none;
-  color: #52637e;
+  color: var(--text-2);
   font-size: 11px;
   transition: transform 0.15s;
 }
@@ -3165,9 +3261,9 @@ details.gantt-critical-summary {
   flex: none;
   margin-left: auto;
   padding: 2px 8px;
-  color: #52637e;
-  background: #f4f6fa;
-  border: 1px solid #dce3ee;
+  color: var(--text-2);
+  background: var(--bg);
+  border: 1px solid var(--border);
   border-radius: 999px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -3192,15 +3288,15 @@ details.gantt-critical-summary {
 }
 
 .task-card-advanced {
-  border-top: 1px solid #dce3ee;
+  border-top: 1px solid var(--border);
 }
 
 .task-card-relations {
   margin: 0;
   padding: 10px 16px 14px;
-  color: #52637e;
-  background: #f8fafc;
-  border-top: 1px solid #e0e5ee;
+  color: var(--text-2);
+  background: var(--bg);
+  border-top: 1px solid var(--border);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -3318,7 +3414,6 @@ details.gantt-critical-summary {
   gap: 6px;
 }
 
-.inspector-toggle-list,
 .section-editor fieldset {
   display: grid;
   gap: 8px;
@@ -3329,7 +3424,6 @@ details.gantt-critical-summary {
   border-radius: 8px;
 }
 
-.inspector-toggle-list label,
 .inspector-checkbox-label {
   display: flex;
   align-items: center;
@@ -3339,7 +3433,6 @@ details.gantt-critical-summary {
   font-size: 13px;
 }
 
-.inspector-toggle-list input,
 .inspector-checkbox-label input {
   flex: none;
   width: 18px;
@@ -3584,7 +3677,10 @@ details.gantt-critical-summary {
   .task-card-desc-form-actions button,
   .task-card-next-link,
   .task-card-section-head,
-  .task-card-more-menu button,
+  .task-card-more-menu .card-menu-item,
+  .task-card-advanced-actions button,
+  .card-composer-actions button,
+  .goal-children-move,
   .inspector-form-actions button,
   .inspector-lifecycle-actions button,
   .inspector-danger-zone button,
@@ -3601,9 +3697,16 @@ details.gantt-critical-summary {
     padding: 8px 14px;
   }
 
-  .task-card-more-menu button {
+  .task-card-more-menu .card-menu-item {
     flex: 1 1 44%;
     padding: 7px 6px;
+    min-height: 44px;
+  }
+
+  .card-composer textarea,
+  .card-composer input {
+    min-height: 44px;
+    font-size: 16px;
   }
 
   .task-card-next-link {
@@ -3623,7 +3726,6 @@ details.gantt-critical-summary {
     min-height: 88px;
   }
 
-  .inspector-toggle-list label,
   .inspector-checkbox-label {
     min-height: 44px;
   }
@@ -3828,12 +3930,6 @@ details.gantt-critical-summary {
   color: var(--text-2);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.concise-next-action.is-optional {
-  color: var(--text-2);
-  background: none;
-  border: 0;
 }
 
 .concise-due {

@@ -43,7 +43,7 @@ const fieldLabels: Record<string, string> = {
   taskId: '所属任务',
   summary: '进展摘要',
   observedStageId: '观察到的阶段',
-  externalRef: '外部证据',
+  externalRef: '外部进展',
   observedAt: '观察时间',
   conflict: '存在冲突',
 }
@@ -64,7 +64,7 @@ const valueLabels: Record<string, string> = {
   'ai-verify': 'AI 验证',
   hybrid: '人工与 AI 混合',
   'ai-note': 'AI 记录',
-  'external-evidence': '外部证据',
+  'external-evidence': '外部进展',
   'ai-suggested': 'AI 建议',
   'finish-to-start': '完成后开始',
 }

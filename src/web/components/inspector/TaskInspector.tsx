@@ -12,6 +12,7 @@ import { acquireScrollLock } from '../../workspace/scroll-lock'
 import { useMediaQuery } from '../../workspace/use-media-query'
 import type { CreateRelatedTask } from './types'
 import { CardSections } from './CardSections'
+import { CardMenu } from './CardMenu'
 import { InspectorMoreMenu } from './InspectorMoreMenu'
 import { InspectorOverview } from './InspectorOverview'
 import { InspectorRelations } from './InspectorRelations'
@@ -35,14 +36,6 @@ export interface TaskInspectorProps {
   registerSelectionGuard?: (guard: WorkspaceSelectionGuard) => () => void
   onRequestDelete?: (taskId: string) => void
 }
-
-/** Legacy action forms stay reachable until Task 3 replaces the ⋯ placeholder with its final menu. */
-const legacyActions: Array<{ action: WorkspaceAction; label: string }> = [
-  { action: 'progress', label: '记录进展' },
-  { action: 'evidence', label: '添加证据' },
-  { action: 'waiting', label: '设置等待' },
-  { action: 'details', label: '编辑详情' },
-]
 
 interface PrimaryAction {
   label: string
@@ -93,6 +86,9 @@ export function TaskInspector({
   const [dirty, setDirty] = useState(false)
   const [lifecycleDirty, setLifecycleDirty] = useState(false)
   const [moreOpen, setMoreOpen] = useState(() => activeAction !== null)
+  const [relationsOpen, setRelationsOpen] = useState(false)
+  const [sectionsDirty, setSectionsDirty] = useState(false)
+  const [discardNonce, setDiscardNonce] = useState(0)
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null)
   const [descriptionDirty, setDescriptionDirty] = useState(false)
   const [descriptionPending, setDescriptionPending] = useState(false)
@@ -108,7 +104,7 @@ export function TaskInspector({
     taskId: null, action: null,
   })
   const previousActionRef = useRef<WorkspaceAction | null>(activeAction)
-  dirtyRef.current = dirty || lifecycleDirty || descriptionDirty
+  dirtyRef.current = dirty || lifecycleDirty || descriptionDirty || sectionsDirty
   identityRef.current = { taskId: task?.id ?? null, action: activeAction }
   const title = task ? formatTaskTitle(task) : '任务检查器'
   const summary = useMemo(() => task ? summarizeTaskProgress(snapshot, task.id) : null, [snapshot, task])
@@ -119,14 +115,22 @@ export function TaskInspector({
   const primary = task ? primaryAction(task) : null
   const derivedNext = task ? deriveNextAction(snapshot, task) : null
   const relations = useMemo(() => ({
-    upstream: task ? snapshot.dependencies.filter((dependency) => dependency.successorId === task.id).length : 0,
-    downstream: task ? snapshot.dependencies.filter((dependency) => dependency.predecessorId === task.id).length : 0,
+    upstream: task ? snapshot.dependencies.filter((dependency) =>
+      dependency.kind === 'finish-to-start' && dependency.successorId === task.id).length : 0,
+    downstream: task ? snapshot.dependencies.filter((dependency) =>
+      dependency.kind === 'finish-to-start' && dependency.predecessorId === task.id).length : 0,
+    related: task ? snapshot.dependencies.filter((dependency) =>
+      dependency.kind === 'related' && (dependency.successorId === task.id || dependency.predecessorId === task.id)).length : 0,
   }), [snapshot.dependencies, task])
-  // Acceptance tasks still need the stage form reachable even though their primary is completion.
-  const moreActions = [...legacyActions]
-  if (task && task.stageId === 'acceptance' && !isClosedLifecycle(task.lifecycle)) {
-    moreActions.splice(3, 0, { action: 'stage', label: '推进阶段' })
-  }
+  // Advanced forms live in the folded ⋯ surface; the ⋯ menu itself stays concise.
+  const advancedActions: Array<{ action: WorkspaceAction; label: string }> = task && !isClosedLifecycle(task.lifecycle)
+    ? [
+        { action: 'progress', label: '记录进展' },
+        { action: 'evidence', label: '记进展（外部来源）' },
+        { action: 'waiting', label: '设置等待' },
+        ...(task.stageId === 'acceptance' ? [{ action: 'stage' as const, label: '推进阶段' }] : []),
+      ]
+    : []
 
   const registerForm = useCallback((form: HTMLFormElement | null) => {
     formRef.current = form
@@ -190,6 +194,11 @@ export function TaskInspector({
     setDirty(false)
     setLifecycleDirty(false)
   }, [activeAction, task?.id])
+
+  useEffect(() => {
+    setSectionsDirty(false)
+    setRelationsOpen(false)
+  }, [task?.id])
 
   // Deep links and keyboard shortcuts can activate a form without opening ⋯ first.
   useEffect(() => {
@@ -258,29 +267,34 @@ export function TaskInspector({
     return acquireScrollLock()
   }, [mobile])
 
-  const confirmDiscard = () => !(dirty || lifecycleDirty || descriptionDirty)
+  const hasDirtyDraft = () => dirty || lifecycleDirty || descriptionDirty || sectionsDirty
+  const dropDrafts = () => {
+    // A confirmed discard of an inline section draft remounts only those forms.
+    if (sectionsDirty) setDiscardNonce((current) => current + 1)
+    setDirty(false)
+    setLifecycleDirty(false)
+    setDescriptionDirty(false)
+    setSectionsDirty(false)
+  }
+
+  const confirmDiscard = () => !hasDirtyDraft()
     || window.confirm('当前操作有未保存修改，确定放弃吗？')
 
   const changeAction = (action: WorkspaceAction | null) => {
     if (action === activeAction) return
     if (!confirmDiscard()) return
-    setDirty(false)
-    setLifecycleDirty(false)
-    setDescriptionDirty(false)
+    dropDrafts()
     onActionChange(action)
   }
 
   const close = useCallback((reason?: 'click-away') => {
-    if (!(dirty || lifecycleDirty || descriptionDirty)
-      || window.confirm('当前操作有未保存修改，确定放弃吗？')) {
-      setDirty(false)
-      setLifecycleDirty(false)
-      setDescriptionDirty(false)
+    if (!hasDirtyDraft() || window.confirm('当前操作有未保存修改，确定放弃吗？')) {
+      dropDrafts()
       // The confirmed discard is already resolved; do not ask again through the selection guard.
       dirtyRef.current = false
       onClose(reason)
     }
-  }, [dirty, lifecycleDirty, descriptionDirty, onClose])
+  }, [dirty, lifecycleDirty, descriptionDirty, sectionsDirty, onClose])
 
   // Click-away closes the desktop card and clears the selection; task controls switch content instead.
   useEffect(() => {
@@ -387,10 +401,12 @@ export function TaskInspector({
     >
       <header className="inspector-header task-card-hero">
         <div className="task-card-hero-top">
-          <span className="task-card-status-pill" data-status={status}>
-            <span className={`task-card-status-dot ${status}`} aria-hidden="true" />
-            <span>{formatAvailabilityStatus(status)}</span>
-          </span>
+          {task ? (
+            <span className="task-card-status-pill" data-status={status}>
+              <span className={`task-card-status-dot ${status}`} aria-hidden="true" />
+              <span>{formatAvailabilityStatus(status)}</span>
+            </span>
+          ) : <span className="task-card-hero-spacer" aria-hidden="true" />}
           <button
             type="button"
             className="secondary-button inspector-close task-card-close"
@@ -470,17 +486,16 @@ export function TaskInspector({
             >⋯</button>
           </div>
           {moreOpen && (
-            <div className="task-card-more-menu" role="group" aria-label="任务操作">
-              {moreActions.map(({ action, label }) => (
-                <button
-                  type="button"
-                  key={action}
-                  data-inspector-action={action}
-                  aria-pressed={activeAction === action}
-                  onClick={() => changeAction(action)}
-                >{label}</button>
-              ))}
-            </div>
+            <CardMenu
+              task={task}
+              submitting={submitting}
+              submitCommand={submitCommand}
+              relationsOpen={relationsOpen}
+              onToggleRelations={() => setRelationsOpen((current) => !current)}
+              onOpenFullEditor={() => changeAction('details')}
+              onSelectAction={(action) => changeAction(action)}
+              onRequestDelete={onRequestDelete}
+            />
           )}
           <div className="inspector-content">
             {activeAction && activeAction !== 'details' && (
@@ -518,9 +533,38 @@ export function TaskInspector({
               submitting={submitting}
               onSelectTask={onSelectTask}
               onShowHistory={onShowHistory}
+              onDirtyChange={setSectionsDirty}
+              resetKey={discardNonce}
             />
-            {moreOpen && !activeAction && (
+            {moreOpen && relationsOpen && !activeAction && (
+              <div className="task-card-relations-panel" id="card-relations-panel" role="region" aria-label="管理任务关系">
+                <InspectorRelations
+                  snapshot={snapshot}
+                  task={task}
+                  onSelectTask={onSelectTask}
+                  onCreateRelated={onCreateRelated}
+                  submitting={submitting}
+                  onRemoveRelation={(dependencyId) => {
+                    void submitCommand([{ type: 'dependency.remove', dependencyId }], '移除任务关系')
+                  }}
+                />
+              </div>
+            )}
+            {moreOpen && (!activeAction || activeAction === 'details') && (
               <div className="task-card-advanced">
+                {advancedActions.length > 0 && (
+                  <div className="task-card-advanced-actions" role="group" aria-label="高级操作">
+                    {advancedActions.map(({ action, label }) => (
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        key={action}
+                        data-inspector-action={action}
+                        onClick={() => changeAction(action)}
+                      >{label}</button>
+                    ))}
+                  </div>
+                )}
                 <InspectorOverview snapshot={snapshot} task={task} />
                 <InspectorRelations
                   snapshot={snapshot}
@@ -550,7 +594,10 @@ export function TaskInspector({
                 )}
               </div>
             )}
-            <p className="task-card-relations">关系见左侧图 · 上游 {relations.upstream} · 下游 {relations.downstream}</p>
+            <p className="task-card-relations">
+              关系见左侧图 · 上游 {relations.upstream} · 下游 {relations.downstream}
+              {relations.related > 0 && ` · 关联 ${relations.related}`}
+            </p>
           </div>
         </>
       )}

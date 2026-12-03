@@ -66,8 +66,8 @@ function externalRefText(reference: ExternalRef | null): string {
 
 function evidenceText(snapshot: WorkspaceSnapshot, task: Task): string {
   const evidence = summarizeTaskProgress(snapshot, task.id).latestEvidence
-  if (!evidence) return '暂无外部证据'
-  return `${externalRefText(evidence.externalRef)}；观察时间：${evidence.observedAt}；${evidence.summary}${evidence.conflict ? '；证据存在冲突，需人工核对' : ''}`
+  if (!evidence) return '暂无进展记录'
+  return `${externalRefText(evidence.externalRef)}；观察时间：${evidence.observedAt}；${evidence.summary}${evidence.conflict ? '；进展记录存在冲突，需人工核对' : ''}`
 }
 
 function criteriaText(task: Task): string {
@@ -85,9 +85,9 @@ function buildRows(snapshot: WorkspaceSnapshot, tasks: Array<Task | null>): Comp
   const definitions: Array<{ id: string; label: string; value: (task: Task) => string }> = [
     { id: 'stage', label: '阶段', value: formatTaskStage },
     { id: 'availability', label: '执行状态', value: (task) => formatAvailabilityStatus(getAvailability(snapshot, task.id).status) },
-    { id: 'next-action', label: '下一行动', value: (task) => task.nextAction.trim() || '尚未填写' },
+    { id: 'next-action', label: '下一行动', value: (task) => task.nextAction.trim() || '可选补一句' },
     { id: 'blocking', label: '阻塞 / 等待', value: (task) => waitingAndBlockingText(snapshot, task) },
-    { id: 'evidence', label: '最近外部证据', value: (task) => evidenceText(snapshot, task) },
+    { id: 'evidence', label: '最近进展记录', value: (task) => evidenceText(snapshot, task) },
     { id: 'criteria', label: '必需完成条件', value: criteriaText },
     { id: 'due', label: '截止日期', value: dueText },
     { id: 'remaining', label: '剩余工作', value: (task) => task.remainingMinutes === null ? '未填写剩余工作量' : `剩余 ${task.remainingMinutes} 分钟` },
@@ -210,7 +210,7 @@ export function ComparisonView({ snapshot, taskIds, onClose }: ComparisonViewPro
         onScroll={updatePosition}
       >
         <table className="comparison-table" aria-label={`只读任务比较：${taskIds.length} 项`}>
-          <caption>阶段、行动、证据和验收事实逐项对齐；缺失任务和未填写值均明确显示，不生成进度百分比。</caption>
+          <caption>阶段、行动、进展和验收事实逐项对齐；缺失任务和未设置值均明确显示，不生成进度百分比。</caption>
           <thead>
             <tr>
               <th scope="col">比较项目</th>

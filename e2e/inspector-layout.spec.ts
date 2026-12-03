@@ -163,8 +163,8 @@ test('uses a genuinely full-screen mobile evidence inspector and returns to the 
   const origin = page.getByRole('article', { name: `简洁项：${title}` })
   await openConciseInspector(page, title)
   await expect(page.getByRole('dialog', { name: `任务检查器：${title}` })).toBeVisible()
-  await openCardAction(page, '添加证据')
-  await expect(page.getByLabel('证据来源')).toBeVisible()
+  await openCardAction(page, '记进展（外部来源）')
+  await expect(page.getByLabel('进展来源')).toBeVisible()
 
   const measurements = await measureInspector(page)
   await attachMeasurements(testInfo, 'mobile-inspector-measurements', measurements)
@@ -504,7 +504,7 @@ test('restores every URL-selected inspector action after reload', async ({ page 
   await expect(page.getByLabel('汇报说明')).toBeVisible()
 
   for (const scenario of [
-    { action: 'evidence', label: '证据来源' },
+    { action: 'evidence', label: '进展来源' },
     { action: 'waiting', label: '等待对象' },
     { action: 'details', label: '任务标题' },
   ]) {
@@ -513,5 +513,124 @@ test('restores every URL-selected inspector action after reload', async ({ page 
     await page.reload()
     await expect(page.getByLabel(scenario.label)).toBeVisible()
   }
+  expect(pageErrors).toEqual([])
+})
+
+async function captureCardCommands(page: Page, snapshot: typeof populatedExecutionSnapshot) {
+  const commands: Array<{ operations: unknown; reason: string }> = []
+  await page.route('**/api/commands', async (route) => {
+    commands.push(route.request().postDataJSON() as { operations: unknown; reason: string })
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        result: { revision: 43, changeSetId: 'e2e-task-card', changedTaskIds: ['layout-task-1'] },
+        snapshot,
+      }),
+    })
+  })
+  return commands
+}
+
+test('records inline progress with and without a link through the real command path', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  const commands = await captureCardCommands(page, populatedExecutionSnapshot)
+  const stageId = populatedExecutionSnapshot.tasks.find((task) => task.id === 'layout-task-1')!.stageId
+
+  await page.locator('.task-card-section-head').first().click()
+  await expect(page.getByLabel('记一条进展')).toBeVisible()
+  await page.getByLabel('记一条进展').fill('浏览器内联进展')
+  await page.getByRole('button', { name: '提交进展' }).click()
+  await expect.poll(() => commands.length).toBe(1)
+  expect(commands[0].reason).toBe('记进展')
+  expect(commands[0].operations).toEqual([{
+    type: 'progress.add', taskId: 'layout-task-1', moveToStage: false,
+    entry: { kind: 'human-report', summary: '浏览器内联进展', observedStageId: stageId },
+  }])
+  await expect(page.getByLabel('记一条进展')).toHaveValue('')
+
+  await page.getByLabel('记一条进展').fill('浏览器带链接的进展')
+  await page.getByLabel('进展链接（可选）').fill('https://example.test/ci/901')
+  await page.getByRole('button', { name: '提交进展' }).click()
+  await expect.poll(() => commands.length).toBe(2)
+  expect(commands[1].operations).toMatchObject([{
+    type: 'progress.add', taskId: 'layout-task-1', moveToStage: false,
+    entry: {
+      kind: 'external-evidence', summary: '浏览器带链接的进展', observedStageId: stageId,
+      externalRef: { kind: 'other', label: 'https://example.test/ci/901', url: 'https://example.test/ci/901' },
+    },
+  }])
+  expect(pageErrors).toEqual([])
+})
+
+test('saves and clears an external wait inline through the real command path', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  const commands = await captureCardCommands(page, populatedExecutionSnapshot)
+
+  await page.locator('.task-card-section-head').nth(1).click()
+  await expect(page.getByLabel('等待谁（人名）')).toBeVisible()
+  await page.getByLabel('等待谁（人名）').fill('王检视')
+  await page.getByLabel('跟进日期').fill('2026-12-05')
+  await page.getByRole('button', { name: '保存等待' }).click()
+  await expect.poll(() => commands.length).toBe(1)
+  expect(commands[0].operations).toEqual([{
+    type: 'task.update', taskId: 'layout-task-1',
+    patch: { waitingFor: { person: '王检视', since: expect.any(String), nextFollowUp: '2026-12-05', note: '' } },
+  }])
+
+  await page.getByRole('button', { name: '解除等待' }).click()
+  await expect.poll(() => commands.length).toBe(2)
+  expect(commands[1].operations).toEqual([{ type: 'task.update', taskId: 'layout-task-1', patch: { waitingFor: null } }])
+  expect(pageErrors).toEqual([])
+})
+
+test('shows only legal lifecycle actions in the ⋯ menu and runs the gated archive command', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  const commands = await captureCardCommands(page, populatedExecutionSnapshot)
+
+  await page.locator('.task-card-more').click()
+  await expect(page.getByRole('button', { name: '管理关系' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '归档任务' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '废弃任务' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '卡片永久删除' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '恢复任务' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '完成任务' })).toHaveCount(0)
+
+  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(axe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
+
+  await page.getByRole('button', { name: '归档任务' }).click()
+  await expect.poll(() => commands.length).toBe(1)
+  expect(commands[0].operations).toEqual([{ type: 'task.archive', taskId: 'layout-task-1' }])
+  expect(pageErrors).toEqual([])
+})
+
+test('manages relations from the ⋯ panel and keeps related links out of upstream counts', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  const snapshot = structuredClone(populatedExecutionSnapshot)
+  snapshot.dependencies = [{
+    id: 'e2e-related', predecessorId: 'layout-task-1', successorId: 'layout-task-2',
+    kind: 'related', source: 'human-report', revision: 0,
+  }]
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1', snapshot)
+  const commands = await captureCardCommands(page, snapshot)
+
+  await expect(page.locator('.task-card-relations')).toContainText('关联 1')
+  await expect(page.locator('.task-card-relations')).toContainText('上游 0 · 下游 0')
+  await page.locator('.task-card-more').click()
+  await page.getByRole('button', { name: '管理关系' }).click()
+  const panel = page.getByRole('region', { name: '管理任务关系' })
+  await expect(panel).toBeVisible()
+  await expect(panel.getByRole('button', { name: '新建前置任务' })).toBeVisible()
+  await panel.getByRole('button', { name: '移除关系：关联接口 02：实现批量查询' }).click()
+  await expect.poll(() => commands.length).toBe(1)
+  expect(commands[0].operations).toEqual([{ type: 'dependency.remove', dependencyId: 'e2e-related' }])
   expect(pageErrors).toEqual([])
 })

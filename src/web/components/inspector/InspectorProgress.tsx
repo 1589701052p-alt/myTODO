@@ -18,16 +18,16 @@ export function InspectorProgress({ task, summary }: InspectorProgressProps) {
     <section className="inspector-section inspector-progress" aria-labelledby="inspector-progress-heading">
       <h3 id="inspector-progress-heading">真实进展与验收</h3>
       <div className="inspector-latest-evidence">
-        <h4>最近外部证据</h4>
+        <h4>最近进展记录</h4>
         {latestEvidence ? (
           <>
             <p>{formatLatestEvidence(latestEvidence, new Date())}</p>
-            <p>证据说明：{latestEvidence.summary}</p>
+            <p>进展说明：{latestEvidence.summary}</p>
             <p>来源：{latestEvidence.externalRef?.label || '未注明来源'}</p>
             <p>观察时间：{latestEvidence.observedAt}（{formatEvidenceAge(latestEvidence.observedAt, new Date())}）</p>
-            {latestEvidence.conflict && <p className="inspector-conflict">证据存在冲突，需人工核对</p>}
+            {latestEvidence.conflict && <p className="inspector-conflict">进展记录存在冲突，需人工核对</p>}
           </>
-        ) : <p>暂无外部证据</p>}
+        ) : <p>暂无进展记录</p>}
       </div>
       {task.checklist.length > 0 && (
         <p className="inspector-progress-line">执行清单：{checklistDone}/{task.checklist.length} 已完成</p>

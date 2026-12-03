@@ -75,20 +75,20 @@ export function formatBlockingDependencyTitles(snapshot: WorkspaceSnapshot, task
 }
 
 export function formatEvidenceAge(observedAt: string | null | undefined, now: Date): string {
-  if (observedAt === null || observedAt === undefined) return '暂无外部证据'
+  if (observedAt === null || observedAt === undefined) return '暂无进展记录'
   const observedTime = parseStrictIsoTimestamp(observedAt)
   const currentTime = now.getTime()
-  if (observedTime === null || !Number.isFinite(currentTime)) return '证据观察时间无效'
+  if (observedTime === null || !Number.isFinite(currentTime)) return '进展记录时间无效'
   const elapsed = currentTime - observedTime
-  if (elapsed < 0) return '证据观察时间晚于当前时间'
+  if (elapsed < 0) return '进展记录时间晚于当前时间'
   return `${Math.floor(elapsed / DAY_MS)} 天前`
 }
 
 export function formatLatestEvidence(entry: ProgressEntry | null | undefined, now: Date): string {
-  if (!entry || entry.kind !== 'external-evidence') return '最近外部证据：暂无外部证据'
+  if (!entry || entry.kind !== 'external-evidence') return '最近进展记录：暂无进展记录'
   const source = entry.externalRef?.label.trim() || '未注明来源'
-  const conflict = entry.conflict ? '；证据存在冲突，需人工核对' : ''
-  return `最近外部证据：${source}；观察时间：${entry.observedAt}；${formatEvidenceAge(entry.observedAt, now)}${conflict}`
+  const conflict = entry.conflict ? '；进展记录存在冲突，需人工核对' : ''
+  return `最近进展记录：${source}；观察时间：${entry.observedAt}；${formatEvidenceAge(entry.observedAt, now)}${conflict}`
 }
 
 export function formatCriteriaProgress(
@@ -100,5 +100,5 @@ export function formatCriteriaProgress(
 
 export function formatNextAction(task: Pick<Task, 'nextAction'>): string {
   const nextAction = task.nextAction.trim()
-  return nextAction ? `下一行动：${nextAction}` : '下一行动：尚未填写'
+  return nextAction ? `下一行动：${nextAction}` : '下一行动：可选补一句'
 }

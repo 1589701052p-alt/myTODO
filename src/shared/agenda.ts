@@ -120,7 +120,7 @@ export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {
     if (task.blockedPeople.length > 0) reasons.push(`阻塞人员：${task.blockedPeople.join('、')}`)
     reasons.push(...availability.reasons)
     const missingNextAction = !task.nextAction.trim()
-    if (missingNextAction) reasons.push('缺少下一行动，请先补充具体行动')
+    if (missingNextAction) reasons.push('下一行动可选：可稍后补一句')
     const section = availability.status === 'ready' && missingNextAction
       ? 'blocked'
       : availability.status

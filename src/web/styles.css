@@ -2937,10 +2937,54 @@ details.gantt-critical-summary {
   border-bottom: 1px solid var(--border);
 }
 
+.task-card-hero {
+  cursor: grab;
+}
+
 .task-card-hero-top {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.task-card-grip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: grab;
+  font-size: 16px;
+  line-height: 1;
+  letter-spacing: -2px;
+}
+
+.task-card-grip:hover {
+  color: var(--accent);
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.task-card.is-dragging {
+  box-shadow: 0 28px 64px rgb(23 32 51 / 30%);
+  cursor: grabbing;
+}
+
+.task-card.is-dragging .task-card-hero {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.task-card.is-dragging .task-card-hero [contenteditable="true"],
+.task-card.is-dragging .task-card-hero input,
+.task-card.is-dragging .task-card-hero textarea {
+  user-select: text;
 }
 
 .task-card-status-pill {
@@ -3941,6 +3985,14 @@ details.gantt-critical-summary {
 
   .inspector-header {
     padding: 12px 14px;
+  }
+
+  .task-card-hero {
+    cursor: default;
+  }
+
+  .task-card-grip {
+    display: none;
   }
 
   .inspector-header h2 {

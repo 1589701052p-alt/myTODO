@@ -71,6 +71,83 @@ function liveMedia(initialMatches: boolean) {
   }
 }
 
+const CARD_POSITION_KEY = 'local-workbench.card.pos'
+const originalInnerWidth = window.innerWidth
+const originalInnerHeight = window.innerHeight
+
+function setViewport(width: number, height: number) {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: height })
+}
+
+interface CardGeometryStub {
+  width?: number
+  height?: number
+  expandedWidth?: number
+  expandedHeight?: number
+  defaultLeft?: number
+  defaultTop?: number
+}
+
+/** jsdom has no layout: give the floating card a realistic rect whose origin follows its inline position. */
+function stubCardGeometry(options: CardGeometryStub = {}) {
+  const card = document.querySelector<HTMLElement>('.task-card')!
+  const hero = card.querySelector<HTMLElement>('.task-card-hero')!
+  const width = options.width ?? 520
+  const height = options.height ?? 400
+  const expandedWidth = options.expandedWidth ?? 620
+  const expandedHeight = options.expandedHeight ?? 700
+  const defaultLeft = options.defaultLeft ?? 100
+  const defaultTop = options.defaultTop ?? 100
+  vi.spyOn(card, 'getBoundingClientRect').mockImplementation(() => {
+    const rawLeft = Number.parseFloat(card.style.left)
+    const rawTop = Number.parseFloat(card.style.top)
+    const left = Number.isFinite(rawLeft) ? rawLeft : defaultLeft
+    const top = Number.isFinite(rawTop) ? rawTop : defaultTop
+    const expanded = card.classList.contains('is-expanded')
+    const actualWidth = expanded ? expandedWidth : width
+    const actualHeight = expanded ? expandedHeight : height
+    return {
+      x: left, y: top, left, top,
+      right: left + actualWidth, bottom: top + actualHeight,
+      width: actualWidth, height: actualHeight,
+      toJSON: () => ({}),
+    } as DOMRect
+  })
+  Object.defineProperty(hero, 'setPointerCapture', { configurable: true, value: vi.fn() })
+  Object.defineProperty(hero, 'releasePointerCapture', { configurable: true, value: vi.fn() })
+  return { card, hero }
+}
+
+function pointerEvent(type: string, clientX: number, clientY: number, options: { button?: number; pointerType?: string } = {}) {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX,
+    clientY,
+    button: options.button ?? 0,
+  })
+  Object.defineProperty(event, 'pointerId', { value: 1 })
+  Object.defineProperty(event, 'pointerType', { value: options.pointerType ?? 'mouse' })
+  return event
+}
+
+function pointerDown(target: Element, clientX: number, clientY: number, options: { button?: number; pointerType?: string } = {}) {
+  fireEvent(target, pointerEvent('pointerdown', clientX, clientY, options))
+}
+
+function pointerMove(target: Element, clientX: number, clientY: number) {
+  fireEvent(target, pointerEvent('pointermove', clientX, clientY))
+}
+
+function pointerUp(target: Element, clientX: number, clientY: number) {
+  fireEvent(target, pointerEvent('pointerup', clientX, clientY))
+}
+
+function pointerCancel(target: Element, clientX: number, clientY: number) {
+  fireEvent(target, pointerEvent('pointercancel', clientX, clientY))
+}
+
 function commandResponse(snapshot: WorkspaceSnapshot, changedTaskIds: string[]) {
   return {
     result: { revision: snapshot.revision, changeSetId: `change-set-${snapshot.revision}`, changedTaskIds },
@@ -275,6 +352,7 @@ async function openCardMenu(user: ReturnType<typeof userEvent.setup>): Promise<v
 beforeEach(() => {
   getSnapshotMock.mockReset()
   executeCommandMock.mockReset()
+  try { window.localStorage.clear() } catch { /* privacy mode may block storage */ }
   window.history.replaceState(null, '', '/')
 })
 
@@ -282,6 +360,8 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  try { window.localStorage.clear() } catch { /* privacy mode may block storage */ }
+  setViewport(originalInnerWidth, originalInnerHeight)
   window.history.replaceState(null, '', '/')
   document.body.style.overflow = ''
   document.documentElement.style.overflow = ''
@@ -2475,5 +2555,341 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     const ids = headings.map((heading) => heading.id)
     for (const id of ids) expect(id).not.toBe('')
     expect(new Set(ids).size).toBe(ids.length)
+  })
+})
+
+describe('draggable floating card', () => {
+  const interactiveCases: Array<{ name: string; target: (hero: HTMLElement) => HTMLElement }> = [
+    { name: 'button', target: () => screen.getByRole('button', { name: '关闭任务检查器' }) },
+    {
+      name: 'textarea',
+      target: () => {
+        fireEvent.click(screen.getByRole('button', { name: /编辑描述/ }))
+        return screen.getByLabelText('任务描述')
+      },
+    },
+    { name: 'input', target: (hero) => {
+      const input = document.createElement('input')
+      hero.appendChild(input)
+      return input
+    } },
+    { name: 'select', target: (hero) => {
+      const select = document.createElement('select')
+      hero.appendChild(select)
+      return select
+    } },
+    { name: 'link', target: (hero) => {
+      const link = document.createElement('a')
+      link.href = '#'
+      link.textContent = '链接'
+      hero.appendChild(link)
+      return link
+    } },
+    { name: 'contenteditable', target: (hero) => {
+      const editable = document.createElement('div')
+      editable.setAttribute('contenteditable', 'true')
+      editable.textContent = '可编辑'
+      hero.appendChild(editable)
+      return editable
+    } },
+  ]
+
+  it.each(interactiveCases)('does not start a drag from a hero $name', ({ target }) => {
+    setViewport(1200, 900)
+    renderInspector({ openMenu: false })
+    const { card, hero } = stubCardGeometry()
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+    // Positive control: a non-interactive hero target really does start the drag.
+    pointerDown(title, 110, 110)
+    pointerMove(hero, 300, 250)
+    pointerUp(hero, 300, 250)
+    expect(card.style.left).toBe('290px')
+    fireEvent.doubleClick(title)
+    expect(card.style.left).toBe('')
+    expect(window.localStorage.getItem(CARD_POSITION_KEY)).toBeNull()
+
+    pointerDown(target(hero), 110, 110)
+    pointerMove(hero, 300, 250)
+    pointerUp(hero, 300, 250)
+    expect(card.style.left).toBe('')
+    expect(card.style.top).toBe('')
+    expect(card).not.toHaveClass('is-dragging')
+    expect(window.localStorage.getItem(CARD_POSITION_KEY)).toBeNull()
+  })
+
+  it('ignores a non-left mouse button on the hero', () => {
+    setViewport(1200, 900)
+    renderInspector({ openMenu: false })
+    const { card, hero } = stubCardGeometry()
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+    pointerDown(title, 110, 110)
+    pointerMove(hero, 300, 250)
+    pointerUp(hero, 300, 250)
+    expect(card.style.left).toBe('290px')
+    fireEvent.doubleClick(title)
+    expect(card.style.left).toBe('')
+
+    pointerDown(title, 110, 110, { button: 2 })
+    pointerMove(hero, 300, 250)
+    pointerUp(hero, 300, 250)
+    expect(card.style.left).toBe('')
+    expect(card).not.toHaveClass('is-dragging')
+  })
+
+  it('moves the card to inline left/top through hero pointer events and toggles is-dragging', () => {
+    setViewport(1200, 900)
+    renderInspector({ openMenu: false })
+    const { card, hero } = stubCardGeometry()
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+    expect(card).not.toHaveClass('is-dragging')
+
+    pointerDown(title, 110, 110)
+    expect(card).toHaveClass('is-dragging')
+    pointerMove(hero, 300, 250)
+    expect(card.style.position).toBe('fixed')
+    expect(card.style.left).toBe('290px')
+    expect(card.style.top).toBe('240px')
+    expect(card.style.right).toBe('auto')
+    pointerUp(hero, 300, 250)
+    expect(card).not.toHaveClass('is-dragging')
+    expect(JSON.parse(window.localStorage.getItem(CARD_POSITION_KEY)!)).toEqual({ x: 290, y: 240 })
+  })
+
+  it('clamps a dragged card to 8px inside every viewport edge', () => {
+    setViewport(1200, 900)
+    renderInspector({ openMenu: false })
+    const { card, hero } = stubCardGeometry()
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+    pointerDown(title, 110, 110)
+    pointerMove(hero, -4000, 110)
+    expect(card.style.left).toBe('8px')
+    pointerMove(hero, 5000, 110)
+    expect(card.style.left).toBe('672px')
+    pointerMove(hero, 110, -4000)
+    expect(card.style.top).toBe('8px')
+    expect(card.style.left).toBe('100px')
+    pointerMove(hero, 110, 5000)
+    expect(card.style.top).toBe('492px')
+    pointerUp(hero, 110, 5000)
+    expect(card.style.right).toBe('auto')
+    expect(JSON.parse(window.localStorage.getItem(CARD_POSITION_KEY)!)).toEqual({ x: 100, y: 492 })
+  })
+
+  it('ends a drag on pointercancel and persists the last clamped position', () => {
+    setViewport(1200, 900)
+    renderInspector({ openMenu: false })
+    const { card, hero } = stubCardGeometry()
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+    pointerDown(title, 110, 110)
+    pointerMove(hero, 300, 240)
+    pointerCancel(hero, 300, 240)
+    expect(card).not.toHaveClass('is-dragging')
+    expect(card.style.left).toBe('290px')
+    expect(card.style.top).toBe('230px')
+    expect(JSON.parse(window.localStorage.getItem(CARD_POSITION_KEY)!)).toEqual({ x: 290, y: 230 })
+  })
+
+  it('persists a dragged position and restores it on remount', () => {
+    setViewport(1200, 900)
+    const view = renderInspector({ openMenu: false })
+    const { hero } = stubCardGeometry()
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+    pointerDown(title, 110, 110)
+    pointerMove(hero, 300, 250)
+    pointerUp(hero, 300, 250)
+    expect(JSON.parse(window.localStorage.getItem(CARD_POSITION_KEY)!)).toEqual({ x: 290, y: 240 })
+
+    view.unmount()
+    renderInspector({ openMenu: false })
+    const restored = document.querySelector<HTMLElement>('.task-card')!
+    expect(restored.style.left).toBe('290px')
+    expect(restored.style.top).toBe('240px')
+    expect(restored.style.right).toBe('auto')
+    expect(restored.style.position).toBe('fixed')
+  })
+
+  it.each([
+    { name: 'absent', raw: null },
+    { name: 'malformed JSON', raw: 'not-json' },
+    { name: 'string coordinates', raw: JSON.stringify({ x: '120', y: 140 }) },
+    { name: 'missing y', raw: JSON.stringify({ x: 120 }) },
+    { name: 'non-finite y', raw: JSON.stringify({ x: 120, y: null }) },
+    { name: 'array', raw: JSON.stringify([120, 140]) },
+  ])('ignores an $name stored position', ({ raw }) => {
+    setViewport(1200, 900)
+    window.localStorage.setItem(CARD_POSITION_KEY, JSON.stringify({ x: 120, y: 140 }))
+    const valid = renderInspector({ openMenu: false })
+    expect(document.querySelector<HTMLElement>('.task-card')!.style.left).toBe('120px')
+    valid.unmount()
+    window.localStorage.removeItem(CARD_POSITION_KEY)
+
+    if (raw !== null) window.localStorage.setItem(CARD_POSITION_KEY, raw)
+    renderInspector({ openMenu: false })
+    const card = document.querySelector<HTMLElement>('.task-card')!
+    expect(card.style.left).toBe('')
+    expect(card.style.top).toBe('')
+    expect(card.style.position).toBe('')
+  })
+
+  it('resets a stored position on a non-interactive hero double-click', () => {
+    setViewport(1200, 900)
+    window.localStorage.setItem(CARD_POSITION_KEY, JSON.stringify({ x: 120, y: 140 }))
+    renderInspector({ openMenu: false })
+    const card = document.querySelector<HTMLElement>('.task-card')!
+    expect(card.style.left).toBe('120px')
+    fireEvent.doubleClick(card.querySelector<HTMLElement>('.task-card-title')!)
+    expect(card.style.left).toBe('')
+    expect(card.style.top).toBe('')
+    expect(card.style.right).toBe('')
+    expect(card.style.position).toBe('')
+    expect(window.localStorage.getItem(CARD_POSITION_KEY)).toBeNull()
+  })
+
+  it('resets a stored position from the ⋯ 重置位置 entry', async () => {
+    setViewport(1200, 900)
+    window.localStorage.setItem(CARD_POSITION_KEY, JSON.stringify({ x: 120, y: 140 }))
+    const user = userEvent.setup()
+    renderInspector({ openMenu: false })
+    const card = document.querySelector<HTMLElement>('.task-card')!
+    expect(card.style.left).toBe('120px')
+    await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
+    await user.click(screen.getByRole('button', { name: '重置位置' }))
+    expect(card.style.left).toBe('')
+    expect(card.style.top).toBe('')
+    expect(card.style.right).toBe('')
+    expect(card.style.position).toBe('')
+    expect(window.localStorage.getItem(CARD_POSITION_KEY)).toBeNull()
+  })
+
+  it('places a focusable grip before the status pill and moves the card with arrow keys', () => {
+    setViewport(1200, 900)
+    renderInspector({ openMenu: false })
+    const { card } = stubCardGeometry()
+    const grip = screen.getByRole('button', { name: '拖动卡片' }) as HTMLButtonElement
+    const heroTop = card.querySelector<HTMLElement>('.task-card-hero-top')!
+    expect(grip.tagName).toBe('BUTTON')
+    expect(grip.type).toBe('button')
+    expect(heroTop.firstElementChild).toBe(grip)
+    expect(grip.textContent).toContain('⋮⋮')
+
+    expect(fireEvent.keyDown(grip, { key: 'ArrowRight' })).toBe(false)
+    expect(card.style.left).toBe('116px')
+    expect(card.style.top).toBe('100px')
+    expect(fireEvent.keyDown(grip, { key: 'ArrowDown', shiftKey: true })).toBe(false)
+    expect(card.style.top).toBe('148px')
+    expect(JSON.parse(window.localStorage.getItem(CARD_POSITION_KEY)!)).toEqual({ x: 116, y: 148 })
+  })
+
+  it('clamps grip arrow-key moves at viewport edges and persists the clamped position', () => {
+    setViewport(560, 460)
+    renderInspector({ openMenu: false })
+    const { card } = stubCardGeometry()
+    const grip = screen.getByRole('button', { name: '拖动卡片' })
+    expect(fireEvent.keyDown(grip, { key: 'ArrowRight' })).toBe(false)
+    expect(fireEvent.keyDown(grip, { key: 'ArrowDown', shiftKey: true })).toBe(false)
+    expect(card.style.left).toBe('32px')
+    expect(card.style.top).toBe('52px')
+    expect(JSON.parse(window.localStorage.getItem(CARD_POSITION_KEY)!)).toEqual({ x: 32, y: 52 })
+  })
+
+  it('re-clamps an out-of-viewport position when a card section expands', () => {
+    setViewport(1000, 600)
+    renderInspector({ openMenu: false })
+    const { card, hero } = stubCardGeometry({ expandedWidth: 620, expandedHeight: 700 })
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+    pointerDown(title, 110, 110)
+    pointerMove(hero, 460, 190)
+    pointerUp(hero, 460, 190)
+    expect(card.style.left).toBe('450px')
+    expect(card.style.top).toBe('180px')
+
+    fireEvent.click(document.querySelectorAll<HTMLElement>('.task-card-section-head')[0])
+    expect(card).toHaveClass('is-expanded')
+    expect(card.style.left).toBe('372px')
+    expect(card.style.top).toBe('8px')
+  })
+
+  it('re-clamps a dragged position on window resize', () => {
+    setViewport(1200, 900)
+    renderInspector({ openMenu: false })
+    const { card, hero } = stubCardGeometry()
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+    pointerDown(title, 110, 110)
+    pointerMove(hero, 610, 410)
+    pointerUp(hero, 610, 410)
+    expect(card.style.left).toBe('600px')
+    expect(card.style.top).toBe('400px')
+
+    setViewport(800, 500)
+    act(() => { window.dispatchEvent(new Event('resize')) })
+    expect(card.style.left).toBe('272px')
+    expect(card.style.top).toBe('92px')
+  })
+
+  it('keeps the mobile sheet inert to dragging and ignores a stored position', () => {
+    const setMobile = liveMedia(false)
+    setViewport(1200, 900)
+    window.localStorage.setItem(CARD_POSITION_KEY, JSON.stringify({ x: 120, y: 140 }))
+    const desktop = renderInspector({ openMenu: false })
+    expect(document.querySelector<HTMLElement>('.task-card')!.style.left).toBe('120px')
+    expect(screen.getByRole('button', { name: '拖动卡片' })).toBeInTheDocument()
+    desktop.unmount()
+
+    setViewport(390, 844)
+    setMobile(true)
+    renderInspector({ openMenu: false })
+    const card = document.querySelector<HTMLElement>('.task-card')!
+    const hero = card.querySelector<HTMLElement>('.task-card-hero')!
+    const title = card.querySelector<HTMLElement>('.task-card-title')!
+    expect(screen.queryByRole('button', { name: '拖动卡片' })).not.toBeInTheDocument()
+    expect(card.style.left).toBe('')
+    expect(card.style.top).toBe('')
+    expect(card.style.position).toBe('')
+
+    pointerDown(title, 60, 80)
+    pointerMove(hero, 200, 240)
+    pointerUp(hero, 200, 240)
+    expect(card.style.left).toBe('')
+    expect(card).not.toHaveClass('is-dragging')
+    expect(window.localStorage.getItem(CARD_POSITION_KEY)).toBe(JSON.stringify({ x: 120, y: 140 }))
+    expect(document.body.style.overflow).toBe('hidden')
+  })
+
+  it('degrades to default geometry when localStorage is unavailable', () => {
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    setViewport(1200, 900)
+    renderInspector({ openMenu: false })
+    const { card, hero } = stubCardGeometry()
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+    pointerDown(title, 110, 110)
+    pointerMove(hero, 300, 250)
+    pointerUp(hero, 300, 250)
+    expect(getItem).toHaveBeenCalled()
+    expect(setItem).toHaveBeenCalled()
+    expect(card.style.left).toBe('290px')
+  })
+
+  it('keeps a drag from closing or confirming while a later click-away still closes', () => {
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    setViewport(1200, 900)
+    renderInspector({ onClose, openMenu: false })
+    const { hero } = stubCardGeometry()
+    const background = document.createElement('div')
+    background.className = 'workspace-background'
+    document.body.appendChild(background)
+    const title = hero.querySelector<HTMLElement>('.task-card-title')!
+
+    pointerDown(title, 110, 110)
+    pointerMove(hero, 300, 250)
+    pointerUp(hero, 300, 250)
+    fireEvent.click(background)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+
+    fireEvent.click(background)
+    expect(onClose).toHaveBeenCalledWith('click-away')
+    background.remove()
   })
 })

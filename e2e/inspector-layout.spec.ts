@@ -107,6 +107,58 @@ async function measureCardGeometry(page: Page) {
   })
 }
 
+const CARD_POSITION_KEY = 'local-workbench.card.pos'
+
+/** Fresh Playwright contexts are already isolated; this also guards against a reused server-side value. */
+async function startWithoutCardPosition(page: Page) {
+  await page.addInitScript(() => {
+    try {
+      if (!sessionStorage.getItem('task2.card.pos.cleared')) {
+        localStorage.removeItem('local-workbench.card.pos')
+        sessionStorage.setItem('task2.card.pos.cleared', '1')
+      }
+    } catch { /* privacy mode */ }
+  })
+}
+
+async function cardBounds(page: Page) {
+  return page.locator('.task-card').evaluate((element) => {
+    const card = element as HTMLElement
+    const bounds = card.getBoundingClientRect()
+    return {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      right: bounds.right,
+      bottom: bounds.bottom,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      headerBottom: document.querySelector<HTMLElement>('.app-header')!.getBoundingClientRect().bottom,
+      inlineLeft: card.style.left,
+      inlineTop: card.style.top,
+      inlineRight: card.style.right,
+      inlinePosition: card.style.position,
+      computedPosition: getComputedStyle(card).position,
+      className: card.className,
+    }
+  })
+}
+
+async function dragHero(page: Page, dx: number, dy: number) {
+  const title = page.locator('.task-card-hero .task-card-title')
+  const box = await title.boundingBox()
+  if (!box) throw new Error('Missing hero title')
+  const startX = box.x + Math.min(20, box.width / 2)
+  const startY = box.y + box.height / 2
+  const viewport = page.viewportSize() ?? { width: 1440, height: 900 }
+  const endX = Math.max(1, Math.min(startX + dx, viewport.width - 1))
+  const endY = Math.max(1, Math.min(startY + dy, viewport.height - 1))
+  await page.mouse.move(startX, startY)
+  await page.mouse.down()
+  await page.mouse.move(endX, endY, { steps: 8 })
+  await page.mouse.up()
+}
+
 async function measureExpandedReadability(page: Page) {
   return page.evaluate(() => {
     const card = document.querySelector<HTMLElement>('.task-card')!
@@ -898,4 +950,191 @@ test('manages relations from the ⋯ panel and keeps related links out of upstre
   await expect.poll(() => commands.length).toBe(1)
   expect(commands[0].operations).toEqual([{ type: 'dependency.remove', dependencyId: 'e2e-related' }])
   expect(pageErrors).toEqual([])
+})
+
+test('drags the hero with a real mouse and clamps the card inside every viewport edge', async ({ page }) => {
+  await startWithoutCardPosition(page)
+  await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  const card = page.locator('.task-card')
+  const before = await cardBounds(page)
+  expect(before.inlineLeft).toBe('')
+
+  const title = page.locator('.task-card-hero .task-card-title')
+  const box = await title.boundingBox()
+  expect(box).not.toBeNull()
+  const startX = box!.x + Math.min(20, box!.width / 2)
+  const startY = box!.y + box!.height / 2
+  await page.mouse.move(startX, startY)
+  await page.mouse.down()
+  await expect(card).toHaveClass(/is-dragging/)
+  await page.mouse.move(1, 899, { steps: 8 })
+  await page.mouse.up()
+  await expect(card).not.toHaveClass(/is-dragging/)
+
+  const leftBottom = await cardBounds(page)
+  expect(leftBottom.x).toBeLessThan(before.x - 100)
+  expect(leftBottom.y).toBeGreaterThan(before.y + 100)
+  expect(leftBottom.x).toBeGreaterThanOrEqual(8)
+  expect(leftBottom.x).toBeLessThan(20)
+  expect(leftBottom.y).toBeGreaterThanOrEqual(8)
+  expect(leftBottom.right).toBeLessThanOrEqual(1432)
+  expect(leftBottom.bottom).toBeLessThanOrEqual(892)
+  expect(892 - leftBottom.bottom).toBeLessThan(2)
+
+  await dragHero(page, 3000, -2000)
+  const rightTop = await cardBounds(page)
+  expect(rightTop.x).toBeGreaterThanOrEqual(8)
+  expect(rightTop.y).toBeGreaterThanOrEqual(8)
+  expect(rightTop.y).toBeLessThan(20)
+  expect(rightTop.right).toBeLessThanOrEqual(1432)
+  expect(1432 - rightTop.right).toBeLessThan(2)
+  expect(rightTop.bottom).toBeLessThanOrEqual(892)
+  expect(rightTop.inlineRight).toBe('auto')
+})
+
+test('restores a dragged position after reload and resets it from ⋯ to the default inset', async ({ page }, testInfo) => {
+  await startWithoutCardPosition(page)
+  await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  const before = await cardBounds(page)
+  await dragHero(page, -260, 180)
+  const moved = await cardBounds(page)
+  expect(moved.inlineLeft).not.toBe('')
+  expect(moved.x).not.toBe(before.x)
+  expect(moved.y).not.toBe(before.y)
+  expect(await page.evaluate(() => localStorage.getItem('local-workbench.card.pos'))).not.toBeNull()
+
+  await page.reload()
+  await expect(page.locator('.task-card')).toBeVisible()
+  const restored = await cardBounds(page)
+  await attachMeasurements(testInfo, 'drag-restore-measurements', { moved, restored })
+  expect(restored.x).toBeCloseTo(moved.x, 0)
+  expect(restored.y).toBeCloseTo(moved.y, 0)
+  expect(restored.inlineLeft).not.toBe('')
+
+  await openCardMenu(page)
+  await page.getByRole('button', { name: '重置位置' }).click()
+  const inline = await page.locator('.task-card').evaluate((element) => {
+    const card = element as HTMLElement
+    return { left: card.style.left, top: card.style.top, right: card.style.right, position: card.style.position }
+  })
+  expect(inline).toEqual({ left: '', top: '', right: '', position: '' })
+  expect(await page.evaluate(() => localStorage.getItem('local-workbench.card.pos'))).toBeNull()
+  const geometry = await measureCardGeometry(page)
+  await attachMeasurements(testInfo, 'drag-reset-default-geometry', geometry)
+  expect(geometry.cardTop).toBeGreaterThanOrEqual(geometry.headerBottom + 16)
+  expect(geometry.cardTop).toBeLessThanOrEqual(geometry.headerBottom + 28)
+  expect(1440 - geometry.cardRight).toBeGreaterThanOrEqual(20)
+  expect(1440 - geometry.cardRight).toBeLessThanOrEqual(28)
+  expect(geometry.cardWidth).toBeGreaterThanOrEqual(500)
+  expect(geometry.cardWidth).toBeLessThanOrEqual(540)
+})
+
+test('re-clamps a dragged card into view when a section expands or the viewport shrinks', async ({ page }) => {
+  await startWithoutCardPosition(page)
+  await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  await dragHero(page, -100, 1000)
+  const dragged = await cardBounds(page)
+  expect(dragged.bottom).toBeLessThanOrEqual(892)
+
+  await page.locator('.task-card-section-head').first().click()
+  await expect(page.locator('.task-card')).toHaveClass(/is-expanded/)
+  await expect.poll(async () => (await cardBounds(page)).bottom).toBeLessThanOrEqual(892)
+  const expanded = await cardBounds(page)
+  expect(expanded.y).toBeGreaterThanOrEqual(8)
+  expect(expanded.right).toBeLessThanOrEqual(1432)
+  expect(expanded.y).toBeLessThan(dragged.y)
+
+  await page.setViewportSize({ width: 1100, height: 620 })
+  // Playwright's setViewportSize does not reliably dispatch the browser's resize event
+  // under the installed clock; a real window resize does, so fire it explicitly here.
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')))
+  await expect.poll(async () => (await cardBounds(page)).right).toBeLessThanOrEqual(1092)
+  await expect.poll(async () => (await cardBounds(page)).bottom).toBeLessThanOrEqual(612)
+  const shrunk = await cardBounds(page)
+  expect(shrunk.x).toBeGreaterThanOrEqual(8)
+  expect(shrunk.right).toBeLessThanOrEqual(1092)
+  expect(shrunk.y).toBeGreaterThanOrEqual(8)
+})
+
+test('keeps drag clicks from closing the card while a later click-away still deselects', async ({ page }) => {
+  await startWithoutCardPosition(page)
+  await page.addInitScript(() => {
+    Object.assign(window, { dragConfirmCalls: 0 })
+    window.confirm = () => {
+      const state = window as unknown as { dragConfirmCalls: number }
+      state.dragConfirmCalls += 1
+      return true
+    }
+  })
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  const readState = () => page.evaluate(() => ({
+    url: location.href,
+    historyLength: history.length,
+    confirmCalls: (window as unknown as { dragConfirmCalls: number }).dragConfirmCalls,
+  }))
+  const before = await readState()
+  const dragBefore = await cardBounds(page)
+  await dragHero(page, -120, 80)
+  const dragAfter = await cardBounds(page)
+  expect(dragAfter.inlineLeft).not.toBe('')
+  expect(dragAfter.x).not.toBe(dragBefore.x)
+  const after = await readState()
+  expect(after.url).toBe(before.url)
+  expect(after.historyLength).toBe(before.historyLength)
+  expect(after.confirmCalls).toBe(0)
+  await expect(page.locator('.task-card')).toBeVisible()
+
+  await page.locator('.view-kicker').click()
+  await expect(page.locator('.task-card')).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.get('selected')).toBeNull()
+})
+
+test('stays axe-clean with the focusable drag grip in the expanded card', async ({ page }) => {
+  await startWithoutCardPosition(page)
+  await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  const grip = page.getByRole('button', { name: '拖动卡片' })
+  await expect(grip).toBeVisible()
+  await grip.focus()
+  await expect(grip).toBeFocused()
+  const before = await cardBounds(page)
+  await page.keyboard.press('ArrowLeft')
+  const after = await cardBounds(page)
+  expect(after.x).toBeLessThan(before.x)
+  expect(await page.evaluate(() => localStorage.getItem('local-workbench.card.pos'))).not.toBeNull()
+
+  await page.locator('.task-card-section-head').first().click()
+  await expect(page.locator('.task-card')).toHaveClass(/is-expanded/)
+  await openCardMenu(page)
+  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(axe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
+})
+
+test('keeps the mobile sheet inert to dragging and ignores a saved card position', async ({ page }) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('local-workbench.card.pos', JSON.stringify({ x: 120, y: 140 })) } catch { /* privacy mode */ }
+  })
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  const desktop = await cardBounds(page)
+  expect(desktop.inlineLeft).toBe('120px')
+  await expect(page.getByRole('button', { name: '拖动卡片' })).toBeVisible()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('dialog', { name: /任务检查器/ })).toBeVisible()
+  const sheet = await cardBounds(page)
+  expect(sheet).toMatchObject({ x: 0, y: 0, width: 390, height: 844, right: 390, bottom: 844 })
+  await expect(page.getByRole('button', { name: '拖动卡片' })).toHaveCount(0)
+  expect(sheet.inlineLeft).toBe('')
+  expect(sheet.inlineTop).toBe('')
+  expect(sheet.inlinePosition).toBe('')
+
+  await dragHero(page, -100, 200)
+  const after = await cardBounds(page)
+  expect(after.x).toBe(sheet.x)
+  expect(after.y).toBe(sheet.y)
+  expect(after.width).toBe(sheet.width)
+  expect(after.height).toBe(sheet.height)
+  expect(after.inlineLeft).toBe('')
+  await expect(page.locator('.task-card')).not.toHaveClass(/is-dragging/)
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden')
+  expect(await page.evaluate(() => localStorage.getItem('local-workbench.card.pos'))).toBe(JSON.stringify({ x: 120, y: 140 }))
 })

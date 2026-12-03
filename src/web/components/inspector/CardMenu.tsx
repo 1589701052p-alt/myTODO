@@ -12,6 +12,8 @@ export interface CardMenuProps {
   onToggleRelations: () => void
   onOpenFullEditor: () => void
   onSelectAction: (action: WorkspaceAction) => void
+  /** Clears the stored drag position and returns the card to its default inset. */
+  onResetPosition: () => void
   onRequestDelete?: (taskId: string) => void
 }
 
@@ -34,6 +36,7 @@ export function CardMenu({
   onToggleRelations,
   onOpenFullEditor,
   onSelectAction,
+  onResetPosition,
   onRequestDelete,
 }: CardMenuProps) {
   const [pending, setPending] = useState(false)
@@ -59,6 +62,11 @@ export function CardMenu({
   return (
     <div className="task-card-more-menu card-menu" role="group" aria-label="任务操作">
       <div className="card-menu-group" role="group" aria-label="更多">
+        <button
+          type="button"
+          className="card-menu-item"
+          onClick={onResetPosition}
+        >重置位置</button>
         <button
           type="button"
           className="card-menu-item"

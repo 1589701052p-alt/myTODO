@@ -35,6 +35,7 @@ function renderCardMenu(current: Task) {
       onToggleRelations={vi.fn()}
       onOpenFullEditor={vi.fn()}
       onSelectAction={vi.fn()}
+      onResetPosition={vi.fn()}
       onRequestDelete={vi.fn()}
     />,
   )

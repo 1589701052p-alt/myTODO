@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { Operation } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
@@ -47,6 +47,66 @@ interface PrimaryAction {
   action?: WorkspaceAction
   operation?: Operation
   reason?: string
+}
+
+const CARD_POSITION_KEY = 'local-workbench.card.pos'
+const CARD_EDGE_MARGIN = 8
+const CARD_INTERACTIVE_SELECTOR = 'button, input, textarea, select, a, [contenteditable="true"]'
+const CARD_ARROW_STEPS: Record<string, readonly [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+}
+
+interface CardPosition {
+  x: number
+  y: number
+}
+
+function readCardPosition(enabled: boolean): CardPosition | null {
+  if (!enabled) return null
+  try {
+    const raw = window.localStorage.getItem(CARD_POSITION_KEY)
+    if (!raw) return null
+    const saved: unknown = JSON.parse(raw)
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return null
+    const candidate = saved as { x?: unknown; y?: unknown }
+    if (typeof candidate.x !== 'number' || typeof candidate.y !== 'number') return null
+    if (!Number.isFinite(candidate.x) || !Number.isFinite(candidate.y)) return null
+    return { x: candidate.x, y: candidate.y }
+  } catch {
+    // Private mode / blocked storage: fall back to the CSS default geometry.
+    return null
+  }
+}
+
+function writeCardPosition(position: CardPosition | null): void {
+  if (!position) return
+  try {
+    window.localStorage.setItem(CARD_POSITION_KEY, JSON.stringify(position))
+  } catch {
+    // A blocked write must not interrupt the drag.
+  }
+}
+
+function clearCardPosition(): void {
+  try {
+    window.localStorage.removeItem(CARD_POSITION_KEY)
+  } catch {
+    // A blocked removal still resets the live inline position.
+  }
+}
+
+function clampCardPosition(x: number, y: number, rect?: DOMRect | null): CardPosition {
+  const width = rect?.width ?? 0
+  const height = rect?.height ?? 0
+  const maxX = Math.max(CARD_EDGE_MARGIN, window.innerWidth - width - CARD_EDGE_MARGIN)
+  const maxY = Math.max(CARD_EDGE_MARGIN, window.innerHeight - height - CARD_EDGE_MARGIN)
+  return {
+    x: Math.min(Math.max(x, CARD_EDGE_MARGIN), maxX),
+    y: Math.min(Math.max(y, CARD_EDGE_MARGIN), maxY),
+  }
 }
 
 function primaryAction(task: Task): PrimaryAction {
@@ -107,11 +167,65 @@ export function TaskInspector({
   const [descriptionDirty, setDescriptionDirty] = useState(false)
   const [descriptionPending, setDescriptionPending] = useState(false)
   const mobile = useMediaQuery('(max-width: 800px)')
+  const [cardPosition, setCardPosition] = useState<CardPosition | null>(
+    () => readCardPosition(!mobile && window.innerWidth > 800),
+  )
+  // Updated synchronously with the state so pointerup always persists the last move.
+  const cardPositionRef = useRef<CardPosition | null>(cardPosition)
+  const [dragging, setDragging] = useState(false)
+  const dragRef = useRef<{ offsetX: number; offsetY: number } | null>(null)
+  const dragClickGuardRef = useRef(false)
   const [portalHost] = useState(() => document.createElement('div'))
   const [visualViewportStyle, setVisualViewportStyle] = useState<CSSProperties>({})
   const formRef = useRef<HTMLFormElement | null>(null)
   const descriptionFormRef = useRef<HTMLFormElement | null>(null)
   const inspectorRef = useRef<HTMLElement | null>(null)
+
+  const applyCardPosition = useCallback((x: number, y: number): CardPosition => {
+    const rect = inspectorRef.current?.getBoundingClientRect()
+    const next = clampCardPosition(x, y, rect)
+    const current = cardPositionRef.current
+    if (current && current.x === next.x && current.y === next.y) return next
+    cardPositionRef.current = next
+    setCardPosition(next)
+    return next
+  }, [])
+
+  const resetCardPosition = useCallback(() => {
+    cardPositionRef.current = null
+    setCardPosition(null)
+    setDragging(false)
+    clearCardPosition()
+  }, [])
+
+  const reclampCardPosition = useCallback(() => {
+    if (mobile || !cardPositionRef.current) return
+    const rect = inspectorRef.current?.getBoundingClientRect()
+    // jsdom has no layout; with no real rect there is nothing to clamp against.
+    if (!rect || rect.width <= 0 || rect.height <= 0) return
+    applyCardPosition(rect.left, rect.top)
+  }, [applyCardPosition, mobile])
+
+  // Grow-on-expand and viewport changes must keep a moved card fully visible.
+  useLayoutEffect(() => {
+    reclampCardPosition()
+  }, [reclampCardPosition, sectionsExpanded])
+
+  useEffect(() => {
+    if (mobile) return
+    const handleResize = () => reclampCardPosition()
+    window.addEventListener('resize', handleResize)
+    return () => window.removeEventListener('resize', handleResize)
+  }, [mobile, reclampCardPosition])
+
+  // The click synthesized by a drag must not dismiss the card. The very next
+  // pointerdown belongs to a deliberate new interaction, so it clears the guard.
+  useEffect(() => {
+    const clearDragClickGuard = () => { dragClickGuardRef.current = false }
+    document.addEventListener('pointerdown', clearDragClickGuard, true)
+    return () => document.removeEventListener('pointerdown', clearDragClickGuard, true)
+  }, [])
+
   // Synchronous view of the dirty union: a just-saved legacy form can be marked clean
   // before the guard runs, but no other dirty draft may be dropped without a confirm.
   const dirtyStateRef = useRef({ dirty, lifecycleDirty, descriptionDirty, sectionsDirty })
@@ -392,6 +506,10 @@ export function TaskInspector({
   useEffect(() => {
     if (mobile || obscured) return
     const handleClickAway = (event: MouseEvent) => {
+      if (dragClickGuardRef.current) {
+        dragClickGuardRef.current = false
+        return
+      }
       if (!(event.target instanceof Element)) return
       const target = event.target
       // Only selection-switching and overlay-launching surfaces are exempt: ordinary outside controls dismiss.
@@ -484,6 +602,55 @@ export function TaskInspector({
     else close()
   }
 
+  const handleHeroPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    if (mobile || obscured) return
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest(CARD_INTERACTIVE_SELECTOR)) return
+    const card = inspectorRef.current
+    if (!card) return
+    const rect = card.getBoundingClientRect()
+    dragRef.current = { offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top }
+    setDragging(true)
+    try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* inactive pointer or jsdom */ }
+    event.preventDefault()
+  }
+
+  const handleHeroPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
+    const drag = dragRef.current
+    if (!drag) return
+    applyCardPosition(event.clientX - drag.offsetX, event.clientY - drag.offsetY)
+  }
+
+  const endCardDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!dragRef.current) return
+    dragRef.current = null
+    setDragging(false)
+    try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* already released */ }
+    writeCardPosition(cardPositionRef.current)
+    dragClickGuardRef.current = true
+  }
+
+  const handleHeroDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
+    if (mobile || obscured) return
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest(CARD_INTERACTIVE_SELECTOR)) return
+    resetCardPosition()
+  }
+
+  const handleGripKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (mobile || obscured) return
+    const delta = CARD_ARROW_STEPS[event.key]
+    if (!delta) return
+    event.preventDefault()
+    const rect = inspectorRef.current?.getBoundingClientRect()
+    const step = event.shiftKey ? 48 : 16
+    const x = (rect?.left ?? cardPositionRef.current?.x ?? CARD_EDGE_MARGIN) + delta[0] * step
+    const y = (rect?.top ?? cardPositionRef.current?.y ?? CARD_EDGE_MARGIN) + delta[1] * step
+    applyCardPosition(x, y)
+    writeCardPosition(cardPositionRef.current)
+  }
+
   const runPrimary = () => {
     if (!primary) return
     if (primary.action) {
@@ -498,21 +665,40 @@ export function TaskInspector({
   const nextIsChip = Boolean(task && !nextClosed && derivedNext?.auto && derivedNext.stepId)
   const nextNeedsAdd = Boolean(task && !nextClosed && !derivedNext?.auto && !derivedNext?.label)
   const dueText = task ? dueLine(task, new Date()) : ''
+  const dragStyle: CSSProperties = cardPosition && !mobile
+    ? { position: 'fixed', left: cardPosition.x, top: cardPosition.y, right: 'auto', bottom: 'auto' }
+    : {}
 
   const inspector = (
     <aside
       ref={inspectorRef}
-      className={`task-inspector task-card${mobile ? ' is-mobile' : ''}${currentAction ? ' has-active-action' : ''}${sectionsExpanded ? ' is-expanded' : ''}`}
+      className={`task-inspector task-card${mobile ? ' is-mobile' : ''}${currentAction ? ' has-active-action' : ''}${sectionsExpanded ? ' is-expanded' : ''}${dragging ? ' is-dragging' : ''}`}
       role={mobile ? 'dialog' : undefined}
       aria-modal={mobile ? 'true' : undefined}
       inert={obscured ? true : undefined}
       aria-label={task ? `任务检查器：${title}` : '任务检查器'}
       tabIndex={-1}
-      style={visualViewportStyle}
+      style={{ ...dragStyle, ...visualViewportStyle }}
       onKeyDown={handleKeyDown}
     >
-      <header className="inspector-header task-card-hero">
+      <header
+        className="inspector-header task-card-hero"
+        onPointerDown={handleHeroPointerDown}
+        onPointerMove={handleHeroPointerMove}
+        onPointerUp={endCardDrag}
+        onPointerCancel={endCardDrag}
+        onDoubleClick={handleHeroDoubleClick}
+      >
         <div className="task-card-hero-top">
+          {!mobile && (
+            <button
+              type="button"
+              className="task-card-grip"
+              aria-label="拖动卡片"
+              title="拖动卡片（聚焦后可用方向键微调）"
+              onKeyDown={handleGripKeyDown}
+            >⋮⋮</button>
+          )}
           {task ? (
             <span className="task-card-status-pill" data-status={status}>
               <span className={`task-card-status-dot ${status}`} aria-hidden="true" />
@@ -628,6 +814,7 @@ export function TaskInspector({
               onToggleRelations={() => setRelationsOpen((current) => !current)}
               onOpenFullEditor={() => changeAction('details')}
               onSelectAction={(action) => changeAction(action)}
+              onResetPosition={resetCardPosition}
               onRequestDelete={onRequestDelete}
             />
           )}

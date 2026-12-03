@@ -1,0 +1,26 @@
+import type { Task, WorkspaceSnapshot } from '../../shared/model'
+import { formatTaskTitle } from './task-display'
+
+export interface DerivedNextAction {
+  label: string
+  auto: boolean
+  stepId: string | null
+}
+
+/** Canonical step order shared by the goal step list and derived next actions. */
+export function orderedSteps(snapshot: WorkspaceSnapshot, parentId: string): Task[] {
+  return snapshot.tasks
+    .filter((candidate) => candidate.parentId === parentId)
+    .sort((left, right) => left.order - right.order || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+}
+
+export function deriveNextAction(snapshot: WorkspaceSnapshot, task: Task): DerivedNextAction {
+  const steps = orderedSteps(snapshot, task.id)
+  if (steps.length > 0) {
+    const nextStep = steps.find((step) => step.lifecycle !== 'done')
+    return nextStep
+      ? { label: formatTaskTitle(nextStep), auto: true, stepId: nextStep.id }
+      : { label: '', auto: true, stepId: null }
+  }
+  return { label: task.nextAction.trim(), auto: false, stepId: null }
+}

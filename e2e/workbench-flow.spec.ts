@@ -305,7 +305,7 @@ test.describe('real SQLite browser acceptance', () => {
     const mr3Row = page.locator(`.concise-row[data-task-id="${mr3.id}"]`)
     await expect(mr1Row).toContainText('状态：可推进')
     await expect(mr2Row).toContainText('状态：等待中')
-    await expect(mr3Row).toContainText('状态：已阻塞')
+    await expect(mr3Row).toContainText('状态：阻塞')
     await page.locator('.concise-chip').filter({ hasText: '等待' }).click()
     await expect(mr2Row).toBeVisible()
     await page.locator('.concise-chip').filter({ hasText: '需要处理' }).click()

@@ -75,7 +75,9 @@ function simpleRow(task: Task): ExecutionRowData {
     title: task.title,
     goalLabel: null,
     stageLabel: '阶段',
-    nextActionLabel: `下一行动：${task.nextAction}`,
+    nextActionLabel: task.nextAction.trim(),
+    nextIsAuto: false,
+    missingNextAction: false,
     criteriaLabel: null,
     impactLabel: null,
     evidenceLabel: null,
@@ -85,7 +87,6 @@ function simpleRow(task: Task): ExecutionRowData {
     availability,
     availabilityDescription: '',
     predecessors: [],
-    needsClarification: false,
     future: false,
     intervention: false,
   }
@@ -165,6 +166,75 @@ describe('ConciseRow', () => {
     expect(container.querySelector('.concise-row')).not.toHaveTextContent('截止')
   })
 
+  it('renders a quiet optional hint for a leaf with no next action without a warning or a new status', () => {
+    const snapshot = snapshotOf([makeTask({ id: 'leaf', title: '缺下一步任务', nextAction: '  ' })])
+    const selectors = getSnapshotPerformanceSelectors(snapshot)
+    const data = buildExecutionRow(snapshot, selectors, { task: snapshot.tasks[0], reasons: [] }, new Date())
+    expect(data).toMatchObject({
+      statusLabel: '可推进',
+      missingNextAction: true,
+      nextActionLabel: '',
+      nextIsAuto: false,
+    })
+
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseRow data={data} onToggleFocus={vi.fn()} />
+      </WorkspaceProvider>,
+    )
+    const hint = container.querySelector('.concise-next-action')!
+    expect(hint).toHaveTextContent('下一行动：可选补一句')
+    expect(hint).toHaveClass('is-optional')
+    expect(hint).toHaveAttribute('title', '下一行动：可选补一句')
+    expect(container.querySelector('.visually-hidden')).toHaveTextContent('状态：可推进')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(container.textContent).not.toContain('需要澄清')
+    expect(container.textContent).not.toContain('请先补充具体行动')
+  })
+
+  it('shows the first unfinished step as an automatic next action for a goal', () => {
+    const snapshot = snapshotOf([
+      makeTask({ id: 'goal', title: '目标甲', nextAction: '' }),
+      makeTask({ id: 'step-2', parentId: 'goal', order: 2, title: '第二步' }),
+      makeTask({ id: 'step-1', parentId: 'goal', order: 1, title: '第一步', lifecycle: 'done' }),
+    ])
+    const selectors = getSnapshotPerformanceSelectors(snapshot)
+    const data = buildExecutionRow(snapshot, selectors, { task: snapshot.tasks[0], reasons: [] }, new Date())
+    expect(data).toMatchObject({
+      missingNextAction: false,
+      nextActionLabel: '第二步',
+      nextIsAuto: true,
+    })
+
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseRow data={data} onToggleFocus={vi.fn()} />
+      </WorkspaceProvider>,
+    )
+    expect(container.querySelector('.concise-next-action')).toHaveTextContent('下一行动：第二步（自动取自步骤）')
+  })
+
+  it('keeps a future planned start on the due line and out of the status', () => {
+    const snapshot = snapshotOf([
+      makeTask({ id: 'future', title: '未来任务', nextAction: '推进', plannedStart: '2999-01-01' }),
+    ])
+    const selectors = getSnapshotPerformanceSelectors(snapshot)
+    const data = buildExecutionRow(
+      snapshot, selectors, { task: snapshot.tasks[0], reasons: [] }, new Date(2026, 11, 3, 12),
+    )
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseRow data={data} onToggleFocus={vi.fn()} />
+      </WorkspaceProvider>,
+    )
+    const status = container.querySelector('.visually-hidden')!
+    const due = container.querySelector('.concise-due')!
+    expect(status).toHaveTextContent('状态：可推进')
+    expect(status).not.toHaveTextContent('未来')
+    expect(due).toHaveTextContent('未来 · 计划开始：2999-01-01')
+    expect(due).toHaveAttribute('title', '未来 · 计划开始：2999-01-01')
+  })
+
   it('toggles focus with the ★ control without selecting the task', async () => {
     const onToggleFocus = vi.fn()
     const { container } = render(
@@ -221,7 +291,7 @@ function attentionSnapshot(): WorkspaceSnapshot {
   return snapshotOf([
     makeTask({ id: 'ready-a', title: '可推进任务', nextAction: '推进可推进任务' }),
     makeTask({ id: 'intervention', title: '干预任务', nextAction: '处理干预', blockedPeople: ['阻塞者'] }),
-    makeTask({ id: 'clarify', title: '澄清任务', nextAction: '' }),
+    makeTask({ id: 'missing-next', title: '缺下一步任务', nextAction: '' }),
     makeTask({
       id: 'waiting', title: '等待任务', nextAction: '等待反馈',
       waitingFor: { person: '检视者', since: '2026-11-01', nextFollowUp: null, note: '' },
@@ -230,24 +300,29 @@ function attentionSnapshot(): WorkspaceSnapshot {
 }
 
 function attentionIds(): ReadonlySet<string> {
-  return new Set(['ready-a', 'intervention', 'clarify', 'waiting'])
+  return new Set(['ready-a', 'intervention', 'missing-next', 'waiting'])
 }
 
-describe('closed lifecycle never demands clarification', () => {
-  it('keeps a done task out of the clarification state at the view-model source', () => {
-    const snapshot = snapshotOf([
-      makeTask({ id: 'done-empty', title: '已完成但缺少行动', nextAction: '', lifecycle: 'done' }),
-    ])
-    const selectors = getSnapshotPerformanceSelectors(snapshot)
-    const row = buildExecutionRow(snapshot, selectors, { task: snapshot.tasks[0], reasons: [] }, new Date())
-    expect(row.needsClarification).toBe(false)
-    expect(row.statusLabel).toBe('已结束')
-    expect(row.nextActionLabel).toBe('下一行动：尚未填写')
-    expect(classifyExecutionRow(row, [])).not.toBe('clarification')
-    expect(classifyExecutionRow(row, [])).not.toBe('intervention')
-  })
+describe('closed lifecycle never asks for a next action', () => {
+  it.each(['done', 'archived', 'discarded'] as const)(
+    'keeps a %s task out of the missing-next-action hint at the view-model source',
+    (lifecycle) => {
+      const snapshot = snapshotOf([
+        makeTask({ id: 'closed-empty', title: '已结束但缺少行动', nextAction: '', lifecycle }),
+      ])
+      const selectors = getSnapshotPerformanceSelectors(snapshot)
+      const row = buildExecutionRow(snapshot, selectors, { task: snapshot.tasks[0], reasons: [] }, new Date())
+      expect(row).toMatchObject({
+        statusLabel: '已结束',
+        missingNextAction: false,
+        nextActionLabel: '',
+        nextIsAuto: false,
+      })
+      expect(classifyExecutionRow(row, [])).not.toBe('intervention')
+    },
+  )
 
-  it('renders 已结束 (not 需要澄清) and excludes a done task from the 需要处理 chip', () => {
+  it('renders 已结束 without the 需要澄清 nag and excludes a done task from the 需要处理 chip', () => {
     const input = snapshotOf([
       makeTask({ id: 'open', title: '开放任务', nextAction: '继续推进' }),
       makeTask({ id: 'closed', title: '已完成任务', nextAction: '', lifecycle: 'done' }),
@@ -261,7 +336,8 @@ describe('closed lifecycle never demands clarification', () => {
     const closedRow = container.querySelector<HTMLElement>('.concise-row[data-task-id="closed"]')!
     expect(closedRow).toHaveTextContent('状态：已结束')
     expect(closedRow).not.toHaveTextContent('需要澄清')
-    expect(closedRow).toHaveTextContent('下一行动：尚未填写')
+    expect(closedRow).toHaveTextContent('下一行动：—')
+    expect(closedRow.querySelector('.concise-next-action')).not.toHaveClass('is-optional')
     const chips = screen.getByRole('group', { name: '清单筛选' })
     fireEvent.click(within(chips).getByRole('button', { name: '需要处理' }))
     expect(container.querySelector('.concise-row[data-task-id="closed"]')).toBeNull()
@@ -269,13 +345,15 @@ describe('closed lifecycle never demands clarification', () => {
 })
 
 describe('ConciseList', () => {
-  it('sorts intervention and clarification to the top without section headings', () => {
+  it('sorts intervention to the top without section headings and leaves a missing next action in ready', () => {
     const { container } = render(
       <WorkspaceProvider>
         <ConciseList snapshot={attentionSnapshot()} visibleTaskIds={attentionIds()} />
       </WorkspaceProvider>,
     )
-    expect(rowIds(container)).toEqual(['intervention', 'clarify', 'ready-a', 'waiting'])
+    expect(rowIds(container)).toEqual(['intervention', 'ready-a', 'missing-next', 'waiting'])
+    expect(container.querySelector('.concise-row[data-task-id="missing-next"] .concise-next-action'))
+      .toHaveClass('is-optional')
     expect(screen.queryByRole('heading', { name: /需要干预|需要澄清/ })).not.toBeInTheDocument()
     expect(screen.queryByText('当前聚焦工作')).not.toBeInTheDocument()
   })
@@ -292,18 +370,43 @@ describe('ConciseList', () => {
     expect(rowIds(container)).toHaveLength(4)
 
     fireEvent.click(within(chips).getByRole('button', { name: '需要处理' }))
-    expect(rowIds(container)).toEqual(['intervention', 'clarify'])
+    expect(rowIds(container)).toEqual(['intervention'])
     expect(within(chips).getByRole('button', { name: '需要处理' })).toHaveAttribute('aria-pressed', 'true')
     expect(all).toHaveAttribute('aria-pressed', 'false')
 
     fireEvent.click(within(chips).getByRole('button', { name: '可推进' }))
-    expect(rowIds(container)).toEqual(['ready-a'])
+    expect(rowIds(container)).toEqual(['ready-a', 'missing-next'])
 
     fireEvent.click(within(chips).getByRole('button', { name: '等待' }))
     expect(rowIds(container)).toEqual(['waiting'])
 
     fireEvent.click(all)
-    expect(rowIds(container)).toEqual(['intervention', 'clarify', 'ready-a', 'waiting'])
+    expect(rowIds(container)).toEqual(['intervention', 'ready-a', 'missing-next', 'waiting'])
+  })
+
+  it('keeps blocked and overdue waiting in 需要处理 but not a task that only lacks a next action', () => {
+    const input = snapshotOf([
+      makeTask({ id: 'predecessor', title: '前置任务', nextAction: '推进' }),
+      makeTask({ id: 'blocked', title: '受阻任务', nextAction: '联调' }),
+      makeTask({
+        id: 'waiting-overdue', title: '超期等待任务', nextAction: '跟进',
+        waitingFor: { person: '王检视', since: '2000-01-01', nextFollowUp: '2000-01-02', note: '' },
+      }),
+      makeTask({ id: 'missing-next', title: '缺下一步任务', nextAction: '' }),
+      makeTask({ id: 'ready', title: '可推进任务', nextAction: '推进' }),
+    ], [dependency('blocking-edge', 'predecessor', 'blocked')])
+    const scope = new Set(['blocked', 'waiting-overdue', 'missing-next', 'ready'])
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={input} visibleTaskIds={scope} />
+      </WorkspaceProvider>,
+    )
+    const chips = screen.getByRole('group', { name: '清单筛选' })
+    fireEvent.click(within(chips).getByRole('button', { name: '需要处理' }))
+
+    expect(rowIds(container).sort()).toEqual(['blocked', 'waiting-overdue'])
+    expect(rowIds(container)).not.toContain('missing-next')
+    expect(rowIds(container)).not.toContain('ready')
   })
 
   it('warns when focus exceeds the WIP limit and persists the changed limit', () => {
@@ -392,7 +495,7 @@ describe('ConciseList', () => {
     )
     expect(container.querySelector('.concise-row[data-task-id="ready-a"]')).toHaveClass('is-selected')
     const navigation = onRegisterTaskNavigation.mock.calls.at(-1)?.[0]
-    expect(navigation.taskIds).toEqual(['intervention', 'clarify', 'ready-a', 'waiting'])
+    expect(navigation.taskIds).toEqual(['intervention', 'ready-a', 'missing-next', 'waiting'])
     const firstRow = container.querySelector<HTMLElement>('.concise-row[data-task-id="intervention"]')!
     fireEvent.keyDown(firstRow, { key: 'x' })
     expect(screen.getByRole('complementary', { name: '比较选择' })).toHaveTextContent('已选 1 项')
@@ -488,7 +591,7 @@ describe('ConciseList', () => {
       </WorkspaceProvider>,
     )
     const navigation = onRegisterTaskNavigation.mock.calls.at(-1)?.[0]
-    expect(navigation.taskIds).toEqual(['intervention', 'clarify', 'ready-a', 'waiting'])
+    expect(navigation.taskIds).toEqual(['intervention', 'ready-a', 'missing-next', 'waiting'])
     const revealed = await navigation.revealTask('waiting')
     expect(revealed).toHaveAttribute('data-task-id', 'waiting')
     expect(await navigation.revealTask('not-in-list')).toBeNull()

@@ -241,7 +241,7 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await expect(comparison).toContainText('MR !103：受保护接口联调')
   await expect(comparison.locator('[data-comparison-row="availability"]')).toContainText('可推进')
   await expect(comparison.locator('[data-comparison-row="availability"]')).toContainText('等待中')
-  await expect(comparison.locator('[data-comparison-row="availability"]')).toContainText('已阻塞')
+  await expect(comparison.locator('[data-comparison-row="availability"] td').nth(2)).toHaveText('阻塞差异')
   const desktopMeasurements = await attach(page, testInfo, 'desktop-comparison-measurements')
   await page.screenshot({ path: testInfo.outputPath('comparison-desktop-1440x900.png') })
   expect(desktopMeasurements.rootWidth).toBeLessThanOrEqual(1440)

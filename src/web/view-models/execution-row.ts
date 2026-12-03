@@ -1,15 +1,15 @@
 import type { AgendaItem } from '../../shared/agenda'
 import type { AvailabilityInfo } from '../../shared/availability'
-import type { Task, WorkspaceSnapshot } from '../../shared/model'
+import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../shared/model'
 import { parseStrictIsoTimestamp } from '../../shared/strict-timestamp'
 import type { SnapshotPerformanceSelectors } from './performance-selectors'
+import { deriveNextAction } from './next-action'
 import {
   formatAvailabilityReasons,
   formatAvailabilityStatus,
   formatCriteriaProgress,
   formatEvidenceAge,
   formatLatestEvidence,
-  formatNextAction,
   formatTaskReference,
   formatTaskStage,
   formatTaskTitle,
@@ -21,6 +21,8 @@ export interface ExecutionRowData {
   goalLabel: string | null
   stageLabel: string
   nextActionLabel: string
+  nextIsAuto: boolean
+  missingNextAction: boolean
   criteriaLabel: string | null
   impactLabel: string | null
   evidenceLabel: string | null
@@ -30,7 +32,6 @@ export interface ExecutionRowData {
   availability: AvailabilityInfo
   availabilityDescription: string
   predecessors: Array<{ id: string; title: string }>
-  needsClarification: boolean
   future: boolean
   intervention: boolean
 }
@@ -60,11 +61,13 @@ function goalLabel(selectors: SnapshotPerformanceSelectors, task: Task): string 
   return `目标：${goal ? formatTaskTitle(goal) : '未知任务'}`
 }
 
-function dueLabel(task: Task): string | null {
-  if (task.hardDue) return `硬截止：${task.hardDue}`
-  if (task.softDue) return `软截止：${task.softDue}`
-  if (task.plannedEnd) return `计划结束：${task.plannedEnd}`
-  return null
+function dueLabel(task: Task, future: boolean): string | null {
+  const facts: string[] = []
+  if (task.hardDue) facts.push(`硬截止：${task.hardDue}`)
+  else if (task.softDue) facts.push(`软截止：${task.softDue}`)
+  else if (task.plannedEnd) facts.push(`计划结束：${task.plannedEnd}`)
+  if (future && task.plannedStart) facts.push(`未来 · 计划开始：${task.plannedStart}`)
+  return facts.length > 0 ? facts.join(' · ') : null
 }
 
 export function buildExecutionRow(
@@ -81,9 +84,12 @@ export function buildExecutionRow(
   const evidenceLabel = latestEvidence
     ? `${evidenceSource} · ${formatEvidenceAge(latestEvidence.observedAt, now)}${latestEvidence.conflict ? ' · 需人工核对' : ''}`
     : null
-  // Closed lifecycle (done/archived/discarded) has no attention claim: it is
-  // `inactive` here, the same predicate used by the sort and the chip guard.
-  const needsClarification = availability.status !== 'inactive' && !task.nextAction.trim()
+  const derivedNextAction = deriveNextAction(snapshot, task)
+  // Closed lifecycle (done/archived/discarded) has no attention claim and no
+  // optional next-action hint; `auto: false` is the leaf branch of the derivation.
+  const missingNextAction = !isClosedLifecycle(task.lifecycle)
+    && !derivedNextAction.auto
+    && derivedNextAction.label === ''
   const today = localDay(now)
   const future = task.plannedStart !== null && task.plannedStart > today
   const evidenceTime = latestEvidence ? parseStrictIsoTimestamp(latestEvidence.observedAt) : null
@@ -119,17 +125,18 @@ export function buildExecutionRow(
     title: formatTaskTitle(task),
     goalLabel: goalLabel(selectors, task),
     stageLabel: formatTaskStage(task),
-    nextActionLabel: formatNextAction(task),
+    nextActionLabel: derivedNextAction.label,
+    nextIsAuto: derivedNextAction.auto,
+    missingNextAction,
     criteriaLabel: summary.criteriaRequired > 0 ? formatCriteriaProgress(summary) : null,
     impactLabel: item.reasons.find((reason) => reason.startsWith('完成后可解锁 ')) ?? null,
     evidenceLabel,
     evidenceDescription: formatLatestEvidence(latestEvidence, now),
-    dueLabel: dueLabel(task),
-    statusLabel: needsClarification ? '需要澄清' : future ? '未来' : formatAvailabilityStatus(availability.status),
+    dueLabel: dueLabel(task, future),
+    statusLabel: formatAvailabilityStatus(availability.status),
     availability,
     availabilityDescription: availabilityReasons.join('；') || formatAvailabilityStatus(availability.status),
     predecessors,
-    needsClarification,
     future,
     intervention,
   }
@@ -138,7 +145,6 @@ export function buildExecutionRow(
 export interface ExecutionSections {
   focus: ExecutionRowData[]
   intervention: ExecutionRowData[]
-  clarification: ExecutionRowData[]
   ready: ExecutionRowData[]
   waitingBlocked: ExecutionRowData[]
   future: ExecutionRowData[]
@@ -147,13 +153,12 @@ export interface ExecutionSections {
 export type ExecutionSectionKey = keyof ExecutionSections
 
 export const SECTION_ORDER: readonly ExecutionSectionKey[] = [
-  'focus', 'intervention', 'clarification', 'ready', 'waitingBlocked', 'future',
+  'focus', 'intervention', 'ready', 'waitingBlocked', 'future',
 ]
 
 /** The single priority decision shared by section grouping and the concise list sort. */
 export function classifyExecutionRow(row: ExecutionRowData, focusTaskIds: readonly string[]): ExecutionSectionKey {
   if (focusTaskIds.includes(row.item.task.id)) return 'focus'
-  if (row.needsClarification) return 'clarification'
   if (row.intervention) return 'intervention'
   if (row.future) return 'future'
   if (row.availability.status === 'waiting' || row.availability.status === 'blocked') return 'waitingBlocked'
@@ -162,7 +167,7 @@ export function classifyExecutionRow(row: ExecutionRowData, focusTaskIds: readon
 
 export function groupExecutionRows(rows: ExecutionRowData[], focusTaskIds: readonly string[]): ExecutionSections {
   const sections: ExecutionSections = {
-    focus: [], intervention: [], clarification: [], ready: [], waitingBlocked: [], future: [],
+    focus: [], intervention: [], ready: [], waitingBlocked: [], future: [],
   }
   for (const row of rows) {
     sections[classifyExecutionRow(row, focusTaskIds)].push(row)

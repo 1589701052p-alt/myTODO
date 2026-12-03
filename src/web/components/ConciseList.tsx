@@ -27,7 +27,9 @@ function matchesChip(row: ExecutionRowData, chip: ChipKey): boolean {
   if (chip === 'all') return true
   if (row.availability.status === 'inactive') return chip === 'waiting'
   const group = classifyExecutionRow(row, [])
-  if (chip === 'attention') return group === 'intervention' || group === 'clarification'
+  // Blocked tasks and overdue waiting/dates already set row.intervention;
+  // a missing next action is only an optional field hint.
+  if (chip === 'attention') return group === 'intervention'
   if (chip === 'ready') return group === 'ready'
   return group === 'waitingBlocked' || group === 'future'
 }

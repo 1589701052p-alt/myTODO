@@ -231,7 +231,7 @@ describe('truthful inspector reading and deep-linked sections', () => {
 
     expect(inspector).toHaveTextContent('完成受保护接口联调')
     expect(inspector).toHaveTextContent('待验收')
-    expect(inspector).toHaveTextContent('已阻塞')
+    expect(inspector.querySelector('.availability-badge')).toHaveTextContent(/^阻塞$/)
     expect(inspector).toHaveTextContent('补充失败用例并重新验收')
     expect(inspector).toHaveTextContent('紧急')
     expect(inspector).toHaveTextContent('2026-11-25')

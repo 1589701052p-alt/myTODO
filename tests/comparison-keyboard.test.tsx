@@ -190,7 +190,7 @@ describe('aligned read-only comparison', () => {
       '实现差异', '他人检视差异', '待验收差异',
     ])
     expect(within(row('执行状态')).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
-      '可推进差异', '等待中差异', '已阻塞差异',
+      '可推进差异', '等待中差异', '阻塞差异',
     ])
     expect(row('下一行动')).toHaveTextContent('补充批量查询测试')
     expect(row('下一行动')).toHaveTextContent('处理权限检视意见')

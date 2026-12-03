@@ -2,6 +2,7 @@ import type { Operation } from '../../../shared/commands'
 import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { formatTaskTitle } from '../../view-models/task-display'
 import { buildSequenceReorderOperations } from '../create/create-operations'
+import { orderedSteps } from '../../view-models/next-action'
 
 export interface GoalChildrenProps {
   task: Task
@@ -26,9 +27,7 @@ function leafStepsOf(snapshot: WorkspaceSnapshot, rootId: string): Task[] {
 }
 
 export function GoalChildren({ task, snapshot, submitCommand, submitting, onSelectTask }: GoalChildrenProps) {
-  const children = snapshot.tasks
-    .filter((candidate) => candidate.parentId === task.id)
-    .sort((left, right) => left.order - right.order || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+  const children = orderedSteps(snapshot, task.id)
   if (children.length === 0) return null
   const leafSteps = leafStepsOf(snapshot, task.id)
   const awaitingAcceptance = !isClosedLifecycle(task.lifecycle)

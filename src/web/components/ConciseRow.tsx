@@ -44,7 +44,12 @@ export function ConciseRow({
   const focused = preferences.focusTaskIds.includes(task.id)
   const compared = state.compareSet.includes(task.id)
   const isSelected = selected ?? state.selectedTask === task.id
-  const nextAction = data.needsClarification ? '需要澄清：请先补充具体行动' : data.nextActionLabel
+  const nextAction = data.missingNextAction
+    ? '下一行动：可选补一句'
+    : data.nextActionLabel
+      ? `下一行动：${data.nextActionLabel}${data.nextIsAuto ? '（自动取自步骤）' : ''}`
+      : '下一行动：—'
+  const nextActionClass = `concise-next-action${data.missingNextAction ? ' is-optional' : ''}`
   const hiddenContext = [traceRole ? TRACE_LABELS[traceRole] : null, highlighted ? '目标子项' : null]
     .filter(Boolean)
     .join('，')
@@ -90,7 +95,7 @@ export function ConciseRow({
       </span>
       {hiddenContext && <span className="visually-hidden">{hiddenContext}</span>}
       <span className="concise-title" title={data.title}>{data.title}</span>
-      <span className="concise-next-action" title={nextAction}>{nextAction}</span>
+      <span className={nextActionClass} title={nextAction}>{nextAction}</span>
       {data.dueLabel && <span className="concise-due" title={data.dueLabel}>{data.dueLabel}</span>}
       <span className="concise-row-actions">
         <FocusToggle title={data.title} focused={focused} onToggle={() => onToggleFocus(task.id, !focused)} />

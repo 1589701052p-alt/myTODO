@@ -84,7 +84,7 @@ describe('Chinese task display helpers', () => {
 
     expect(formatAvailabilityStatus('ready')).toBe('可推进')
     expect(formatAvailabilityStatus('waiting')).toBe('等待中')
-    expect(formatAvailabilityStatus('blocked')).toBe('已阻塞')
+    expect(formatAvailabilityStatus('blocked')).toBe('阻塞')
     expect(formatAvailabilityStatus('inactive')).toBe('已结束')
     expect(formatAvailabilityReasons(input, 'successor')).toEqual([
       '前置任务 准备接口 尚未完成',

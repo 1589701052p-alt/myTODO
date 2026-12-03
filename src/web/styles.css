@@ -3631,9 +3631,18 @@ details.gantt-critical-summary {
   white-space: nowrap;
 }
 
-.concise-due {
-  flex: none;
+.concise-next-action.is-optional {
   color: var(--text-2);
+  background: none;
+  border: 0;
+}
+
+.concise-due {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

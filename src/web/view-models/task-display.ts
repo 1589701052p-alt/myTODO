@@ -9,7 +9,7 @@ const DAY_MS = 86_400_000
 const availabilityLabels: Record<Availability, string> = {
   ready: '可推进',
   waiting: '等待中',
-  blocked: '已阻塞',
+  blocked: '阻塞',
   inactive: '已结束',
 }
 

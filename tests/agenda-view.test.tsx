@@ -105,7 +105,7 @@ describe('App workspace integration', () => {
 
     const row = await screen.findByRole('article', { name: '简洁项：仅就绪后续可见' })
     expect(row).toHaveTextContent('状态：可推进')
-    expect(row).not.toHaveTextContent('已阻塞')
+    expect(row).not.toHaveTextContent('阻塞')
     expect(within(screen.getByRole('region', { name: '工作台清单' })).getByRole('article', {
       name: '简洁项：仅就绪后续可见',
     })).toBe(row)

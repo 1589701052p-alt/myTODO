@@ -312,6 +312,53 @@ describe('floating task card shell', () => {
     expect(screen.getByLabelText('任务描述')).toHaveValue('联调真实鉴权链路未保存草稿')
   })
 
+  it('keeps a dirty legacy form guarded and keyboard-submittable after cancelling inline description', async () => {
+    const submitCommand = successfulSubmit()
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    const { fixture } = renderInspector({ action: 'progress', submitCommand, onClose })
+
+    const summary = screen.getByLabelText('汇报说明')
+    await user.type(summary, '未保存的进展草稿')
+    await user.click(screen.getByRole('button', { name: /编辑描述/ }))
+    await user.click(screen.getByRole('button', { name: '取消描述' }))
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(summary).toHaveValue('未保存的进展草稿')
+
+    fireEvent.keyDown(summary, { key: 's', ctrlKey: true })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'progress.add',
+      taskId: fixture.task.id,
+      moveToStage: true,
+      entry: { kind: 'human-report', summary: '未保存的进展草稿', observedStageId: 'acceptance' },
+    }], '提交人工阶段汇报'))
+  })
+
+  it('submits the inline description with Ctrl+S while a dirty legacy form remains active', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { fixture } = renderInspector({ action: 'progress', submitCommand })
+
+    const summary = screen.getByLabelText('汇报说明')
+    await user.type(summary, '未保存的进展草稿')
+    await user.click(screen.getByRole('button', { name: /编辑描述/ }))
+    const descriptionEditor = screen.getByLabelText('任务描述')
+    await user.clear(descriptionEditor)
+    await user.type(descriptionEditor, '键盘保存的描述')
+
+    fireEvent.keyDown(descriptionEditor, { key: 's', ctrlKey: true })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.update', taskId: fixture.task.id, patch: { description: '键盘保存的描述' },
+    }], '编辑任务描述'))
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+    expect(summary).toHaveValue('未保存的进展草稿')
+    await waitFor(() => expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument())
+  })
+
   it('shows only hero, one primary, ⋯, collapsed sections and a relation hint at rest', async () => {
     const user = userEvent.setup()
     renderInspector({ onRequestDelete: vi.fn(), onCreateRelated: vi.fn(), openMenu: false })

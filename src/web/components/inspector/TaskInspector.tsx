@@ -94,11 +94,13 @@ export function TaskInspector({
   const [lifecycleDirty, setLifecycleDirty] = useState(false)
   const [moreOpen, setMoreOpen] = useState(() => activeAction !== null)
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null)
+  const [descriptionDirty, setDescriptionDirty] = useState(false)
   const [descriptionPending, setDescriptionPending] = useState(false)
   const mobile = useMediaQuery('(max-width: 800px)')
   const [portalHost] = useState(() => document.createElement('div'))
   const [visualViewportStyle, setVisualViewportStyle] = useState<CSSProperties>({})
   const formRef = useRef<HTMLFormElement | null>(null)
+  const descriptionFormRef = useRef<HTMLFormElement | null>(null)
   const inspectorRef = useRef<HTMLElement | null>(null)
   const dirtyRef = useRef(dirty)
   const mountedRef = useRef(false)
@@ -106,7 +108,7 @@ export function TaskInspector({
     taskId: null, action: null,
   })
   const previousActionRef = useRef<WorkspaceAction | null>(activeAction)
-  dirtyRef.current = dirty || lifecycleDirty
+  dirtyRef.current = dirty || lifecycleDirty || descriptionDirty
   identityRef.current = { taskId: task?.id ?? null, action: activeAction }
   const title = task ? formatTaskTitle(task) : '任务检查器'
   const summary = useMemo(() => task ? summarizeTaskProgress(snapshot, task.id) : null, [snapshot, task])
@@ -128,6 +130,10 @@ export function TaskInspector({
 
   const registerForm = useCallback((form: HTMLFormElement | null) => {
     formRef.current = form
+  }, [])
+
+  const registerDescriptionForm = useCallback((form: HTMLFormElement | null) => {
+    descriptionFormRef.current = form
   }, [])
 
   useEffect(() => {
@@ -193,20 +199,20 @@ export function TaskInspector({
   // Switching tasks or entering a legacy action form ends the inline description edit.
   useEffect(() => {
     setDescriptionDraft(null)
+    setDescriptionDirty(false)
     setDescriptionPending(false)
   }, [activeAction, task?.id])
 
   const beginDescriptionEdit = () => {
     if (!task || submitting) return
     setDescriptionDraft(task.description)
-    setDirty(true)
-    dirtyRef.current = true
+    setDescriptionDirty(true)
   }
 
   const cancelDescriptionEdit = () => {
     setDescriptionDraft(null)
-    setDirty(false)
-    dirtyRef.current = false
+    setDescriptionDirty(false)
+    setDescriptionPending(false)
   }
 
   const saveDescription = async () => {
@@ -218,8 +224,7 @@ export function TaskInspector({
     setDescriptionPending(false)
     if (!succeeded) return
     setDescriptionDraft(null)
-    setDirty(false)
-    dirtyRef.current = false
+    setDescriptionDirty(false)
   }
 
   const submitDescription = (event: FormEvent<HTMLFormElement>) => {
@@ -253,25 +258,29 @@ export function TaskInspector({
     return acquireScrollLock()
   }, [mobile])
 
-  const confirmDiscard = () => !(dirty || lifecycleDirty) || window.confirm('当前操作有未保存修改，确定放弃吗？')
+  const confirmDiscard = () => !(dirty || lifecycleDirty || descriptionDirty)
+    || window.confirm('当前操作有未保存修改，确定放弃吗？')
 
   const changeAction = (action: WorkspaceAction | null) => {
     if (action === activeAction) return
     if (!confirmDiscard()) return
     setDirty(false)
     setLifecycleDirty(false)
+    setDescriptionDirty(false)
     onActionChange(action)
   }
 
   const close = useCallback((reason?: 'click-away') => {
-    if (!(dirty || lifecycleDirty) || window.confirm('当前操作有未保存修改，确定放弃吗？')) {
+    if (!(dirty || lifecycleDirty || descriptionDirty)
+      || window.confirm('当前操作有未保存修改，确定放弃吗？')) {
       setDirty(false)
       setLifecycleDirty(false)
+      setDescriptionDirty(false)
       // The confirmed discard is already resolved; do not ask again through the selection guard.
       dirtyRef.current = false
       onClose(reason)
     }
-  }, [dirty, lifecycleDirty, onClose])
+  }, [dirty, lifecycleDirty, descriptionDirty, onClose])
 
   // Click-away closes the desktop card and clears the selection; task controls switch content instead.
   useEffect(() => {
@@ -327,7 +336,14 @@ export function TaskInspector({
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's'
       && (activeAction || descriptionDraft !== null)) {
       event.preventDefault()
-      const form = formRef.current
+      const target = event.target instanceof Element ? event.target : null
+      const descriptionForm = descriptionFormRef.current
+      const legacyForm = formRef.current
+      const form = descriptionForm && target && descriptionForm.contains(target)
+        ? descriptionForm
+        : legacyForm && target && legacyForm.contains(target)
+          ? legacyForm
+          : descriptionForm ?? legacyForm
       if (!form) return
       if (typeof form.requestSubmit === 'function') form.requestSubmit()
       else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
@@ -393,7 +409,7 @@ export function TaskInspector({
             onClick={beginDescriptionEdit}
           >{task.description.trim() || '暂无描述'}</button>
         ) : (
-          <form className="task-card-desc-form inspector-action-form" ref={registerForm} onSubmit={submitDescription}>
+          <form className="task-card-desc-form inspector-action-form" ref={registerDescriptionForm} onSubmit={submitDescription}>
             <textarea
               aria-label="任务描述"
               autoFocus

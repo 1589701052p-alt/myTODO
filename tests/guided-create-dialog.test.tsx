@@ -465,4 +465,45 @@ describe('guided creation in App', () => {
     expect(new URL(window.location.href).searchParams.get('q')).toBeNull()
     expect(store.read().tasks).toHaveLength(2)
   })
+
+  it('guards a creation-success selection replace with exactly one dirty-draft confirm', async () => {
+    const taskA = makeTask({ id: 'task-a', title: '任务 A', nextAction: '行动 A', templateId: 'simple' })
+    const store = appWith([taskA])
+    window.history.replaceState(null, '', '/?selected=task-a&inspector=1&action=details')
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    const view = render(<App />)
+    const title = await screen.findByLabelText('任务标题')
+    await user.clear(title)
+    await user.type(title, '任务 A 未保存草稿')
+
+    // Open the header creation flow without letting the desktop click-away guard
+    // close the dirty card first. React's root listener runs before this one.
+    const openCreate = () => {
+      const stop = (event: Event) => {
+        event.stopPropagation()
+        view.container.removeEventListener('click', stop)
+      }
+      view.container.addEventListener('click', stop)
+      fireEvent.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    }
+
+    openCreate()
+    await user.type(screen.getByLabelText('要做什么？'), '创建任务 B')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBe('task-a')
+    expect(parseWorkspaceUrl(window.location.href).activeAction).toBe('details')
+    expect(screen.getByLabelText('任务标题')).toHaveValue('任务 A 未保存草稿')
+    await waitFor(() => expect(store.read().tasks).toHaveLength(2))
+
+    confirm.mockReturnValue(true)
+    openCreate()
+    await user.type(screen.getByLabelText('要做什么？'), '创建任务 C')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(parseWorkspaceUrl(window.location.href).selectedTask).not.toBe('task-a'))
+    expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
+    await waitFor(() => expect(store.read().tasks).toHaveLength(3))
+  })
 })

@@ -179,6 +179,101 @@ async function cancelHeroDrag(page: Page, endX: number, endY: number) {
   // pointercancel would consume the guard before the deliberate click under test.
 }
 
+async function dragGrip(page: Page, dx: number, dy: number) {
+  const grip = page.locator('.task-card-grip')
+  const box = await grip.boundingBox()
+  if (!box) throw new Error('Missing card grip')
+  const startX = box.x + box.width / 2
+  const startY = box.y + box.height / 2
+  const viewport = page.viewportSize() ?? { width: 1440, height: 900 }
+  const endX = Math.max(1, Math.min(startX + dx, viewport.width - 1))
+  const endY = Math.max(1, Math.min(startY + dy, viewport.height - 1))
+  await page.mouse.move(startX, startY)
+  await page.mouse.down()
+  await page.mouse.move(endX, endY, { steps: 8 })
+  await page.mouse.up()
+}
+
+async function dragElement(page: Page, selector: string, dx: number, dy: number) {
+  const box = await page.locator(selector).boundingBox()
+  if (!box) throw new Error(`Missing ${selector}`)
+  const startX = box.x + box.width / 2
+  const startY = box.y + box.height / 2
+  await page.mouse.move(startX, startY)
+  await page.mouse.down()
+  await page.mouse.move(startX + dx, startY + dy, { steps: 8 })
+  await page.mouse.up()
+}
+
+async function openCreateDialogWithoutClickAway(page: Page) {
+  await page.evaluate(() => {
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((candidate) => candidate.textContent?.trim() === '新建任务')
+    if (!button) throw new Error('Missing create button')
+    const root = document.getElementById('root')!
+    const stop = (event: MouseEvent) => {
+      event.stopPropagation()
+      root.removeEventListener('click', stop)
+    }
+    // React's root listener is registered first; stopping here keeps the
+    // deliberate create click from reaching the card's document click-away guard.
+    root.addEventListener('click', stop)
+    button.click()
+  })
+  await expect(page.getByRole('dialog', { name: '新建任务', exact: true })).toBeVisible()
+}
+
+async function openGuardedCreationWorkspace(page: Page) {
+  await startWithoutCardPosition(page)
+  let currentSnapshot: typeof populatedExecutionSnapshot = structuredClone(populatedExecutionSnapshot)
+  await page.route('**/api/snapshot', async (route) => {
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(currentSnapshot) })
+  })
+  await page.route('**/api/commands', async (route) => {
+    const body = route.request().postDataJSON() as {
+      operations: Array<{
+        type: string
+        input?: { id?: string; title?: string; parentId?: string | null; nextAction?: string }
+      }>
+    }
+    const create = body.operations.find((operation) => operation.type === 'task.create')
+    const input = create?.input
+    const base = currentSnapshot.tasks.find((task) => task.id === 'layout-task-1')!
+    const created = {
+      ...base,
+      id: input?.id ?? 'created-task',
+      title: input?.title ?? '新建任务',
+      parentId: input?.parentId ?? null,
+      nextAction: input?.nextAction ?? '',
+      revision: 43,
+    }
+    currentSnapshot = {
+      ...currentSnapshot,
+      revision: 43,
+      tasks: [...currentSnapshot.tasks, created],
+    }
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        result: { revision: 43, changeSetId: `e2e-create-${created.id}`, changedTaskIds: [created.id] },
+        snapshot: currentSnapshot,
+      }),
+    })
+  })
+  await page.addInitScript(() => {
+    Object.assign(window, { confirmCalls: 0, confirmAccept: false })
+    window.confirm = () => {
+      const state = window as unknown as { confirmCalls: number; confirmAccept: boolean }
+      state.confirmCalls += 1
+      return state.confirmAccept
+    }
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.clock.install({ time: new Date('2026-11-19T12:00:00.000Z') })
+  await page.goto('/?selected=layout-task-1&inspector=1&action=details')
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+}
+
 async function measureExpandedReadability(page: Page) {
   return page.evaluate(() => {
     const card = document.querySelector<HTMLElement>('.task-card')!
@@ -1218,4 +1313,69 @@ test('does not swallow a keyboard-activated background control after a cancelled
   expect(await page.evaluate(() => (window as unknown as { keyboardBackgroundActivated: boolean }).keyboardBackgroundActivated)).toBe(true)
   await expect(page.locator('.task-card')).toHaveCount(0)
   expect(new URL(page.url()).searchParams.get('selected')).toBeNull()
+})
+
+test('drags from the visible grip while other hero buttons stay inert', async ({ page }) => {
+  await startWithoutCardPosition(page)
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  await dragElement(page, '.task-card-more', -60, 40)
+  expect((await cardBounds(page)).inlineLeft).toBe('')
+
+  await dragGrip(page, -120, 80)
+  const moved = await cardBounds(page)
+  expect(moved.inlineLeft).not.toBe('')
+  expect(moved.x).toBeLessThan(1440 - 520 - 24)
+})
+
+test('gives the desktop hero touch-action none and leaves the mobile sheet scrollable', async ({ page }) => {
+  await startWithoutCardPosition(page)
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  const desktop = await page.locator('.task-card-hero').evaluate((element) => getComputedStyle(element).touchAction)
+  expect(desktop).toBe('none')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('dialog', { name: /任务检查器/ })).toBeVisible()
+  const mobile = await page.locator('.task-card-hero').evaluate((element) => getComputedStyle(element).touchAction)
+  expect(mobile).toBe('auto')
+})
+
+test('routes guided creation success through the dirty-draft selection guard once', async ({ page }) => {
+  await openGuardedCreationWorkspace(page)
+  await page.getByLabel('任务标题').fill('任务 A 未保存草稿')
+  const readState = () => page.evaluate(() => ({
+    confirmCalls: (window as unknown as { confirmCalls: number }).confirmCalls,
+    confirmAccept: (window as unknown as { confirmAccept: boolean }).confirmAccept,
+    selected: new URL(location.href).searchParams.get('selected'),
+    action: new URL(location.href).searchParams.get('action'),
+    draft: document.querySelector<HTMLInputElement>('.section-editor input')?.value ?? null,
+    historyLength: history.length,
+  }))
+  const before = await readState()
+  expect(before.confirmCalls).toBe(0)
+  expect(before.selected).toBe('layout-task-1')
+
+  await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = false })
+  await openCreateDialogWithoutClickAway(page)
+  const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
+  await dialog.getByLabel('要做什么？').fill('创建任务 B')
+  await dialog.getByRole('button', { name: '创建并查看' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(async () => (await readState()).confirmCalls).toBe(1)
+  const canceled = await readState()
+  expect(canceled.selected).toBe('layout-task-1')
+  expect(canceled.action).toBe('details')
+  expect(canceled.draft).toBe('任务 A 未保存草稿')
+  expect(canceled.historyLength).toBe(before.historyLength)
+
+  await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = true })
+  await openCreateDialogWithoutClickAway(page)
+  await dialog.getByLabel('要做什么？').fill('创建任务 C')
+  await dialog.getByRole('button', { name: '创建并查看' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(async () => (await readState()).confirmCalls).toBe(2)
+  await expect.poll(async () => (await readState()).selected).not.toBe('layout-task-1')
+  const accepted = await readState()
+  expect(accepted.selected).not.toBeNull()
+  expect(accepted.draft).toBeNull()
+  expect(accepted.historyLength).toBe(before.historyLength + 1)
 })

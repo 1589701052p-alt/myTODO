@@ -2941,6 +2941,14 @@ details.gantt-critical-summary {
   cursor: grab;
 }
 
+/* Touch drags on desktop must not be claimed by browser panning; the mobile
+   sheet keeps the default touch-action for its own scroll lock. */
+@media (min-width: 801px) {
+  .task-card-hero {
+    touch-action: none;
+  }
+}
+
 .task-card-hero-top {
   display: flex;
   align-items: center;

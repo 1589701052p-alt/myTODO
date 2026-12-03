@@ -52,6 +52,7 @@ interface PrimaryAction {
 const CARD_POSITION_KEY = 'local-workbench.card.pos'
 const CARD_EDGE_MARGIN = 8
 const CARD_INTERACTIVE_SELECTOR = 'button, input, textarea, select, a, [contenteditable="true"]'
+const CARD_GRIP_SELECTOR = '.task-card-grip'
 const CARD_ARROW_STEPS: Record<string, readonly [number, number]> = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0],
@@ -619,7 +620,10 @@ export function TaskInspector({
     if (mobile || obscured) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
     const target = event.target instanceof Element ? event.target : null
-    if (target?.closest(CARD_INTERACTIVE_SELECTOR)) return
+    // The grip is a real button for keyboard access, but it is also the visible
+    // drag handle: allow its mouse drag while every other control stays inert.
+    const isGrip = Boolean(target?.closest(CARD_GRIP_SELECTOR))
+    if (!isGrip && target?.closest(CARD_INTERACTIVE_SELECTOR)) return
     const card = inspectorRef.current
     if (!card) return
     const rect = card.getBoundingClientRect()
@@ -652,7 +656,8 @@ export function TaskInspector({
   const handleHeroDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
     if (mobile || obscured) return
     const target = event.target instanceof Element ? event.target : null
-    if (target?.closest(CARD_INTERACTIVE_SELECTOR)) return
+    const isGrip = Boolean(target?.closest(CARD_GRIP_SELECTOR))
+    if (!isGrip && target?.closest(CARD_INTERACTIVE_SELECTOR)) return
     resetCardPosition()
   }
 

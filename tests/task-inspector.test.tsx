@@ -2991,4 +2991,42 @@ describe('draggable floating card', () => {
     expect(onClose).toHaveBeenCalledWith('click-away')
     background.remove()
   })
+
+  it('starts a mouse drag from the grip but not from another hero button', () => {
+    setViewport(1200, 900)
+    renderInspector({ openMenu: false })
+    const { card, hero } = stubCardGeometry()
+    const grip = screen.getByRole('button', { name: '拖动卡片' })
+    const close = screen.getByRole('button', { name: '关闭任务检查器' })
+
+    pointerDown(close, 110, 110)
+    pointerMove(hero, 300, 250)
+    pointerUp(hero, 300, 250)
+    expect(card.style.left).toBe('')
+    expect(card).not.toHaveClass('is-dragging')
+
+    pointerDown(grip, 110, 110)
+    expect(card).toHaveClass('is-dragging')
+    pointerMove(hero, 300, 250)
+    pointerUp(hero, 300, 250)
+    expect(card.style.left).toBe('290px')
+    expect(card.style.top).toBe('240px')
+    expect(JSON.parse(window.localStorage.getItem(CARD_POSITION_KEY)!)).toEqual({ x: 290, y: 240 })
+  })
+
+  it('resets through a grip double-click consistently with the hero', () => {
+    setViewport(1200, 900)
+    renderInspector({ openMenu: false })
+    const { card, hero } = stubCardGeometry()
+    const grip = screen.getByRole('button', { name: '拖动卡片' })
+    pointerDown(grip, 110, 110)
+    pointerMove(hero, 300, 250)
+    pointerUp(hero, 300, 250)
+    expect(card.style.left).toBe('290px')
+
+    fireEvent.doubleClick(grip)
+    expect(card.style.left).toBe('')
+    expect(card.style.top).toBe('')
+    expect(window.localStorage.getItem(CARD_POSITION_KEY)).toBeNull()
+  })
 })

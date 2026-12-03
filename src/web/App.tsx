@@ -541,7 +541,7 @@ function WorkspaceApp() {
         selectedTask: root.id,
         inspector: pending.hasChildren,
         activeAction: null,
-      }))
+      }), { guardSelection: true })
     }
   }, [pendingCreated, workbench.snapshot, state, updateState])
 

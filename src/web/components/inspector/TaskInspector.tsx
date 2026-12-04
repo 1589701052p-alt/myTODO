@@ -643,7 +643,16 @@ export function TaskInspector({
   }
 
   const finishCardDrag = (event: ReactPointerEvent<HTMLElement>, cancelled: boolean) => {
-    if (!dragRef.current) return
+    const drag = dragRef.current
+    if (!drag) {
+      // The mobile sheet never drags, so pointer capture cannot retarget its tap.
+      // Resolve a deliberate title tap here; buttons keep their own onClick.
+      if (!cancelled && mobile && heroPointerTargetRef.current?.closest('.task-card-title')) {
+        beginHeroEdit('title')
+      }
+      heroPointerTargetRef.current = null
+      return
+    }
     dragRef.current = null
     setDragging(false)
     try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* already released */ }
@@ -801,7 +810,16 @@ export function TaskInspector({
               style={{ color: 'var(--text)' }}
               onClick={() => beginHeroEdit('description')}
             >{task.description.trim()}</button>
-          ) : null
+          ) : (
+            // 可见即可改：空字段给出真实入口，而不是伪造的占位文案。
+            <button
+              type="button"
+              className="task-card-desc-add"
+              aria-label="添加描述"
+              title="添加任务描述"
+              onClick={() => beginHeroEdit('description')}
+            >＋ 添加描述</button>
+          )
         ))}
         {task && (
           <div className="task-card-meta">
@@ -816,15 +834,29 @@ export function TaskInspector({
                 onClick={advanceStage}
               >阶段：{stageLabel} ▾</button>
             )}
-            {heroDraft?.field === 'due' ? heroEditor : (dueText && (
-              <button
-                type="button"
-                className={`task-card-due${overdue ? ' is-overdue' : ''}`}
-                aria-label={`编辑截止：${dueText}`}
-                title="点击编辑截止"
-                onClick={() => beginHeroEdit('due')}
-              >{dueText}</button>
-            ))}
+            {heroDraft?.field === 'due' ? heroEditor : (
+              <>
+                {dueText && (
+                  <button
+                    type="button"
+                    className={`task-card-due${overdue ? ' is-overdue' : ''}`}
+                    aria-label={`编辑截止：${dueText}`}
+                    title="点击编辑截止"
+                    onClick={() => beginHeroEdit('due')}
+                  >{dueText}</button>
+                )}
+                {!dueText && (
+                  // 可见即可改：空截止给出真实入口，而不是伪造的占位文案。
+                  <button
+                    type="button"
+                    className="task-card-due-add"
+                    aria-label="添加截止"
+                    title="添加截止日期"
+                    onClick={() => beginHeroEdit('due')}
+                  >＋ 截止</button>
+                )}
+              </>
+            )}
             <button
               type="button"
               className="secondary-button task-card-more"

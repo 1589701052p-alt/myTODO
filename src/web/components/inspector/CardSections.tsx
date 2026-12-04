@@ -604,7 +604,9 @@ export function CardSections({
   }, [])
   const sectionsDirty = Object.values(dirtyForms).some(Boolean)
   useEffect(() => onDirtyChange?.(sectionsDirty), [sectionsDirty, onDirtyChange])
-  useEffect(() => onExpandedChange?.(openSections.size > 0), [openSections, onExpandedChange])
+  // The single auto-open section is the 520px default; only a second open section
+  // widens the card (620px). Decoupled so auto-expand never changes the width.
+  useEffect(() => onExpandedChange?.(openSections.size > 1), [openSections, onExpandedChange])
 
   const steps = orderedSteps(snapshot, task.id)
   const doneSteps = steps.filter((step) => step.lifecycle === 'done').length
@@ -658,14 +660,14 @@ export function CardSections({
       if (next.has(id)) next.delete(id)
       else next.add(id)
       // Report with the click so the card widens in the same render as the section body.
-      onExpandedChange?.(next.size > 0)
+      onExpandedChange?.(next.size > 1)
       return next
     })
   }
 
   return (
     <ComposerContext.Provider value={reportDirty}>
-      <div className="task-card-sections">
+      <div className="task-card-sections" key={resetKey}>
         {sections.map((item) => {
           const isOpen = openSections.has(item.id)
           const bodyId = `${baseId}-${item.id}-body`

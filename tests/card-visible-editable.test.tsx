@@ -131,9 +131,20 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   try { window.localStorage.clear() } catch { /* privacy mode */ }
   window.history.replaceState(null, '', '/')
 })
+
+function stubMobileMedia(matches: boolean) {
+  const media = {
+    matches,
+    media: '(max-width: 800px)',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }
+  vi.stubGlobal('matchMedia', vi.fn(() => media))
+}
 
 describe('visible-is-editable hero', () => {
   it('keeps only status, title, description, stage chip, due and ⋯ in the hero', () => {
@@ -188,17 +199,32 @@ describe('visible-is-editable hero', () => {
     expect(screen.getByLabelText('记进展')).toHaveValue('未保存的进展草稿')
   })
 
-  it('renders a black description token and hides it entirely when empty', () => {
+  it('renders a black description token and compact in-place add affordances for empty fields', async () => {
     const css = readFileSync('src/web/styles.css', 'utf8')
     expect(css).toMatch(/\.task-card-desc\s*\{[^}]*color:\s*var\(--text\)/)
     expect(css).toMatch(/\.task-card-desc\s*\{[^}]*white-space:\s*nowrap/)
 
+    const user = userEvent.setup()
     const empty = makeTask({ id: 'empty-desc', title: '空描述任务' })
     renderCard({ fixture: { task: empty, snapshot: { revision: 1, tasks: [empty], dependencies: [], progressEntries: [] } } })
     expect(card().querySelector('.task-card-desc')).toBeNull()
     expect(card().querySelector('.task-card-desc-form')).toBeNull()
-    expect(screen.queryByRole('button', { name: /添加描述/ })).not.toBeInTheDocument()
     expect(card().textContent).not.toContain('暂无描述')
+    expect(card().textContent).not.toContain('截止 未设置')
+
+    const addDescription = screen.getByRole('button', { name: /添加描述/ })
+    const addDue = screen.getByRole('button', { name: /添加截止/ })
+    expect(addDescription).toHaveTextContent('＋ 添加描述')
+    expect(addDue).toHaveTextContent('＋ 截止')
+    expect(card().querySelector('.task-card-desc-add')).toBe(addDescription)
+    expect(card().querySelector('.task-card-due-add')).toBe(addDue)
+
+    // The affordances are real edit targets, not placeholder text: each opens the existing hero editor.
+    await user.click(addDescription)
+    expect(screen.getByLabelText('任务描述')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '取消描述' }))
+    await user.click(addDue)
+    expect(screen.getByLabelText('截止日期')).toBeInTheDocument()
   })
 
   it('edits the title in place through task.update', async () => {
@@ -246,6 +272,28 @@ describe('visible-is-editable hero', () => {
     expect(meta.querySelector('.task-card-due')).toBeInTheDocument()
     expect(meta.lastElementChild).toHaveClass('task-card-more')
   })
+
+  it('edits title, description and due by tapping on the mobile sheet', async () => {
+    stubMobileMedia(true)
+    const user = userEvent.setup()
+    const empty = makeTask({ id: 'mobile-card', title: '移动端任务' })
+    renderCard({ fixture: { task: empty, snapshot: { revision: 1, tasks: [empty], dependencies: [], progressEntries: [] } } })
+    expect(card()).toHaveClass('is-mobile')
+    expect(card()).not.toHaveClass('is-dragging')
+
+    await user.click(card().querySelector<HTMLElement>('.task-card-title')!)
+    expect(screen.getByLabelText('卡片标题')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '取消标题' }))
+
+    await user.click(screen.getByRole('button', { name: /添加描述/ }))
+    expect(screen.getByLabelText('任务描述')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '取消描述' }))
+
+    await user.click(screen.getByRole('button', { name: /添加截止/ }))
+    expect(screen.getByLabelText('截止日期')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '取消截止' }))
+    expect(card()).not.toHaveClass('is-dragging')
+  })
 })
 
 describe('four visible-is-editable sections', () => {
@@ -267,7 +315,20 @@ describe('four visible-is-editable sections', () => {
       expect(head(id)).toHaveAttribute('aria-expanded', id === open ? 'true' : 'false')
     }
     expect(section(open).querySelector('.task-card-section-badge')).toBeInTheDocument()
+    // One auto-open section is the real default state: it stays at 520px (no is-expanded).
+    expect(card()).not.toHaveClass('is-expanded')
+  })
+
+  it('widens the card only when a second section opens, and returns to default at one section', () => {
+    renderCard()
+    expect(head('steps')).toHaveAttribute('aria-expanded', 'true')
+    expect(card()).not.toHaveClass('is-expanded')
+    fireEvent.click(head('waiting'))
+    expect(head('waiting')).toHaveAttribute('aria-expanded', 'true')
     expect(card()).toHaveClass('is-expanded')
+    fireEvent.click(head('waiting'))
+    expect(head('waiting')).toHaveAttribute('aria-expanded', 'false')
+    expect(card()).not.toHaveClass('is-expanded')
   })
 
   it('lets a manual toggle win over the auto-expanded section', () => {
@@ -523,5 +584,44 @@ describe('full history and dirty composer preservation', () => {
       type: 'progress.add', taskId: 'card-task', moveToStage: false,
       entry: { kind: 'human-report', summary: '键盘保存的进展', observedStageId: 'implement' },
     }], '记进展'))
+  })
+
+  it('empties inline drafts after a confirmed discard and reports clean sections', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const onActionChange = vi.fn()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    renderCard({ onActionChange, onClose })
+    expand('dynamics')
+    const note = screen.getByLabelText('记进展')
+    await user.type(note, '未保存的进展草稿')
+    expect(note).toHaveValue('未保存的进展草稿')
+    expect(card().querySelector('form.card-composer[data-composer-dirty="true"]')).not.toBeNull()
+
+    await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onActionChange).toHaveBeenCalledWith('stage')
+    expect(screen.getByLabelText('记进展')).toHaveValue('')
+    expect(card().querySelectorAll('form.card-composer[data-composer-dirty="true"]')).toHaveLength(0)
+
+    // sectionsDirty is false: a later close must not raise a second confirm.
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('empties a dirty waiting draft on a confirmed discard too', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const onActionChange = vi.fn()
+    const user = userEvent.setup()
+    renderCard({ onActionChange })
+    expand('waiting')
+    const person = screen.getByLabelText('等待谁（人名）')
+    await user.type(person, '等王检视')
+    expect(person).toHaveValue('等王检视')
+    await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('')
+    expect(card().querySelectorAll('form.card-composer[data-composer-dirty="true"]')).toHaveLength(0)
   })
 })

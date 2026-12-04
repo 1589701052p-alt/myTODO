@@ -3066,6 +3066,35 @@ details.gantt-critical-summary {
   background: var(--surface);
 }
 
+/* 可见即可改：空字段给出紧凑的真实入口（按钮），绝不渲染伪造占位文案。 */
+.task-card-desc-add,
+.task-card-due-add {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 9px;
+  color: var(--text);
+  background: transparent;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.task-card-desc-add:hover,
+.task-card-due-add:hover,
+.task-card-desc-add:focus-visible,
+.task-card-due-add:focus-visible {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
 .task-card-hero-form {
   display: grid;
   gap: 10px;
@@ -3405,6 +3434,17 @@ details.gantt-critical-summary {
 }
 
 .task-card-section-body[hidden] { display: none; }
+
+/* 可见即可改：内联输入跨越整张卡片；20px 内边距放在 composer 内部，
+   这样表单宽度不会被 section body 减去 40px，仍然等于卡片宽度。 */
+.task-card-section-body > .card-composer {
+  width: calc(100% + 40px);
+  margin-inline: -20px;
+}
+
+.task-card-section-body > .card-composer.card-add-form {
+  padding-inline: 20px;
+}
 
 .task-card-section-body .inspector-section {
   padding: 14px 20px 16px;
@@ -4158,6 +4198,8 @@ details.gantt-critical-summary {
   .task-card-stage-chip,
   .task-card-due,
   .task-card-desc-trigger,
+  .task-card-desc-add,
+  .task-card-due-add,
   .task-card-hero-form input,
   .task-card-desc-form-actions button,
   .card-inline-text,

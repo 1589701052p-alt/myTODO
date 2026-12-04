@@ -131,9 +131,11 @@ function stubCardGeometry(options: CardGeometryStub = {}) {
     const left = Number.isFinite(rawLeft) ? rawLeft : defaultLeft
     const top = Number.isFinite(rawTop) ? rawTop : defaultTop
     const expandedCount = card.querySelectorAll('.task-card-section-head[aria-expanded="true"]').length
-    const expanded = card.classList.contains('is-expanded') || expandedCount > 0
+    // One auto-open section is the 520px default; widening starts at two open sections.
+    // Height, however, grows with every open section body (the ResizeObserver re-clamps).
+    const expanded = card.classList.contains('is-expanded') || expandedCount > 1
     const actualWidth = expanded ? expandedWidth : width
-    const actualHeight = expanded
+    const actualHeight = expandedCount > 0
       ? options.heightForExpanded?.(expandedCount) ?? expandedHeight
       : height
     return {
@@ -444,23 +446,26 @@ describe('floating task card shell', () => {
     expect(onSelectTask).toHaveBeenCalledWith('child')
   })
 
-  it('auto-expands one section at rest and marks the card expanded while any section stays open', () => {
+  it('auto-expands one section at rest at 520px and widens only when a second section opens', () => {
     renderInspector({ openMenu: false })
     const card = document.querySelector<HTMLElement>('.task-card')!
     const heads = Array.from(document.querySelectorAll<HTMLButtonElement>('.task-card-section-head'))
-    expect(heads.filter((head) => head.getAttribute('aria-expanded') === 'true')).toHaveLength(1)
-    expect(card).toHaveClass('is-expanded')
-
-    for (const head of heads.filter((candidate) => candidate.getAttribute('aria-expanded') === 'true')) fireEvent.click(head)
+    const openHeads = () => heads.filter((head) => head.getAttribute('aria-expanded') === 'true')
+    expect(openHeads()).toHaveLength(1)
     expect(card).not.toHaveClass('is-expanded')
 
-    fireEvent.click(heads[0])
-    expect(card).toHaveClass('is-expanded')
-    fireEvent.click(heads[1])
+    const second = heads.find((head) => head.getAttribute('aria-expanded') === 'false')!
+    fireEvent.click(second)
+    expect(openHeads()).toHaveLength(2)
     expect(card).toHaveClass('is-expanded')
 
-    fireEvent.click(heads[0])
-    fireEvent.click(heads[1])
+    fireEvent.click(second)
+    expect(openHeads()).toHaveLength(1)
+    expect(card).not.toHaveClass('is-expanded')
+
+    // Collapsing every section is still the 520px default, never a widened card.
+    fireEvent.click(openHeads()[0])
+    expect(openHeads()).toHaveLength(0)
     expect(card).not.toHaveClass('is-expanded')
   })
 
@@ -568,7 +573,7 @@ describe('floating task card shell', () => {
     expect(document.querySelectorAll('.card-step-row')).toHaveLength(0)
   })
 
-  it('hides empty fields entirely and puts inline add rows in the empty sections instead', async () => {
+  it('hides empty values but gives empty hero fields real in-place add affordances', async () => {
     const user = userEvent.setup()
     const submitCommand = successfulSubmit()
     const task = makeTask({ id: 'empty-card', title: '空任务', nextAction: '' })
@@ -585,7 +590,19 @@ describe('floating task card shell', () => {
     expect(card.querySelector('.task-card-desc')).toBeNull()
     expect(card.querySelector('.task-card-due')).toBeNull()
     expect(card.querySelector('.task-card-next-add')).toBeNull()
-    expect(screen.queryByRole('button', { name: /添加描述/ })).not.toBeInTheDocument()
+    // 空字段不占位 ≠ 空字段不可改：两个紧凑按钮是真实入口，复用现有 hero 编辑器。
+    const addDescription = screen.getByRole('button', { name: '添加描述' })
+    const addDue = screen.getByRole('button', { name: '添加截止' })
+    expect(addDescription).toHaveTextContent('＋ 添加描述')
+    expect(addDue).toHaveTextContent('＋ 截止')
+    expect(card.querySelector('.task-card-desc-add')).toBe(addDescription)
+    expect(card.querySelector('.task-card-due-add')).toBe(addDue)
+    await user.click(addDescription)
+    expect(screen.getByLabelText('任务描述')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '取消描述' }))
+    await user.click(addDue)
+    expect(screen.getByLabelText('截止日期')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '取消截止' }))
     expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态'])
     expect(cardBadges()).toContain('＋ 添加')
 
@@ -1071,6 +1088,9 @@ describe('truthful inspector reading and deep-linked sections', () => {
     expect(card.querySelectorAll('.card-fact-entry')).toHaveLength(0)
     expect(card.textContent).not.toContain('dependency-')
     expect(screen.queryByRole('button', { name: /添加下一行动/ })).not.toBeInTheDocument()
+    // 不写「暂无描述」占位，但空字段仍必须可改。
+    expect(screen.getByRole('button', { name: '添加描述' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '添加截止' })).toBeVisible()
     expect(card.querySelector('.task-card-title')).toHaveTextContent('空任务')
     expandCardSection('最近动态')
     expect(screen.getByLabelText('记进展')).toBeVisible()
@@ -2890,7 +2910,8 @@ describe('draggable floating card', () => {
     expect(JSON.parse(window.localStorage.getItem(CARD_POSITION_KEY)!)).toEqual({ x: 32, y: 52 })
   })
 
-  it('re-clamps an out-of-viewport position when a card section expands', () => {
+  it('re-clamps an out-of-viewport position when a second section widens the card', () => {
+    const triggerResize = stubResizeObserver()
     setViewport(1000, 600)
     renderInspector({ openMenu: false })
     const { card, hero } = stubCardGeometry({ expandedWidth: 620, expandedHeight: 700 })
@@ -2901,8 +2922,20 @@ describe('draggable floating card', () => {
     expect(card.style.left).toBe('450px')
     expect(card.style.top).toBe('180px')
 
-    fireEvent.click(document.querySelectorAll<HTMLElement>('.task-card-section-head')[0])
+    // A single auto-open section stays at 520px: growth alone re-clamps the top,
+    // and only the second section widens the card enough to re-clamp the left edge.
+    const heads = document.querySelectorAll<HTMLElement>('.task-card-section-head')
+    fireEvent.click(heads[0])
+    triggerResize()
+    expect(card).not.toHaveClass('is-expanded')
+    expect(card.getBoundingClientRect().width).toBe(520)
+    expect(card.style.left).toBe('450px')
+    expect(card.style.top).toBe('8px')
+
+    fireEvent.click(heads[1])
+    triggerResize()
     expect(card).toHaveClass('is-expanded')
+    expect(card.getBoundingClientRect().width).toBe(620)
     expect(card.style.left).toBe('372px')
     expect(card.style.top).toBe('8px')
   })
@@ -3010,13 +3043,17 @@ describe('draggable floating card', () => {
     const heads = document.querySelectorAll<HTMLElement>('.task-card-section-head')
     fireEvent.click(heads[0])
     triggerResize()
-    expect(card).toHaveClass('is-expanded')
+    expect(card).not.toHaveClass('is-expanded')
+    expect(card.getBoundingClientRect().width).toBe(520)
+    expect(card.getBoundingClientRect().height).toBe(520)
     expect(card.style.top).toBe('372px')
     expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(892)
 
     fireEvent.click(heads[1])
     triggerResize()
     expect(heads[1]).toHaveAttribute('aria-expanded', 'true')
+    expect(card).toHaveClass('is-expanded')
+    expect(card.getBoundingClientRect().width).toBe(620)
     expect(card.getBoundingClientRect().height).toBe(700)
     expect(card.style.top).toBe('192px')
     expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(892)

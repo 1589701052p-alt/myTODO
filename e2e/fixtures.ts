@@ -18,15 +18,6 @@ export async function openCardMenu(page: Page): Promise<void> {
   await expect(more).toHaveAttribute('aria-expanded', 'true')
 }
 
-/** The v2 card auto-expands its most relevant section: collapse all four for a stable geometry baseline. */
-export async function collapseCardSections(page: Page): Promise<void> {
-  for (let index = 0; index < 4; index += 1) {
-    const open = page.locator('.task-card-section-head[aria-expanded="true"]').first()
-    if (await open.count() === 0) return
-    await open.click()
-  }
-}
-
 /** Opens one of the four always-inline sections by its stable data-section-id. */
 export async function openCardSection(page: Page, id: string): Promise<void> {
   const head = page.locator(`.task-card-section[data-section-id="${id}"] .task-card-section-head`)

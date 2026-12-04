@@ -1560,3 +1560,134 @@ test.describe('mobile sheet tap-to-edit', () => {
     expect(pageErrors).toEqual([])
   })
 })
+
+test('protects an unsaved hero description draft with one confirm when another hero field opens', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { heroConfirmCalls: 0, heroConfirmAccept: false })
+    window.confirm = () => {
+      const state = window as unknown as { heroConfirmCalls: number; heroConfirmAccept: boolean }
+      state.heroConfirmCalls += 1
+      return state.heroConfirmAccept
+    }
+  })
+  await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  const confirmCalls = () => page.evaluate(() => (window as unknown as { heroConfirmCalls: number }).heroConfirmCalls)
+  await page.locator('.task-card-desc-trigger').click()
+  await page.getByLabel('任务描述').fill('未保存的描述草稿')
+
+  // layout-goal has no due date, so ＋ 截止 is the other hero field.
+  await page.locator('.task-card-due-add').click()
+  expect(await confirmCalls()).toBe(1)
+  await expect(page.getByLabel('任务描述')).toHaveValue('未保存的描述草稿')
+  await expect(page.getByLabel('截止日期')).toHaveCount(0)
+
+  await page.evaluate(() => { (window as unknown as { heroConfirmAccept: boolean }).heroConfirmAccept = true })
+  await page.locator('.task-card-due-add').click()
+  expect(await confirmCalls()).toBe(2)
+  await expect(page.getByLabel('截止日期')).toBeVisible()
+  await expect(page.getByLabel('任务描述')).toHaveCount(0)
+  await expect(page.getByLabel('截止日期')).toHaveValue('')
+})
+
+test('a failed inline add keeps the typed draft and shows the real save-failure banner', async ({ page }) => {
+  await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  let calls = 0
+  await page.route('**/api/commands', async (route) => {
+    calls += 1
+    if (calls === 1) {
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: '模拟保存故障，草稿必须保留' }) })
+      return
+    }
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        result: { revision: 43, changeSetId: 'e2e-retained-draft', changedTaskIds: ['layout-goal'] },
+        snapshot: { ...populatedExecutionSnapshot, revision: 43 },
+      }),
+    })
+  })
+  const input = page.getByLabel('添加步骤')
+  await input.fill('失败后保留的步骤')
+  await input.press('Enter')
+  await expect(page.locator('.inspector-command-error')).toContainText('草稿和当前数据已保留')
+  await expect(page.locator('.inspector-command-error')).toContainText('模拟保存故障，草稿必须保留')
+  await expect(input).toHaveValue('失败后保留的步骤')
+  await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(1)
+
+  // Retrying with the retained draft succeeds; only then is the composer emptied.
+  await input.press('Enter')
+  await expect.poll(() => calls).toBe(2)
+  await expect(input).toHaveValue('')
+  await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(0)
+})
+
+test('writes a displayed soft reminder back to softDue only, through the real command path', async ({ page }) => {
+  const snapshot = structuredClone(populatedExecutionSnapshot)
+  const task = snapshot.tasks.find((candidate) => candidate.id === 'layout-task-1')!
+  task.hardDue = null
+  task.softDue = '2026-12-06'
+  task.plannedStart = null
+  task.plannedEnd = null
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1', snapshot)
+  const commands: Array<{ operations: Array<{ type: string; taskId?: string; patch?: Record<string, unknown> }> }> = []
+  await page.route('**/api/commands', async (route) => {
+    commands.push(route.request().postDataJSON())
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        result: { revision: 43, changeSetId: 'e2e-soft-due', changedTaskIds: ['layout-task-1'] },
+        snapshot: { ...snapshot, revision: 43 },
+      }),
+    })
+  })
+  await expect(page.locator('.task-card-due')).toHaveText('软提醒 2026-12-06')
+  await page.locator('.task-card-due').click()
+  await expect(page.getByLabel('截止日期')).toHaveValue('2026-12-06')
+  await page.getByLabel('截止日期').fill('2026-12-20')
+  await page.getByRole('button', { name: '保存截止' }).click()
+  await expect.poll(() => commands.length).toBe(1)
+  expect(commands[0].operations).toEqual([{
+    type: 'task.update', taskId: 'layout-task-1', patch: { softDue: '2026-12-20' },
+  }])
+  expect(commands[0].operations[0].patch?.hardDue).toBeUndefined()
+})
+
+test('writes a displayed 跟进 date back to waitingFor.nextFollowUp and clears only that field', async ({ page }) => {
+  const snapshot = structuredClone(populatedExecutionSnapshot)
+  const task = snapshot.tasks.find((candidate) => candidate.id === 'layout-task-1')!
+  task.hardDue = null
+  task.softDue = null
+  task.plannedStart = null
+  task.plannedEnd = null
+  task.waitingFor = { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-12-06', note: '第二轮意见' }
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1', snapshot)
+  const commands: Array<{ operations: Array<{ type: string; patch?: Record<string, unknown> }> }> = []
+  await page.route('**/api/commands', async (route) => {
+    commands.push(route.request().postDataJSON())
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        result: { revision: 43, changeSetId: 'e2e-follow-up', changedTaskIds: ['layout-task-1'] },
+        snapshot: { ...snapshot, revision: 43 },
+      }),
+    })
+  })
+  await expect(page.locator('.task-card-due')).toHaveText('跟进 2026-12-06')
+  await page.locator('.task-card-due').click()
+  await expect(page.getByLabel('截止日期')).toHaveValue('2026-12-06')
+  await page.getByLabel('截止日期').fill('2026-12-20')
+  await page.getByRole('button', { name: '保存截止' }).click()
+  await expect.poll(() => commands.length).toBe(1)
+  expect(commands[0].operations[0].patch).toEqual({
+    waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-12-20', note: '第二轮意见' },
+  })
+
+  await page.locator('.task-card-due').click()
+  await page.getByLabel('截止日期').fill('')
+  await page.getByRole('button', { name: '保存截止' }).click()
+  await expect.poll(() => commands.length).toBe(2)
+  expect(commands[1].operations[0].patch).toEqual({
+    waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: null, note: '第二轮意见' },
+  })
+  expect(commands[1].operations[0].patch?.hardDue).toBeUndefined()
+})

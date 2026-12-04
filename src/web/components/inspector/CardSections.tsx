@@ -99,7 +99,7 @@ interface InlineTextEditorProps {
   value: string
   label: string
   inputLabel: string
-  onSubmit: (value: string) => void
+  onSubmit: (value: string) => Promise<boolean>
   className?: string
 }
 
@@ -107,17 +107,27 @@ interface InlineTextEditorProps {
 function InlineTextEditor({ id, value, label, inputLabel, onSubmit, className = '' }: InlineTextEditorProps) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
+  const [saving, setSaving] = useState(false)
   useEffect(() => { if (!editing) setDraft(value) }, [value, editing])
   const dirty = editing && draft !== value
 
   const begin = () => { setDraft(value); setEditing(true) }
   const cancel = () => { setEditing(false); setDraft(value) }
-  const save = (event: FormEvent<HTMLFormElement>) => {
+  const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (saving) return
     const next = draft.trim()
-    setEditing(false)
-    if (!next || next === value) return
-    onSubmit(next)
+    if (!next || next === value) { setEditing(false); return }
+    // The error banner promises 「草稿和当前数据已保留」: keep the editor open
+    // with its draft until the command actually succeeds.
+    setSaving(true)
+    try {
+      const saved = await onSubmit(next)
+      if (!saved) return
+      setEditing(false)
+    } finally {
+      setSaving(false)
+    }
   }
 
   if (!editing) {
@@ -132,14 +142,15 @@ function InlineTextEditor({ id, value, label, inputLabel, onSubmit, className = 
       <input
         autoFocus
         aria-label={inputLabel}
+        disabled={saving}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
           if (event.key === 'Escape') { event.preventDefault(); cancel() }
         }}
       />
-      <button type="submit" className="visually-hidden">{inputLabel}</button>
-      <button type="button" className="card-inline-cancel" onClick={cancel}>取消</button>
+      <button type="submit" className="visually-hidden" disabled={saving}>{inputLabel}</button>
+      <button type="button" className="card-inline-cancel" disabled={saving} onClick={cancel}>取消</button>
     </CardComposer>
   )
 }
@@ -156,6 +167,7 @@ interface SectionBodyProps {
 function StepsBody({ task, snapshot, status, submitCommand, submitting, onSelectTask }: SectionBodyProps) {
   const steps = orderedSteps(snapshot, task.id)
   const [name, setName] = useState('')
+  const [adding, setAdding] = useState(false)
   const dragStepIdRef = useRef<string | null>(null)
   const firstUnfinishedId = status === 'ready'
     ? steps.find((step) => step.lifecycle !== 'done')?.id ?? null
@@ -179,10 +191,10 @@ function StepsBody({ task, snapshot, status, submitCommand, submitting, onSelect
     reorder(steps[index].id, steps[target].id)
   }
 
-  const add = (event: FormEvent<HTMLFormElement>) => {
+  const add = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const title = name.trim()
-    if (!title || submitting) return
+    if (!title || submitting || adding) return
     const input: GuidedCreateInput = {
       title, notes: '', templateId: task.templateId, steps: [], sequential: true,
       relations: { parentId: task.id, dependsOnIds: [], successorIds: [], relatedIds: [] },
@@ -190,8 +202,13 @@ function StepsBody({ task, snapshot, status, submitCommand, submitting, onSelect
     const { operations } = buildAppendGuidedStepsOperations(
       snapshot, task.id, input, () => crypto.randomUUID(),
     )
-    setName('')
-    void submitCommand(operations, '添加步骤')
+    // Only a saved command may empty the composer: a failure keeps the typed name.
+    setAdding(true)
+    try {
+      if (await submitCommand(operations, '添加步骤')) setName('')
+    } finally {
+      setAdding(false)
+    }
   }
 
   return (
@@ -236,9 +253,7 @@ function StepsBody({ task, snapshot, status, submitCommand, submitting, onSelect
                   label={`编辑步骤：${formatTaskTitle(step)}`}
                   inputLabel="步骤名称"
                   className="card-step-name"
-                  onSubmit={(next) => {
-                    void submitCommand([{ type: 'task.update', taskId: step.id, patch: { title: next } }], '编辑步骤')
-                  }}
+                  onSubmit={(next) => submitCommand([{ type: 'task.update', taskId: step.id, patch: { title: next } }], '编辑步骤')}
                 />
                 <time className="card-row-when" dateTime={step.updatedAt} title={step.updatedAt}>
                   {relativeTime(step.updatedAt, new Date())}
@@ -255,11 +270,11 @@ function StepsBody({ task, snapshot, status, submitCommand, submitting, onSelect
         <input
           aria-label="添加步骤"
           placeholder="＋ 添加步骤（回车）"
-          disabled={submitting}
+          disabled={submitting || adding}
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
-        <button type="submit" className="secondary-button" disabled={submitting || !name.trim()}>添加步骤</button>
+        <button type="submit" className="secondary-button" disabled={submitting || adding || !name.trim()}>添加步骤</button>
       </CardComposer>
     </>
   )
@@ -392,6 +407,7 @@ function WaitingBody({ task, snapshot, status, submitCommand, submitting }: Sect
 
 function AcceptanceBody({ task, submitCommand, submitting }: SectionBodyProps) {
   const [name, setName] = useState('')
+  const [adding, setAdding] = useState(false)
   const satisfied = task.criteria.filter((criterion) => criterion.satisfied).length
   const total = task.criteria.length
   const percent = total > 0 ? Math.round((satisfied / total) * 100) : 0
@@ -401,15 +417,20 @@ function AcceptanceBody({ task, submitCommand, submitting }: SectionBodyProps) {
     void submitCommand([buildCriterionToggleOperation(task.id, criterionId, next)], '更新验收条件')
   }
 
-  const add = (event: FormEvent<HTMLFormElement>) => {
+  const add = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const text = name.trim()
-    if (!text || submitting) return
-    setName('')
-    void submitCommand([{
-      type: 'criterion.upsert', taskId: task.id,
-      criterion: { id: crypto.randomUUID(), text, required: true },
-    }], '添加验收条件')
+    if (!text || submitting || adding) return
+    setAdding(true)
+    try {
+      const saved = await submitCommand([{
+        type: 'criterion.upsert', taskId: task.id,
+        criterion: { id: crypto.randomUUID(), text, required: true },
+      }], '添加验收条件')
+      if (saved) setName('')
+    } finally {
+      setAdding(false)
+    }
   }
 
   return (
@@ -435,12 +456,10 @@ function AcceptanceBody({ task, submitCommand, submitting }: SectionBodyProps) {
                 label={`编辑验收条件：${criterion.text}`}
                 inputLabel="验收条件名称"
                 className="card-criterion-name"
-                onSubmit={(next) => {
-                  void submitCommand([{
-                    type: 'criterion.upsert', taskId: task.id,
-                    criterion: { id: criterion.id, text: next, required: criterion.required },
-                  }], '更新验收条件')
-                }}
+                onSubmit={(next) => submitCommand([{
+                  type: 'criterion.upsert', taskId: task.id,
+                  criterion: { id: criterion.id, text: next, required: criterion.required },
+                }], '更新验收条件')}
               />
               {criterion.required && <span className="card-criterion-required">必需</span>}
             </li>
@@ -451,11 +470,11 @@ function AcceptanceBody({ task, submitCommand, submitting }: SectionBodyProps) {
         <input
           aria-label="添加验收条件"
           placeholder="＋ 添加验收条件（回车）"
-          disabled={submitting}
+          disabled={submitting || adding}
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
-        <button type="submit" className="secondary-button" disabled={submitting || !name.trim()}>添加验收条件</button>
+        <button type="submit" className="secondary-button" disabled={submitting || adding || !name.trim()}>添加验收条件</button>
       </CardComposer>
     </>
   )

@@ -13,6 +13,10 @@ function successfulSubmit() {
   return vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>().mockResolvedValue(true)
 }
 
+function failingSubmit() {
+  return vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>().mockResolvedValue(false)
+}
+
 function entry(overrides: Partial<ProgressEntry> = {}): ProgressEntry {
   return {
     id: 'progress-1', taskId: 'card-task', kind: 'human-report', summary: '完成接口联调',
@@ -258,6 +262,106 @@ describe('visible-is-editable hero', () => {
     }], '编辑任务截止')
   })
 
+  it('asks once before a dirty hero draft is swapped for another hero field', async () => {
+    const confirm = vi.spyOn(window, 'confirm')
+    const user = userEvent.setup()
+    renderCard()
+    await user.click(card().querySelector<HTMLElement>('.task-card-desc-trigger')!)
+    await user.clear(screen.getByLabelText('任务描述'))
+    await user.type(screen.getByLabelText('任务描述'), '未保存的描述草稿')
+
+    // Cancel keeps BOTH the draft and the field; no editor swap may happen.
+    confirm.mockReturnValue(false)
+    await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('任务描述')).toHaveValue('未保存的描述草稿')
+    expect(screen.queryByLabelText('截止日期')).not.toBeInTheDocument()
+
+    // Accept proceeds: the old draft is discarded and the due editor opens.
+    confirm.mockReturnValue(true)
+    await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(screen.getByLabelText('截止日期')).toBeInTheDocument()
+    expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
+    expect(card().querySelector('form.card-composer[data-composer-dirty="true"]')).toBeNull()
+  })
+
+  it('writes a displayed soft reminder back to softDue instead of promoting it to hardDue', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const task = makeTask({ id: 'soft-due', title: '软提醒任务', hardDue: null, softDue: '2026-12-06' })
+    renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, submitCommand })
+    const due = card().querySelector<HTMLElement>('.task-card-due')!
+    expect(due).toHaveTextContent('软提醒 2026-12-06')
+    await user.click(due)
+    expect(screen.getByLabelText('截止日期')).toHaveValue('2026-12-06')
+    await user.clear(screen.getByLabelText('截止日期'))
+    await user.type(screen.getByLabelText('截止日期'), '2026-12-20')
+    await user.click(screen.getByRole('button', { name: '保存截止' }))
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.update', taskId: 'soft-due', patch: { softDue: '2026-12-20' },
+    }], '编辑任务截止')
+  })
+
+  it('writes a displayed 计划结束 back to plannedEnd and clears it in place', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const task = makeTask({ id: 'planned-end', title: '计划结束任务', hardDue: null, plannedEnd: '2026-12-06' })
+    renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, submitCommand })
+    expect(card().querySelector<HTMLElement>('.task-card-due')!).toHaveTextContent('计划结束 2026-12-06')
+    await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
+    expect(screen.getByLabelText('截止日期')).toHaveValue('2026-12-06')
+    await user.clear(screen.getByLabelText('截止日期'))
+    await user.click(screen.getByRole('button', { name: '保存截止' }))
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.update', taskId: 'planned-end', patch: { plannedEnd: null },
+    }], '编辑任务截止')
+  })
+
+  it('writes a displayed 未来 · 计划开始 back to plannedStart, not hardDue', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const task = makeTask({ id: 'planned-start', title: '未来计划任务', hardDue: null, plannedStart: '2999-12-31' })
+    renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, submitCommand })
+    expect(card().querySelector<HTMLElement>('.task-card-due')!).toHaveTextContent('未来 · 计划开始：2999-12-31')
+    await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
+    expect(screen.getByLabelText('截止日期')).toHaveValue('2999-12-31')
+    await user.clear(screen.getByLabelText('截止日期'))
+    await user.click(screen.getByRole('button', { name: '保存截止' }))
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.update', taskId: 'planned-start', patch: { plannedStart: null },
+    }], '编辑任务截止')
+  })
+
+  it('writes a displayed 跟进 date back to waitingFor.nextFollowUp only', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const task = makeTask({
+      id: 'follow-up', title: '跟进任务', hardDue: null, softDue: null,
+      waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-12-06', note: '第二轮意见' },
+    })
+    renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, submitCommand })
+    expect(card().querySelector<HTMLElement>('.task-card-due')!).toHaveTextContent('跟进 2026-12-06')
+    await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
+    expect(screen.getByLabelText('截止日期')).toHaveValue('2026-12-06')
+    await user.clear(screen.getByLabelText('截止日期'))
+    await user.type(screen.getByLabelText('截止日期'), '2026-12-20')
+    await user.click(screen.getByRole('button', { name: '保存截止' }))
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.update', taskId: 'follow-up',
+      patch: { waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-12-20', note: '第二轮意见' } },
+    }], '编辑任务截止')
+
+    // Clearing the 跟进 date clears exactly that field; hardDue stays untouched.
+    await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
+    await user.clear(screen.getByLabelText('截止日期'))
+    await user.click(screen.getByRole('button', { name: '保存截止' }))
+    expect(submitCommand).toHaveBeenLastCalledWith([{
+      type: 'task.update', taskId: 'follow-up',
+      patch: { waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: null, note: '第二轮意见' } },
+    }], '编辑任务截止')
+  })
+
   it('flags an overdue due date with a token-based red class', () => {
     const fixture = readyGoal()
     fixture.task = { ...fixture.task, hardDue: '2020-01-01' }
@@ -381,6 +485,62 @@ describe('four visible-is-editable sections', () => {
       input: { id: 'new-step', title: '合入后验证', parentId: 'card-task', templateId: 'development', nextAction: '合入后验证' },
     })
     expect(uuid).toHaveBeenCalled()
+  })
+
+  it('keeps a typed step name on a failed command and clears it only after success', async () => {
+    const submitCommand = failingSubmit()
+    const user = userEvent.setup()
+    renderCard({ submitCommand })
+    const input = screen.getByLabelText('添加步骤')
+    await user.type(input, '失败后保留的新步骤')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    expect(screen.getByLabelText('添加步骤')).toHaveValue('失败后保留的新步骤')
+    expect(section('steps').querySelector('form.card-composer[data-composer-dirty="true"]')).not.toBeNull()
+
+    // A retry with the retained draft succeeds and only then empties the composer.
+    submitCommand.mockResolvedValue(true)
+    fireEvent.keyDown(screen.getByLabelText('添加步骤'), { key: 'Enter' })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByLabelText('添加步骤')).toHaveValue(''))
+    expect(section('steps').querySelector('form.card-composer[data-composer-dirty="true"]')).toBeNull()
+  })
+
+  it('keeps a typed acceptance criterion on a failed command and clears it only after success', async () => {
+    const submitCommand = failingSubmit()
+    const user = userEvent.setup()
+    renderCard({ submitCommand })
+    expand('acceptance')
+    const input = screen.getByLabelText('添加验收条件')
+    await user.type(input, '失败后保留的验收条件')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    expect(screen.getByLabelText('添加验收条件')).toHaveValue('失败后保留的验收条件')
+
+    submitCommand.mockResolvedValue(true)
+    fireEvent.keyDown(screen.getByLabelText('添加验收条件'), { key: 'Enter' })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByLabelText('添加验收条件')).toHaveValue(''))
+  })
+
+  it('keeps an inline rename draft open on failure and closes it only after success', async () => {
+    const submitCommand = failingSubmit()
+    const user = userEvent.setup()
+    renderCard({ submitCommand })
+    await user.click(screen.getByRole('button', { name: '编辑步骤：权限检视' }))
+    const editor = screen.getByLabelText('步骤名称')
+    await user.clear(editor)
+    await user.type(editor, '失败后保留的重命名')
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    expect(screen.getByLabelText('步骤名称')).toHaveValue('失败后保留的重命名')
+    expect(section('steps').querySelector('form.card-composer[data-composer-dirty="true"]')).not.toBeNull()
+
+    submitCommand.mockResolvedValue(true)
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByLabelText('步骤名称')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: '编辑步骤：权限检视' })).toBeInTheDocument()
   })
 
   it('sets and clears an external wait from the always-inline inputs', async () => {

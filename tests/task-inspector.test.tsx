@@ -618,6 +618,48 @@ describe('floating task card shell', () => {
     expect(screen.getByLabelText('记进展')).toBeVisible()
   })
 
+  it('retains an inline add draft when its command fails while the banner promises retained drafts', async () => {
+    const submitCommand = successfulSubmit()
+    submitCommand.mockResolvedValue(false)
+    const user = userEvent.setup()
+    renderInspector({ openMenu: false, submitCommand, commandError: '命令提交失败，请稍后重试' })
+    expect(screen.getByText(/草稿和当前数据已保留/)).toBeInTheDocument()
+    const input = screen.getByLabelText('添加步骤')
+    await user.type(input, '失败后必须保留的步骤')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    expect(screen.getByLabelText('添加步骤')).toHaveValue('失败后必须保留的步骤')
+    expect(document.querySelector('form.card-composer[data-composer-dirty="true"]')).not.toBeNull()
+
+    submitCommand.mockResolvedValue(true)
+    fireEvent.keyDown(screen.getByLabelText('添加步骤'), { key: 'Enter' })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByLabelText('添加步骤')).toHaveValue(''))
+  })
+
+  it('writes the displayed hero date back to the field it came from', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const task = makeTask({
+      id: 'soft-due-inspector', title: '软提醒任务', description: '软提醒日期',
+      hardDue: null, softDue: '2026-12-06',
+    })
+    renderInspector({
+      task, openMenu: false, submitCommand,
+      snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
+    })
+    const due = document.querySelector<HTMLElement>('.task-card .task-card-due')!
+    expect(due).toHaveTextContent('软提醒 2026-12-06')
+    await user.click(due)
+    expect(screen.getByLabelText('截止日期')).toHaveValue('2026-12-06')
+    await user.clear(screen.getByLabelText('截止日期'))
+    await user.type(screen.getByLabelText('截止日期'), '2026-12-20')
+    await user.click(screen.getByRole('button', { name: '保存截止' }))
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.update', taskId: 'soft-due-inspector', patch: { softDue: '2026-12-20' },
+    }], '编辑任务截止')
+  })
+
   it('uses the shared local day and omits the due line when no date fact exists', () => {
     const localMidnight = new Date(2026, 11, 3, 0, 30)
     const task = makeTask({ id: 'local-day', title: '本地日期', plannedStart: '2026-12-03' })

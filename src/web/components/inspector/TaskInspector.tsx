@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import type { Operation } from '../../../shared/commands'
+import type { Operation, TaskPatch } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
 import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
@@ -43,9 +43,12 @@ export interface TaskInspectorProps {
 
 /** The hero fields are editable in place; each draft shares the one-confirm broker. */
 type HeroField = 'title' | 'description' | 'due'
+type HeroDueField = 'hardDue' | 'softDue' | 'plannedEnd' | 'plannedStart' | 'waitingFor'
 interface HeroDraft {
   field: HeroField
   value: string
+  /** The exact date field the hero was displaying; null for title/description. */
+  dueField: HeroDueField | null
 }
 
 const CARD_POSITION_KEY = 'local-workbench.card.pos'
@@ -118,6 +121,35 @@ export function dueLine(task: Task, now: Date): string {
     facts.push(`未来 · 计划开始：${task.plannedStart}`)
   }
   return facts.join(' · ')
+}
+
+/** The hero due editor must edit the field it displays, never promote it to hardDue. */
+function heroDueField(task: Task, dueFacts: string): HeroDueField {
+  if (task.hardDue) return 'hardDue'
+  if (task.softDue) return 'softDue'
+  if (task.plannedEnd) return 'plannedEnd'
+  // dueLine's only remaining contributor is 「未来 · 计划开始」.
+  if (dueFacts) return 'plannedStart'
+  if (task.waitingFor?.nextFollowUp) return 'waitingFor'
+  // ＋ 截止 on an entirely empty hero creates a real hard due.
+  return 'hardDue'
+}
+
+function heroDueValue(task: Task, field: HeroDueField): string {
+  return field === 'waitingFor' ? task.waitingFor?.nextFollowUp ?? '' : task[field] ?? ''
+}
+
+function heroDuePatch(task: Task, field: HeroDueField, value: string | null): TaskPatch {
+  switch (field) {
+    case 'hardDue': return { hardDue: value }
+    case 'softDue': return { softDue: value }
+    case 'plannedEnd': return { plannedEnd: value }
+    case 'plannedStart': return { plannedStart: value }
+    case 'waitingFor': return {
+      // Clear only nextFollowUp; the waiting person/date/note stay untouched.
+      waitingFor: task.waitingFor ? { ...task.waitingFor, nextFollowUp: value } : null,
+    }
+  }
 }
 
 export function TaskInspector({
@@ -391,10 +423,14 @@ export function TaskInspector({
 
   const beginHeroEdit = (field: HeroField) => {
     if (!task || submitting) return
+    // One shared hero draft slot: switching fields must not silently drop a dirty
+    // draft. The existing one-confirm broker protects it (cancel keeps field + text).
+    if (heroDraft && heroDirty && heroDraft.field !== field && !confirmDiscard()) return
+    const dueField = field === 'due' ? heroDueField(task, dueLine(task, new Date())) : null
     const value = field === 'title' ? task.title
       : field === 'description' ? task.description
-        : task.hardDue ?? task.softDue ?? task.plannedEnd ?? ''
-    setHeroDraft({ field, value })
+        : heroDueValue(task, dueField!)
+    setHeroDraft({ field, value, dueField })
     setHeroDirty(true)
   }
 
@@ -406,11 +442,11 @@ export function TaskInspector({
 
   const saveHero = async () => {
     if (!task || heroDraft === null || heroPending) return
-    const { field, value } = heroDraft
+    const { field, value, dueField } = heroDraft
     const trimmed = value.trim()
-    const patch = field === 'title' ? { title: trimmed }
+    const patch: TaskPatch = field === 'title' ? { title: trimmed }
       : field === 'description' ? { description: trimmed }
-        : { hardDue: trimmed || null }
+        : heroDuePatch(task, dueField ?? 'hardDue', trimmed || null)
     const reason = field === 'title' ? '编辑任务标题'
       : field === 'description' ? '编辑任务描述' : '编辑任务截止'
     if (field === 'title' && !trimmed) return
@@ -727,7 +763,7 @@ export function TaskInspector({
           autoFocus
           disabled={heroPending || submitting}
           value={heroDraft.value}
-          onChange={(event) => setHeroDraft({ field: 'description', value: event.target.value })}
+          onChange={(event) => setHeroDraft((current) => current && { ...current, value: event.target.value })}
         />
       ) : (
         <input
@@ -736,7 +772,7 @@ export function TaskInspector({
           autoFocus
           disabled={heroPending || submitting}
           value={heroDraft.value}
-          onChange={(event) => setHeroDraft({ field: heroDraft.field, value: event.target.value })}
+          onChange={(event) => setHeroDraft((current) => current && { ...current, value: event.target.value })}
         />
       )}
       <div className="task-card-desc-form-actions">

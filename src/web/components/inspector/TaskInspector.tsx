@@ -4,9 +4,8 @@ import type { Operation } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
 import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
-import { deriveNextAction } from '../../view-models/next-action'
 import { localDay } from '../../view-models/execution-row'
-import { formatAvailabilityStatus, formatTaskTitle } from '../../view-models/task-display'
+import { formatAvailabilityStatus, formatTaskStage, formatTaskTitle } from '../../view-models/task-display'
 import type { WorkspaceAction } from '../../workspace/types'
 import type { WorkspaceSelectionGuard } from '../../workspace/WorkspaceContext'
 import { acquireScrollLock } from '../../workspace/scroll-lock'
@@ -42,11 +41,11 @@ export interface TaskInspectorProps {
   onRequestDelete?: (taskId: string) => void
 }
 
-interface PrimaryAction {
-  label: string
-  action?: WorkspaceAction
-  operation?: Operation
-  reason?: string
+/** The hero fields are editable in place; each draft shares the one-confirm broker. */
+type HeroField = 'title' | 'description' | 'due'
+interface HeroDraft {
+  field: HeroField
+  value: string
 }
 
 const CARD_POSITION_KEY = 'local-workbench.card.pos'
@@ -110,17 +109,6 @@ function clampCardPosition(x: number, y: number, rect?: DOMRect | null): CardPos
   }
 }
 
-function primaryAction(task: Task): PrimaryAction {
-  if (task.lifecycle === 'done') {
-    return { label: '重开', operation: { type: 'task.reopen', taskId: task.id }, reason: '重开任务' }
-  }
-  if (task.lifecycle === 'archived' || task.lifecycle === 'discarded') {
-    return { label: '恢复', operation: { type: 'task.restore', taskId: task.id }, reason: '恢复任务' }
-  }
-  if (task.stageId === 'acceptance') return { label: '完成', action: 'complete' }
-  return { label: '推进阶段', action: 'stage' }
-}
-
 export function dueLine(task: Task, now: Date): string {
   const facts: string[] = []
   if (task.hardDue) facts.push(`截止 ${task.hardDue}`)
@@ -164,9 +152,9 @@ export function TaskInspector({
   const [sectionsDirty, setSectionsDirty] = useState(false)
   const [sectionsExpanded, setSectionsExpanded] = useState(false)
   const [discardNonce, setDiscardNonce] = useState(0)
-  const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null)
-  const [descriptionDirty, setDescriptionDirty] = useState(false)
-  const [descriptionPending, setDescriptionPending] = useState(false)
+  const [heroDraft, setHeroDraft] = useState<HeroDraft | null>(null)
+  const [heroDirty, setHeroDirty] = useState(false)
+  const [heroPending, setHeroPending] = useState(false)
   const mobile = useMediaQuery('(max-width: 800px)')
   const [cardPosition, setCardPosition] = useState<CardPosition | null>(
     () => readCardPosition(!mobile && window.innerWidth > 800),
@@ -179,8 +167,11 @@ export function TaskInspector({
   const [portalHost] = useState(() => document.createElement('div'))
   const [visualViewportStyle, setVisualViewportStyle] = useState<CSSProperties>({})
   const formRef = useRef<HTMLFormElement | null>(null)
-  const descriptionFormRef = useRef<HTMLFormElement | null>(null)
+  const heroFormRef = useRef<HTMLFormElement | null>(null)
   const inspectorRef = useRef<HTMLElement | null>(null)
+  // A hero drag may synthesize a click; a deliberate single click edits, a drag does not.
+  const dragMovedRef = useRef(false)
+  const heroPointerTargetRef = useRef<Element | null>(null)
 
   const applyCardPosition = useCallback((x: number, y: number): CardPosition => {
     const rect = inspectorRef.current?.getBoundingClientRect()
@@ -229,10 +220,10 @@ export function TaskInspector({
 
   // Synchronous view of the dirty union: a just-saved legacy form can be marked clean
   // before the guard runs, but no other dirty draft may be dropped without a confirm.
-  const dirtyStateRef = useRef({ dirty, lifecycleDirty, descriptionDirty, sectionsDirty })
-  dirtyStateRef.current = { dirty, lifecycleDirty, descriptionDirty, sectionsDirty }
+  const dirtyStateRef = useRef({ dirty, lifecycleDirty, heroDirty, sectionsDirty })
+  dirtyStateRef.current = { dirty, lifecycleDirty, heroDirty, sectionsDirty }
   const dirtyRef = useRef(false)
-  dirtyRef.current = dirty || lifecycleDirty || descriptionDirty || sectionsDirty
+  dirtyRef.current = dirty || lifecycleDirty || heroDirty || sectionsDirty
   const mountedRef = useRef(false)
   const identityRef = useRef<{ taskId: string | null; action: WorkspaceAction | null }>({
     taskId: null, action: null,
@@ -271,8 +262,8 @@ export function TaskInspector({
     ? snapshot.progressEntries.filter((entry) => entry.taskId === task.id)
     : [], [snapshot.progressEntries, task])
   const status: Availability = task ? getAvailability(snapshot, task.id).status : 'inactive'
-  const primary = task ? primaryAction(task) : null
-  const derivedNext = task ? deriveNextAction(snapshot, task) : null
+  const closedLifecycle = !task || isClosedLifecycle(task.lifecycle)
+  const stageLabel = task ? formatTaskStage(task) : ''
   const relations = useMemo(() => ({
     upstream: task ? snapshot.dependencies.filter((dependency) =>
       dependency.kind === 'finish-to-start' && dependency.successorId === task.id).length : 0,
@@ -287,7 +278,7 @@ export function TaskInspector({
         { action: 'progress', label: '记录进展' },
         { action: 'evidence', label: '记进展（外部来源）' },
         { action: 'waiting', label: '设置等待' },
-        ...(task.stageId === 'acceptance' ? [{ action: 'stage' as const, label: '推进阶段' }] : []),
+        { action: 'stage' as const, label: '推进阶段' },
       ]
     : []
 
@@ -295,8 +286,8 @@ export function TaskInspector({
     formRef.current = form
   }, [])
 
-  const registerDescriptionForm = useCallback((form: HTMLFormElement | null) => {
-    descriptionFormRef.current = form
+  const registerHeroForm = useCallback((form: HTMLFormElement | null) => {
+    heroFormRef.current = form
   }, [])
 
   const reportSectionsExpanded = useCallback((expanded: boolean) => {
@@ -390,41 +381,50 @@ export function TaskInspector({
     if (activeAction) setMoreOpen(true)
   }, [activeAction])
 
-  // Switching tasks ends the inline description edit; action changes go through the
+  // Switching tasks ends any inline hero edit; action changes go through the
   // guarded transitions below (confirm, then discard, or keep the draft and action).
   useEffect(() => {
-    setDescriptionDraft(null)
-    setDescriptionDirty(false)
-    setDescriptionPending(false)
+    setHeroDraft(null)
+    setHeroDirty(false)
+    setHeroPending(false)
   }, [task?.id])
 
-  const beginDescriptionEdit = () => {
+  const beginHeroEdit = (field: HeroField) => {
     if (!task || submitting) return
-    setDescriptionDraft(task.description)
-    setDescriptionDirty(true)
+    const value = field === 'title' ? task.title
+      : field === 'description' ? task.description
+        : task.hardDue ?? task.softDue ?? task.plannedEnd ?? ''
+    setHeroDraft({ field, value })
+    setHeroDirty(true)
   }
 
-  const cancelDescriptionEdit = () => {
-    setDescriptionDraft(null)
-    setDescriptionDirty(false)
-    setDescriptionPending(false)
+  const cancelHeroEdit = () => {
+    setHeroDraft(null)
+    setHeroDirty(false)
+    setHeroPending(false)
   }
 
-  const saveDescription = async () => {
-    if (!task || descriptionDraft === null || descriptionPending) return
-    setDescriptionPending(true)
-    const succeeded = await submitCommand([{
-      type: 'task.update', taskId: task.id, patch: { description: descriptionDraft.trim() },
-    }], '编辑任务描述')
-    setDescriptionPending(false)
+  const saveHero = async () => {
+    if (!task || heroDraft === null || heroPending) return
+    const { field, value } = heroDraft
+    const trimmed = value.trim()
+    const patch = field === 'title' ? { title: trimmed }
+      : field === 'description' ? { description: trimmed }
+        : { hardDue: trimmed || null }
+    const reason = field === 'title' ? '编辑任务标题'
+      : field === 'description' ? '编辑任务描述' : '编辑任务截止'
+    if (field === 'title' && !trimmed) return
+    setHeroPending(true)
+    const succeeded = await submitCommand([{ type: 'task.update', taskId: task.id, patch }], reason)
+    setHeroPending(false)
     if (!succeeded) return
-    setDescriptionDraft(null)
-    setDescriptionDirty(false)
+    setHeroDraft(null)
+    setHeroDirty(false)
   }
 
-  const submitDescription = (event: FormEvent<HTMLFormElement>) => {
+  const submitHero = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    void saveDescription()
+    void saveHero()
   }
 
   useLayoutEffect(() => {
@@ -444,7 +444,7 @@ export function TaskInspector({
     const dialog = inspectorRef.current
     if (!dialog) return
     const target = dialog.querySelector<HTMLElement>(`[data-inspector-action="${previousAction}"]`)
-      ?? dialog.querySelector<HTMLElement>('.task-card-primary')
+      ?? dialog.querySelector<HTMLElement>('.task-card-more')
     target?.focus({ preventScroll: true })
   }, [currentAction])
 
@@ -455,16 +455,16 @@ export function TaskInspector({
 
   const hasDirtyDraft = () => {
     const pending = dirtyStateRef.current
-    return pending.dirty || pending.lifecycleDirty || pending.descriptionDirty || pending.sectionsDirty
+    return pending.dirty || pending.lifecycleDirty || pending.heroDirty || pending.sectionsDirty
   }
   const dropDrafts = () => {
     // A confirmed discard of an inline section draft remounts only those forms.
     if (sectionsDirty) setDiscardNonce((current) => current + 1)
     setDirty(false)
     setLifecycleDirty(false)
-    setDescriptionDraft(null)
-    setDescriptionPending(false)
-    setDescriptionDirty(false)
+    setHeroDraft(null)
+    setHeroPending(false)
+    setHeroDirty(false)
     setSectionsDirty(false)
   }
 
@@ -512,7 +512,7 @@ export function TaskInspector({
       dirtyRef.current = false
       onClose(reason)
     }
-  }, [dirty, lifecycleDirty, descriptionDirty, sectionsDirty, onClose])
+  }, [dirty, lifecycleDirty, heroDirty, sectionsDirty, onClose])
 
   // Click-away closes the desktop card and clears the selection; task controls switch content instead.
   useEffect(() => {
@@ -584,7 +584,7 @@ export function TaskInspector({
     if (event.defaultPrevented) return
     if (event.nativeEvent.isComposing) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's'
-      && (currentAction || descriptionDraft !== null || sectionsDirty)) {
+      && (currentAction || heroDraft !== null || sectionsDirty)) {
       event.preventDefault()
       const target = event.target instanceof Element ? event.target : null
       const composerForms = Array.from(inspectorRef.current?.querySelectorAll<HTMLFormElement>('form.card-composer') ?? [])
@@ -594,13 +594,13 @@ export function TaskInspector({
       const dirtyComposers = composerForms.filter((form) => form.dataset.composerDirty === 'true')
       const activeDirtyComposer = activeComposer && dirtyComposers.includes(activeComposer) ? activeComposer : null
       const firstOpenComposer = composerForms.find((form) => !form.hidden) ?? null
-      const descriptionForm = descriptionFormRef.current
+      const heroForm = heroFormRef.current
       const legacyForm = formRef.current
       const composerFallback = sectionsDirty
-        ? activeDirtyComposer ?? dirtyComposers[0] ?? focusedComposer ?? firstOpenComposer ?? descriptionForm ?? legacyForm
-        : focusedComposer ?? descriptionForm ?? legacyForm
-      const form = descriptionForm && target && descriptionForm.contains(target)
-        ? descriptionForm
+        ? activeDirtyComposer ?? dirtyComposers[0] ?? focusedComposer ?? firstOpenComposer ?? heroForm ?? legacyForm
+        : focusedComposer ?? heroForm ?? legacyForm
+      const form = heroForm && target && heroForm.contains(target)
+        ? heroForm
         : legacyForm && target && legacyForm.contains(target)
           ? legacyForm
           : composerFallback
@@ -617,6 +617,8 @@ export function TaskInspector({
   }
 
   const handleHeroPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    dragMovedRef.current = false
+    heroPointerTargetRef.current = event.target instanceof Element ? event.target : null
     if (mobile || obscured) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
     const target = event.target instanceof Element ? event.target : null
@@ -636,6 +638,7 @@ export function TaskInspector({
   const handleHeroPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current
     if (!drag) return
+    dragMovedRef.current = true
     applyCardPosition(event.clientX - drag.offsetX, event.clientY - drag.offsetY)
   }
 
@@ -648,6 +651,12 @@ export function TaskInspector({
     // Only pointerup is followed by a synthetic mouse click. A cancel produces
     // no click, so no guard may linger for the next deliberate interaction.
     dragClickGuardRef.current = !cancelled
+    // Pointer capture retargets the synthesized click to the hero, so a deliberate
+    // click on the title is resolved here instead of on the h2's onClick handler.
+    if (!cancelled && !dragMovedRef.current && heroPointerTargetRef.current?.closest('.task-card-title')) {
+      beginHeroEdit('title')
+    }
+    heroPointerTargetRef.current = null
   }
 
   const endCardDrag = (event: ReactPointerEvent<HTMLElement>) => finishCardDrag(event, false)
@@ -674,23 +683,59 @@ export function TaskInspector({
     writeCardPosition(cardPositionRef.current)
   }
 
-  const runPrimary = () => {
-    if (!primary) return
-    if (primary.action) {
-      changeAction(primary.action)
-      return
-    }
-    if (primary.operation) void submitCommand([primary.operation], primary.reason)
+  // Stage advance is the stage chip itself: the same guarded action the primary used.
+  const advanceStage = () => {
+    if (closedLifecycle) return
+    changeAction('stage')
   }
 
-  const nextClosed = !task || isClosedLifecycle(task.lifecycle)
-  const nextLabel = task && !nextClosed && derivedNext?.label ? `下一步：${derivedNext.label}` : null
-  const nextIsChip = Boolean(task && !nextClosed && derivedNext?.auto && derivedNext.stepId)
-  const nextNeedsAdd = Boolean(task && !nextClosed && !derivedNext?.auto && !derivedNext?.label)
-  const dueText = task ? dueLine(task, new Date()) : ''
+  const today = localDay(new Date())
+  const dueText = task
+    ? dueLine(task, new Date()) || (task.waitingFor?.nextFollowUp ? `跟进 ${task.waitingFor.nextFollowUp}` : '')
+    : ''
+  const dueDate = task
+    ? task.hardDue ?? task.softDue ?? task.plannedEnd ?? task.waitingFor?.nextFollowUp ?? null
+    : null
+  const overdue = Boolean(dueDate && dueDate < today)
   const dragStyle: CSSProperties = cardPosition && !mobile
     ? { position: 'fixed', left: cardPosition.x, top: cardPosition.y, right: 'auto', bottom: 'auto' }
     : {}
+
+  const heroLabels: Record<HeroField, { input: string; save: string; cancel: string }> = {
+    title: { input: '卡片标题', save: '保存标题', cancel: '取消标题' },
+    description: { input: '任务描述', save: '保存描述', cancel: '取消描述' },
+    due: { input: '截止日期', save: '保存截止', cancel: '取消截止' },
+  }
+  const heroEditor = heroDraft ? (
+    <form
+      className={`task-card-hero-form inspector-action-form task-card-${heroDraft.field}-form`}
+      ref={registerHeroForm}
+      onSubmit={submitHero}
+    >
+      {heroDraft.field === 'description' ? (
+        <textarea
+          aria-label={heroLabels.description.input}
+          autoFocus
+          disabled={heroPending || submitting}
+          value={heroDraft.value}
+          onChange={(event) => setHeroDraft({ field: 'description', value: event.target.value })}
+        />
+      ) : (
+        <input
+          type={heroDraft.field === 'due' ? 'date' : 'text'}
+          aria-label={heroLabels[heroDraft.field].input}
+          autoFocus
+          disabled={heroPending || submitting}
+          value={heroDraft.value}
+          onChange={(event) => setHeroDraft({ field: heroDraft.field, value: event.target.value })}
+        />
+      )}
+      <div className="task-card-desc-form-actions">
+        <button type="submit" className="primary-button" disabled={heroPending || submitting}>{heroLabels[heroDraft.field].save}</button>
+        <button type="button" className="secondary-button" disabled={heroPending} onClick={cancelHeroEdit}>{heroLabels[heroDraft.field].cancel}</button>
+      </div>
+    </form>
+  ) : null
 
   const inspector = (
     <aside
@@ -736,65 +781,57 @@ export function TaskInspector({
             onClick={() => close()}
           >✕</button>
         </div>
-        <h2 className="task-card-title">{task ? title : '所选任务不可用'}</h2>
-        {task && (descriptionDraft === null ? (
+        {task ? (heroDraft?.field === 'title' ? heroEditor : (
+          <h2
+            className="task-card-title"
+            tabIndex={0}
+            title="点击编辑标题"
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); beginHeroEdit('title') }
+            }}
+          >{title}</h2>
+        )) : <h2 className="task-card-title">所选任务不可用</h2>}
+        {task && (heroDraft?.field === 'description' ? heroEditor : (
           task.description.trim() ? (
             <button
               type="button"
               className="task-card-desc task-card-desc-trigger"
               aria-label={`编辑描述：${task.description.trim()}`}
               title="点击编辑描述"
-              onClick={beginDescriptionEdit}
+              style={{ color: 'var(--text)' }}
+              onClick={() => beginHeroEdit('description')}
             >{task.description.trim()}</button>
-          ) : (
+          ) : null
+        ))}
+        {task && (
+          <div className="task-card-meta">
+            {closedLifecycle ? (
+              <span className="task-card-stage-chip" data-static="true">阶段：{stageLabel} ▾</span>
+            ) : (
+              <button
+                type="button"
+                className="task-card-stage-chip"
+                data-inspector-action="stage"
+                title="点击推进到下一阶段"
+                onClick={advanceStage}
+              >阶段：{stageLabel} ▾</button>
+            )}
+            {heroDraft?.field === 'due' ? heroEditor : (dueText && (
+              <button
+                type="button"
+                className={`task-card-due${overdue ? ' is-overdue' : ''}`}
+                aria-label={`编辑截止：${dueText}`}
+                title="点击编辑截止"
+                onClick={() => beginHeroEdit('due')}
+              >{dueText}</button>
+            ))}
             <button
               type="button"
-              className="task-card-desc task-card-desc-add"
-              title="添加任务描述"
-              onClick={beginDescriptionEdit}
-            >＋ 添加描述</button>
-          )
-        ) : (
-          <form className="task-card-desc-form inspector-action-form" ref={registerDescriptionForm} onSubmit={submitDescription}>
-            <textarea
-              aria-label="任务描述"
-              autoFocus
-              disabled={descriptionPending || submitting}
-              value={descriptionDraft}
-              onChange={(event) => setDescriptionDraft(event.target.value)}
-            />
-            <div className="task-card-desc-form-actions">
-              <button type="submit" className="primary-button" disabled={descriptionPending || submitting}>保存描述</button>
-              <button type="button" className="secondary-button" disabled={descriptionPending} onClick={cancelDescriptionEdit}>取消描述</button>
-            </div>
-          </form>
-        ))}
-        {task && (nextLabel || nextNeedsAdd || dueText) && (
-          <div className="task-card-meta">
-            {(nextLabel || nextNeedsAdd) && (
-              <div className="task-card-next-row">
-                {nextLabel && <span className="task-card-next">{nextLabel}</span>}
-                {nextIsChip && (
-                  <button
-                    type="button"
-                    className="task-card-next-chip"
-                    title={`打开自动步骤：${derivedNext!.label}`}
-                    onClick={() => onSelectTask(derivedNext!.stepId!)}
-                  >
-                    <span>打开步骤</span>
-                    <span className="task-card-next-auto">自动取自步骤</span>
-                  </button>
-                )}
-                {nextNeedsAdd && (
-                  <button
-                    type="button"
-                    className="task-card-next-add"
-                    onClick={() => changeAction('details')}
-                  >＋ 添加下一行动</button>
-                )}
-              </div>
-            )}
-            {dueText && <span className="task-card-due">{dueText}</span>}
+              className="secondary-button task-card-more"
+              aria-label="卡片更多操作"
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((current) => !current)}
+            >⋯</button>
           </div>
         )}
       </header>
@@ -810,24 +847,6 @@ export function TaskInspector({
         </section>
       ) : (
         <>
-          <div className="task-card-actions">
-            <button
-              type="button"
-              className="primary-button task-card-primary"
-              data-inspector-action={primary?.action}
-              aria-label={primary?.operation ? `主操作：${primary.label}` : undefined}
-              aria-pressed={Boolean(primary?.action && currentAction === primary.action)}
-              disabled={submitting && !primary?.action}
-              onClick={runPrimary}
-            >{primary?.label}</button>
-            <button
-              type="button"
-              className="secondary-button task-card-more"
-              aria-label="卡片更多操作"
-              aria-expanded={moreOpen}
-              onClick={() => setMoreOpen((current) => !current)}
-            >⋯</button>
-          </div>
           {moreOpen && (
             <CardMenu
               task={task}
@@ -836,6 +855,7 @@ export function TaskInspector({
               relationsOpen={relationsOpen}
               onToggleRelations={() => setRelationsOpen((current) => !current)}
               onOpenFullEditor={() => changeAction('details')}
+              onShowHistory={onShowHistory}
               onSelectAction={(action) => changeAction(action)}
               onResetPosition={resetCardPosition}
               onRequestDelete={onRequestDelete}
@@ -876,7 +896,6 @@ export function TaskInspector({
               submitCommand={submitCommand}
               submitting={submitting}
               onSelectTask={onSelectTask}
-              onShowHistory={onShowHistory}
               onDirtyChange={setSectionsDirty}
               onExpandedChange={reportSectionsExpanded}
               resetKey={discardNonce}

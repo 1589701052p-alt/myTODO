@@ -3,7 +3,7 @@ import type { ChangeSet, Operation } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
 import { getAvailability } from '../src/shared/availability'
-import { e2eDatabasePath, openCardAction, openCardMenu } from './fixtures'
+import { e2eDatabasePath, openCardAction, openCardMenu, openCardSection } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 const parentTitle = '开发者并行工作台：鉴权、批量查询与发布验收的真实交付目标'
@@ -367,16 +367,17 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(page.getByText('进展记录已提交，来源与时间已保存。')).toBeVisible()
     await page.getByRole('button', { name: '取消操作', exact: true }).click()
     await expect(page.locator('.inspector-action-form')).toHaveCount(0)
-    await page.locator('.task-card-section-head').first().click()
-    await expect(page.locator('.task-card-section-head').first()).toHaveAttribute('aria-expanded', 'true')
+    await openCardSection(page, 'dynamics')
+    await page.getByRole('button', { name: '显示精确时间' }).click()
     const strictEvidence = evidenceResponse.snapshot.progressEntries.find((entry) => entry.summary === '鉴权与批量查询回归全部通过，严格 UTC 证据可追溯')
     expect(strictEvidence).toMatchObject({
       taskId: mr1.id, kind: 'external-evidence', observedAt: '2026-11-19T09:30:00.000Z', conflict: false,
       externalRef: { kind: 'ci', label: 'CI 构建 #901（UTC 严格证据）', externalId: '901', url: 'https://example.test/ci/901' },
     })
-    await expect(page.locator('.inspector-latest-evidence')).toContainText('CI 构建 #901（UTC 严格证据）')
-    await expect(page.locator('.inspector-latest-evidence')).toContainText('2026-11-19T09:30:00.000Z')
-    await page.locator('.inspector-latest-evidence').scrollIntoViewIfNeeded()
+    const dynamics = page.locator('.task-card-section[data-section-id="dynamics"]')
+    await expect(dynamics).toContainText('CI 构建 #901（UTC 严格证据）')
+    await expect(dynamics).toContainText('2026-11-19T09:30:00.000Z')
+    await dynamics.scrollIntoViewIfNeeded()
     await capture(page, testInfo, '06-real-inspector-strict-evidence-1440x900.png')
 
     const progressCountBeforeInvalid = (await snapshot(request)).progressEntries.length
@@ -389,16 +390,16 @@ test.describe('real SQLite browser acceptance', () => {
     expect((await snapshot(request)).progressEntries).toHaveLength(progressCountBeforeInvalid)
     page.once('dialog', (dialog) => dialog.accept())
     await page.getByRole('button', { name: '取消操作', exact: true }).click()
-    await expect(page.locator('.inspector-latest-evidence')).toContainText('CI 构建 #901（UTC 严格证据）')
-    await expect(page.locator('.inspector-latest-evidence')).not.toContainText('CI 无效时间')
+    await expect(dynamics).toContainText('CI 构建 #901（UTC 严格证据）')
+    await expect(dynamics).not.toContainText('CI 无效时间')
 
     await page.reload()
-    await expect(page.locator('.inspector-latest-evidence')).toContainText('CI 构建 #901（UTC 严格证据）')
+    await expect(page.locator('.task-card-section[data-section-id="dynamics"]')).toContainText('CI 构建 #901（UTC 严格证据）')
     await page.goto('/')
     await expect(page.locator(`.concise-row[data-task-id="${mr1.id}"] .concise-next-action`))
       .toContainText('用严格 UTC 证据完成鉴权回归，再进入检视与返工闭环')
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
-    await expect(page.locator('.inspector-latest-evidence')).toContainText('CI 构建 #901（UTC 严格证据）')
+    await expect(page.locator('.task-card-section[data-section-id="dynamics"]')).toContainText('CI 构建 #901（UTC 严格证据）')
     await page.goto(`/?selected=${parent.id}&inspector=1`)
     await openCardMenu(page)
     await expect(page.locator('.inspector-child-summary')).toContainText('子项实际进展')
@@ -434,7 +435,7 @@ test.describe('real SQLite browser acceptance', () => {
     await reportStage(page, mr2.id, 'acceptance', '权限检视收尾，等待记录保留并由所有者验收')
     await page.goto(`/?selected=${mr2.id}&inspector=1`)
     await toggleRealCheckbox(page, '条件 1 已满足')
-    await page.getByRole('button', { name: '完成', exact: true }).click()
+    await openCardAction(page, '完成任务')
     await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
     await expect(page.getByText('任务已由所有者确认完成')).toBeVisible()
     await page.goto(`/?selected=${mr3.id}&inspector=1`)
@@ -452,7 +453,7 @@ test.describe('real SQLite browser acceptance', () => {
     await capture(page, testInfo, '06b-real-confirmed-unblock-ai-active-1440x900.png')
 
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
-    await page.getByRole('button', { name: '完成', exact: true }).click()
+    await openCardAction(page, '完成任务')
     await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('必需完成条件尚未全部满足')
     expect(taskByTitle(await snapshot(request), mr1Title).lifecycle).toBe('active')
@@ -500,8 +501,7 @@ test.describe('real SQLite browser acceptance', () => {
 
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
-    await page.locator('.task-card-section-head').last().click()
-    await expect(page.locator('.task-card-section-head').last()).toHaveAttribute('aria-expanded', 'true')
+    await openCardMenu(page)
     await page.getByRole('button', { name: '查看完整修改历史', exact: true }).click()
     await expect(page.locator('.history-panel')).toBeVisible()
     await expect(page.locator('.history-panel')).toContainText('鉴权与批量查询回归全部通过，严格 UTC 证据可追溯')
@@ -526,7 +526,8 @@ test.describe('real SQLite browser acceptance', () => {
     await openCardMenu(page)
     await expect(page.locator('.inspector-status-line')).toContainText('进行中')
     await expect(page.locator('.inspector-status-line')).toContainText('待验收')
-    await expect(page.locator('.inspector-activity')).toContainText('严格 UTC 证据可追溯')
+    await openCardSection(page, 'dynamics')
+    await expect(page.locator('.task-card-section[data-section-id="dynamics"]')).toContainText('严格 UTC 证据可追溯')
     await capture(page, testInfo, '14-real-history-restored-inspector-1440x900.png')
 
     const bodyText = await page.locator('body').textContent()
@@ -830,7 +831,7 @@ test.describe('real SQLite browser acceptance', () => {
 
 async function submitActiveCompletion(page: Page): Promise<CommandResponse> {
   const submitted = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
-  await page.getByRole('button', { name: '完成', exact: true }).click()
+  await openCardAction(page, '完成任务')
   await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
   const response = await submitted
   expect(response.ok(), await response.text()).toBe(true)

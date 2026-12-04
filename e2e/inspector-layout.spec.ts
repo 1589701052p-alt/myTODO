@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { openCardAction, openCardMenu, openConciseInspector, revealWorkspaceList } from './fixtures'
+import { advanceStageFromChip, collapseCardSections, openCardAction, openCardMenu, openCardSection, openConciseInspector, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
 async function openWorkspace(
@@ -278,13 +278,13 @@ async function measureExpandedReadability(page: Page) {
   return page.evaluate(() => {
     const card = document.querySelector<HTMLElement>('.task-card')!
     const cardWidth = card.getBoundingClientRect().width
-    const fact = document.querySelector<HTMLElement>('.card-fact-entry')!
+    const fact = document.querySelector<HTMLElement>('.card-step-row')!
     const factStyle = getComputedStyle(fact)
-    const factList = document.querySelector<HTMLElement>('.card-fact-list')!
-    const stepRow = document.querySelector<HTMLElement>('.card-step-reorder-row')!
+    const factList = document.querySelector<HTMLElement>('.card-steps-list')!
+    const stepRow = document.querySelector<HTMLElement>('.card-step-row')!
     const stepBounds = stepRow.getBoundingClientRect()
-    const actions = stepRow.querySelector<HTMLElement>('.goal-children-actions')!
-    const actionsBounds = actions.getBoundingClientRect()
+    const grip = stepRow.querySelector<HTMLElement>('.card-step-grip')!
+    const gripBounds = grip.getBoundingClientRect()
     const composer = document.querySelector<HTMLElement>('form.card-composer')!
     const composerBounds = composer.getBoundingClientRect()
     return {
@@ -293,8 +293,8 @@ async function measureExpandedReadability(page: Page) {
       factLineHeight: Number.parseFloat(factStyle.lineHeight) / Number.parseFloat(factStyle.fontSize),
       factRowGap: Number.parseFloat(getComputedStyle(factList).rowGap),
       stepRowWidth: stepBounds.width,
-      actionsAtRight: actionsBounds.right >= stepBounds.right - 4
-        && actionsBounds.left > stepBounds.left + stepBounds.width / 2,
+      gripAtLeft: gripBounds.left < stepBounds.left + stepBounds.width / 2
+        && gripBounds.right <= stepBounds.right,
       composerWidth: composerBounds.width,
     }
   })
@@ -458,7 +458,8 @@ test('measures the real owner completion control in the mobile default reading v
     '/?selected=layout-task-1&inspector=1',
     acceptanceSnapshot,
   )
-  const completion = page.getByRole('button', { name: '完成', exact: true })
+  await openCardMenu(page)
+  const completion = page.getByRole('button', { name: '完成任务', exact: true })
   await completion.scrollIntoViewIfNeeded()
   await expect(completion).toBeVisible()
   const bounds = await completion.boundingBox()
@@ -523,10 +524,9 @@ for (const scenario of [
     page.on('pageerror', (error) => pageErrors.push(error.message))
     await openWorkspace(page, 1100, 900, `/?view=${scenario.slug}&selected=layout-task-1&inspector=1`)
     await expect(page.locator('.task-card')).toBeVisible()
-    const heads = page.locator('.task-card-section-head')
-    const headCount = await heads.count()
-    for (let index = 0; index < headCount; index += 1) await heads.nth(index).click()
-    await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
+    await expect(page.locator('.task-card-section-head')).toHaveCount(4)
+    for (const id of ['steps', 'waiting', 'acceptance', 'dynamics']) await openCardSection(page, id)
+    await expect(page.locator('.card-accept-progress')).toBeVisible()
     // The legacy reading panels are intentionally behind ⋯; reveal them for the viewport-cap scroll pin.
     await openCardMenu(page)
 
@@ -589,12 +589,13 @@ test('positions the hero card below the header and widens on section expand', as
   await expect(page.locator('.task-card')).toBeVisible()
   await expect(page.locator('.task-card-hero .task-card-status-dot')).toBeAttached()
   await expect(page.locator('.task-card-hero .task-card-title')).toBeVisible()
-  await expect(page.locator('.task-card-hero .task-card-next')).toBeVisible()
-  await expect(page.locator('.task-card-actions .task-card-primary')).toBeVisible()
-  await expect(page.locator('.task-card-actions .task-card-more')).toBeVisible()
+  await expect(page.locator('.task-card-stage-chip')).toBeVisible()
+  await expect(page.locator('.task-card-meta .task-card-more')).toBeVisible()
+  await expect(page.locator('.task-card-actions')).toHaveCount(0)
 
   const heads = page.locator('.task-card-section-head')
   await expect(heads).toHaveCount(4)
+  await collapseCardSections(page)
   for (const index of [0, 1, 2, 3]) {
     await expect(heads.nth(index)).toHaveAttribute('aria-expanded', 'false')
   }
@@ -603,7 +604,7 @@ test('positions the hero card below the header and widens on section expand', as
 
   await heads.first().click()
   await expect(heads.first()).toHaveAttribute('aria-expanded', 'true')
-  await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
+  await expect(page.locator('.task-card-section[data-section-id="steps"] .card-add-form')).toBeVisible()
   await expect(page.locator('.task-card')).toHaveClass(/is-expanded/)
   const expanded = await measureCardGeometry(page)
   await attachMeasurements(testInfo, 'expanded-card-geometry', expanded)
@@ -651,8 +652,8 @@ test('uses one discard confirm across the real WorkspaceContext + TaskInspector 
   })
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
   await expect(page.getByRole('complementary', { name: /任务检查器/ })).toBeVisible()
-  await page.getByRole('button', { name: '＋ 添加描述' }).click()
-  await page.getByLabel('任务描述').fill('未保存的描述草稿')
+  await page.locator('.task-card-hero .task-card-title').click()
+  await page.getByLabel('卡片标题').fill('未保存的标题草稿')
 
   const readState = () => page.evaluate(() => {
     const state = window as unknown as { confirmCalls: number }
@@ -660,7 +661,7 @@ test('uses one discard confirm across the real WorkspaceContext + TaskInspector 
       confirmCalls: state.confirmCalls,
       action: new URL(location.href).searchParams.get('action'),
       historyLength: history.length,
-      draft: document.querySelector<HTMLTextAreaElement>('textarea[aria-label="任务描述"]')?.value ?? null,
+      draft: document.querySelector<HTMLInputElement>('input[aria-label="卡片标题"]')?.value ?? null,
     }
   })
   const before = await readState()
@@ -674,12 +675,12 @@ test('uses one discard confirm across the real WorkspaceContext + TaskInspector 
   expect(canceled.confirmCalls).toBe(1)
   expect(canceled.action).toBeNull()
   expect(canceled.historyLength).toBe(before.historyLength)
-  expect(canceled.draft).toBe('未保存的描述草稿')
+  expect(canceled.draft).toBe('未保存的标题草稿')
 
   await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = true })
   await page.getByRole('button', { name: '打开所选任务详情' }).click()
   await expect.poll(() => page.evaluate(() => new URL(location.href).searchParams.get('action'))).toBe('details')
-  await expect(page.getByLabel('任务描述')).toHaveCount(0)
+  await expect(page.getByLabel('卡片标题')).toHaveCount(0)
   const accepted = await readState()
   await attachMeasurements(testInfo, 'single-confirm-accept', { before, accepted })
   expect(accepted.confirmCalls).toBe(2)
@@ -701,15 +702,14 @@ test('keeps real card content read-first and grows to readable width before view
   expect(badges.some((badge) => badge.includes('流水线完成'))).toBe(true)
   expect(badges).toContain('0/18 完成')
   await expect(card.locator('.task-card-due')).toHaveCount(0)
-  await expect(card.locator('.task-card-next-chip')).toBeVisible()
+  await expect(card.locator('.task-card-stage-chip')).toBeVisible()
+  await expect(card.locator('.task-card-section-badge').filter({ hasText: '流水线完成' })).toBeVisible()
 
+  await collapseCardSections(page)
   const collapsed = await measureCardGeometry(page)
-  const heads = card.locator('.task-card-section-head')
-  await heads.first().click()
-  await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
-  await expect(page.getByText('流水线完成').first()).toBeVisible()
-  await expect(page.getByLabel('记进展')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '记进展' })).toBeVisible()
+  await openCardSection(page, 'steps')
+  await expect(card.locator('.task-card-section[data-section-id="steps"] .card-step-row').first()).toBeVisible()
+  await expect(card.locator('.task-card-section[data-section-id="steps"] .card-add-form')).toBeVisible()
   await expect(card).toHaveClass(/is-expanded/)
   const firstExpanded = await measureCardGeometry(page)
   await attachMeasurements(testInfo, 'grow-on-expand', { collapsed, firstExpanded })
@@ -724,11 +724,12 @@ test('keeps real card content read-first and grows to readable width before view
   if (firstAtViewportCap) expect(firstExpanded.cardScrollHeight).toBeGreaterThan(firstExpanded.cardClientHeight)
   else expect(firstExpanded.cardScrollHeight).toBeLessThanOrEqual(firstExpanded.cardClientHeight + 2)
 
-  for (const index of [1, 2, 3]) await heads.nth(index).click()
-  await page.getByRole('button', { name: '记进展' }).click()
+  await openCardSection(page, 'dynamics')
+  await openCardSection(page, 'acceptance')
   await expect(page.getByLabel('记进展')).toBeVisible()
-  await page.getByRole('button', { name: '调整顺序' }).click()
-  await expect(page.locator('.card-step-reorder-row').first()).toBeVisible()
+  await expect(page.locator('.card-section-edit-toggle')).toHaveCount(0)
+  await expect(page.locator('.card-step-grip').first()).toBeVisible()
+  await expect(page.locator('.card-accept-bar')).toBeVisible()
   const readability = await measureExpandedReadability(page)
   await attachMeasurements(testInfo, 'expanded-card-readability', readability)
   expect(readability.factFontSize).toBeGreaterThanOrEqual(13)
@@ -736,8 +737,8 @@ test('keeps real card content read-first and grows to readable width before view
   expect(readability.factLineHeight).toBeLessThanOrEqual(1.65)
   expect(readability.factRowGap).toBeGreaterThanOrEqual(8)
   expect(readability.stepRowWidth).toBeGreaterThanOrEqual(readability.cardWidth - 44)
-  expect(readability.actionsAtRight).toBe(true)
-  expect(readability.composerWidth).toBeGreaterThanOrEqual(readability.cardWidth - 4)
+  expect(readability.gripAtLeft).toBe(true)
+  expect(readability.composerWidth).toBeGreaterThanOrEqual(readability.cardWidth - 44)
 
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
   expect(axe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
@@ -764,15 +765,18 @@ test('keeps real card content read-first and grows to readable width before view
   expect(pageErrors).toEqual([])
 })
 
-test('keeps the card collapsed at rest and reveals legacy panels only through ⋯', async ({ page }) => {
+test('auto-expands exactly one section at rest and reveals legacy panels only through ⋯', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
 
   await expect(page.locator('.task-card-hero')).toBeVisible()
-  await expect(page.locator('.task-card-actions button')).toHaveCount(2)
+  await expect(page.locator('.task-card-actions')).toHaveCount(0)
+  await expect(page.locator('.task-card-meta .task-card-more')).toHaveCount(1)
   await expect(page.locator('.task-card-relations')).toContainText('关系见左侧图')
   await expect(page.locator('.task-card-section-head')).toHaveCount(4)
+  await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(1)
+  await expect(page.locator('.task-card-section[data-section-id="steps"]')).toHaveAttribute('data-section-id', 'steps')
   for (const selector of ['.inspector-overview', '.inspector-relations', '.inspector-more-menu', '.inspector-lifecycle']) {
     await expect(page.locator(selector)).toHaveCount(0)
   }
@@ -965,11 +969,9 @@ test('records inline progress with and without a link through the real command p
   const commands = await captureCardCommands(page, populatedExecutionSnapshot)
   const stageId = populatedExecutionSnapshot.tasks.find((task) => task.id === 'layout-task-1')!.stageId
 
-  await page.locator('.task-card-section-head').first().click()
-  await expect(page.getByRole('heading', { name: '真实进展与验收' })).toBeVisible()
-  await expect(page.getByLabel('记进展')).toHaveCount(0)
-  await page.getByRole('button', { name: '记进展' }).click()
+  await openCardSection(page, 'dynamics')
   await expect(page.getByLabel('记进展')).toBeVisible()
+  await expect(page.locator('.card-section-edit-toggle')).toHaveCount(0)
   await page.getByLabel('记进展').fill('浏览器内联进展')
   await page.getByRole('button', { name: '提交进展' }).click()
   await expect.poll(() => commands.length).toBe(1)
@@ -1000,10 +1002,9 @@ test('saves and clears an external wait inline through the real command path', a
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
   const commands = await captureCardCommands(page, populatedExecutionSnapshot)
 
-  await page.locator('.task-card-section-head').nth(1).click()
-  await expect(page.getByLabel('等待谁（人名）')).toHaveCount(0)
-  await page.getByRole('button', { name: '设置等待' }).click()
+  await openCardSection(page, 'waiting')
   await expect(page.getByLabel('等待谁（人名）')).toBeVisible()
+  await expect(page.locator('.card-section-edit-toggle')).toHaveCount(0)
   await page.getByLabel('等待谁（人名）').fill('王检视')
   await page.getByLabel('跟进日期').fill('2026-12-05')
   await page.getByRole('button', { name: '保存等待' }).click()
@@ -1070,6 +1071,7 @@ test('manages relations from the ⋯ panel and keeps related links out of upstre
 test('drags the hero with a real mouse and clamps the card inside every viewport edge', async ({ page }) => {
   await startWithoutCardPosition(page)
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  await collapseCardSections(page)
   const card = page.locator('.task-card')
   const before = await cardBounds(page)
   expect(before.inlineLeft).toBe('')
@@ -1110,8 +1112,11 @@ test('drags the hero with a real mouse and clamps the card inside every viewport
 test('restores a dragged position after reload and resets it from ⋯ to the default inset', async ({ page }, testInfo) => {
   await startWithoutCardPosition(page)
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  await collapseCardSections(page)
   const before = await cardBounds(page)
-  await dragHero(page, -260, 180)
+  // Keep the restored position inside the viewport cap even while the v2 card
+  // auto-expands one section on mount, so the exact x/y restoration stays pinned.
+  await dragHero(page, -260, -40)
   const moved = await cardBounds(page)
   expect(moved.inlineLeft).not.toBe('')
   expect(moved.x).not.toBe(before.x)
@@ -1120,10 +1125,14 @@ test('restores a dragged position after reload and resets it from ⋯ to the def
 
   await page.reload()
   await expect(page.locator('.task-card')).toBeVisible()
+  await collapseCardSections(page)
   const restored = await cardBounds(page)
   await attachMeasurements(testInfo, 'drag-restore-measurements', { moved, restored })
   expect(restored.x).toBeCloseTo(moved.x, 0)
   expect(restored.y).toBeCloseTo(moved.y, 0)
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('local-workbench.card.pos')!)))
+    .toEqual({ x: Math.round(moved.x), y: Math.round(moved.y) })
+  expect(restored.bottom).toBeLessThanOrEqual(892)
   expect(restored.inlineLeft).not.toBe('')
 
   await openCardMenu(page)
@@ -1147,11 +1156,12 @@ test('restores a dragged position after reload and resets it from ⋯ to the def
 test('re-clamps a dragged card into view when a section expands or the viewport shrinks', async ({ page }) => {
   await startWithoutCardPosition(page)
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  await collapseCardSections(page)
   await dragHero(page, -100, 1000)
   const dragged = await cardBounds(page)
   expect(dragged.bottom).toBeLessThanOrEqual(892)
 
-  await page.locator('.task-card-section-head').first().click()
+  await openCardSection(page, 'steps')
   await expect(page.locator('.task-card')).toHaveClass(/is-expanded/)
   await expect.poll(async () => (await cardBounds(page)).bottom).toBeLessThanOrEqual(892)
   const expanded = await cardBounds(page)
@@ -1182,6 +1192,7 @@ test('keeps drag clicks from closing the card while a later click-away still des
     }
   })
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  await collapseCardSections(page)
   const readState = () => page.evaluate(() => ({
     url: location.href,
     historyLength: history.length,
@@ -1207,6 +1218,7 @@ test('keeps drag clicks from closing the card while a later click-away still des
 test('stays axe-clean with the focusable drag grip in the expanded card', async ({ page }) => {
   await startWithoutCardPosition(page)
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  await collapseCardSections(page)
   const grip = page.getByRole('button', { name: '拖动卡片' })
   await expect(grip).toBeVisible()
   await grip.focus()
@@ -1217,7 +1229,7 @@ test('stays axe-clean with the focusable drag grip in the expanded card', async 
   expect(after.x).toBeLessThan(before.x)
   expect(await page.evaluate(() => localStorage.getItem('local-workbench.card.pos'))).not.toBeNull()
 
-  await page.locator('.task-card-section-head').first().click()
+  await openCardSection(page, 'steps')
   await expect(page.locator('.task-card')).toHaveClass(/is-expanded/)
   await openCardMenu(page)
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -1257,6 +1269,7 @@ test('keeps the mobile sheet inert to dragging and ignores a saved card position
 test('re-clamps again when a second section grows the dragged card', async ({ page }) => {
   await startWithoutCardPosition(page)
   await openWorkspace(page, 1440, 1400, '/?selected=layout-goal&inspector=1')
+  await collapseCardSections(page)
   await dragHero(page, -100, 1000)
   const dragged = await cardBounds(page)
   expect(dragged.bottom).toBeLessThanOrEqual(1392)
@@ -1266,19 +1279,23 @@ test('re-clamps again when a second section grows the dragged card', async ({ pa
   await expect(page.locator('.task-card')).toHaveClass(/is-expanded/)
   await expect.poll(async () => (await cardBounds(page)).bottom).toBeLessThanOrEqual(1392)
   const first = await cardBounds(page)
+  const firstScroll = await page.locator('.task-card').evaluate((element) => element.scrollHeight)
 
   await heads.nth(1).click()
   await expect(heads.nth(1)).toHaveAttribute('aria-expanded', 'true')
   await expect.poll(async () => (await cardBounds(page)).bottom).toBeLessThanOrEqual(1392)
   const second = await cardBounds(page)
-  expect(second.height).toBeGreaterThan(first.height)
-  expect(second.y).toBeLessThan(first.y)
+  const secondScroll = await page.locator('.task-card').evaluate((element) => element.scrollHeight)
+  expect(secondScroll).toBeGreaterThan(firstScroll)
+  expect(second.height).toBeGreaterThanOrEqual(first.height)
+  expect(second.y).toBeLessThanOrEqual(first.y)
   expect(second.bottom).toBeLessThanOrEqual(1392)
 })
 
 test('clears the drag-click guard after pointercancel so a later background click deselects', async ({ page }) => {
   await startWithoutCardPosition(page)
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  await collapseCardSections(page)
   const { endX, endY } = await beginHeroDrag(page, -60, 40)
   const moved = await cardBounds(page)
   expect(moved.inlineLeft).not.toBe('')
@@ -1294,6 +1311,7 @@ test('does not swallow a keyboard-activated background control after a cancelled
   await startWithoutCardPosition(page)
   await page.addInitScript(() => { Object.assign(window, { keyboardBackgroundActivated: false }) })
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  await collapseCardSections(page)
   const { endX, endY } = await beginHeroDrag(page, -60, 40)
   const moved = await cardBounds(page)
   expect(moved.inlineLeft).not.toBe('')
@@ -1318,6 +1336,7 @@ test('does not swallow a keyboard-activated background control after a cancelled
 test('drags from the visible grip while other hero buttons stay inert', async ({ page }) => {
   await startWithoutCardPosition(page)
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  await collapseCardSections(page)
   await dragElement(page, '.task-card-more', -60, 40)
   expect((await cardBounds(page)).inlineLeft).toBe('')
 
@@ -1337,6 +1356,58 @@ test('gives the desktop hero touch-action none and leaves the mobile sheet scrol
   await expect(page.getByRole('dialog', { name: /任务检查器/ })).toBeVisible()
   const mobile = await page.locator('.task-card-hero').evaluate((element) => getComputedStyle(element).touchAction)
   expect(mobile).toBe('auto')
+})
+
+test('advances from the stage chip and keeps the hero description black and one-line', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+
+  const description = page.locator('.task-card-desc')
+  await expect(description).toBeVisible()
+  expect(await description.evaluate((element) => getComputedStyle(element).color)).toBe('rgb(31, 41, 55)')
+  expect(await description.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe('nowrap')
+  expect(await description.evaluate((element) => getComputedStyle(element).textOverflow)).toBe('ellipsis')
+  await expect(page.locator('.task-card-hero .task-card-next')).toHaveCount(0)
+  await expect(page.locator('.task-card-actions')).toHaveCount(0)
+  await expect(page.locator('.task-card-desc-add')).toHaveCount(0)
+
+  // ready → 步骤 auto-expands; the first unfinished step is the only highlighted row.
+  await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(1)
+  await expect(page.locator('.task-card-section[data-section-id="steps"] .task-card-section-head'))
+    .toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('.card-step-row.is-blocker')).toHaveAttribute('data-highlight', 'ready')
+  await expect(page.locator('.is-blocker')).toHaveCount(1)
+
+  await advanceStageFromChip(page)
+  await expect(page.getByLabel('推进至阶段')).toBeVisible()
+  await page.getByRole('button', { name: '取消操作', exact: true }).click()
+  await expect(page.locator('.task-card-stage-chip')).toBeVisible()
+  expect(pageErrors).toEqual([])
+})
+
+test('pins single relative time, hidden empty description and an inline empty-wait add row', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+
+  await expect(page.locator('.task-card-desc')).toHaveCount(0)
+  await expect(page.locator('.task-card-section[data-section-id="waiting"] .task-card-section-badge'))
+    .toHaveText('＋ 添加')
+  await openCardSection(page, 'waiting')
+  await expect(page.getByLabel('等待谁（人名）')).toBeVisible()
+  await expect(page.getByLabel('跟进日期')).toBeVisible()
+  await expect(page.locator('.card-section-edit-toggle')).toHaveCount(0)
+
+  await openCardSection(page, 'dynamics')
+  const timeCounts = await page.evaluate(() => Array.from(document.querySelectorAll('.card-dyn-row'))
+    .map((row) => row.querySelectorAll('time').length))
+  expect(timeCounts.length).toBeGreaterThan(0)
+  expect(timeCounts.every((count) => count === 1)).toBe(true)
+  const exactTimes = await page.locator('.card-dyn-time').evaluateAll((times) => times.map((time) => time.getAttribute('title')))
+  expect(exactTimes.every((value) => value && /^\d{4}-\d{2}-\d{2}T/.test(value))).toBe(true)
+  await expect(page.locator('.task-card-section[data-section-id="dynamics"]')).not.toContainText('2026-11-19T08:00:00.000Z')
+  expect(pageErrors).toEqual([])
 })
 
 test('routes guided creation success through the dirty-draft selection guard once', async ({ page }) => {

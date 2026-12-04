@@ -247,14 +247,15 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect(lifecycleCard).toBeVisible()
 
     await openLeaf(page, lifecycleTitle)
-    await inspector(page, lifecycleTitle).getByRole('button', { name: '推进阶段', exact: true }).click()
+    await page.locator('.task-card-stage-chip').click()
     await page.getByLabel('推进至阶段').selectOption('acceptance')
     await submitCommand(page, intendedBrowserCommands, () => page.getByRole('button', { name: '确认推进', exact: true }).click())
     await expect(page.getByText('任务阶段已推进。')).toBeVisible()
     await inspector(page, lifecycleTitle).getByRole('button', { name: '取消操作', exact: true }).click()
-    await expect(inspector(page, lifecycleTitle).getByRole('button', { name: '完成', exact: true })).toBeVisible()
+    await openCardMenu(page)
+    await expect(inspector(page, lifecycleTitle).getByRole('button', { name: '完成任务', exact: true })).toBeVisible()
     await submitCommand(page, intendedBrowserCommands, async () => {
-      await inspector(page, lifecycleTitle).getByRole('button', { name: '完成', exact: true }).click()
+      await openCardAction(page, '完成任务')
       await inspector(page, lifecycleTitle).getByRole('button', { name: '确认完成任务', exact: true }).click()
     })
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('done')

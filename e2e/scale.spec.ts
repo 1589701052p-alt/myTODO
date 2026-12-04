@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { revealWorkspaceList } from './fixtures'
+import { openCardSection, revealWorkspaceList } from './fixtures'
 import { applyTaskFilter } from '../src/web/workspace/filter-tasks'
 import { buildAgenda } from '../src/shared/agenda'
 import { DEFAULT_WORKSPACE_VIEW_STATE } from '../src/web/workspace/types'
@@ -441,8 +441,12 @@ test('keeps concise-row facts readable and waiting/audit facts in the inspector'
   await expect(waitingFact).toContainText('开始于 2026-11-18')
   await expect(waitingFact).toContainText('下次跟进：2026-11-20')
   await expect(waitingFact).toContainText('等待真实评审意见')
-  await expect(page.locator('.inspector-latest-evidence')).toContainText('观察时间：')
-  await expect(page.locator('.inspector-progress-line').first()).toContainText('执行清单：')
+  await openCardSection(page, 'dynamics')
+  await page.getByRole('button', { name: '显示精确时间' }).click()
+  await expect(page.locator('.task-card-section[data-section-id="dynamics"] .card-dyn-time').first())
+    .toHaveAttribute('title', /^\d{4}-\d{2}-\d{2}T/)
+  await openCardSection(page, 'acceptance')
+  await expect(page.locator('.card-accept-progress').first()).toContainText('验收')
   await attach(testInfo, 'workspace-waiting-facts', {
     row: rowBounds,
     nextAction: await nextAction.getAttribute('title'),

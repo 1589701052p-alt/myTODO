@@ -179,14 +179,14 @@ for (const scenario of [
       rows: await measureRows(page),
       next: await measureCell(row, '.concise-next-action'),
       due: await measureCell(row, '.concise-due'),
-      evidence: await page.locator('.inspector-progress').textContent(),
+      evidence: await page.locator('.task-card-section[data-section-id="dynamics"]').textContent(),
     }
     await attach(testInfo, `concise-${scenario.slug}-geometry`, measurements)
     await page.screenshot({ path: testInfo.outputPath(`concise-${scenario.slug}-1440x900.png`) })
 
     expectText(measurements.next, '下一行动：完成第 1 个接口的自动化验收')
     expectText(measurements.due, '硬截止：2999-12-31')
-    expect(measurements.evidence).toContain('最近进展记录：CI #800')
+    expect(measurements.evidence).toContain('来源：CI #800')
     expect(measurements.evidence).toContain('0 天前')
     expect(measurements.rows.fullyVisibleRows).toBeGreaterThanOrEqual(8)
     expect(measurements.rows.minimumRowHeight).toBeGreaterThanOrEqual(44)
@@ -212,7 +212,7 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
     rows: await measureRows(page),
     next: await measureCell(first, '.concise-next-action'),
     due: await measureCell(first, '.concise-due'),
-    evidence: await page.locator('.inspector-progress').textContent(),
+    evidence: await page.locator('.task-card-section[data-section-id="dynamics"]').textContent(),
   }
   await attach(testInfo, 'concise-scale-geometry', initial)
   await page.screenshot({ path: testInfo.outputPath('scale-concise-1440x900.png') })
@@ -225,7 +225,7 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
   expect.soft(initial.rows.overlaps).toEqual([])
   expectText(initial.next, '下一行动：补充第 13 个接口的自动化验收')
   expectText(initial.due, '计划结束：2026-11-14')
-  expect(initial.evidence).toContain('最近进展记录：CI #5060')
+  expect(initial.evidence).toContain('来源：CI #5060')
   expect(initial.evidence).toContain('0 天前')
 
   await page.goto(`/?q=${encodeURIComponent('规模任务 059')}`)
@@ -233,10 +233,10 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
   const conflict = page.locator('.concise-row[data-task-id="scale-task-059"]')
   await expect(conflict).toBeVisible()
   await openInspectorFromRow(conflict, page)
-  const conflictEvidence = await page.locator('.inspector-progress').textContent()
+  const conflictEvidence = await page.locator('.task-card-section[data-section-id="dynamics"]').textContent()
   await attach(testInfo, 'concise-scale-conflict-evidence', { text: conflictEvidence })
   await page.screenshot({ path: testInfo.outputPath('scale-concise-conflict-1440x900.png') })
-  expect(conflictEvidence).toContain('最近进展记录：CI #5290')
+  expect(conflictEvidence).toContain('来源：CI #5290')
   expect(conflictEvidence).toContain('需人工核对')
 
   await page.goto(`/?q=${encodeURIComponent('规模任务 011')}`)
@@ -275,14 +275,14 @@ test('keeps concise facts and inspector evidence visible in the docked narrow-de
       rows: await measureRows(page),
       next: await measureCell(row, '.concise-next-action'),
       due: await measureCell(row, '.concise-due'),
-      evidence: await page.locator('.inspector-progress').textContent(),
+      evidence: await page.locator('.task-card-section[data-section-id="dynamics"]').textContent(),
     }
     await attach(testInfo, `concise-docked-${width}-geometry`, measurements)
     await page.screenshot({ path: testInfo.outputPath(`concise-docked-${width}x900.png`) })
 
     expectText(measurements.next, '下一行动：完成第 1 个接口的自动化验收')
     expectText(measurements.due, '硬截止：2999-12-31')
-    expect(measurements.evidence).toContain('最近进展记录：CI #800')
+    expect(measurements.evidence).toContain('来源：CI #800')
     expect(measurements.evidence).toContain('0 天前')
     expect(measurements.rows.minimumRowHeight).toBeGreaterThanOrEqual(44)
     expect(measurements.rows.rootWidth).toBeLessThanOrEqual(width)

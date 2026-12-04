@@ -11,6 +11,7 @@ export interface CardMenuProps {
   relationsOpen: boolean
   onToggleRelations: () => void
   onOpenFullEditor: () => void
+  onShowHistory: () => void
   onSelectAction: (action: WorkspaceAction) => void
   /** Clears the stored drag position and returns the card to its default inset. */
   onResetPosition: () => void
@@ -35,6 +36,7 @@ export function CardMenu({
   relationsOpen,
   onToggleRelations,
   onOpenFullEditor,
+  onShowHistory,
   onSelectAction,
   onResetPosition,
   onRequestDelete,
@@ -80,6 +82,11 @@ export function CardMenu({
           data-inspector-action="details"
           onClick={onOpenFullEditor}
         >打开完整编辑器</button>
+        <button
+          type="button"
+          className="card-menu-item"
+          onClick={onShowHistory}
+        >查看完整修改历史</button>
       </div>
       <div className="card-menu-group" role="group" aria-label="生命周期">
         <span className="card-menu-label" aria-hidden="true">生命周期</span>

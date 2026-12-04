@@ -18,6 +18,27 @@ export async function openCardMenu(page: Page): Promise<void> {
   await expect(more).toHaveAttribute('aria-expanded', 'true')
 }
 
+/** The v2 card auto-expands its most relevant section: collapse all four for a stable geometry baseline. */
+export async function collapseCardSections(page: Page): Promise<void> {
+  for (let index = 0; index < 4; index += 1) {
+    const open = page.locator('.task-card-section-head[aria-expanded="true"]').first()
+    if (await open.count() === 0) return
+    await open.click()
+  }
+}
+
+/** Opens one of the four always-inline sections by its stable data-section-id. */
+export async function openCardSection(page: Page, id: string): Promise<void> {
+  const head = page.locator(`.task-card-section[data-section-id="${id}"] .task-card-section-head`)
+  if (await head.getAttribute('aria-expanded') !== 'true') await head.click()
+  await expect(head).toHaveAttribute('aria-expanded', 'true')
+}
+
+/** Stage advance is the 「阶段：xx ▾」 chip; it opens the existing stage quick action. */
+export async function advanceStageFromChip(page: Page): Promise<void> {
+  await page.locator('.task-card-stage-chip').click()
+}
+
 export async function openCardAction(page: Page, name: string): Promise<void> {
   const button = page.getByRole('button', { name, exact: true })
   // Deep-linked forms auto-open the ⋯ menu; tolerate the React effect landing one frame later.

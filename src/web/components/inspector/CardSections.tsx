@@ -1,12 +1,17 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  createContext, useCallback, useContext, useEffect, useId, useRef, useState,
+  type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
+} from 'react'
 import type { Operation } from '../../../shared/commands'
-import { getAvailability } from '../../../shared/availability'
+import { getAvailability, type Availability } from '../../../shared/availability'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../../../shared/model'
 import type { ProgressSummary } from '../../../shared/progress-summary'
-import { formatAvailabilityReasons, formatLatestEvidence, formatTaskStage } from '../../view-models/task-display'
+import { formatAvailabilityReasons, formatEvidenceAge, formatTaskStage, formatTaskTitle } from '../../view-models/task-display'
 import { orderedSteps } from '../../view-models/next-action'
-import { GoalChildren, StepReorderComposer } from './GoalChildren'
+import { buildAppendGuidedStepsOperations, buildSequenceReorderOperations } from '../create/create-operations'
+import type { GuidedCreateInput } from '../create/create-operations'
 import {
+  buildCriterionToggleOperation,
   buildEvidenceOperation,
   buildProgressOperation,
   buildTaskEditOperations,
@@ -23,27 +28,57 @@ export interface CardSectionsProps {
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
   submitting: boolean
   onSelectTask: (taskId: string) => void
-  onShowHistory: () => void
-  /** Aggregate dirty state of the inline forms; the card's close guard owns the confirm. */
+  /** Aggregate dirty state of the always-inline forms; the card's close guard owns the confirm. */
   onDirtyChange?: (dirty: boolean) => void
-  /** Reports whether any read-first section is expanded so the card can widen. */
+  /** Reports whether any section is expanded so the card can widen. */
   onExpandedChange?: (expanded: boolean) => void
   /** Incremented by the card after a confirmed discard so inline drafts are dropped. */
   resetKey?: number
 }
 
-interface InlineFormProps {
-  task: Task
-  submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
-  submitting: boolean
-  onDirtyChange: (dirty: boolean) => void
-  hidden?: boolean
+const SECTION_IDS = ['steps', 'waiting', 'acceptance', 'dynamics'] as const
+type SectionId = (typeof SECTION_IDS)[number]
+
+/** Every inline form reports its own draft so the card's one-confirm broker sees the union. */
+type DirtyReporter = (id: string, dirty: boolean) => void
+const ComposerContext = createContext<DirtyReporter>(() => {})
+
+function useComposerDirty(id: string, dirty: boolean): void {
+  const report = useContext(ComposerContext)
+  useEffect(() => {
+    report(id, dirty)
+    return () => report(id, false)
+  }, [id, dirty, report])
 }
 
-const progressKindLabels: Record<ProgressEntry['kind'], string> = {
-  'human-report': '人工汇报',
-  'ai-note': 'AI 记录',
-  'external-evidence': '外部进展',
+interface CardComposerProps {
+  id: string
+  dirty: boolean
+  className?: string
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void
+  children: ReactNode
+}
+
+/** A mounted-but-hidden-on-collapse form; Ctrl+S targets the dirty ones by data-composer-dirty. */
+function CardComposer({ id, dirty, className = '', onSubmit, children }: CardComposerProps) {
+  useComposerDirty(id, dirty)
+  return (
+    <form
+      className={`card-composer ${className}`.trim()}
+      noValidate
+      data-composer-dirty={dirty || undefined}
+      onSubmit={onSubmit}
+      onKeyDown={(event) => {
+        // jsdom has no implicit form submission; a single-line input commits on Enter.
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+        if (!(event.target instanceof HTMLInputElement)) return
+        event.preventDefault()
+        const form = event.currentTarget
+        if (typeof form.requestSubmit === 'function') form.requestSubmit()
+        else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      }}
+    >{children}</form>
+  )
 }
 
 function orderedEntries(entries: ProgressEntry[]): ProgressEntry[] {
@@ -53,101 +88,180 @@ function orderedEntries(entries: ProgressEntry[]): ProgressEntry[] {
     || right.id.localeCompare(left.id))
 }
 
-function progressEntries(entries: ProgressEntry[], latestEvidence: ProgressEntry | null): ProgressEntry[] {
-  const combined = [...entries]
-  if (latestEvidence && !combined.some((entry) => entry.id === latestEvidence.id)) combined.push(latestEvidence)
-  return orderedEntries(combined)
+/** One relative timestamp at a glance; the exact ISO stays in title/datetime and on expand. */
+export function relativeTime(iso: string, now: Date): string {
+  // Reuse the board's existing "N 天前" age formatter: a single, scannable relative time.
+  return formatEvidenceAge(iso, now)
 }
 
-function Fact({ label, value }: { label: string; value: ReactNode }) {
+interface InlineTextEditorProps {
+  id: string
+  value: string
+  label: string
+  inputLabel: string
+  onSubmit: (value: string) => void
+  className?: string
+}
+
+/** Visible text is the edit target: clicking it swaps in place to a single inline input. */
+function InlineTextEditor({ id, value, label, inputLabel, onSubmit, className = '' }: InlineTextEditorProps) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(value)
+  useEffect(() => { if (!editing) setDraft(value) }, [value, editing])
+  const dirty = editing && draft !== value
+
+  const begin = () => { setDraft(value); setEditing(true) }
+  const cancel = () => { setEditing(false); setDraft(value) }
+  const save = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const next = draft.trim()
+    setEditing(false)
+    if (!next || next === value) return
+    onSubmit(next)
+  }
+
+  if (!editing) {
+    return (
+      <button type="button" className={`card-inline-text ${className}`.trim()} aria-label={label} onClick={begin}>
+        {value}
+      </button>
+    )
+  }
   return (
-    <div className="card-fact">
-      <b>{label}</b>
-      <span>{value}</span>
-    </div>
+    <CardComposer id={id} dirty={dirty} className="card-inline-form" onSubmit={save}>
+      <input
+        autoFocus
+        aria-label={inputLabel}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+          if (event.key === 'Escape') { event.preventDefault(); cancel() }
+        }}
+      />
+      <button type="submit" className="visually-hidden">{inputLabel}</button>
+      <button type="button" className="card-inline-cancel" onClick={cancel}>取消</button>
+    </CardComposer>
   )
 }
 
-function ProgressComposer({ task, submitCommand, submitting, onDirtyChange, hidden }: InlineFormProps) {
-  const noteId = useId().replace(/:/g, '')
-  const [note, setNote] = useState('')
-  const [link, setLink] = useState('')
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [pending, setPending] = useState(false)
-  const dirty = note.length > 0 || link.length > 0
+interface SectionBodyProps {
+  task: Task
+  snapshot: WorkspaceSnapshot
+  status: Availability
+  submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
+  submitting: boolean
+  onSelectTask: (taskId: string) => void
+}
 
-  useEffect(() => {
-    onDirtyChange(dirty)
-    return () => onDirtyChange(false)
-  }, [dirty, onDirtyChange])
+function StepsBody({ task, snapshot, status, submitCommand, submitting, onSelectTask }: SectionBodyProps) {
+  const steps = orderedSteps(snapshot, task.id)
+  const [name, setName] = useState('')
+  const dragStepIdRef = useRef<string | null>(null)
+  const firstUnfinishedId = status === 'ready'
+    ? steps.find((step) => step.lifecycle !== 'done')?.id ?? null
+    : null
 
-  const save = async (event: FormEvent<HTMLFormElement>) => {
+  const reorder = (fromId: string | null, toId: string) => {
+    dragStepIdRef.current = null
+    if (!fromId || fromId === toId || submitting) return
+    const ids = steps.map((step) => step.id)
+    const from = ids.indexOf(fromId)
+    const to = ids.indexOf(toId)
+    if (from < 0 || to < 0) return
+    ids.splice(from, 1)
+    ids.splice(to, 0, fromId)
+    void submitCommand(buildSequenceReorderOperations(snapshot, task.id, ids), '调整步骤顺序')
+  }
+
+  const nudge = (index: number, direction: -1 | 1) => {
+    const target = index + direction
+    if (submitting || target < 0 || target >= steps.length) return
+    reorder(steps[index].id, steps[target].id)
+  }
+
+  const add = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    setError('')
-    setNotice('')
-    const summary = note.trim()
-    if (!summary) {
-      setError('进展说明不能为空。')
-      return
+    const title = name.trim()
+    if (!title || submitting) return
+    const input: GuidedCreateInput = {
+      title, notes: '', templateId: task.templateId, steps: [], sequential: true,
+      relations: { parentId: task.id, dependsOnIds: [], successorIds: [], relatedIds: [] },
     }
-    let operation: Operation
-    if (link.trim()) {
-      try {
-        operation = buildEvidenceOperation(task.id, {
-          summary,
-          stageId: task.stageId,
-          moveToStage: false,
-          label: link.trim(),
-          kind: 'other',
-          url: link.trim(),
-          externalId: '',
-          observedAt: localDateTimeInput(new Date()),
-        })
-      } catch {
-        setError('进展记录时间无效，请重试。')
-        return
-      }
-    } else {
-      operation = buildProgressOperation(task.id, {
-        summary, stageId: task.stageId, moveToStage: false,
-      })
-    }
-    setPending(true)
-    const saved = await submitCommand([operation], '记进展')
-    setPending(false)
-    if (!saved) return
-    setNote('')
-    setLink('')
-    setNotice('进展已记录。')
+    const { operations } = buildAppendGuidedStepsOperations(
+      snapshot, task.id, input, () => crypto.randomUUID(),
+    )
+    setName('')
+    void submitCommand(operations, '添加步骤')
   }
 
   return (
-    <form className="card-composer" noValidate hidden={hidden} data-composer-dirty={dirty || undefined} onSubmit={(event) => { void save(event) }}>
-      <label className="card-composer-label" htmlFor={noteId}>记进展</label>
-      <textarea
-        id={noteId}
-        placeholder="做了什么、结果如何…"
-        disabled={pending || submitting}
-        value={note}
-        onChange={(event) => { setNote(event.target.value); setError(''); setNotice('') }}
-      />
-      <input
-        type="url"
-        aria-label="进展链接（可选）"
-        placeholder="链接（可选）：CI / MR / 截图"
-        disabled={pending || submitting}
-        value={link}
-        onChange={(event) => { setLink(event.target.value); setError(''); setNotice('') }}
-      />
-      {error && <p className="field-error" role="alert">{error}</p>}
-      {notice && <p className="inspector-notice" role="status">{notice}</p>}
-      <div className="card-composer-actions">
-        <button type="submit" className="primary-button" disabled={pending || submitting}>
-          {pending ? '正在提交…' : '提交进展'}
-        </button>
-      </div>
-    </form>
+    <>
+      {steps.length > 0 && (
+        <ol className="card-steps-list" aria-label="步骤顺序">
+          {steps.map((step, index) => {
+            const hot = firstUnfinishedId === step.id
+            return (
+              <li
+                key={step.id}
+                data-step-id={step.id}
+                data-highlight={hot ? 'ready' : undefined}
+                className={`card-step-row${hot ? ' is-blocker' : ''}`}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => { event.preventDefault(); reorder(dragStepIdRef.current, step.id) }}
+              >
+                <button
+                  type="button"
+                  draggable
+                  className="card-step-grip"
+                  aria-label={`拖动排序：${formatTaskTitle(step)}`}
+                  title="按住拖动排序，聚焦后可用 ↑↓ 微调"
+                  disabled={submitting}
+                  onDragStart={() => { dragStepIdRef.current = step.id }}
+                  onDragEnd={() => { dragStepIdRef.current = null }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'ArrowUp') { event.preventDefault(); nudge(index, -1) }
+                    if (event.key === 'ArrowDown') { event.preventDefault(); nudge(index, 1) }
+                  }}
+                >⋮⋮</button>
+                <button
+                  type="button"
+                  className="card-step-mark"
+                  aria-label={`打开步骤：${formatTaskTitle(step)}`}
+                  title={`打开步骤：${formatTaskTitle(step)}`}
+                  onClick={() => onSelectTask(step.id)}
+                >{step.lifecycle === 'done' ? '✓' : '○'}</button>
+                <InlineTextEditor
+                  id={`step-name-${step.id}`}
+                  value={formatTaskTitle(step)}
+                  label={`编辑步骤：${formatTaskTitle(step)}`}
+                  inputLabel="步骤名称"
+                  className="card-step-name"
+                  onSubmit={(next) => {
+                    void submitCommand([{ type: 'task.update', taskId: step.id, patch: { title: next } }], '编辑步骤')
+                  }}
+                />
+                <time className="card-row-when" dateTime={step.updatedAt} title={step.updatedAt}>
+                  {relativeTime(step.updatedAt, new Date())}
+                </time>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+      {steps.length > 0 && steps.every((step) => step.lifecycle === 'done') && (
+        <p className="card-steps-awaiting">所有步骤已完成，待确认完成</p>
+      )}
+      <CardComposer id="add-step" dirty={name.trim().length > 0} className="card-add-form" onSubmit={add}>
+        <input
+          aria-label="添加步骤"
+          placeholder="＋ 添加步骤（回车）"
+          disabled={submitting}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <button type="submit" className="secondary-button" disabled={submitting || !name.trim()}>添加步骤</button>
+      </CardComposer>
+    </>
   )
 }
 
@@ -158,7 +272,7 @@ function waitingBaseline(task: Task): { person: string; followUp: string } {
   }
 }
 
-function WaitingEditor({ task, submitCommand, submitting, onDirtyChange, hidden }: InlineFormProps) {
+function WaitingBody({ task, snapshot, status, submitCommand, submitting }: SectionBodyProps) {
   const initial = waitingBaseline(task)
   const externalIdentity = JSON.stringify(task.waitingFor)
   const lastExternalIdentityRef = useRef(externalIdentity)
@@ -166,11 +280,12 @@ function WaitingEditor({ task, submitCommand, submitting, onDirtyChange, hidden 
   const [person, setPerson] = useState(initial.person)
   const [followUp, setFollowUp] = useState(initial.followUp)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
+  const personRef = useRef<HTMLInputElement | null>(null)
   const dirty = person !== baseline.person || followUp !== baseline.followUp
+  const reasons = formatAvailabilityReasons(snapshot, task.id)
 
-  // A clean composer always follows the latest task snapshot; a dirty draft keeps the user's edits.
+  // A clean form always follows the latest task snapshot; a dirty draft keeps the user's edits.
   useEffect(() => {
     if (dirty || lastExternalIdentityRef.current === externalIdentity) return
     lastExternalIdentityRef.current = externalIdentity
@@ -179,13 +294,7 @@ function WaitingEditor({ task, submitCommand, submitting, onDirtyChange, hidden 
     setPerson(next.person)
     setFollowUp(next.followUp)
     setError('')
-    setNotice('')
   }, [dirty, externalIdentity, task])
-
-  useEffect(() => {
-    onDirtyChange(dirty)
-    return () => onDirtyChange(false)
-  }, [dirty, onDirtyChange])
 
   const submit = async (operations: Operation[], next: { person: string; followUp: string }) => {
     setPending(true)
@@ -197,13 +306,11 @@ function WaitingEditor({ task, submitCommand, submitting, onDirtyChange, hidden 
     setBaseline(next)
     lastExternalIdentityRef.current = externalIdentity
     setError('')
-    setNotice(next.person ? '等待与跟进已更新。' : '等待已解除。')
   }
 
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setError('')
-    setNotice('')
     if (!person.trim()) {
       setError('等待对象不能为空，请填写等待对象或解除等待。')
       return
@@ -214,173 +321,246 @@ function WaitingEditor({ task, submitCommand, submitting, onDirtyChange, hidden 
     draft.waitingNextFollowUp = followUp
     draft.waitingNote = task.waitingFor?.note ?? ''
     const operations = buildTaskEditOperations(task, draft, task.criteria, task.checklist, ['waitingFor'])
-    if (operations.length === 0) {
-      setNotice('没有需要保存的修改')
-      return
-    }
+    if (operations.length === 0) return
     void submit(operations, { person, followUp })
   }
 
   const clear = () => {
     if (pending || submitting) return
     setError('')
-    setNotice('')
-    void submit(
-      [{ type: 'task.update', taskId: task.id, patch: { waitingFor: null } }],
-      { person: '', followUp: '' },
-    )
+    void submit([{ type: 'task.update', taskId: task.id, patch: { waitingFor: null } }], { person: '', followUp: '' })
+  }
+
+  const highlight = status === 'waiting' ? 'waiting' : status === 'blocked' ? 'blocked' : null
+  const waiting = task.waitingFor
+  const blockerText = waiting?.person ?? reasons[0] ?? ''
+  const hasBlocker = Boolean(waiting) || reasons.length > 0 || status === 'blocked'
+
+  return (
+    <>
+      {hasBlocker && (
+        <div
+          className={`card-wait-row${highlight ? ' is-blocker' : ''}`}
+          data-highlight={highlight ?? undefined}
+        >
+          <span className="card-wait-label">卡在：</span>
+          {waiting ? (
+            <button
+              type="button"
+              className="card-inline-text"
+              aria-label={`编辑等待：${waiting.person}`}
+              onClick={() => personRef.current?.focus()}
+            >{waiting.person}</button>
+          ) : <span className="card-inline-text card-inline-static">{blockerText}</span>}
+          {waiting?.nextFollowUp && (
+            <time className="card-row-when" dateTime={waiting.nextFollowUp} title={waiting.nextFollowUp}>
+              {waiting.nextFollowUp}
+            </time>
+          )}
+        </div>
+      )}
+      <CardComposer id="waiting" dirty={dirty} onSubmit={save}>
+        <div className="card-composer-row">
+          <input
+            ref={personRef}
+            aria-label="等待谁（人名）"
+            placeholder="＋ 等待谁 / 前置任务（回车添加）"
+            disabled={pending || submitting}
+            value={person}
+            onChange={(event) => { setPerson(event.target.value); setError('') }}
+          />
+          <input
+            type="date"
+            aria-label="跟进日期"
+            placeholder="跟进日期"
+            disabled={pending || submitting}
+            value={followUp}
+            onChange={(event) => { setFollowUp(event.target.value); setError('') }}
+          />
+        </div>
+        {error && <p className="field-error" role="alert">{error}</p>}
+        <div className="card-composer-actions">
+          <button type="submit" className="primary-button" disabled={pending || submitting}>保存等待</button>
+          {waiting || person.trim() ? (
+            <button type="button" className="secondary-button" disabled={pending || submitting} onClick={clear}>解除等待</button>
+          ) : null}
+        </div>
+      </CardComposer>
+    </>
+  )
+}
+
+function AcceptanceBody({ task, submitCommand, submitting }: SectionBodyProps) {
+  const [name, setName] = useState('')
+  const satisfied = task.criteria.filter((criterion) => criterion.satisfied).length
+  const total = task.criteria.length
+  const percent = total > 0 ? Math.round((satisfied / total) * 100) : 0
+
+  const toggle = (criterionId: string, next: boolean) => {
+    if (submitting) return
+    void submitCommand([buildCriterionToggleOperation(task.id, criterionId, next)], '更新验收条件')
+  }
+
+  const add = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const text = name.trim()
+    if (!text || submitting) return
+    setName('')
+    void submitCommand([{
+      type: 'criterion.upsert', taskId: task.id,
+      criterion: { id: crypto.randomUUID(), text, required: true },
+    }], '添加验收条件')
   }
 
   return (
-    <form className="card-composer" noValidate hidden={hidden} data-composer-dirty={dirty || undefined} onSubmit={save}>
-      <div className="card-composer-row">
-        <input
-          aria-label="等待谁（人名）"
-          placeholder="等待谁（人名）"
-          disabled={pending || submitting}
-          value={person}
-          onChange={(event) => { setPerson(event.target.value); setError(''); setNotice('') }}
-        />
-        <input
-          type="date"
-          aria-label="跟进日期"
-          placeholder="下次跟进日期"
-          disabled={pending || submitting}
-          value={followUp}
-          onChange={(event) => { setFollowUp(event.target.value); setError(''); setNotice('') }}
-        />
+    <>
+      <p className="card-accept-progress">验收 {satisfied}/{total} 满足</p>
+      <div className="card-accept-bar" aria-hidden="true" data-value={percent}>
+        <i style={{ width: `${percent}%` }} />
       </div>
-      {error && <p className="field-error" role="alert">{error}</p>}
-      {notice && <p className="inspector-notice" role="status">{notice}</p>}
-      <div className="card-composer-actions">
-        <button type="submit" className="primary-button" disabled={pending || submitting}>保存等待</button>
-        <button type="button" className="secondary-button" disabled={pending || submitting} onClick={clear}>解除等待</button>
-      </div>
-    </form>
-  )
-}
-
-function ProgressFacts({
-  task,
-  summary,
-  entries,
-  headingId,
-}: {
-  task: Task
-  summary: ProgressSummary
-  entries: ProgressEntry[]
-  headingId: string
-}) {
-  const records = progressEntries(entries, summary.latestEvidence)
-  const evidence = summary.latestEvidence ?? records.find((record) => record.kind === 'external-evidence') ?? null
-  const checklistDone = task.checklist.filter((item) => item.done).length
-  const criteriaSatisfied = task.criteria.filter((criterion) => criterion.satisfied).length
-  const hasFacts = records.length > 0 || task.checklist.length > 0 || task.criteria.length > 0
-
-  return (
-    <section className="inspector-section card-facts inspector-progress" aria-labelledby={headingId}>
-      <h3 id={headingId}>真实进展与验收</h3>
-      {hasFacts ? (
-        <>
-          {evidence && (
-            <p className="card-fact-line inspector-latest-evidence">
-              {formatLatestEvidence(evidence, new Date())}
-            </p>
-          )}
-          {records.length > 0 && (
-            <ol className="card-fact-list">
-              {records.map((record) => (
-                <li className="card-fact-entry" key={record.id}>
-                  <strong>{progressKindLabels[record.kind]}</strong>
-                  <span>{record.summary}</span>
-                  {record.externalRef?.label.trim() && <span>来源：{record.externalRef.label}</span>}
-                  <time dateTime={record.observedAt}>观察时间：{record.observedAt}</time>
-                  {record.conflict && <span className="inspector-conflict">进展记录存在冲突，需人工核对</span>}
-                </li>
-              ))}
-            </ol>
-          )}
-          {task.checklist.length > 0 && (
-            <p className="card-fact-line inspector-progress-line">执行清单：{checklistDone}/{task.checklist.length} 已完成</p>
-          )}
-          {task.criteria.length > 0 && (
-            <p className="card-fact-line inspector-progress-line">完成条件：{criteriaSatisfied}/{task.criteria.length} 已满足</p>
-          )}
-        </>
-      ) : <p className="card-empty">当前没有可阅读的进展记录。</p>}
-    </section>
-  )
-}
-
-function WaitingFacts({ snapshot, task, headingId }: { snapshot: WorkspaceSnapshot; task: Task; headingId: string }) {
-  const reasons = formatAvailabilityReasons(snapshot, task.id)
-  const waiting = task.waitingFor
-  const blocked = getAvailability(snapshot, task.id).status === 'blocked'
-  const hasFacts = blocked || reasons.length > 0 || waiting !== null || task.blockedPeople.length > 0
-
-  return (
-    <section className="inspector-section card-facts" aria-labelledby={headingId}>
-      <h3 id={headingId}>等待与阻塞事实</h3>
-      {hasFacts ? (
-        <div className="card-fact-grid">
-          {blocked && <Fact label="当前状态" value="被未完成的前置任务阻塞" />}
-          {waiting && <Fact label="等待对象" value={`${waiting.person} · 开始于 ${waiting.since}`} />}
-          {waiting?.nextFollowUp && <Fact label="下次跟进" value={waiting.nextFollowUp} />}
-          {waiting?.note && <Fact label="说明" value={waiting.note} />}
-          {reasons.map((reason) => <Fact label="事实" value={reason} key={reason} />)}
-          {task.blockedPeople.length > 0 && (
-            <p className="card-fact-line">受阻的人或工作：{task.blockedPeople.join('、')}</p>
-          )}
-        </div>
-      ) : <p className="card-empty">当前没有等待或阻塞事实。</p>}
-    </section>
-  )
-}
-
-function ActivityFacts({
-  task,
-  entries,
-  onShowHistory,
-  headingId,
-}: {
-  task: Task
-  entries: ProgressEntry[]
-  onShowHistory: () => void
-  headingId: string
-}) {
-  const ordered = orderedEntries(entries)
-  return (
-    <section className="inspector-section card-facts inspector-activity" aria-labelledby={headingId}>
-      <div className="inspector-section-heading">
-        <h3 id={headingId}>实际任务活动</h3>
-        <button type="button" className="secondary-button" onClick={onShowHistory}>查看完整修改历史</button>
-      </div>
-      {ordered.length > 0 ? (
-        <ol className="card-fact-list inspector-activity-list">
-          {ordered.map((entry) => (
-            <li className="card-fact-entry" key={entry.id}>
-              <strong>{progressKindLabels[entry.kind]}</strong>
-              <span>{entry.summary}</span>
-              {entry.externalRef?.label.trim() && <span>来源：{entry.externalRef.label}</span>}
-              {entry.observedStageId && <span>观察阶段：{formatTaskStage({ ...task, stageId: entry.observedStageId })}</span>}
-              <time dateTime={entry.observedAt}>观察时间：{entry.observedAt}</time>
-              <time dateTime={entry.createdAt}>记录时间：{entry.createdAt}</time>
-              {entry.conflict && <span className="inspector-conflict">进展记录存在冲突，需人工核对</span>}
+      {total > 0 && (
+        <ul className="card-criteria-list" aria-label="验收条件">
+          {task.criteria.map((criterion) => (
+            <li key={criterion.id} className="card-criterion-row" data-criterion-id={criterion.id}>
+              <input
+                type="checkbox"
+                aria-label={`验收条件：${criterion.text}`}
+                checked={criterion.satisfied}
+                disabled={submitting}
+                onChange={() => toggle(criterion.id, !criterion.satisfied)}
+              />
+              <InlineTextEditor
+                id={`criterion-name-${criterion.id}`}
+                value={criterion.text}
+                label={`编辑验收条件：${criterion.text}`}
+                inputLabel="验收条件名称"
+                className="card-criterion-name"
+                onSubmit={(next) => {
+                  void submitCommand([{
+                    type: 'criterion.upsert', taskId: task.id,
+                    criterion: { id: criterion.id, text: next, required: criterion.required },
+                  }], '更新验收条件')
+                }}
+              />
+              {criterion.required && <span className="card-criterion-required">必需</span>}
             </li>
           ))}
-        </ol>
-      ) : <p className="card-empty">当前没有修改记录。</p>}
-    </section>
+        </ul>
+      )}
+      <CardComposer id="add-criterion" dirty={name.trim().length > 0} className="card-add-form" onSubmit={add}>
+        <input
+          aria-label="添加验收条件"
+          placeholder="＋ 添加验收条件（回车）"
+          disabled={submitting}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <button type="submit" className="secondary-button" disabled={submitting || !name.trim()}>添加验收条件</button>
+      </CardComposer>
+    </>
+  )
+}
+
+interface DynamicsBodyProps extends SectionBodyProps {
+  entries: ProgressEntry[]
+}
+
+function DynamicsBody({ task, entries, submitCommand, submitting }: DynamicsBodyProps) {
+  const [note, setNote] = useState('')
+  const [link, setLink] = useState('')
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  const [exact, setExact] = useState(false)
+  const dirty = note.length > 0 || link.length > 0
+  const records = orderedEntries(entries)
+
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+    const summary = note.trim()
+    if (!summary) { setError('进展说明不能为空。'); return }
+    let operation: Operation
+    if (link.trim()) {
+      try {
+        operation = buildEvidenceOperation(task.id, {
+          summary, stageId: task.stageId, moveToStage: false,
+          label: link.trim(), kind: 'other', url: link.trim(), externalId: '',
+          observedAt: localDateTimeInput(new Date()),
+        })
+      } catch { setError('进展记录时间无效，请重试。'); return }
+    } else {
+      operation = buildProgressOperation(task.id, { summary, stageId: task.stageId, moveToStage: false })
+    }
+    setPending(true)
+    const saved = await submitCommand([operation], '记进展')
+    setPending(false)
+    if (!saved) return
+    setNote('')
+    setLink('')
+  }
+
+  return (
+    <>
+      {records.length > 0 ? (
+        <>
+          <button
+            type="button"
+            className="card-dyn-exact-toggle"
+            aria-expanded={exact}
+            onClick={() => setExact((current) => !current)}
+          >{exact ? '隐藏精确时间' : '显示精确时间'}</button>
+          <ol className="card-dyn-list" aria-label="最近动态">
+            {records.map((record) => (
+              <li className="card-dyn-row" key={record.id} data-entry-id={record.id}>
+                <span className="card-dyn-summary">{record.summary}</span>
+                {record.externalRef?.label.trim() && (
+                  <span className="card-dyn-source">来源：{record.externalRef.label}</span>
+                )}
+                {record.conflict && <span className="card-dyn-conflict">进展记录存在冲突，需人工核对</span>}
+                {exact && record.observedStageId && (
+                  <span className="card-dyn-stage">观察阶段：{formatTaskStage({ ...task, stageId: record.observedStageId })}</span>
+                )}
+                <time
+                  className="card-dyn-time"
+                  dateTime={record.observedAt}
+                  title={record.observedAt}
+                >{exact ? record.observedAt : relativeTime(record.observedAt, new Date())}</time>
+                {exact && <span className="card-dyn-exact">记录于 {record.createdAt}</span>}
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : <p className="card-empty">当前没有进展记录。</p>}
+      <CardComposer id="progress" dirty={dirty} className="card-add-form" onSubmit={(event) => { void save(event) }}>
+        <input
+          aria-label="记进展"
+          placeholder="＋ 记一条进展（回车）"
+          disabled={pending || submitting}
+          value={note}
+          onChange={(event) => { setNote(event.target.value); setError('') }}
+        />
+        <input
+          type="url"
+          aria-label="进展链接（可选）"
+          placeholder="链接（可选）：CI / MR / 截图"
+          disabled={pending || submitting}
+          value={link}
+          onChange={(event) => { setLink(event.target.value); setError('') }}
+        />
+        {error && <p className="field-error" role="alert">{error}</p>}
+        <div className="card-composer-actions">
+          <button type="submit" className="primary-button" disabled={pending || submitting}>提交进展</button>
+        </div>
+      </CardComposer>
+    </>
   )
 }
 
 interface CardSection {
-  id: string
+  id: SectionId
   name: string
   badge: string | null
-  facts: ReactNode
-  actionLabel?: string
-  composer?: ReactNode
+  body: ReactNode
 }
 
 export function CardSections({
@@ -391,182 +571,124 @@ export function CardSections({
   submitCommand,
   submitting,
   onSelectTask,
-  onShowHistory,
   onDirtyChange,
   onExpandedChange,
   resetKey = 0,
 }: CardSectionsProps) {
   const baseId = useId().replace(/:/g, '')
-  const [openSections, setOpenSections] = useState<ReadonlySet<string>>(() => new Set())
-  const [composerOpen, setComposerOpen] = useState<Record<string, boolean>>({})
+  const status = getAvailability(snapshot, task.id).status
+  const autoSection: SectionId = status === 'ready' ? 'steps'
+    : status === 'waiting' || status === 'blocked' ? 'waiting'
+      : 'dynamics'
+  const [openSections, setOpenSections] = useState<ReadonlySet<string>>(() => new Set([autoSection]))
+  const manualRef = useRef(false)
   const [dirtyForms, setDirtyForms] = useState<Record<string, boolean>>({})
+
   useEffect(() => {
-    setOpenSections(new Set())
-    setComposerOpen({})
+    manualRef.current = false
+    setOpenSections(new Set([autoSection]))
     setDirtyForms({})
   }, [task.id])
-  useEffect(() => {
-    setComposerOpen({})
-    setDirtyForms({})
-  }, [resetKey])
 
-  const reportProgress = useCallback((dirty: boolean) => setDirtyForms((current) =>
-    current.progress === dirty ? current : { ...current, progress: dirty }), [])
-  const reportWaiting = useCallback((dirty: boolean) => setDirtyForms((current) =>
-    current.waiting === dirty ? current : { ...current, waiting: dirty }), [])
+  // A task that becomes ready/waiting/blocked/closed re-targets the auto-open section
+  // until the user has made a manual choice; manual toggles win afterwards.
+  useEffect(() => {
+    if (manualRef.current) return
+    setOpenSections(new Set([autoSection]))
+  }, [autoSection])
+
+  useEffect(() => { setDirtyForms({}) }, [resetKey])
+
+  const reportDirty = useCallback<DirtyReporter>((id, dirty) => {
+    setDirtyForms((current) => current[id] === dirty ? current : { ...current, [id]: dirty })
+  }, [])
   const sectionsDirty = Object.values(dirtyForms).some(Boolean)
   useEffect(() => onDirtyChange?.(sectionsDirty), [sectionsDirty, onDirtyChange])
   useEffect(() => onExpandedChange?.(openSections.size > 0), [openSections, onExpandedChange])
 
   const steps = orderedSteps(snapshot, task.id)
+  const doneSteps = steps.filter((step) => step.lifecycle === 'done').length
   const criteriaSatisfied = task.criteria.filter((criterion) => criterion.satisfied).length
-  const checklistDone = task.checklist.filter((item) => item.done).length
   const reasons = formatAvailabilityReasons(snapshot, task.id)
-  const latest = progressEntries(entries, summary.latestEvidence)[0] ?? null
-  const progressBadge = latest
-    ? `最近：${latest.summary}`
-    : task.criteria.length > 0
-      ? `${criteriaSatisfied}/${task.criteria.length} 条件`
-      : task.checklist.length > 0
-        ? `${checklistDone}/${task.checklist.length} 清单`
-        : null
-  const waitingBadge = task.waitingFor
-    ? [
-        `等待 ${task.waitingFor.person}`,
-        task.waitingFor.nextFollowUp ? `跟进 ${task.waitingFor.nextFollowUp}` : null,
-      ].filter(Boolean).join(' · ')
-    : reasons.length > 0 ? `阻塞原因：${reasons[0]}` : null
-  const activityBadge = entries.length > 3
-    ? `最近3条/共${entries.length}条`
-    : entries.length > 0 ? `共${entries.length}条` : null
+  const combined = [...entries]
+  if (summary.latestEvidence && !combined.some((item) => item.id === summary.latestEvidence!.id)) {
+    combined.push(summary.latestEvidence)
+  }
+  const latestBadge = orderedEntries(combined)[0] ?? null
+  const waiting = task.waitingFor
+
   const sections: CardSection[] = [
     {
-      id: 'progress',
-      name: '进展与验收',
-      badge: progressBadge,
-      facts: <ProgressFacts task={task} summary={summary} entries={entries} headingId={`${baseId}-progress-heading`} />,
-      actionLabel: '记进展',
-      composer: composerOpen.progress || dirtyForms.progress ? (
-        <ProgressComposer
-          key={`progress-${task.id}-${resetKey}`}
-          task={task}
-          submitCommand={submitCommand}
-          submitting={submitting}
-          onDirtyChange={reportProgress}
-          hidden={!composerOpen.progress}
-        />
-      ) : null,
+      id: 'steps',
+      name: '步骤',
+      badge: `${doneSteps}/${steps.length} 完成`,
+      body: <StepsBody task={task} snapshot={snapshot} status={status} submitCommand={submitCommand} submitting={submitting} onSelectTask={onSelectTask} />,
     },
     {
       id: 'waiting',
       name: '等待与阻塞',
-      badge: waitingBadge,
-      facts: <WaitingFacts snapshot={snapshot} task={task} headingId={`${baseId}-waiting-heading`} />,
-      actionLabel: '设置等待',
-      composer: composerOpen.waiting || dirtyForms.waiting ? (
-        <WaitingEditor
-          key={`waiting-${task.id}-${resetKey}`}
-          task={task}
-          submitCommand={submitCommand}
-          submitting={submitting}
-          onDirtyChange={reportWaiting}
-          hidden={!composerOpen.waiting}
-        />
-      ) : null,
+      badge: waiting
+        ? `等待 ${waiting.person}${waiting.nextFollowUp ? ` · 跟进 ${waiting.nextFollowUp}` : ''}`
+        : reasons.length > 0 ? reasons[0] : '＋ 添加',
+      body: <WaitingBody task={task} snapshot={snapshot} status={status} submitCommand={submitCommand} submitting={submitting} onSelectTask={onSelectTask} />,
     },
     {
-      id: 'steps',
-      name: '步骤（目标）',
-      badge: steps.length > 0 ? `${steps.filter((step) => step.lifecycle === 'done').length}/${steps.length} 完成` : null,
-      facts: (
-        <GoalChildren
-          task={task}
-          snapshot={snapshot}
-          submitCommand={submitCommand}
-          submitting={submitting}
-          onSelectTask={onSelectTask}
-          readOnly
-        />
-      ),
-      actionLabel: '调整顺序',
-      composer: composerOpen.steps ? (
-        <StepReorderComposer
-          task={task}
-          snapshot={snapshot}
-          steps={steps}
-          submitCommand={submitCommand}
-          submitting={submitting}
-        />
-      ) : null,
+      id: 'acceptance',
+      name: '验收',
+      badge: `${criteriaSatisfied}/${task.criteria.length} 满足`,
+      body: <AcceptanceBody task={task} snapshot={snapshot} status={status} submitCommand={submitCommand} submitting={submitting} onSelectTask={onSelectTask} />,
     },
     {
-      id: 'activity',
-      name: '修改历史',
-      badge: activityBadge,
-      facts: (
-        <ActivityFacts
-          task={task}
-          entries={entries}
-          onShowHistory={onShowHistory}
-          headingId={`${baseId}-activity-heading`}
+      id: 'dynamics',
+      name: '最近动态',
+      badge: latestBadge?.summary ?? null,
+      body: (
+        <DynamicsBody
+          task={task} snapshot={snapshot} status={status}
+          entries={entries} submitCommand={submitCommand} submitting={submitting} onSelectTask={onSelectTask}
         />
       ),
     },
-  ].filter((section) => section.id !== 'steps' || steps.length > 0)
+  ]
 
-  const toggle = (id: string) => {
-    const closing = openSections.has(id)
+  const toggle = (id: SectionId) => {
+    manualRef.current = true
     setOpenSections((current) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
       else next.add(id)
+      // Report with the click so the card widens in the same render as the section body.
+      onExpandedChange?.(next.size > 0)
       return next
     })
-    // Report with the click so the card widens in the same render as the section body.
-    onExpandedChange?.(closing ? openSections.size > 1 : true)
-    if (closing && !dirtyForms[id]) setComposerOpen((current) => ({ ...current, [id]: false }))
   }
 
-  const toggleComposer = (id: string) => setComposerOpen((current) => ({ ...current, [id]: !current[id] }))
-
   return (
-    <div className="task-card-sections">
-      {sections.map((section) => {
-        const isOpen = openSections.has(section.id)
-        const bodyId = `${baseId}-${section.id}-body`
-        const composerId = `${bodyId}-composer`
-        const composerExpanded = Boolean(composerOpen[section.id])
-        return (
-          <section className="task-card-section" key={section.id}>
-            <button
-              type="button"
-              className="task-card-section-head"
-              aria-expanded={isOpen}
-              aria-controls={bodyId}
-              onClick={() => toggle(section.id)}
-            >
-              <span className="task-card-section-caret" aria-hidden="true">▶</span>
-              <span className="task-card-section-name">{section.name}</span>
-              {section.badge && <span className="task-card-section-badge" title={section.badge}>{section.badge}</span>}
-            </button>
-            <div id={bodyId} className="task-card-section-body" hidden={!isOpen}>
-              {section.facts}
-              {section.actionLabel && (
-                <div className="card-section-edit-bar">
-                  <button
-                    type="button"
-                    className="card-section-edit-toggle"
-                    aria-expanded={composerExpanded}
-                    aria-controls={composerId}
-                    onClick={() => toggleComposer(section.id)}
-                  >{section.actionLabel}</button>
-                </div>
-              )}
-              <div id={composerId} className="card-section-composer-slot">{section.composer}</div>
-            </div>
-          </section>
-        )
-      })}
-    </div>
+    <ComposerContext.Provider value={reportDirty}>
+      <div className="task-card-sections">
+        {sections.map((item) => {
+          const isOpen = openSections.has(item.id)
+          const bodyId = `${baseId}-${item.id}-body`
+          return (
+            <section className="task-card-section" data-section-id={item.id} key={item.id}>
+              <button
+                type="button"
+                className="task-card-section-head"
+                aria-expanded={isOpen}
+                aria-controls={bodyId}
+                onClick={() => toggle(item.id)}
+              >
+                <span className="task-card-section-caret" aria-hidden="true">▶</span>
+                <span className="task-card-section-name">{item.name}</span>
+                {item.badge && <span className="task-card-section-badge" title={item.badge}>{item.badge}</span>}
+              </button>
+              <div id={bodyId} className="task-card-section-body" hidden={!isOpen}>
+                {item.body}
+              </div>
+            </section>
+          )
+        })}
+      </div>
+    </ComposerContext.Provider>
   )
 }

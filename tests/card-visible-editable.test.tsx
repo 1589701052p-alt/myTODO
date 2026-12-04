@@ -1,0 +1,527 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { readFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Operation } from '../src/shared/commands'
+import type { ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model'
+import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
+import { makeTask } from './factories'
+
+function successfulSubmit() {
+  return vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>().mockResolvedValue(true)
+}
+
+function entry(overrides: Partial<ProgressEntry> = {}): ProgressEntry {
+  return {
+    id: 'progress-1', taskId: 'card-task', kind: 'human-report', summary: '完成接口联调',
+    observedStageId: 'work', externalRef: null,
+    observedAt: '2026-12-01T08:00:00.000Z', createdAt: '2026-12-01T08:00:00.000Z',
+    conflict: false, revision: 1, ...overrides,
+  }
+}
+
+interface CardFixture {
+  task: Task
+  snapshot: WorkspaceSnapshot
+}
+
+function readyGoal(): CardFixture {
+  const task = makeTask({
+    id: 'card-task', title: '库存接口 MR', description: '为库存服务补批量查询接口。',
+    templateId: 'development', stageId: 'implement', hardDue: '2026-12-05',
+  })
+  const stepA = makeTask({ id: 'step-a', parentId: task.id, title: '拆分接口清单', order: 0, lifecycle: 'done' })
+  const stepB = makeTask({ id: 'step-b', parentId: task.id, title: '权限检视', order: 1 })
+  return {
+    task,
+    snapshot: { revision: 1, tasks: [task, stepA, stepB], dependencies: [], progressEntries: [entry()] },
+  }
+}
+
+function waitingCard(): CardFixture {
+  const task = makeTask({
+    id: 'wait-task', title: '权限检视 MR', description: '等第二轮意见。',
+    templateId: 'development', stageId: 'review',
+    waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-12-06', note: '' },
+  })
+  return { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }
+}
+
+function blockedCard(): CardFixture {
+  const task = makeTask({ id: 'blocked-task', title: '受保护接口联调', templateId: 'development', stageId: 'implement' })
+  const predecessor = makeTask({ id: 'pred', title: '网关部署' })
+  return {
+    task,
+    snapshot: {
+      revision: 1, tasks: [task, predecessor], progressEntries: [],
+      dependencies: [{ id: 'dep', predecessorId: predecessor.id, successorId: task.id, kind: 'finish-to-start', source: 'human-report', revision: 1 }],
+    },
+  }
+}
+
+function closedCard(): CardFixture {
+  const task = makeTask({
+    id: 'done-task', title: '旧版登录接口', description: '已被新鉴权流程替代。',
+    templateId: 'development', stageId: 'acceptance', lifecycle: 'done',
+  })
+  return { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [entry({ taskId: task.id, summary: '归档' })] } }
+}
+
+interface RenderOptions {
+  fixture?: CardFixture
+  submitCommand?: ReturnType<typeof successfulSubmit>
+  onActionChange?: (action: string | null) => void
+  onShowHistory?: () => void
+  onClose?: () => void
+}
+
+function renderCard(options: RenderOptions = {}) {
+  const fixture = options.fixture ?? readyGoal()
+  const submitCommand = options.submitCommand ?? successfulSubmit()
+  const utils = render(
+    <TaskInspector
+      task={fixture.task}
+      snapshot={fixture.snapshot}
+      activeAction={null}
+      submitCommand={submitCommand}
+      onActionChange={options.onActionChange ?? vi.fn()}
+      onClose={options.onClose ?? vi.fn()}
+      onSelectTask={vi.fn()}
+      onShowHistory={options.onShowHistory ?? vi.fn()}
+    />,
+  )
+  return { ...utils, fixture, submitCommand }
+}
+
+function card(): HTMLElement {
+  return document.querySelector<HTMLElement>('.task-card')!
+}
+
+function section(id: string): HTMLElement {
+  const element = document.querySelector<HTMLElement>(`.task-card-section[data-section-id="${id}"]`)
+  if (!element) throw new Error(`Missing card section: ${id}`)
+  return element
+}
+
+function head(id: string): HTMLElement {
+  return section(id).querySelector<HTMLElement>('.task-card-section-head')!
+}
+
+function sectionNames(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.task-card-section-name'))
+    .map((name) => name.textContent?.trim() ?? '')
+}
+
+function expand(id: string): void {
+  const button = head(id)
+  if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button)
+}
+
+function blockers(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.is-blocker'))
+}
+
+beforeEach(() => {
+  try { window.localStorage.clear() } catch { /* privacy mode */ }
+  window.history.replaceState(null, '', '/')
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  try { window.localStorage.clear() } catch { /* privacy mode */ }
+  window.history.replaceState(null, '', '/')
+})
+
+describe('visible-is-editable hero', () => {
+  it('keeps only status, title, description, stage chip, due and ⋯ in the hero', () => {
+    renderCard()
+    const hero = card().querySelector<HTMLElement>('.task-card-hero')!
+    expect(hero.querySelector('.task-card-status-pill')).toBeInTheDocument()
+    expect(hero.querySelector('.task-card-title')).toHaveTextContent('库存接口 MR')
+    expect(hero.querySelector('.task-card-desc')).toHaveTextContent('为库存服务补批量查询接口。')
+    expect(hero.querySelector('.task-card-stage-chip')).toBeInTheDocument()
+    expect(hero.querySelector('.task-card-due')).toBeInTheDocument()
+    expect(hero.querySelector('.task-card-more')).toBeInTheDocument()
+    expect(hero.querySelector('.task-card-close')).toBeInTheDocument()
+    expect(hero.querySelector('.task-card-next')).toBeNull()
+    expect(hero.querySelector('.task-card-next-chip')).toBeNull()
+    expect(hero.querySelector('.task-card-next-add')).toBeNull()
+    expect(hero.querySelector('.task-card-primary')).toBeNull()
+    expect(card().querySelector('.task-card-actions')).toBeNull()
+    expect(card().textContent).not.toContain('自动取自步骤')
+    expect(card().textContent).not.toContain('最近：')
+  })
+
+  it('labels the stage chip with the human workflow stage', () => {
+    renderCard()
+    expect(card().querySelector('.task-card-stage-chip')).toHaveTextContent('阶段：实现')
+  })
+
+  it('advances the workflow stage from the chip through the existing stage action', async () => {
+    const onActionChange = vi.fn()
+    const user = userEvent.setup()
+    renderCard({ onActionChange })
+    await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
+    expect(onActionChange).toHaveBeenCalledWith('stage')
+  })
+
+  it('does not offer an advance button for a closed lifecycle task', () => {
+    renderCard({ fixture: closedCard() })
+    const chip = card().querySelector<HTMLElement>('.task-card-stage-chip')!
+    expect(chip.tagName).not.toBe('BUTTON')
+    expect(screen.queryByRole('button', { name: /推进阶段/ })).not.toBeInTheDocument()
+  })
+
+  it('respects the dirty-draft broker before switching into the stage form', async () => {
+    const onActionChange = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderCard({ onActionChange })
+    expand('dynamics')
+    await user.type(screen.getByLabelText('记进展'), '未保存的进展草稿')
+    await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onActionChange).not.toHaveBeenCalledWith('stage')
+    expect(screen.getByLabelText('记进展')).toHaveValue('未保存的进展草稿')
+  })
+
+  it('renders a black description token and hides it entirely when empty', () => {
+    const css = readFileSync('src/web/styles.css', 'utf8')
+    expect(css).toMatch(/\.task-card-desc\s*\{[^}]*color:\s*var\(--text\)/)
+    expect(css).toMatch(/\.task-card-desc\s*\{[^}]*white-space:\s*nowrap/)
+
+    const empty = makeTask({ id: 'empty-desc', title: '空描述任务' })
+    renderCard({ fixture: { task: empty, snapshot: { revision: 1, tasks: [empty], dependencies: [], progressEntries: [] } } })
+    expect(card().querySelector('.task-card-desc')).toBeNull()
+    expect(card().querySelector('.task-card-desc-form')).toBeNull()
+    expect(screen.queryByRole('button', { name: /添加描述/ })).not.toBeInTheDocument()
+    expect(card().textContent).not.toContain('暂无描述')
+  })
+
+  it('edits the title in place through task.update', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderCard({ submitCommand })
+    await user.click(card().querySelector<HTMLElement>('.task-card-title')!)
+    const editor = screen.getByLabelText('卡片标题') as HTMLInputElement
+    expect(editor).toHaveValue('库存接口 MR')
+    await user.clear(editor)
+    await user.type(editor, '库存接口 MR 修订')
+    await user.click(screen.getByRole('button', { name: '保存标题' }))
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.update', taskId: 'card-task', patch: { title: '库存接口 MR 修订' },
+    }], '编辑任务标题')
+  })
+
+  it('edits the due date in place and marks an overdue due in red', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderCard({ submitCommand })
+    const due = card().querySelector<HTMLElement>('.task-card-due')!
+    expect(due).toHaveTextContent('截止 2026-12-05')
+    await user.click(due)
+    const editor = screen.getByLabelText('截止日期')
+    await user.clear(editor)
+    await user.type(editor, '2026-12-20')
+    await user.click(screen.getByRole('button', { name: '保存截止' }))
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.update', taskId: 'card-task', patch: { hardDue: '2026-12-20' },
+    }], '编辑任务截止')
+  })
+
+  it('flags an overdue due date with a token-based red class', () => {
+    const fixture = readyGoal()
+    fixture.task = { ...fixture.task, hardDue: '2020-01-01' }
+    renderCard({ fixture })
+    expect(card().querySelector('.task-card-due')).toHaveClass('is-overdue')
+  })
+
+  it('keeps the ⋯ menu button at the right of the meta row', () => {
+    renderCard()
+    const meta = card().querySelector<HTMLElement>('.task-card-meta')!
+    expect(meta.querySelector('.task-card-stage-chip')).toBeInTheDocument()
+    expect(meta.querySelector('.task-card-due')).toBeInTheDocument()
+    expect(meta.lastElementChild).toHaveClass('task-card-more')
+  })
+})
+
+describe('four visible-is-editable sections', () => {
+  it('renders exactly 步骤 / 等待与阻塞 / 验收 / 最近动态 and no 修改历史', () => {
+    renderCard()
+    expect(sectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态'])
+    expect(card().textContent).not.toContain('修改历史')
+    expect(screen.queryByRole('region', { name: '实际任务活动' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { name: 'ready', fixture: readyGoal(), open: 'steps' },
+    { name: 'waiting', fixture: waitingCard(), open: 'waiting' },
+    { name: 'blocked', fixture: blockedCard(), open: 'waiting' },
+    { name: 'closed', fixture: closedCard(), open: 'dynamics' },
+  ])('auto-expands $name → $open and keeps the other three collapsed with real summaries', ({ fixture, open }) => {
+    renderCard({ fixture })
+    for (const id of ['steps', 'waiting', 'acceptance', 'dynamics']) {
+      expect(head(id)).toHaveAttribute('aria-expanded', id === open ? 'true' : 'false')
+    }
+    expect(section(open).querySelector('.task-card-section-badge')).toBeInTheDocument()
+    expect(card()).toHaveClass('is-expanded')
+  })
+
+  it('lets a manual toggle win over the auto-expanded section', () => {
+    renderCard()
+    expect(head('steps')).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(head('steps'))
+    fireEvent.click(head('acceptance'))
+    expect(head('steps')).toHaveAttribute('aria-expanded', 'false')
+    expect(head('acceptance')).toHaveAttribute('aria-expanded', 'true')
+    cleanup()
+    renderCard({ fixture: waitingCard() })
+    expect(head('waiting')).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('shows an empty-waiting ＋ 添加 badge and always-inline inputs when expanded', () => {
+    const fixture = readyGoal()
+    fixture.task = { ...fixture.task, waitingFor: null }
+    renderCard({ fixture })
+    expect(section('waiting').querySelector('.task-card-section-badge')).toHaveTextContent('＋ 添加')
+    expand('waiting')
+    expect(screen.getByLabelText('等待谁（人名）')).toBeVisible()
+    expect(screen.getByLabelText('跟进日期')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '设置等待' })).not.toBeInTheDocument()
+  })
+
+  it('offers inline add rows for empty steps, acceptance and dynamics', () => {
+    const bare = makeTask({ id: 'bare-task', title: '空白任务' })
+    renderCard({ fixture: { task: bare, snapshot: { revision: 1, tasks: [bare], dependencies: [], progressEntries: [] } } })
+    for (const id of ['steps', 'acceptance', 'dynamics']) {
+      expand(id)
+      expect(section(id).querySelector('.card-add-form')).toBeInTheDocument()
+    }
+    expect(screen.getByLabelText('添加步骤')).toBeVisible()
+    expect(screen.getByLabelText('添加验收条件')).toBeVisible()
+    expect(screen.getByLabelText('记进展')).toBeVisible()
+  })
+
+  it('adds a step from the inline add row using task.create', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const uuid = vi.spyOn(crypto, 'randomUUID').mockReturnValue('new-step' as ReturnType<typeof crypto.randomUUID>)
+    renderCard({ submitCommand })
+    await user.type(screen.getByLabelText('添加步骤'), '合入后验证')
+    fireEvent.keyDown(screen.getByLabelText('添加步骤'), { key: 'Enter' })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    const [operations, reason] = submitCommand.mock.calls[0]
+    expect(reason).toBe('添加步骤')
+    expect(operations[0]).toMatchObject({
+      type: 'task.create',
+      input: { id: 'new-step', title: '合入后验证', parentId: 'card-task', templateId: 'development', nextAction: '合入后验证' },
+    })
+    expect(uuid).toHaveBeenCalled()
+  })
+
+  it('sets and clears an external wait from the always-inline inputs', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const fixture = waitingCard()
+    renderCard({ fixture, submitCommand })
+    expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('王检视')
+    await user.clear(screen.getByLabelText('跟进日期'))
+    await user.type(screen.getByLabelText('跟进日期'), '2026-12-10')
+    await user.click(screen.getByRole('button', { name: '保存等待' }))
+    expect(submitCommand).toHaveBeenLastCalledWith([{
+      type: 'task.update', taskId: 'wait-task',
+      patch: { waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-12-10', note: '' } },
+    }], '更新等待与跟进')
+    await user.click(screen.getByRole('button', { name: '解除等待' }))
+    expect(submitCommand).toHaveBeenLastCalledWith([{
+      type: 'task.update', taskId: 'wait-task', patch: { waitingFor: null },
+    }], '更新等待与跟进')
+  })
+
+  it('adds an acceptance criterion from the inline add row', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const uuid = vi.spyOn(crypto, 'randomUUID').mockReturnValue('new-criterion' as ReturnType<typeof crypto.randomUUID>)
+    renderCard({ submitCommand })
+    expand('acceptance')
+    await user.type(screen.getByLabelText('添加验收条件'), '鉴权用例全绿')
+    fireEvent.keyDown(screen.getByLabelText('添加验收条件'), { key: 'Enter' })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    expect(submitCommand.mock.calls[0][0]).toEqual([{
+      type: 'criterion.upsert', taskId: 'card-task', criterion: { id: 'new-criterion', text: '鉴权用例全绿', required: true },
+    }])
+    expect(uuid).toHaveBeenCalled()
+  })
+
+  it('toggles and renames acceptance criteria inline with the existing operations', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const fixture = readyGoal()
+    fixture.task = {
+      ...fixture.task,
+      criteria: [{ id: 'c1', text: '代码已检视', required: true, satisfied: false }],
+    }
+    renderCard({ fixture, submitCommand })
+    expand('acceptance')
+    const progress = section('acceptance')
+    expect(within(progress).getByText('验收 0/1 满足')).toBeInTheDocument()
+    expect(progress.querySelector('.card-accept-bar')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('checkbox', { name: '验收条件：代码已检视' }))
+    expect(submitCommand).toHaveBeenLastCalledWith([{
+      type: 'criterion.mark', taskId: 'card-task', criterionId: 'c1', satisfied: true, source: 'human-report',
+    }], '更新验收条件')
+
+    await user.click(screen.getByRole('button', { name: '编辑验收条件：代码已检视' }))
+    const editor = screen.getByLabelText('验收条件名称')
+    await user.clear(editor)
+    await user.type(editor, '代码已双人检视')
+    await user.keyboard('{Enter}')
+    expect(submitCommand).toHaveBeenLastCalledWith([{
+      type: 'criterion.upsert', taskId: 'card-task', criterion: { id: 'c1', text: '代码已双人检视', required: true },
+    }], '更新验收条件')
+  })
+
+  it('records a note-only progress inline from the dynamics add row', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderCard({ submitCommand })
+    expand('dynamics')
+    await user.type(screen.getByLabelText('记进展'), '联调已通过')
+    fireEvent.keyDown(screen.getByLabelText('记进展'), { key: 'Enter' })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'progress.add', taskId: 'card-task', moveToStage: false,
+      entry: { kind: 'human-report', summary: '联调已通过', observedStageId: 'implement' },
+    }], '记进展'))
+  })
+
+  it('shows exactly one relative time per dynamics row with the exact timestamp on title/datetime', async () => {
+    renderCard()
+    expand('dynamics')
+    const rows = Array.from(section('dynamics').querySelectorAll<HTMLElement>('.card-dyn-row'))
+    expect(rows).toHaveLength(1)
+    for (const row of rows) {
+      const times = row.querySelectorAll('time')
+      expect(times).toHaveLength(1)
+      expect(times[0]).toHaveAttribute('datetime', '2026-12-01T08:00:00.000Z')
+      expect(times[0]).toHaveAttribute('title', '2026-12-01T08:00:00.000Z')
+      expect(row.textContent).not.toContain('2026-12-01T08:00:00.000Z')
+    }
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '显示精确时间' }))
+    expect(section('dynamics').textContent).toContain('2026-12-01T08:00:00.000Z')
+  })
+})
+
+describe('current-blocker highlight and drag reorder', () => {
+  it('highlights the first unfinished step green for a ready task', () => {
+    renderCard()
+    const hot = blockers()
+    expect(hot).toHaveLength(1)
+    expect(hot[0]).toHaveAttribute('data-highlight', 'ready')
+    expect(hot[0]).toHaveClass('card-step-row')
+    expect(hot[0]).toHaveTextContent('权限检视')
+  })
+
+  it('highlights the wait row amber for waiting and red for blocked, none for closed', () => {
+    const waiting = renderCard({ fixture: waitingCard() })
+    expect(blockers()).toHaveLength(1)
+    expect(blockers()[0]).toHaveAttribute('data-highlight', 'waiting')
+    expect(blockers()[0]).toHaveClass('card-wait-row')
+    waiting.unmount()
+
+    renderCard({ fixture: blockedCard() })
+    expect(blockers()).toHaveLength(1)
+    expect(blockers()[0]).toHaveAttribute('data-highlight', 'blocked')
+    cleanup()
+
+    renderCard({ fixture: closedCard() })
+    expect(blockers()).toHaveLength(0)
+  })
+
+  it('renames a step in place through task.update', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderCard({ submitCommand })
+    await user.click(screen.getByRole('button', { name: '编辑步骤：权限检视' }))
+    const editor = screen.getByLabelText('步骤名称')
+    await user.clear(editor)
+    await user.type(editor, '双人权限检视')
+    await user.keyboard('{Enter}')
+    expect(submitCommand).toHaveBeenLastCalledWith([{
+      type: 'task.update', taskId: 'step-b', patch: { title: '双人权限检视' },
+    }], '编辑步骤')
+  })
+
+  it('reorders steps by dragging the ⋮ handle using the existing task.move operation', async () => {
+    const submitCommand = successfulSubmit()
+    renderCard({ submitCommand })
+    const rows = Array.from(section('steps').querySelectorAll<HTMLElement>('.card-step-row'))
+    const grips = Array.from(section('steps').querySelectorAll<HTMLElement>('.card-step-grip'))
+    expect(grips).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: /上移步骤|下移步骤/ })).not.toBeInTheDocument()
+
+    fireEvent.dragStart(grips[0])
+    fireEvent.dragOver(rows[1])
+    fireEvent.drop(rows[1])
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    const [operations, reason] = submitCommand.mock.calls[0]
+    expect(reason).toBe('调整步骤顺序')
+    expect(operations.every((operation) => operation.type === 'task.move'
+      || operation.type === 'dependency.add' || operation.type === 'dependency.remove')).toBe(true)
+    expect(operations.filter((operation) => operation.type === 'task.move')).toEqual([
+      { type: 'task.move', taskId: 'step-b', parentId: 'card-task', order: 0 },
+      { type: 'task.move', taskId: 'step-a', parentId: 'card-task', order: 1 },
+    ])
+  })
+
+  it('keeps keyboard reorder on the ⋮ handle for accessibility', () => {
+    const submitCommand = successfulSubmit()
+    renderCard({ submitCommand })
+    const grips = Array.from(section('steps').querySelectorAll<HTMLElement>('.card-step-grip'))
+    fireEvent.keyDown(grips[0], { key: 'ArrowDown' })
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+    expect(submitCommand.mock.calls[0][1]).toBe('调整步骤顺序')
+  })
+})
+
+describe('full history and dirty composer preservation', () => {
+  it('reaches the real change history through the ⋯ menu', async () => {
+    const onShowHistory = vi.fn()
+    const user = userEvent.setup()
+    renderCard({ onShowHistory })
+    await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
+    await user.click(screen.getByRole('button', { name: '查看完整修改历史' }))
+    expect(onShowHistory).toHaveBeenCalledTimes(1)
+  })
+
+  it('guards a dirty inline add row on close with one confirm', async () => {
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderCard({ onClose })
+    expand('dynamics')
+    await user.type(screen.getByLabelText('记进展'), '未保存的进展草稿')
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('记进展')).toHaveValue('未保存的进展草稿')
+  })
+
+  it('submits a dirty inline add row with Ctrl+S', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderCard({ submitCommand })
+    expand('dynamics')
+    const note = screen.getByLabelText('记进展')
+    await user.type(note, '键盘保存的进展')
+    fireEvent.keyDown(note, { key: 's', ctrlKey: true })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'progress.add', taskId: 'card-task', moveToStage: false,
+      entry: { kind: 'human-report', summary: '键盘保存的进展', observedStageId: 'implement' },
+    }], '记进展'))
+  })
+})

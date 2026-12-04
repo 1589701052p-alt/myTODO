@@ -181,9 +181,9 @@ test('submits the exact stage command from a keyboard-operated inspector stage a
   await row.focus()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog', { name: /任务检查器：/ })).toBeVisible()
-  const stageAction = page.getByRole('button', { name: '推进阶段', exact: true })
+  const stageAction = page.locator('.task-card-stage-chip')
   await stageAction.focus()
-  // The card folds its advanced action bar once the stage form opens; measure the keyboard target first.
+  // The stage chip stays in the hero when the stage form opens; measure the keyboard target first.
   const actionBounds = await stageAction.boundingBox()
   await page.keyboard.press('Enter')
   const stageSelect = page.getByLabel('推进至阶段')

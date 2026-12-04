@@ -80,13 +80,14 @@ async function closeInspector(page: Page) {
 async function completeLeaf(page: Page, title: string, request: APIRequestContext) {
   await openLeaf(page, title)
   await submitCommand(page, async () => {
-    await page.getByRole('button', { name: '推进阶段', exact: true }).click()
+    await page.locator('.task-card-stage-chip').click()
     await page.getByLabel('推进至阶段').selectOption('acceptance')
     await page.getByRole('button', { name: '确认推进' }).click()
   })
-  await expect(page.getByRole('button', { name: '完成', exact: true })).toBeVisible()
+  await openCardMenu(page)
+  await expect(page.getByRole('button', { name: '完成任务', exact: true })).toBeVisible()
   await submitCommand(page, async () => {
-    await page.getByRole('button', { name: '完成', exact: true }).click()
+    await openCardAction(page, '完成任务')
     await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
   })
   await expect.poll(async () => taskByTitle(await snapshot(request), title).lifecycle).toBe('done')
@@ -233,7 +234,7 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     // A blocked forward move needs explicit confirmation; dismissing writes nothing.
     await openLeaf(page, '确认日期')
-    await page.getByRole('button', { name: '推进阶段', exact: true }).click()
+    await page.locator('.task-card-stage-chip').click()
     await page.getByLabel('推进至阶段').selectOption('acceptance')
     page.once('dialog', (confirmation) => confirmation.dismiss())
     await page.getByRole('button', { name: '确认推进' }).click()
@@ -268,7 +269,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await submitCommand(page, () => page.getByRole('button', { name: '提交人工汇报' }).click())
     await page.getByRole('button', { name: '取消操作', exact: true }).click()
     await submitCommand(page, async () => {
-    await page.getByRole('button', { name: '完成', exact: true }).click()
+    await openCardAction(page, '完成任务')
     await page.getByRole('button', { name: '确认完成任务', exact: true }).click()
   })
     current = await snapshot(request)

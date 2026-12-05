@@ -27,7 +27,10 @@ export interface DependencyGraphProps {
   onSelectTask?: (taskId: string) => void
   /** Re-clicking the selected node toggles selection off; null clears the shared highlight. */
   onDeselectTask?: () => void
+  /** Plain selection/edit paths (node click, blocker jump, task bar) stay cold. */
   onEditTask?: (taskId: string) => void
+  /** Explicit "details" request: Enter on a node or 打开所选任务详情. */
+  onOpenDetails?: (taskId: string) => void
   revealRequest?: { taskId: string; nonce: number }
   onRevealComplete?: () => void
   onClearFilters?: () => void
@@ -78,6 +81,7 @@ export function DependencyGraph({
   onSelectTask,
   onDeselectTask,
   onEditTask,
+  onOpenDetails,
   revealRequest,
   onRevealComplete,
   onClearFilters,
@@ -188,6 +192,12 @@ export function DependencyGraph({
     if (selectedTaskId === undefined) setLocalSelected(taskId)
     onSelectTask?.(taskId)
   }, [effectiveSelected, onDeselectTask, onSelectTask, selectedTaskId])
+
+  /** Only an explicit 详情 request opens the full editor; plain clicks stay cold. */
+  const openDetails = (taskId: string) => {
+    if (onOpenDetails) onOpenDetails(taskId)
+    else onEditTask?.(taskId)
+  }
 
   const zoom = (factor: number) => setScale((current) => clampScale(current * factor))
   const reset = () => {
@@ -322,7 +332,7 @@ export function DependencyGraph({
           </select>
         </label>
       </div>
-      <p className="dependency-graph-help">点击节点追溯关系，Enter 打开详情。画布支持方向键平移、滚轮/触控板或 +/- 缩放、0 适应；关联使用虚线且不表示阻塞，点线表示 AI 建议依赖（不阻塞）。</p>
+      <p className="dependency-graph-help">点击节点追溯关系，Enter 打开详情编辑器。画布支持方向键平移、滚轮/触控板或 +/- 缩放、0 适应；关联使用虚线且不表示阻塞，点线表示 AI 建议依赖（不阻塞）。</p>
       {model.hiddenRelationTaskCount > 0 && (
         <div className="dependency-graph-hidden" role="status">
           <span>{model.hiddenRelationTaskCount} 个关联端点被当前筛选隐藏</span>
@@ -394,7 +404,7 @@ export function DependencyGraph({
                   data-graph-node={node.taskId}
                   role="button"
                   tabIndex={0}
-                  aria-label={`图节点：${shortTitle(node.title)} ${node.stageLabel} · ${availabilityLabels[node.availability]} 点击追溯 · Enter 详情`}
+                  aria-label={`图节点：${shortTitle(node.title)} ${node.stageLabel} · ${availabilityLabels[node.availability]} 点击追溯 · Enter 打开详情编辑器`}
                   aria-pressed={effectiveSelected === node.taskId}
                   onClick={() => select(node.taskId)}
                   onKeyDown={(event) => {
@@ -402,7 +412,7 @@ export function DependencyGraph({
                       event.preventDefault()
                       event.stopPropagation()
                       select(node.taskId, false)
-                      onEditTask?.(node.taskId)
+                      openDetails(node.taskId)
                     } else if (event.key === ' ') {
                       event.preventDefault()
                       event.stopPropagation()
@@ -414,7 +424,7 @@ export function DependencyGraph({
                   <rect width={node.width} height={node.height} rx={8} />
                   <text aria-hidden="true" className="dependency-node-title" x="12" y="25">{shortTitle(node.title)}</text>
                   <text aria-hidden="true" className="dependency-node-meta" x="12" y="49">{node.stageLabel} · {availabilityLabels[node.availability]}</text>
-                  <text aria-hidden="true" className="dependency-node-action" x="12" y="66">点击追溯 · Enter 详情</text>
+                  <text aria-hidden="true" className="dependency-node-action" x="12" y="66">点击追溯 · Enter 打开详情编辑器</text>
                 </g>
               ))}
             </g>
@@ -510,8 +520,13 @@ export function DependencyGraph({
                 ))}
               </div>
             )}
-            {onEditTask && effectiveSelected && nodeById.has(effectiveSelected) && (
-              <button type="button" className="secondary-button" onClick={() => onEditTask(effectiveSelected)}>打开所选任务详情</button>
+            {(onOpenDetails || onEditTask) && effectiveSelected && nodeById.has(effectiveSelected) && (
+              <button
+                type="button"
+                className="secondary-button"
+                title="打开所选任务的详情编辑器"
+                onClick={() => openDetails(effectiveSelected)}
+              >打开所选任务详情</button>
             )}
           </>
         )}

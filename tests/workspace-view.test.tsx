@@ -12,6 +12,7 @@ import App from '../src/web/App'
 import { executeCommand, getSnapshot } from '../src/web/api'
 import { WorkspaceView } from '../src/web/views/WorkspaceView'
 import { useWorkspace, WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
+import { WORKSPACE_PREFERENCES_STORAGE_KEY } from '../src/web/workspace/preferences'
 import type { LogicalTaskNavigation } from '../src/web/workspace/task-navigation'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import { makeTask } from './factories'
@@ -280,6 +281,22 @@ describe('WorkspaceView graph-list linkage', () => {
     })
     await waitFor(() => expect(rowIds(selectedView.container).sort()).toEqual(['a', 'b', 'c', 'd', 'goal', 'outside', 'related']))
     expect(within(selectedView.container).getByRole('checkbox', { name: '只看所选上下游' })).toBeDisabled()
+  })
+
+  // I2 pin: a focused child must not be buried under its non-focused goal.
+  it('puts a focused step and its goal at the top of the nested list', () => {
+    window.localStorage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, JSON.stringify({
+      version: 1, focusTaskIds: ['focus-step'], savedFilters: [],
+    }))
+    const goal = makeTask({ id: 'focus-goal', title: '聚焦目标', nextAction: '' })
+    const focusStep = makeTask({ id: 'focus-step', parentId: goal.id, title: '聚焦步骤', order: 0, nextAction: '推进' })
+    const intervention = makeTask({ id: 'intervention', title: '受阻任务', blockedPeople: ['阻塞者'] })
+    const ready = makeTask({ id: 'ready', title: '可推进任务', nextAction: '推进' })
+    const snapshot: WorkspaceSnapshot = { revision: 0, tasks: [goal, focusStep, intervention, ready], dependencies: [], progressEntries: [] }
+    const { container } = renderWorkspaceView({ snapshot })
+    expect(rowIds(container).slice(0, 2)).toEqual(['focus-goal', 'focus-step'])
+    expect(container.querySelector('.concise-row[data-task-id="focus-step"]')).toHaveClass('is-nested')
+    expect(rowIds(container).indexOf('focus-step')).toBeLessThan(rowIds(container).indexOf('intervention'))
   })
 })
 

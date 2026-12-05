@@ -17,6 +17,7 @@ import {
 import { VirtualTaskList } from '../src/web/components/VirtualTaskList'
 import { getSnapshotPerformanceSelectors } from '../src/web/view-models/performance-selectors'
 import { formatTaskStage } from '../src/web/view-models/task-display'
+import { WORKSPACE_PREFERENCES_STORAGE_KEY } from '../src/web/workspace/preferences'
 import { WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import { makeTask } from './factories'
@@ -676,6 +677,48 @@ describe('ConciseList', () => {
     expect(container.querySelectorAll('.concise-row').length).toBeLessThan(60)
     expect(list.style.height).toBe(`${120 * 44}px`)
     expect(container.querySelectorAll('article:not(.concise-row)')).toHaveLength(0)
+  })
+
+  // I2 pins: nesting must not override attention order.
+  it('keeps a waiting-step group in the waiting band instead of the ready parent band', () => {
+    const goalWaiting = makeTask({ id: 'goal-wait', title: '等待步骤的目标', nextAction: '' })
+    const waitingStep = makeTask({
+      id: 'waiting-step', parentId: 'goal-wait', title: '等待的步骤', order: 0, nextAction: '等待反馈',
+      waitingFor: { person: '王检视', since: '2026-11-01', nextFollowUp: null, note: '' },
+    })
+    const goalReady = makeTask({ id: 'goal-ready', title: '可推进目标', nextAction: '' })
+    const readyStep = makeTask({ id: 'ready-step', parentId: 'goal-ready', title: '可推进步骤', order: 0, nextAction: '推进' })
+    const readyLeaf = makeTask({ id: 'ready-leaf', title: '独立可推进', nextAction: '推进' })
+    const input = snapshotOf([goalWaiting, waitingStep, goalReady, readyStep, readyLeaf])
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={input} visibleTaskIds={new Set(input.tasks.map((task) => task.id))} />
+      </WorkspaceProvider>,
+    )
+    const ids = rowIds(container)
+    expect(ids.indexOf('goal-ready')).toBeLessThan(ids.indexOf('goal-wait'))
+    expect(ids.indexOf('goal-wait') + 1).toBe(ids.indexOf('waiting-step'))
+    expect(container.querySelector('.concise-row[data-task-id="waiting-step"]')).toHaveClass('is-nested')
+  })
+
+  it('does not bury a focused step under its non-focused ready goal', () => {
+    window.localStorage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, JSON.stringify({
+      version: 1, focusTaskIds: ['focus-step'], savedFilters: [],
+    }))
+    const interventionLeaf = makeTask({ id: 'intervention-leaf', title: '受阻独立任务', blockedPeople: ['阻塞者'] })
+    const goal = makeTask({ id: 'focus-goal', title: '聚焦步骤的目标', nextAction: '' })
+    const focusStep = makeTask({ id: 'focus-step', parentId: 'focus-goal', title: '聚焦步骤', order: 0, nextAction: '推进' })
+    const readyLeaf = makeTask({ id: 'ready-leaf', title: '独立可推进', nextAction: '推进' })
+    const input = snapshotOf([interventionLeaf, goal, focusStep, readyLeaf])
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={input} visibleTaskIds={new Set(input.tasks.map((task) => task.id))} />
+      </WorkspaceProvider>,
+    )
+    const ids = rowIds(container)
+    expect(ids.indexOf('focus-step')).toBeLessThan(ids.indexOf('intervention-leaf'))
+    expect(ids.indexOf('focus-goal') + 1).toBe(ids.indexOf('focus-step'))
+    expect(container.querySelector('.focused-count, .concise-focus-count')).toHaveTextContent('当前聚焦 1 项')
   })
 })
 

@@ -233,4 +233,40 @@ describe('workspace graph and concise-list integration', () => {
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
     await waitFor(() => expect(originRow).toHaveFocus())
   })
+
+  // I1 pins: an EXPLICIT details request opens the full editor; cold opens stay clean.
+  it('opens the full editor from 打开所选任务详情 while a cold node click stays clean', async () => {
+    const goal = task({ id: 'details-goal', title: '详情目标', order: 0 })
+    const child = task({ id: 'details-child', parentId: goal.id, title: '详情子任务', order: 0 })
+    getSnapshotMock.mockResolvedValue(snapshot([goal, child]))
+    window.history.replaceState(null, '', '/')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：8，共 2 项任务')
+
+    await user.click(screen.getByRole('button', { name: /^图节点：详情目标/ }))
+    await waitFor(() => expect(screen.getByRole('complementary', { name: '任务检查器：详情目标' })).toBeInTheDocument())
+    expect(parseWorkspaceUrl(window.location.href).activeAction).toBeNull()
+    expect(screen.queryByRole('region', { name: '编辑任务：详情目标' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '打开所选任务详情' }))
+    expect(await screen.findByRole('region', { name: '编辑任务：详情目标' })).toBeInTheDocument()
+    expect(parseWorkspaceUrl(window.location.href).activeAction).toBe('details')
+  })
+
+  it('opens the full editor from the graph node Enter/详情 path', async () => {
+    const goal = task({ id: 'enter-goal', title: 'Enter 目标', order: 0 })
+    const child = task({ id: 'enter-child', parentId: goal.id, title: 'Enter 子任务', order: 0 })
+    getSnapshotMock.mockResolvedValue(snapshot([goal, child]))
+    window.history.replaceState(null, '', '/')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：8，共 2 项任务')
+
+    const node = screen.getByRole('button', { name: /^图节点：Enter 目标/ })
+    node.focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('region', { name: '编辑任务：Enter 目标' })).toBeInTheDocument()
+    expect(parseWorkspaceUrl(window.location.href).activeAction).toBe('details')
+  })
 })

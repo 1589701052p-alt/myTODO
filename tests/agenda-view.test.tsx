@@ -57,8 +57,9 @@ describe('App workspace integration', () => {
     node.focus()
     await user.keyboard('{Enter}')
     expect(screen.getByRole('complementary', { name: '任务检查器：集成任务' })).toBeInTheDocument()
-    // Cold keyboard open is the clean card: no legacy editor, ⋯ stays closed.
-    expect(screen.queryByRole('region', { name: '编辑任务：集成任务' })).not.toBeInTheDocument()
+    // Node Enter is the explicit 详情 affordance: it opens the full editor,
+    // while a plain node/row click stays on the clean card.
+    expect(screen.getByRole('region', { name: '编辑任务：集成任务' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '卡片更多操作' })).toHaveAttribute('aria-expanded', 'false')
   })
 

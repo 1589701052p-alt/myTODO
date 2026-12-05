@@ -27,6 +27,8 @@ export interface WorkspaceViewProps {
   selectedTaskId?: string | null
   onSelectTask?: (taskId: string) => void
   onEditTask?: (taskId: string) => void
+  /** Explicit 详情 request from the graph; plain node/row selections stay cold. */
+  onOpenDetails?: (taskId: string) => void
   onClearFilters?: () => void
   revealRequest?: { taskId: string; nonce: number }
   onRevealComplete?: () => void
@@ -100,6 +102,7 @@ export function WorkspaceView({
   selectedTaskId,
   onSelectTask,
   onEditTask,
+  onOpenDetails,
   onClearFilters,
   revealRequest,
   onRevealComplete,
@@ -186,6 +189,13 @@ export function WorkspaceView({
     else selectTask(taskId, { inspector: true, action: null })
   }, [onEditTask, selectTask])
 
+  /** Only the explicit 详情 affordance selects with action: 'details'. */
+  const openDetails = useCallback((taskId: string) => {
+    if (onOpenDetails) onOpenDetails(taskId)
+    else if (onEditTask) onEditTask(taskId)
+    else selectTask(taskId, { inspector: true, action: 'details' })
+  }, [onOpenDetails, onEditTask, selectTask])
+
   const handleGraphSelect = useCallback((taskId: string) => {
     if (isParentTask(snapshot, taskId)) {
       setGoalTaskId(taskId)
@@ -211,6 +221,7 @@ export function WorkspaceView({
           onSelectTask={handleGraphSelect}
           onDeselectTask={deselectNode}
           onEditTask={openNode}
+          onOpenDetails={openDetails}
           onClearFilters={onClearFilters}
           revealRequest={revealRequest}
           onRevealComplete={onRevealComplete}

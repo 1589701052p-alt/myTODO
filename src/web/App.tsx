@@ -552,8 +552,18 @@ function WorkspaceApp() {
     const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
     capturedInspectorOrigin.current = { taskId, element: activeElement, scrollY: window.scrollY }
     // Cold selection opens the clean card. Full-editor details are an explicit
-    // ⋯ action, never the default for a node/row/keyboard open.
+    // ⋯ action or the graph's 详情 affordance, never a plain node/row open.
     selectTask(taskId, { inspector: true, action: null })
+  }, [selectTask])
+
+  /** The graph's explicit 详情 request (Enter on a node / 打开所选任务详情). */
+  const openTaskDetails = useCallback((taskId: string) => {
+    setCreationNotice(null)
+    navigationSequence.current += 1
+    pendingKeyboardReveal.current = null
+    const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    capturedInspectorOrigin.current = { taskId, element: activeElement, scrollY: window.scrollY }
+    selectTask(taskId, { inspector: true, action: 'details' })
   }, [selectTask])
 
   const openComparison = useCallback(() => {
@@ -796,6 +806,7 @@ function WorkspaceApp() {
               else selectTask(taskId, { inspector: true, action: null })
             }}
             onEditTask={openTask}
+            onOpenDetails={openTaskDetails}
             onClearFilters={clearFilters}
             revealRequest={graphReveal ?? undefined}
             onRevealComplete={() => setGraphReveal(null)}

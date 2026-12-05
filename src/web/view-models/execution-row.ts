@@ -219,8 +219,17 @@ export function buildExecutionRows(
  * Group displayed parent goals with their steps: each child follows its parent
  * and is flagged as nested. A row whose parent is not displayed stays a normal
  * top-level row, so chip filters and virtual navigation still see every row.
+ *
+ * Groups are then ordered by their attention band. The band comes from the
+ * members that need attention (focus / intervention / waiting / future), not
+ * from a ready parent: a focused or blocked step must not be buried under its
+ * goal, and a waiting step must not be pulled into the ready band. An all-ready
+ * group stays in the ready band. Group membership stays contiguous.
  */
-export function nestExecutionRows(rows: ExecutionRowData[]): ExecutionRowData[] {
+export function nestExecutionRows(
+  rows: ExecutionRowData[],
+  focusTaskIds: readonly string[] = [],
+): ExecutionRowData[] {
   const byId = new Map(rows.map((row) => [row.item.task.id, row]))
   const childrenByParent = new Map<string, ExecutionRowData[]>()
   const roots: ExecutionRowData[] = []
@@ -235,13 +244,13 @@ export function nestExecutionRows(rows: ExecutionRowData[]): ExecutionRowData[] 
       roots.push(row)
     }
   }
-  const result: ExecutionRowData[] = []
+  const nested: ExecutionRowData[] = []
   const visited = new Set<string>()
   const append = (row: ExecutionRowData, nestedUnder: string | null) => {
     const id = row.item.task.id
     if (visited.has(id)) return
     visited.add(id)
-    result.push({ ...row, nested: nestedUnder !== null, nestedUnder })
+    nested.push({ ...row, nested: nestedUnder !== null, nestedUnder })
     for (const child of childrenByParent.get(id) ?? []) append(child, id)
   }
   for (const root of roots) append(root, null)
@@ -249,5 +258,34 @@ export function nestExecutionRows(rows: ExecutionRowData[]): ExecutionRowData[] 
   for (const row of rows) {
     if (!visited.has(row.item.task.id)) append(row, null)
   }
-  return result
+
+  const groups: ExecutionRowData[][] = []
+  for (const row of nested) {
+    if (!row.nested) groups.push([row])
+    else if (groups.length > 0) groups[groups.length - 1].push(row)
+    else groups.push([row])
+  }
+  return groups
+    .map((group, index) => ({ group, index, rank: groupAttentionRank(group, focusTaskIds) }))
+    .sort((left, right) => left.rank - right.rank || left.index - right.index)
+    .flatMap(({ group }) => group)
+}
+
+const ATTENTION_RANK: Record<ExecutionSectionKey, number> = {
+  focus: 0, intervention: 1, ready: 2, waitingBlocked: 3, future: 4,
+}
+const READY_RANK = ATTENTION_RANK.ready
+const CLOSED_RANK = SECTION_ORDER.length
+
+function rowAttentionRank(row: ExecutionRowData, focusTaskIds: readonly string[]): number {
+  if (row.availability.status === 'inactive') return CLOSED_RANK
+  return ATTENTION_RANK[classifyExecutionRow(row, focusTaskIds)]
+}
+
+/** A group follows the most attention-worthy member that is not plain ready. */
+function groupAttentionRank(members: ExecutionRowData[], focusTaskIds: readonly string[]): number {
+  const attention = members
+    .map((row) => rowAttentionRank(row, focusTaskIds))
+    .filter((rank) => rank !== READY_RANK)
+  return attention.length > 0 ? Math.min(...attention) : READY_RANK
 }

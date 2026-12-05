@@ -94,8 +94,8 @@ export function ConciseList({
     [rows, preferences.focusTaskIds],
   )
   const displayRows = useMemo(
-    () => nestExecutionRows(sortedRows.filter((row) => matchesChip(row, chip))),
-    [sortedRows, chip],
+    () => nestExecutionRows(sortedRows.filter((row) => matchesChip(row, chip)), preferences.focusTaskIds),
+    [sortedRows, chip, preferences.focusTaskIds],
   )
   const logicalTaskIds = useMemo(
     () => displayRows.map((row) => row.item.task.id),

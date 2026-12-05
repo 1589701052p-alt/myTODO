@@ -12,6 +12,7 @@ import {
   buildExecutionRow,
   buildExecutionRows,
   classifyExecutionRow,
+  nestExecutionRows,
   type ExecutionRowData,
 } from '../src/web/view-models/execution-row'
 import { VirtualTaskList } from '../src/web/components/VirtualTaskList'
@@ -719,6 +720,29 @@ describe('ConciseList', () => {
     expect(ids.indexOf('focus-step')).toBeLessThan(ids.indexOf('intervention-leaf'))
     expect(ids.indexOf('focus-goal') + 1).toBe(ids.indexOf('focus-step'))
     expect(container.querySelector('.focused-count, .concise-focus-count')).toHaveTextContent('当前聚焦 1 项')
+  })
+
+  it('gives each nested row a real depth so indentation can be depth-proportional', () => {
+    const goal = makeTask({ id: 'depth-goal', title: '目标', order: 0 })
+    const child = makeTask({ id: 'depth-child', parentId: goal.id, title: '子目标', order: 1 })
+    const grandchild = makeTask({ id: 'depth-grandchild', parentId: child.id, title: '孙步骤', order: 2 })
+    const input = snapshotOf([goal, child, grandchild])
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={input} visibleTaskIds={new Set(input.tasks.map((task) => task.id))} />
+      </WorkspaceProvider>,
+    )
+
+    expect(nestExecutionRows([
+      simpleRow(goal), simpleRow(child), simpleRow(grandchild),
+    ]).map((row) => row.nestedDepth)).toEqual([0, 1, 2])
+    expect(container.querySelector('.concise-row[data-task-id="depth-goal"]')).not.toHaveAttribute('data-nest-depth')
+    expect(container.querySelector('.concise-row[data-task-id="depth-child"]')).toHaveAttribute('data-nest-depth', '1')
+    expect(container.querySelector('.concise-row[data-task-id="depth-grandchild"]')).toHaveAttribute('data-nest-depth', '2')
+    expect(container.querySelector<HTMLElement>('.concise-row[data-task-id="depth-grandchild"]')!.style.getPropertyValue('--nest-depth')).toBe('2')
+    const grandchildRow = container.querySelector<HTMLElement>('.concise-row[data-task-id="depth-grandchild"]')!
+    expect(within(grandchildRow).getByText('上级任务下的步骤')).toBeInTheDocument()
+    expect(grandchildRow.textContent).not.toContain('└')
   })
 
   // I3 pin: 包含已完成 must not let one closed child sink a ready goal group.

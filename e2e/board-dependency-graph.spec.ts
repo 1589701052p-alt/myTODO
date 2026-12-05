@@ -22,6 +22,18 @@ function graphSnapshot(): WorkspaceSnapshot {
   return { revision: 1, tasks, dependencies, progressEntries: [] }
 }
 
+function peerLaneSnapshot(): WorkspaceSnapshot {
+  const goal = makeTask({ id: 'peer-goal', title: '验收示例目标', order: 0 })
+  const first = makeTask({ id: 'peer-step-1', parentId: goal.id, title: '第一步：准备', order: 1 })
+  const second = makeTask({ id: 'peer-step-2', parentId: goal.id, title: '第二步：执行', order: 2 })
+  const related = makeTask({ id: 'peer-related', title: '树外关联任务', order: 3 })
+  const dependencies: Dependency[] = [
+    { id: 'peer-first-second', predecessorId: first.id, successorId: second.id, kind: 'finish-to-start', source: 'human-report', revision: 0 },
+    { id: 'peer-first-related', predecessorId: first.id, successorId: related.id, kind: 'related', source: 'human-report', revision: 0 },
+  ]
+  return { revision: 1, tasks: [goal, first, second, related], dependencies, progressEntries: [] }
+}
+
 async function routeReadOnlySnapshot(page: Page, snapshot: WorkspaceSnapshot) {
   await page.route('**/api/snapshot', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(snapshot) }))
   await page.route('**/api/changesets', (route) => route.fulfill({ contentType: 'application/json', body: '[]' }))
@@ -131,6 +143,52 @@ test('dependency overview supports real zoom, pan, minimap, tracing, keyboard an
   expect(axe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
   await capture(page, testInfo, 'dependency-keyboard-restored-1440x900.png')
   expect(errors).toEqual([])
+})
+
+test('a related-only root is a peer lane outside every parent-group rectangle', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openGraph(page, peerLaneSnapshot())
+
+  const geometry = await page.evaluate(() => {
+    interface Rect { x: number; y: number; width: number; height: number }
+    const rectOf = (element: Element): Rect => {
+      const rect = element.querySelector('rect')!
+      const transform = element.getAttribute('transform')?.match(/translate\(([-\d.]+) ([-\d.]+)\)/)
+      return {
+        x: transform ? Number(transform[1]) : Number(rect.getAttribute('x') ?? 0),
+        y: transform ? Number(transform[2]) : Number(rect.getAttribute('y') ?? 0),
+        width: Number(rect.getAttribute('width')),
+        height: Number(rect.getAttribute('height')),
+      }
+    }
+    const nodes = [...document.querySelectorAll('[data-graph-node]')].map((element) => ({
+      id: element.getAttribute('data-graph-node')!, rect: rectOf(element),
+    }))
+    const groups = [...document.querySelectorAll('.dependency-graph-group[data-group-id]')].map((element) => ({
+      id: element.getAttribute('data-group-id')!, rect: rectOf(element),
+    }))
+    const intersects = (a: Rect, b: Rect) =>
+      a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    const related = nodes.find((node) => node.id === 'peer-related')!
+    return {
+      goal: nodes.find((node) => node.id === 'peer-goal')!.rect,
+      related: related.rect,
+      groups,
+      foreignIntersections: groups.flatMap((group) => nodes
+        .filter((node) => node.id !== group.id && !node.id.startsWith('peer-step'))
+        .filter((node) => intersects(node.rect, group.rect))
+        .map((node) => `${node.id} in ${group.id}`)),
+      relatedDashed: document.querySelector('[data-edge-id="peer-first-related"]')?.getAttribute('stroke-dasharray') ?? null,
+    }
+  })
+
+  expect(geometry.related.y).toBe(geometry.goal.y)
+  expect(geometry.related.x).toBeGreaterThan(geometry.goal.x)
+  expect(geometry.groups).toHaveLength(1)
+  expect(geometry.related.x).toBeGreaterThanOrEqual(geometry.groups[0].rect.x + geometry.groups[0].rect.width)
+  expect(geometry.foreignIntersections).toEqual([])
+  expect(geometry.relatedDashed).toBe('6 4')
+  await capture(page, testInfo, 'dependency-peer-lanes-1440x900.png')
 })
 
 test('initially fits every node in a narrower desktop viewport without manual fit', async ({ page }) => {

@@ -36,6 +36,8 @@ export interface ExecutionRowData {
   intervention: boolean
   /** True when this row renders indented beneath a displayed parent goal row. */
   nested?: boolean
+  /** Number of displayed ancestor rows; drives depth-proportional indentation. */
+  nestedDepth?: number
   /** The displayed parent's task id when nested; null/undefined for top-level rows. */
   nestedUnder?: string | null
 }
@@ -247,17 +249,17 @@ export function nestExecutionRows(
   }
   const nested: ExecutionRowData[] = []
   const visited = new Set<string>()
-  const append = (row: ExecutionRowData, nestedUnder: string | null) => {
+  const append = (row: ExecutionRowData, nestedUnder: string | null, depth: number) => {
     const id = row.item.task.id
     if (visited.has(id)) return
     visited.add(id)
-    nested.push({ ...row, nested: nestedUnder !== null, nestedUnder })
-    for (const child of childrenByParent.get(id) ?? []) append(child, id)
+    nested.push({ ...row, nested: nestedUnder !== null, nestedUnder, nestedDepth: depth })
+    for (const child of childrenByParent.get(id) ?? []) append(child, id, depth + 1)
   }
-  for (const root of roots) append(root, null)
+  for (const root of roots) append(root, null, 0)
   // A malformed parent cycle has no roots; never drop such rows from the list.
   for (const row of rows) {
-    if (!visited.has(row.item.task.id)) append(row, null)
+    if (!visited.has(row.item.task.id)) append(row, null, 0)
   }
 
   const groups: ExecutionRowData[][] = []

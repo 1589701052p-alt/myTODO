@@ -183,7 +183,8 @@ test('submits the exact stage command from a keyboard-operated inspector stage a
   await expect(page.getByRole('dialog', { name: /任务检查器：/ })).toBeVisible()
   const stageAction = page.locator('.task-card-stage-chip')
   await stageAction.focus()
-  // The stage chip stays in the hero when the stage form opens; measure the keyboard target first.
+  // This fixture is already at the final stage, so the chip's no-next-stage
+  // fallback opens the ⋯ stage editor; measure the 44px keyboard target first.
   const actionBounds = await stageAction.boundingBox()
   await page.keyboard.press('Enter')
   const stageSelect = page.getByLabel('推进至阶段')

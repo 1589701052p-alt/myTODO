@@ -4,7 +4,23 @@ import AxeBuilder from '@axe-core/playwright'
 import type { CommandEnvelope } from '../src/shared/commands'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { GANTT_HEADER_HEIGHT } from '../src/web/view-models/gantt-layout'
+import { buildExecutionRows, nestExecutionRows, sortExecutionRowsByAttention } from '../src/web/view-models/execution-row'
+import { getSnapshotPerformanceSelectors } from '../src/web/view-models/performance-selectors'
+import { applyTaskFilter } from '../src/web/workspace/filter-tasks'
+import { DEFAULT_WORKSPACE_VIEW_STATE } from '../src/web/workspace/types'
 import { comparisonBrowserSnapshot, comparedMrIds } from './comparison-fixture'
+
+const COMPARISON_CLOCK = new Date('2026-11-19T12:00:00.000Z')
+
+/** j/k expectations come from the same view-model/displayRows source the list registers. */
+function expectedConciseRowIds(): string[] {
+  const visibleTaskIds = new Set(
+    applyTaskFilter(comparisonBrowserSnapshot, DEFAULT_WORKSPACE_VIEW_STATE, COMPARISON_CLOCK).map((task) => task.id),
+  )
+  const selectors = getSnapshotPerformanceSelectors(comparisonBrowserSnapshot)
+  const rows = buildExecutionRows(comparisonBrowserSnapshot, selectors, visibleTaskIds, COMPARISON_CLOCK)
+  return nestExecutionRows(sortExecutionRowsByAttention(rows, []), []).map((row) => row.item.task.id)
+}
 
 async function tabUntil(page: Page, selector: string, maximum = 24) {
   for (let index = 0; index < maximum; index += 1) {
@@ -165,6 +181,28 @@ async function attach(page: Page, testInfo: TestInfo, name: string) {
   return measurements
 }
 
+test('pins j/k navigation against the view-model displayRows order source', async ({ page }) => {
+  await page.clock.install({ time: COMPARISON_CLOCK })
+  await installRoutedWorkspace(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByText('当前快照版本：77，共 19 项任务')).toBeVisible()
+
+  const expected = expectedConciseRowIds()
+  const rendered = await page.locator('.concise-row[data-task-id]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-task-id')))
+  expect(rendered).toEqual(expected)
+  await page.locator(`.concise-row[data-primary-task="${expected[0]}"]`).first().focus()
+  await page.keyboard.press('j')
+  expect(await activePrimaryTask(page)).toBe(expected[1])
+  await page.keyboard.press('j')
+  expect(await activePrimaryTask(page)).toBe(expected[2])
+  await page.keyboard.press('k')
+  expect(await activePrimaryTask(page)).toBe(expected[1])
+  await page.keyboard.press('k')
+  expect(await activePrimaryTask(page)).toBe(expected[0])
+})
+
 test('completes the keyboard-only comparison, routed save, view, reload, and browser-back journey', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
@@ -181,9 +219,9 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await page.keyboard.press('Control+a')
   await page.keyboard.press('Backspace')
   await page.keyboard.press('Tab')
-  const logicalRowIds = await page.locator('.concise-row[data-task-id]')
-    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-task-id')))
-  // Parent goals are kept in the list now; derive j/k expectations from the real order.
+  const logicalRowIds = expectedConciseRowIds()
+  // Parent goals are kept in the list; j/k must follow the view-model order,
+  // never expectations re-derived from the DOM that j/k is navigating.
   await page.keyboard.press('j')
   expect(await activePrimaryTask(page)).toBe(logicalRowIds[0])
   await page.keyboard.press('k')

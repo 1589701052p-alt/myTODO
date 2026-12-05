@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent } from 'react'
+import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react'
 import { useWorkspace } from '../workspace/WorkspaceContext'
 import type { ExecutionRowData } from '../view-models/execution-row'
 import { nextActionDisplayText } from '../view-models/next-action'
@@ -22,6 +22,8 @@ export interface ConciseRowProps {
   highlighted?: boolean
   /** A step row beneath its parent goal; renders indented with its parent id. */
   nested?: boolean
+  /** Displayed ancestor count; the CSS indents by depth, not a flat offset. */
+  depth?: number
   parentTaskId?: string | null
 }
 
@@ -43,6 +45,7 @@ export function ConciseRow({
   traceRole,
   highlighted = false,
   nested = false,
+  depth = 0,
   parentTaskId = null,
 }: ConciseRowProps) {
   const { state, preferences, selectTask, toggleCompareTask } = useWorkspace()
@@ -86,6 +89,8 @@ export function ConciseRow({
       data-task-id={task.id}
       data-primary-task={task.id}
       data-parent-task-id={nested && parentTaskId ? parentTaskId : undefined}
+      data-nest-depth={nested ? depth : undefined}
+      style={nested ? { '--nest-depth': depth } as CSSProperties : undefined}
       aria-label={`简洁项：${data.title}`}
       aria-keyshortcuts="x"
       tabIndex={0}

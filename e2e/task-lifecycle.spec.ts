@@ -3,7 +3,7 @@ import { getAvailability } from '../src/shared/availability'
 import type { ChangeSet, CommandResult } from '../src/shared/commands'
 import { HUMAN_ACTOR, type Dependency, type ProgressEntry, type Task, type WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
-import { e2eDatabasePath, openCardAction, openCardMenu } from './fixtures'
+import { e2eDatabasePath, openCardAction, openCardMenu, openStageForm } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 const rootTitle = '生命周期闭环目标'
@@ -274,7 +274,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect(lifecycleCard).toBeVisible()
 
     await openLeaf(page, lifecycleTitle)
-    await page.locator('.task-card-stage-chip').click()
+    await openStageForm(page)
     await page.getByLabel('推进至阶段').selectOption('acceptance')
     await submitCommand(page, intendedBrowserCommands, () => page.getByRole('button', { name: '确认推进', exact: true }).click())
     await expect(page.getByText('任务阶段已推进。')).toBeVisible()

@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { advanceStageFromChip, openCardAction, openCardMenu, openCardSection, openConciseInspector, revealWorkspaceList } from './fixtures'
+import { openStageForm, openCardAction, openCardMenu, openCardSection, openConciseInspector, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
 async function openWorkspace(
@@ -1386,7 +1386,7 @@ test('gives the desktop hero touch-action none and leaves the mobile sheet scrol
   expect(mobile).toBe('auto')
 })
 
-test('advances from the stage chip and keeps the hero description black and one-line', async ({ page }) => {
+test('keeps the hero description black and one-line alongside the ⋯ stage editor', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
@@ -1407,7 +1407,7 @@ test('advances from the stage chip and keeps the hero description black and one-
   await expect(page.locator('.card-step-row.is-blocker')).toHaveAttribute('data-highlight', 'ready')
   await expect(page.locator('.is-blocker')).toHaveCount(1)
 
-  await advanceStageFromChip(page)
+  await openStageForm(page)
   await expect(page.getByLabel('推进至阶段')).toBeVisible()
   await page.getByRole('button', { name: '取消操作', exact: true }).click()
   await expect(page.locator('.task-card-stage-chip')).toBeVisible()
@@ -1505,11 +1505,11 @@ test('a confirmed discard empties inline section drafts and leaves the card clea
   await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(1)
   await attachMeasurements(testInfo, 'discard-before', { draft: await note.inputValue() })
 
-  // Stage chip is the existing guarded stage action: accepting its discard must
+  // Switching into the ⋯ full editor is a guarded action: accepting its discard must
   // remount the inline composers, not merely flip the dirty flag.
-  await advanceStageFromChip(page)
+  await openCardAction(page, '打开完整编辑器')
   await expect.poll(confirmCalls).toBe(1)
-  await expect(page.getByLabel('推进至阶段')).toBeVisible()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
   await expect(page.getByLabel('记进展')).toHaveValue('')
   await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(0)
   expect(await waitingDraft.count()).toBe(1)
@@ -1620,8 +1620,11 @@ test('a failed inline add keeps the typed draft and shows the real save-failure 
   await expect(input).toHaveValue('失败后保留的步骤')
   await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(1)
 
+  // A saving-disabled input must not strand focus: the retry affordance stays
+  // keyboard-reachable so retry needs no extra click.
+  await expect(input).toBeFocused()
   // Retrying with the retained draft succeeds; only then is the composer emptied.
-  await input.press('Enter')
+  await page.keyboard.press('Enter')
   await expect.poll(() => calls).toBe(2)
   await expect(input).toHaveValue('')
   await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(0)

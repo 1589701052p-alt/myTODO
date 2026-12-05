@@ -120,26 +120,125 @@ function taskLayers(tasks: Task[], dependencies: Dependency[]): Map<string, numb
   return layers
 }
 
-function graphGroups(tasks: Task[], nodes: DependencyGraphNode[]): DependencyGraphGroup[] {
+/**
+ * A lane is a parent-child cluster: one visible root plus all of its visible
+ * descendants. Unrelated roots are singleton lanes. Related edges never join
+ * lanes, so a related-only root is always a peer instead of a grouped child.
+ */
+interface GraphCluster {
+  root: Task
+  tasks: Task[]
+  ids: ReadonlySet<string>
+}
+
+function graphClusters(tasks: Task[]): GraphCluster[] {
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  const visible = new Set(byId.keys())
+  // Union visible parent-child edges; a malformed parent cycle still becomes one
+  // deterministic cluster instead of an infinite walk.
+  const parentOf = new Map(tasks.map((task) => [task.id, task.id]))
+  const find = (id: string): string => {
+    let root = id
+    while (parentOf.get(root) !== root) root = parentOf.get(root)!
+    while (parentOf.get(id) !== id) {
+      const next = parentOf.get(id)!
+      parentOf.set(id, root)
+      id = next
+    }
+    return root
+  }
+  for (const task of tasks) {
+    if (!task.parentId || !visible.has(task.parentId)) continue
+    const left = find(task.id)
+    const right = find(task.parentId)
+    if (left !== right) parentOf.set(left, right)
+  }
+
+  const members = new Map<string, Task[]>()
+  for (const task of tasks) {
+    const key = find(task.id)
+    members.set(key, [...(members.get(key) ?? []), task])
+  }
+  const depthOf = (task: Task): number => {
+    const seen = new Set([task.id])
+    let current = task
+    let depth = 0
+    while (current.parentId && visible.has(current.parentId) && !seen.has(current.parentId)) {
+      seen.add(current.parentId)
+      current = byId.get(current.parentId)!
+      depth += 1
+    }
+    return depth
+  }
+  return [...members.values()].map((list) => {
+    // Root first, then descendants by real tree depth: group member lists read
+    // like the hierarchy instead of depending on parentId string order.
+    const sorted = [...list].sort((left, right) =>
+      depthOf(left) - depthOf(right) || compareTasks(left, right))
+    const root = sorted.find((task) => !task.parentId || !visible.has(task.parentId)) ?? sorted[0]
+    return {
+      root,
+      tasks: [root, ...sorted.filter((task) => task.id !== root.id)],
+      ids: new Set(list.map((task) => task.id)),
+    }
+  }).sort((left, right) => compareTasks(left.root, right.root) || compareIds(left.root.id, right.root.id))
+}
+
+/** Order lanes by cross-lane finish-to-start edges so every chain still reads left→right. */
+function orderClusters(clusters: GraphCluster[], dependencies: Dependency[]): GraphCluster[] {
+  const laneOf = new Map<string, string>()
+  for (const cluster of clusters) {
+    for (const task of cluster.tasks) laneOf.set(task.id, cluster.root.id)
+  }
+  const successors = new Map<string, Set<string>>()
+  const indegree = new Map(clusters.map((cluster) => [cluster.root.id, 0]))
+  for (const dependency of [...dependencies].sort(compareEdges)) {
+    if (dependency.kind !== 'finish-to-start' || dependency.source !== 'human-report') continue
+    const from = laneOf.get(dependency.predecessorId)
+    const to = laneOf.get(dependency.successorId)
+    if (!from || !to || from === to) continue
+    const targets = successors.get(from) ?? new Set<string>()
+    if (targets.has(to)) continue
+    targets.add(to)
+    successors.set(from, targets)
+    indegree.set(to, (indegree.get(to) ?? 0) + 1)
+  }
+
+  const remaining = new Map(clusters.map((cluster) => [cluster.root.id, cluster]))
+  const ordered: GraphCluster[] = []
+  const byRoot = (left: GraphCluster, right: GraphCluster) =>
+    compareTasks(left.root, right.root) || compareIds(left.root.id, right.root.id)
+  while (remaining.size > 0) {
+    const ready = [...remaining.values()].filter((cluster) => indegree.get(cluster.root.id) === 0).sort(byRoot)
+    if (ready.length === 0) break
+    const next = ready[0]
+    ordered.push(next)
+    remaining.delete(next.root.id)
+    for (const successor of successors.get(next.root.id) ?? []) {
+      indegree.set(successor, (indegree.get(successor) ?? 0) - 1)
+    }
+  }
+  // Legacy cross-lane cycles get the same stable finite fallback as taskLayers.
+  for (const cluster of [...remaining.values()].sort(byRoot)) ordered.push(cluster)
+  return ordered
+}
+
+function graphGroups(clusters: GraphCluster[], nodes: DependencyGraphNode[]): DependencyGraphGroup[] {
   const nodeById = new Map(nodes.map((node) => [node.taskId, node]))
-  const visibleIds = new Set(nodes.map((node) => node.taskId))
   const groups: DependencyGraphGroup[] = []
-  for (const parent of [...tasks].sort(compareTasks)) {
-    if (!visibleIds.has(parent.id)) continue
-    const children = tasks
-      .filter((task) => task.parentId === parent.id && visibleIds.has(task.id))
-      .sort(compareTasks)
-    if (children.length === 0) continue
-    const members = [parent, ...children]
-    const memberNodes = members.map((task) => nodeById.get(task.id)!)
+  for (const cluster of clusters) {
+    // One box per cluster, confined to that cluster's contiguous columns. Its
+    // member list is the whole cluster, so no foreign node can sit inside it.
+    if (cluster.tasks.length < 2) continue
+    const memberNodes = cluster.tasks.map((task) => nodeById.get(task.id)!)
     const minX = Math.min(...memberNodes.map((node) => node.x)) - 14
     const minY = Math.min(...memberNodes.map((node) => node.y)) - 38
     const maxX = Math.max(...memberNodes.map((node) => node.x + node.width)) + 14
     const maxY = Math.max(...memberNodes.map((node) => node.y + node.height)) + 14
     groups.push({
-      taskId: parent.id,
-      title: formatTaskTitle(parent),
-      taskIds: members.map((task) => task.id),
+      taskId: cluster.root.id,
+      title: formatTaskTitle(cluster.root),
+      taskIds: cluster.tasks.map((task) => task.id),
       x: Math.max(0, minX),
       y: Math.max(0, minY),
       width: maxX - Math.max(0, minX),
@@ -169,20 +268,37 @@ export function buildDependencyGraph(
       && taskIds.has(dependency.predecessorId)) hiddenNeighbors.add(dependency.predecessorId)
   }
 
-  const layers = taskLayers(visibleTasks, visibleDependencies)
-  const layerTasks = new Map<number, Task[]>()
-  for (const task of visibleTasks) {
-    const layer = layers.get(task.id) ?? 0
-    layerTasks.set(layer, [...(layerTasks.get(layer) ?? []), task])
-  }
+  const clusters = graphClusters(visibleTasks)
   const positions = new Map<string, { x: number; y: number }>()
-  for (const [layer, tasks] of [...layerTasks].sort(([left], [right]) => left - right)) {
-    tasks.sort(compareTasks).forEach((task, index) => {
-      positions.set(task.id, {
-        x: CANVAS_PADDING + layer * (NODE_WIDTH + LAYER_GAP),
-        y: CANVAS_PADDING + index * (NODE_HEIGHT + ROW_GAP),
+  let nextBase = 0
+  for (const cluster of orderClusters(clusters, visibleDependencies)) {
+    // Inner dependency layers keep the cluster's own finish-to-start order;
+    // cross-lane edges are already ordered by orderClusters. Cycle fallback is
+    // still handled by taskLayers.
+    const layers = taskLayers(
+      cluster.tasks,
+      visibleDependencies.filter((dependency) =>
+        cluster.ids.has(dependency.predecessorId) && cluster.ids.has(dependency.successorId)),
+    )
+    const layerTasks = new Map<number, Task[]>()
+    for (const task of cluster.tasks) {
+      const layer = layers.get(task.id) ?? 0
+      layerTasks.set(layer, [...(layerTasks.get(layer) ?? []), task])
+    }
+    let width = 1
+    for (const [layer, tasks] of [...layerTasks].sort(([left], [right]) => left - right)) {
+      width = Math.max(width, layer + 1)
+      // The cluster root owns row 0 of its lane: every root is at peer height.
+      tasks.sort((left, right) => left.id === cluster.root.id ? -1
+        : right.id === cluster.root.id ? 1 : compareTasks(left, right))
+      tasks.forEach((task, index) => {
+        positions.set(task.id, {
+          x: CANVAS_PADDING + (nextBase + layer) * (NODE_WIDTH + LAYER_GAP),
+          y: CANVAS_PADDING + index * (NODE_HEIGHT + ROW_GAP),
+        })
       })
-    })
+    }
+    nextBase += width
   }
 
   const nodes: DependencyGraphNode[] = visibleTasks.map((task) => {
@@ -221,7 +337,7 @@ export function buildDependencyGraph(
     kind: dependency.kind,
     source: dependency.source,
   }))
-  const groups = graphGroups(visibleTasks, nodes)
+  const groups = graphGroups(clusters, nodes)
   const nodeRight = Math.max(0, ...nodes.map((node) => node.x + node.width))
   const nodeBottom = Math.max(0, ...nodes.map((node) => node.y + node.height))
   const groupRight = Math.max(0, ...groups.map((group) => group.x + group.width))

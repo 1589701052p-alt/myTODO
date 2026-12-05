@@ -6,6 +6,7 @@
   text-rendering: optimizeLegibility;
   --bg: #f7f8fa;
   --surface: #ffffff;
+  --nested-surface: #eef1f6;
   --border: #e6e9f0;
   --text: #1f2937;
   --text-2: #6b7280;
@@ -3353,14 +3354,6 @@ details.gantt-critical-summary {
   font-size: 13px;
 }
 
-.goal-children-move {
-  min-width: 44px;
-  min-height: 44px;
-  padding: 4px 8px;
-  font-size: 14px;
-  line-height: 1;
-}
-
 .task-card-hero-spacer { flex: 1; }
 
 .task-card-sections {
@@ -3446,47 +3439,6 @@ details.gantt-critical-summary {
   border-bottom: 0;
 }
 
-.card-facts {
-  display: grid;
-  gap: 12px;
-  padding: 14px 20px 16px;
-}
-
-.card-facts h3 {
-  margin: 0;
-  color: var(--text);
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-.card-facts h4 {
-  margin: 0;
-  color: var(--text);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.card-fact-grid {
-  display: grid;
-  gap: 10px;
-}
-
-.card-fact {
-  display: flex;
-  gap: 12px;
-  min-width: 0;
-  font-size: 13.5px;
-  line-height: 1.5;
-}
-
-.card-fact b {
-  flex: none;
-  color: var(--text);
-  font-weight: 600;
-}
-
-.card-fact span,
-.card-fact-line,
 .card-empty {
   min-width: 0;
   margin: 0;
@@ -3494,49 +3446,6 @@ details.gantt-critical-summary {
   font-size: 13.5px;
   line-height: 1.5;
   overflow-wrap: anywhere;
-}
-
-.card-fact-list {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.card-fact-entry {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  padding: 9px 11px;
-  color: var(--text-2);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 13px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.card-fact-entry strong {
-  color: var(--text);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.card-fact-entry time,
-.card-fact-entry span {
-  color: var(--text-2);
-  font-size: 12.5px;
-}
-
-.card-fact-entry .inspector-conflict {
-  color: #8b261f !important;
-}
-
-.card-fact-list .inspector-relation-link {
-  justify-self: start;
-  color: var(--text);
 }
 
 /* 可见即可改：可见字段就是输入行，空态原地添加，只有当前卡点着色。 */
@@ -3805,29 +3714,6 @@ details.gantt-critical-summary {
   overflow-wrap: anywhere;
 }
 
-.task-card-section-body .card-facts {
-  gap: 12px;
-  padding: 14px 20px 16px;
-}
-
-.task-card-section-body .card-facts h3 {
-  color: var(--text);
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-.task-card-section-body .card-facts h4 {
-  color: var(--text);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.task-card-section-body .card-facts p {
-  color: var(--text-2);
-  font-size: 13.5px;
-  line-height: 1.5;
-}
-
 .inspector-status-line {
   display: flex;
   align-items: center;
@@ -3946,39 +3832,6 @@ details.gantt-critical-summary {
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
-}
-
-.goal-children-list {
-  margin: 6px 0;
-  padding-left: 20px;
-}
-
-.goal-children-list.card-fact-list {
-  margin: 0;
-  padding-left: 18px;
-  list-style: decimal;
-}
-
-.goal-children-list.card-fact-list li {
-  margin: 0;
-}
-
-.goal-children-list li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 4px 0;
-}
-
-.goal-children-actions {
-  display: flex;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.goal-children-awaiting {
-  color: #b45309;
-  font-size: 13px;
 }
 
 .inspector-relation-link {
@@ -4421,15 +4274,22 @@ details.gantt-critical-summary {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-/* 步骤行缩进在所属目标行下方；空字段不占位，嵌套也不增加行高。 */
+/* 步骤行缩进在所属目标行下方；缩进按显示层级递增，空字段不占位，嵌套也不增加行高。
+   嵌套底色与 hover 底色分离；层级由 visually-hidden 文案播报，不再加 └ 伪内容。 */
 .concise-row.is-nested {
-  padding-left: 30px;
+  padding-left: calc(10px + 18px * var(--nest-depth, 1));
+  background: var(--nested-surface);
+}
+
+.concise-row.is-nested:hover,
+.concise-row.is-nested.is-focused {
   background: var(--bg);
 }
 
-.concise-row.is-nested .concise-title::before {
-  content: '└ ';
-  color: var(--text-2);
+/* The darker nested surface needs darker secondary text to stay WCAG AA. */
+.concise-row.is-nested .concise-next-action,
+.concise-row.is-nested .concise-due {
+  color: #5b6472;
 }
 
 .concise-status {

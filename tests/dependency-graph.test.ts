@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
-import { buildDependencyGraph, traceDependencyGraph } from '../src/web/view-models/dependency-graph'
+import { buildDependencyGraph, type DependencyGraphModel, traceDependencyGraph } from '../src/web/view-models/dependency-graph'
 import { getAvailability } from '../src/shared/availability'
 import { makeTask } from './factories'
 
@@ -15,6 +15,41 @@ function dependency(
   kind: Dependency['kind'] = 'finish-to-start',
 ): Dependency {
   return { id, predecessorId, successorId, kind, source: 'human-report', revision: 0 }
+}
+
+interface Rect { x: number; y: number; width: number; height: number }
+
+function nodeOf(model: DependencyGraphModel, taskId: string) {
+  const node = model.nodes.find((candidate) => candidate.taskId === taskId)
+  if (!node) throw new Error(`Missing graph node: ${taskId}`)
+  return node
+}
+
+function intersects(left: Rect, right: Rect): boolean {
+  return left.x < right.x + right.width && right.x < left.x + left.width
+    && left.y < right.y + right.height && right.y < left.y + left.height
+}
+
+/** No group rectangle may claim a task that is not one of its members. */
+function expectNoForeignNodeInGroups(model: DependencyGraphModel): void {
+  for (const group of model.groups) {
+    for (const node of model.nodes) {
+      if (group.taskIds.includes(node.taskId)) continue
+      expect(intersects(group, node), `foreign node ${node.taskId} inside group ${group.taskId}`).toBe(false)
+    }
+  }
+}
+
+/** The reported graph bug: a goal with two steps and a related-only tree-outside root. */
+function peerLaneSnapshot(): WorkspaceSnapshot {
+  const goal = makeTask({ id: 'goal', title: '验收示例目标', order: 0 })
+  const first = makeTask({ id: 'step-1', parentId: 'goal', title: '第一步：准备', order: 1 })
+  const second = makeTask({ id: 'step-2', parentId: 'goal', title: '第二步：执行', order: 2 })
+  const related = makeTask({ id: 'related', title: '树外关联任务', order: 3 })
+  return snapshot([goal, first, second, related], [
+    dependency('step-1-step-2', 'step-1', 'step-2'),
+    dependency('step-1-related', 'step-1', 'related', 'related'),
+  ])
 }
 
 describe('dependency graph projection', () => {
@@ -55,7 +90,7 @@ describe('dependency graph projection', () => {
     expect(model.groups[0].height).toBeGreaterThan(0)
   })
 
-  it('lays out multiple roots, a long chain and a diamond deterministically', () => {
+  it('lays out independent roots as ordered peer lanes, keeping the chain left→right', () => {
     const tasks = ['root', 'a', 'b', 'c', 'done', 'isolated'].map((id, order) => makeTask({ id, title: id, order }))
     const dependencies = [
       dependency('root-a', 'root', 'a'), dependency('root-b', 'root', 'b'),
@@ -65,18 +100,25 @@ describe('dependency graph projection', () => {
     const input = snapshot(tasks, dependencies)
     const first = buildDependencyGraph(input)
     const second = buildDependencyGraph(snapshot([...tasks].reverse(), [...dependencies].reverse()))
-    const x = (id: string) => first.nodes.find((node) => node.taskId === id)!.x
-    const y = (id: string) => first.nodes.find((node) => node.taskId === id)!.y
+    const x = (id: string) => nodeOf(first, id).x
+    const y = (id: string) => nodeOf(first, id).y
 
     expect(first).toEqual(second)
+    // MIGRATED GEOMETRY PIN: every standalone root owns a lane at peer height,
+    // so same-layer roots no longer share a column. The chain order is unchanged.
     expect(x('root')).toBeLessThan(x('a'))
-    expect(x('a')).toBe(x('b'))
+    expect(x('a')).toBeLessThan(x('b'))
     expect(x('a')).toBeLessThan(x('c'))
+    expect(x('b')).toBeLessThan(x('c'))
     expect(x('c')).toBeLessThan(x('done'))
-    expect(y('a')).not.toBe(y('b'))
+    expect(y('a')).toBe(y('b'))
+    expect(y('root')).toBe(y('a'))
+    expect(y('isolated')).toBe(y('a'))
+    expect(new Set(first.nodes.map((node) => node.x)).size).toBe(first.nodes.length)
     expect(first.nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y))).toBe(true)
     expect(first.width).toBeGreaterThanOrEqual(Math.max(...first.nodes.map((node) => node.x + node.width)))
     expect(first.height).toBeGreaterThanOrEqual(Math.max(...first.nodes.map((node) => node.y + node.height)))
+    expectNoForeignNodeInGroups(first)
   })
 
   it('keeps AI suggestions out of execution layering and traces', () => {
@@ -89,7 +131,12 @@ describe('dependency graph projection', () => {
     const model = buildDependencyGraph(input)
 
     expect(model.edges).toEqual([expect.objectContaining({ id: 'suggested', source: 'ai-suggested' })])
-    expect(model.nodes.find((node) => node.taskId === 'before')!.x).toBe(model.nodes.find((node) => node.taskId === 'after')!.x)
+    // MIGRATED GEOMETRY PIN: AI suggestions do not create execution layers; both
+    // roots stay peer-height in their own lanes instead of sharing a column.
+    expect(model.nodes.find((node) => node.taskId === 'before')!.y)
+      .toBe(model.nodes.find((node) => node.taskId === 'after')!.y)
+    expect(model.nodes.find((node) => node.taskId === 'before')!.x)
+      .not.toBe(model.nodes.find((node) => node.taskId === 'after')!.x)
     expect(traceDependencyGraph(model, 'after')).toEqual({ upstream: new Set(), downstream: new Set(), related: new Set() })
     expect(getAvailability(input, 'after').status).toBe('ready')
   })
@@ -144,6 +191,90 @@ describe('dependency graph projection', () => {
     expect(model.edges).toEqual([])
     expect(model.hiddenRelationTaskCount).toBe(2)
     expect(model.nodes.every((node) => node.taskId !== 'hidden')).toBe(true)
+  })
+})
+
+describe('cluster peer lanes', () => {
+  it('puts a related-only root at the same row as the goal root, outside its group box', () => {
+    const model = buildDependencyGraph(peerLaneSnapshot())
+    const goal = nodeOf(model, 'goal')
+    const related = nodeOf(model, 'related')
+
+    expect(related.y).toBe(goal.y)
+    expect(related.x).toBeGreaterThan(goal.x)
+    expect(model.groups).toHaveLength(1)
+    expect(model.groups[0]).toMatchObject({ taskId: 'goal', title: '验收示例目标', taskIds: ['goal', 'step-1', 'step-2'] })
+    expect(related.x).toBeGreaterThanOrEqual(model.groups[0].x + model.groups[0].width)
+    expectNoForeignNodeInGroups(model)
+    expect(nodeOf(model, 'step-1').x).toBeLessThan(nodeOf(model, 'step-2').x)
+  })
+
+  it('draws the related edge between lanes without claiming hierarchy', () => {
+    const model = buildDependencyGraph(peerLaneSnapshot())
+    const edge = model.edges.find((candidate) => candidate.id === 'step-1-related')!
+    const source = nodeOf(model, edge.fromTaskId)
+    const target = nodeOf(model, edge.toTaskId)
+
+    expect(edge.kind).toBe('related')
+    expect(source.x).not.toBe(target.x)
+    expect(target.y).toBe(nodeOf(model, 'goal').y)
+    expect(model.groups[0].taskIds).not.toContain(edge.toTaskId)
+    expect(model.edges.filter((candidate) => candidate.kind === 'finish-to-start').map((candidate) => candidate.id))
+      .toEqual(['step-1-step-2'])
+  })
+
+  it('keeps a cross-lane dependency chain left→right while roots stay peers', () => {
+    const before = makeTask({ id: 'before', title: '外部前置', order: 0 })
+    const goal = makeTask({ id: 'goal', title: '验收示例目标', order: 1 })
+    const first = makeTask({ id: 'step-1', parentId: 'goal', title: '第一步：准备', order: 2 })
+    const second = makeTask({ id: 'step-2', parentId: 'goal', title: '第二步：执行', order: 3 })
+    const after = makeTask({ id: 'after', title: '外部后续', order: 4 })
+    const related = makeTask({ id: 'related', title: '树外关联任务', order: 5 })
+    const model = buildDependencyGraph(snapshot([before, goal, first, second, after, related], [
+      dependency('before-first', 'before', 'step-1'),
+      dependency('first-second', 'step-1', 'step-2'),
+      dependency('second-after', 'step-2', 'after'),
+      dependency('first-related', 'step-1', 'related', 'related'),
+    ]))
+
+    expect(nodeOf(model, 'before').x).toBeLessThan(nodeOf(model, 'step-1').x)
+    expect(nodeOf(model, 'step-1').x).toBeLessThan(nodeOf(model, 'step-2').x)
+    expect(nodeOf(model, 'step-2').x).toBeLessThan(nodeOf(model, 'after').x)
+    expect(nodeOf(model, 'goal').y).toBe(nodeOf(model, 'related').y)
+    expect(nodeOf(model, 'goal').y).toBe(nodeOf(model, 'before').y)
+    expect(model.groups).toHaveLength(1)
+    expect(model.groups[0].taskIds).toEqual(['goal', 'step-1', 'step-2'])
+    expectNoForeignNodeInGroups(model)
+  })
+
+  it('confines nested parent-child groups to their own cluster columns', () => {
+    const goal = makeTask({ id: 'goal', title: '目标', order: 0 })
+    const child = makeTask({ id: 'child', parentId: 'goal', title: '子目标', order: 1 })
+    const grandchild = makeTask({ id: 'grandchild', parentId: 'child', title: '孙步骤', order: 2 })
+    const other = makeTask({ id: 'other', title: '另一棵树', order: 3 })
+    const otherChild = makeTask({ id: 'other-child', parentId: 'other', title: '另一棵树的步骤', order: 4 })
+    const model = buildDependencyGraph(snapshot([goal, child, grandchild, other, otherChild], [
+      dependency('child-grandchild', 'child', 'grandchild'),
+    ]))
+
+    expect(model.groups.map((group) => group.taskId)).toEqual(['goal', 'other'])
+    expect(model.groups[0].taskIds).toEqual(['goal', 'child', 'grandchild'])
+    expect(model.groups[1].taskIds).toEqual(['other', 'other-child'])
+    expectNoForeignNodeInGroups(model)
+    expect(nodeOf(model, 'goal').y).toBe(nodeOf(model, 'other').y)
+    expect(nodeOf(model, 'grandchild').x).toBeGreaterThan(nodeOf(model, 'child').x)
+  })
+
+  it('keeps filtering and hidden-neighbor semantics in the lane layout', () => {
+    const model = buildDependencyGraph(peerLaneSnapshot(), new Set(['goal', 'step-1', 'related']))
+
+    expect(model.nodes.map((node) => node.taskId)).toEqual(['goal', 'related', 'step-1'])
+    expect(model.edges.map((edge) => edge.id)).toEqual(['step-1-related'])
+    // The hidden successor of step-1 is still a real hidden neighbor (unchanged semantics).
+    expect(model.hiddenRelationTaskCount).toBe(1)
+    expect(model.groups).toHaveLength(1)
+    expectNoForeignNodeInGroups(model)
+    expect(nodeOf(model, 'goal').y).toBe(nodeOf(model, 'related').y)
   })
 })
 

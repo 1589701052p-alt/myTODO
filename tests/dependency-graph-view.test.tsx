@@ -101,6 +101,33 @@ describe('workspace dependency graph', () => {
     expect(document.querySelector('.concise-row[data-task-id="b"]')).toHaveClass('is-selected')
   })
 
+  it('draws the related-only root peer edge dashed between separate lane columns', () => {
+    const goal = makeTask({ id: 'goal', title: '验收示例目标', order: 0 })
+    const first = makeTask({ id: 'step-1', parentId: 'goal', title: '第一步：准备', order: 1 })
+    const related = makeTask({ id: 'related', title: '树外关联任务', order: 2 })
+    const snapshot: WorkspaceSnapshot = {
+      revision: 0,
+      tasks: [goal, first, related],
+      dependencies: [{ id: 'step-1-related', predecessorId: 'step-1', successorId: 'related', kind: 'related', source: 'human-report', revision: 0 }],
+      progressEntries: [],
+    }
+    renderWorkspace({ snapshot })
+
+    const edge = document.querySelector('[data-edge-id="step-1-related"]')!
+    const source = document.querySelector('[data-graph-node="step-1"]')!
+    const target = document.querySelector('[data-graph-node="related"]')!
+    const columnX = (element: Element) => Number(element.getAttribute('transform')!.match(/translate\(([-\d.]+)/)![1])
+    const rowY = (element: Element) => Number(element.getAttribute('transform')!.match(/translate\([^ ]+ ([-\d.]+)/)![1])
+    const goalNode = document.querySelector('[data-graph-node="goal"]')!
+
+    expect(edge).toHaveAttribute('stroke-dasharray', '6 4')
+    expect(columnX(source)).not.toBe(columnX(target))
+    expect(rowY(target)).toBe(rowY(goalNode))
+    const group = document.querySelector('.dependency-graph-group[data-group-id="goal"] rect')!
+    const groupRight = Number(group.getAttribute('x')!) + Number(group.getAttribute('width')!)
+    expect(columnX(target)).toBeGreaterThanOrEqual(groupRight)
+  })
+
   it('provides bounded zoom, fit, reset, keyboard pan and a minimap', async () => {
     const user = userEvent.setup()
     renderWorkspace()

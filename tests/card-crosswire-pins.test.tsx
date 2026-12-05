@@ -180,5 +180,10 @@ describe('R4 — relations are a first-class card section', () => {
     await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
     expect(screen.queryByRole('button', { name: '管理关系' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
+    // An expanded 关系 section plus an open ⋯ must expose exactly one landmark.
+    const landmarks = screen.getAllByRole('region', { name: '任务关系与外部引用' })
+    expect(landmarks).toHaveLength(1)
+    expect(relations).toContainElement(landmarks[0])
+    expect(screen.queryByRole('button', { name: '更多任务操作' })).not.toBeInTheDocument()
   })
 })

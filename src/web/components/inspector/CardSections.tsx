@@ -36,6 +36,8 @@ export interface CardSectionsProps {
   onDirtyChange?: (dirty: boolean) => void
   /** Reports whether any section is expanded so the card can widen. */
   onExpandedChange?: (expanded: boolean) => void
+  /** Reports the always-visible 关系 section so ⋯ never renders a duplicate landmark. */
+  onRelationsExpandedChange?: (expanded: boolean) => void
   /** Incremented by the card after a confirmed discard so inline drafts are dropped. */
   resetKey?: number
 }
@@ -299,6 +301,7 @@ function WaitingBody({ task, snapshot, status, submitCommand, submitting }: Sect
   const [person, setPerson] = useState(initial.person)
   const [followUp, setFollowUp] = useState(initial.followUp)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
   const personRef = useRef<HTMLInputElement | null>(null)
   const dirty = person !== baseline.person || followUp !== baseline.followUp
@@ -313,6 +316,7 @@ function WaitingBody({ task, snapshot, status, submitCommand, submitting }: Sect
     setPerson(next.person)
     setFollowUp(next.followUp)
     setError('')
+    setNotice('')
   }, [dirty, externalIdentity, task])
 
   const submit = async (operations: Operation[], next: { person: string; followUp: string }) => {
@@ -325,11 +329,13 @@ function WaitingBody({ task, snapshot, status, submitCommand, submitting }: Sect
     setBaseline(next)
     lastExternalIdentityRef.current = externalIdentity
     setError('')
+    setNotice('')
   }
 
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setError('')
+    setNotice('')
     if (!person.trim()) {
       setError('等待对象不能为空，请填写等待对象或解除等待。')
       return
@@ -340,13 +346,17 @@ function WaitingBody({ task, snapshot, status, submitCommand, submitting }: Sect
     draft.waitingNextFollowUp = followUp
     draft.waitingNote = task.waitingFor?.note ?? ''
     const operations = buildTaskEditOperations(task, draft, task.criteria, task.checklist, ['waitingFor'])
-    if (operations.length === 0) return
+    if (operations.length === 0) {
+      setNotice('等待信息没有变化，未提交修改。')
+      return
+    }
     void submit(operations, { person, followUp })
   }
 
   const clear = () => {
     if (pending || submitting) return
     setError('')
+    setNotice('')
     void submit([{ type: 'task.update', taskId: task.id, patch: { waitingFor: null } }], { person: '', followUp: '' })
   }
 
@@ -386,7 +396,7 @@ function WaitingBody({ task, snapshot, status, submitCommand, submitting }: Sect
             placeholder="＋ 等待谁 / 前置任务（回车添加）"
             disabled={pending || submitting}
             value={person}
-            onChange={(event) => { setPerson(event.target.value); setError('') }}
+            onChange={(event) => { setPerson(event.target.value); setError(''); setNotice('') }}
           />
           <input
             type="date"
@@ -394,10 +404,11 @@ function WaitingBody({ task, snapshot, status, submitCommand, submitting }: Sect
             placeholder="跟进日期"
             disabled={pending || submitting}
             value={followUp}
-            onChange={(event) => { setFollowUp(event.target.value); setError('') }}
+            onChange={(event) => { setFollowUp(event.target.value); setError(''); setNotice('') }}
           />
         </div>
         {error && <p className="field-error" role="alert">{error}</p>}
+        {notice && <p className="inspector-notice" role="status">{notice}</p>}
         <div className="card-composer-actions">
           <button type="submit" className="primary-button" disabled={pending || submitting}>保存等待</button>
           {waiting || person.trim() ? (
@@ -599,6 +610,7 @@ export function CardSections({
   onCreateRelated,
   onDirtyChange,
   onExpandedChange,
+  onRelationsExpandedChange,
   resetKey = 0,
 }: CardSectionsProps) {
   const baseId = useId().replace(/:/g, '')
@@ -633,6 +645,7 @@ export function CardSections({
   // The single auto-open section is the 520px default; only a second open section
   // widens the card (620px). Decoupled so auto-expand never changes the width.
   useEffect(() => onExpandedChange?.(openSections.size > 1), [openSections, onExpandedChange])
+  useEffect(() => onRelationsExpandedChange?.(openSections.has('relations')), [openSections, onRelationsExpandedChange])
 
   const steps = orderedSteps(snapshot, task.id)
   const doneSteps = steps.filter((step) => step.lifecycle === 'done').length

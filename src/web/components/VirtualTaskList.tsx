@@ -119,6 +119,7 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
               onSelectTask={onSelectTask}
               selected={selected}
               nested={row.nested}
+              depth={row.nestedDepth ?? 0}
               parentTaskId={row.nestedUnder ?? null}
               traceRole={traceRoleFor(trace, taskId)}
               highlighted={highlightedTaskIds?.has(taskId) ?? false}

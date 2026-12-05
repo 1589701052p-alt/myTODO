@@ -112,8 +112,9 @@ interface CardGeometryStub {
 
 /** jsdom has no layout: give the floating card a realistic rect whose origin follows its inline position. */
 function stubCardGeometry(options: CardGeometryStub = {}) {
-  // The v2 card auto-expands its most relevant section: collapse everything first so
-  // the numeric drag/clamp pins keep measuring the same fully-collapsed geometry.
+  // jsdom has no layout: collapse the auto-open section so every drag/clamp pin
+  // starts from the same baseline, then scale the stub rect by the live number of
+  // expanded section heads (the card's one auto-open section is still 520px).
   for (const head of document.querySelectorAll<HTMLElement>('.task-card-section-head[aria-expanded="true"]')) {
     fireEvent.click(head)
   }
@@ -418,7 +419,7 @@ describe('floating task card shell', () => {
     expect(within(hero).getByRole('heading', { name: '完成受保护接口联调' })).toBeInTheDocument()
     const description = hero.querySelector<HTMLElement>('.task-card-desc')!
     expect(description).toHaveTextContent('联调真实鉴权链路')
-    expect(description.style.color).toBe('var(--text)')
+    expect(description.style.color).toBe('')
     expect(hero.querySelector('.task-card-stage-chip')).toHaveTextContent('阶段：待验收')
     expect(within(hero).getByText(/截止 2026-11-25/)).toBeInTheDocument()
     expect(hero.querySelector('.task-card-more')).toBeInTheDocument()
@@ -945,18 +946,56 @@ describe('floating task card shell', () => {
     expect(onActionChange).toHaveBeenCalledWith('details')
   })
 
-  it('advances the stage from the chip and keeps lifecycle completion behind ⋯', async () => {
+  it('advances one stage directly from the chip while arbitrary stage choice stays in ⋯', async () => {
+    const fixture = richFixture()
+    const submitCommand = successfulSubmit()
     const onActionChange = vi.fn()
     const user = userEvent.setup()
-    renderInspector({ onActionChange, openMenu: false })
+    renderInspector({
+      task: fixture.parent, snapshot: fixture.snapshot,
+      submitCommand, onActionChange, openMenu: false,
+    })
     const meta = document.querySelector<HTMLElement>('.task-card-meta')!
     const chip = meta.querySelector<HTMLElement>('.task-card-stage-chip')!
-    expect(chip).toHaveTextContent('阶段：待验收 ▾')
+    expect(chip).toHaveTextContent('阶段：实现 ▾')
     await user.click(chip)
-    expect(onActionChange).toHaveBeenCalledWith('stage')
+    expect(onActionChange).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText('推进至阶段')).not.toBeInTheDocument()
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.stage.change', taskId: fixture.parent.id, stageId: 'build',
+      source: 'human-report', summary: '推进至编译或基础验证',
+    }], '人工推进阶段')
     expect(meta.querySelector('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
     await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
-    expect(screen.getByRole('button', { name: '完成任务' })).toBeVisible()
+    expect(screen.getByRole('button', { name: /^推进阶段$/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
+  })
+
+  it('keeps the blocked-advance confirm for an instant chip advance', async () => {
+    const blocked = makeTask({ id: 'blocked-stage', title: '阻塞任务', templateId: 'development', stageId: 'implement' })
+    const predecessor = makeTask({ id: 'blocked-pred', title: '未完成前置' })
+    const snapshot: WorkspaceSnapshot = {
+      revision: 1, tasks: [blocked, predecessor], progressEntries: [],
+      dependencies: [{
+        id: 'blocked-dep', predecessorId: predecessor.id, successorId: blocked.id,
+        kind: 'finish-to-start', source: 'human-report', revision: 0,
+      }],
+    }
+    const submitCommand = successfulSubmit()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderInspector({ task: blocked, snapshot, submitCommand, openMenu: false })
+
+    await user.click(document.querySelector<HTMLElement>('.task-card-stage-chip')!)
+    expect(confirm).toHaveBeenCalledWith('该任务仍被前置依赖阻塞，确认记录这次异常推进吗？')
+    expect(submitCommand).not.toHaveBeenCalled()
+
+    confirm.mockReturnValue(true)
+    await user.click(document.querySelector<HTMLElement>('.task-card-stage-chip')!)
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.stage.change', taskId: blocked.id, stageId: 'build',
+      source: 'human-report', summary: '推进至编译或基础验证',
+    }], '人工推进阶段')
   })
 
   it('reopens a done task and restores an archived task from the ⋯ lifecycle menu', async () => {
@@ -2708,17 +2747,17 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     expect(screen.getByText('所选任务不可用')).toBeInTheDocument()
   })
 
-  it('keeps relation section ids unique when the 关系 section and advanced panels are both open', async () => {
+  it('renders only one relations landmark when the 关系 section and ⋯ are both open', async () => {
     const user = userEvent.setup()
     renderInspector({ onCreateRelated: vi.fn(), openMenu: false })
     expandCardSection('关系')
     await openCardMenu(user)
-    await user.click(screen.getByRole('button', { name: '更多任务操作' }))
+    const landmarks = screen.getAllByRole('region', { name: '任务关系与外部引用' })
+    expect(landmarks).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: '更多任务操作' })).not.toBeInTheDocument()
     const headings = Array.from(document.querySelectorAll<HTMLElement>('.inspector-relations h3'))
-    expect(headings.length).toBeGreaterThan(1)
-    const ids = headings.map((heading) => heading.id)
-    for (const id of ids) expect(id).not.toBe('')
-    expect(new Set(ids).size).toBe(ids.length)
+    expect(headings).toHaveLength(1)
+    expect(headings[0].id).not.toBe('')
   })
 })
 

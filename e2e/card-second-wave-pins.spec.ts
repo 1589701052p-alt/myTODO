@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
-// Second-wave pins. Written BEFORE the production fix and watched RED on 1ca5d38.
+// Second-wave pins. I1–I3 were written BEFORE the production fix and watched
+// RED on 1ca5d38; I4 is the peer-lane/minors wave pin (RED on 83937b9).
 
 async function openMockWorkspace(page: Page, initial: WorkspaceSnapshot, path = '/'): Promise<void> {
   const current = structuredClone(initial)
@@ -122,6 +123,44 @@ test('I2 nesting keeps attention bands and focused steps visible', async ({ page
   expect(ids.indexOf('attn-goal-b')).toBeLessThan(ids.indexOf('layout-goal'))
   expect(ids.indexOf('layout-goal') + 1).toBe(ids.indexOf('attn-step-wait'))
   await expect(page.locator('.concise-row.is-nested[data-parent-task-id="layout-goal"][data-task-id="attn-step-wait"]')).toBeVisible()
+})
+
+test('I4 nested rows indent by depth with a distinct hover surface and one hierarchy cue', async ({ page }) => {
+  const source = structuredClone(populatedExecutionSnapshot)
+  const goal = source.tasks.find((task) => task.id === 'layout-goal')!
+  const leaf = source.tasks.find((task) => task.id === 'layout-task-1')!
+  const clean = {
+    ...leaf, waitingFor: null, blockedPeople: [], hardDue: null, softDue: null,
+    plannedStart: null, plannedEnd: null,
+  }
+  const child: Task = { ...clean, id: 'depth-child', parentId: goal.id, title: '第一层步骤', order: 1 }
+  const grandchild: Task = { ...clean, id: 'depth-grandchild', parentId: child.id, title: '第二层步骤', order: 2 }
+  await openMockWorkspace(page, {
+    revision: 42, tasks: [goal, child, grandchild], dependencies: [], progressEntries: [],
+  })
+
+  const childRow = page.locator('.concise-row[data-task-id="depth-child"]')
+  const grandRow = page.locator('.concise-row[data-task-id="depth-grandchild"]')
+  await expect(childRow).toHaveAttribute('data-nest-depth', '1')
+  await expect(grandRow).toHaveAttribute('data-nest-depth', '2')
+  const paddings = await page.evaluate(() => {
+    const padding = (id: string) => Number.parseFloat(getComputedStyle(
+      document.querySelector(`.concise-row[data-task-id="${id}"]`)!,
+    ).paddingLeft)
+    return {
+      goal: padding('layout-goal'), child: padding('depth-child'), grand: padding('depth-grandchild'),
+    }
+  })
+  expect(paddings.child).toBeGreaterThan(paddings.goal)
+  expect(paddings.grand).toBeGreaterThan(paddings.child)
+
+  const nestedBackground = await childRow.evaluate((element) => getComputedStyle(element).backgroundColor)
+  await childRow.hover()
+  const hoverBackground = await childRow.evaluate((element) => getComputedStyle(element).backgroundColor)
+  expect(nestedBackground).not.toBe(hoverBackground)
+  const pseudo = await childRow.locator('.concise-title').evaluate((element) => getComputedStyle(element, '::before').content)
+  expect(pseudo === 'none' || pseudo === 'normal' || pseudo === '""').toBe(true)
+  await expect(grandRow.locator('.visually-hidden').filter({ hasText: '上级任务下的步骤' })).toHaveCount(1)
 })
 
 test('I3 includeCompleted keeps a ready goal group above future/closed rows', async ({ page }) => {

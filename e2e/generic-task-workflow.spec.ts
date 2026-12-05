@@ -3,7 +3,7 @@ import { getAvailability } from '../src/shared/availability'
 import type { ChangeSet, CommandResult } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
-import { dismissFloatingCard, e2eDatabasePath, openCardAction, openCardMenu } from './fixtures'
+import { dismissFloatingCard, e2eDatabasePath, openCardAction, openCardMenu, openStageForm } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 async function snapshot(request: APIRequestContext): Promise<WorkspaceSnapshot> {
@@ -80,7 +80,7 @@ async function closeInspector(page: Page) {
 async function completeLeaf(page: Page, title: string, request: APIRequestContext) {
   await openLeaf(page, title)
   await submitCommand(page, async () => {
-    await page.locator('.task-card-stage-chip').click()
+    await openStageForm(page)
     await page.getByLabel('推进至阶段').selectOption('acceptance')
     await page.getByRole('button', { name: '确认推进' }).click()
   })
@@ -234,11 +234,12 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     // A blocked forward move needs explicit confirmation; dismissing writes nothing.
     await openLeaf(page, '确认日期')
-    await page.locator('.task-card-stage-chip').click()
+    await openStageForm(page)
     await page.getByLabel('推进至阶段').selectOption('acceptance')
     page.once('dialog', (confirmation) => confirmation.dismiss())
     await page.getByRole('button', { name: '确认推进' }).click()
     expect(taskByTitle(await snapshot(request), '确认日期').stageId).toBe('work')
+    // The stage select made the form dirty; accept the discard confirm on cancel.
     page.once('dialog', (confirmation) => confirmation.accept())
     await page.getByRole('button', { name: '取消操作', exact: true }).click()
     await closeInspector(page)

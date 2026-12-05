@@ -25,22 +25,24 @@ export async function openCardSection(page: Page, id: string): Promise<void> {
   await expect(head).toHaveAttribute('aria-expanded', 'true')
 }
 
-/** Stage advance is the 「阶段：xx ▾」 chip; it opens the existing stage quick action. */
-export async function advanceStageFromChip(page: Page): Promise<void> {
-  await page.locator('.task-card-stage-chip').click()
+/** The chip advances one stage instantly; arbitrary stage choice lives in ⋯/full editor. */
+export async function openStageForm(page: Page): Promise<void> {
+  await openCardAction(page, '推进阶段')
 }
 
 export async function openCardAction(page: Page, name: string): Promise<void> {
   const button = page.getByRole('button', { name, exact: true })
-  // Deep-linked forms auto-open the ⋯ menu; tolerate the React effect landing one frame later.
+  // A deep link opens its form directly and closes ⋯; when no form is open the
+  // target may live behind ⋯, so retry after opening it (React effect may land a frame later).
   await expect.poll(async () => {
     if (await button.count() > 0) return 'ready'
     await openCardMenu(page)
     return 'pending'
   }, { timeout: 5000 }).toBe('ready')
   // An action opening closes ⋯, so this button unmounts as a direct result of
-  // the click. Skip the stability wait: the click itself is the real interaction.
-  await button.click({ force: true })
+  // the click. Dispatch the real DOM click: Playwright's click retries a target
+  // detached mid-action, which flakes on React's same-tick menu close.
+  await button.evaluate((element) => (element as HTMLElement).click())
 }
 
 export async function dismissFloatingCard(page: Page): Promise<void> {

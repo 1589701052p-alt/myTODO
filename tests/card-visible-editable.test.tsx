@@ -103,6 +103,12 @@ function card(): HTMLElement {
   return document.querySelector<HTMLElement>('.task-card')!
 }
 
+/** Arbitrary stage choice stays in the ⋯ stage action; the chip itself advances one stage. */
+async function openStageAction(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
+  await user.click(screen.getByRole('button', { name: /^推进阶段$/ }))
+}
+
 function section(id: string): HTMLElement {
   const element = document.querySelector<HTMLElement>(`.task-card-section[data-section-id="${id}"]`)
   if (!element) throw new Error(`Missing card section: ${id}`)
@@ -175,12 +181,18 @@ describe('visible-is-editable hero', () => {
     expect(card().querySelector('.task-card-stage-chip')).toHaveTextContent('阶段：实现')
   })
 
-  it('advances the workflow stage from the chip through the existing stage action', async () => {
+  it('advances exactly one workflow stage directly from the chip', async () => {
     const onActionChange = vi.fn()
+    const submitCommand = successfulSubmit()
     const user = userEvent.setup()
-    renderCard({ onActionChange })
+    renderCard({ onActionChange, submitCommand })
     await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
-    expect(onActionChange).toHaveBeenCalledWith('stage')
+    expect(onActionChange).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText('推进至阶段')).not.toBeInTheDocument()
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.stage.change', taskId: 'card-task', stageId: 'build',
+      source: 'human-report', summary: '推进至编译或基础验证',
+    }], '人工推进阶段')
   })
 
   it('does not offer an advance button for a closed lifecycle task', () => {
@@ -190,17 +202,65 @@ describe('visible-is-editable hero', () => {
     expect(screen.queryByRole('button', { name: /推进阶段/ })).not.toBeInTheDocument()
   })
 
-  it('respects the dirty-draft broker before switching into the stage form', async () => {
+  it('keeps an inline draft when the chip advances instantly instead of switching actions', async () => {
     const onActionChange = vi.fn()
+    const submitCommand = successfulSubmit()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
-    renderCard({ onActionChange })
+    renderCard({ onActionChange, submitCommand })
     expand('dynamics')
     await user.type(screen.getByLabelText('记进展'), '未保存的进展草稿')
     await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onActionChange).not.toHaveBeenCalledWith('stage')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onActionChange).not.toHaveBeenCalled()
+    expect(submitCommand).toHaveBeenCalledTimes(1)
     expect(screen.getByLabelText('记进展')).toHaveValue('未保存的进展草稿')
+  })
+
+  it('pins truthful notices, nested-row CSS tokens and retired card CSS removal', () => {
+    const css = readFileSync('src/web/styles.css', 'utf8')
+    const sectionsSource = readFileSync('src/web/components/inspector/CardSections.tsx', 'utf8')
+    const inspectorSource = readFileSync('src/web/components/inspector/TaskInspector.tsx', 'utf8')
+
+    expect(css).toMatch(/\.task-card-desc\s*\{[^}]*color:\s*var\(--text\)/)
+    expect(inspectorSource).not.toContain("style={{ color: 'var(--text)' }}")
+
+    // Depth-proportional indent, a nested surface distinct from hover, and no
+    // pseudo-content duplicating the visually-hidden hierarchy cue.
+    expect(css).toMatch(/\.concise-row\.is-nested\s*\{[^}]*padding-left:\s*calc\([^}]*var\(--nest-depth/)
+    expect(css).toMatch(/\.concise-row\.is-nested\s*\{[^}]*background:\s*var\(--nested-surface\)/)
+    expect(css).toMatch(/\.concise-row\.is-nested:hover[^{]*\{[^}]*background:\s*var\(--bg\)/)
+    expect(css).toMatch(/\.concise-row\.is-nested \.concise-next-action[\s\S]{0,160}color:\s*#5b6472/)
+    expect(css).not.toContain("content: '└ '")
+    expect(css).not.toContain('.concise-row.is-nested .concise-title::before')
+
+    // Retired read-only fact/children blocks have no JSX consumers; keep the live ones.
+    for (const retired of [
+      '.card-facts', '.card-fact-grid', '.card-fact-line', '.card-fact-list', '.card-fact-entry',
+      '.goal-children-list', '.goal-children-move', '.goal-children-actions', '.goal-children-awaiting',
+      '.task-card-section-body .card-facts',
+    ]) expect(css, retired).not.toContain(retired)
+    expect(css).toContain('.card-empty')
+    expect(css).toContain('.inspector-relation-link')
+    expect(css).toContain('.inspector-more-menu')
+    expect(css).toContain('.inspector-progress-line')
+    expect(css).toContain('.inspector-permission-note')
+    expect(css).toContain('.inspector-section-heading')
+
+    // Reporting expansion stays outside React state updaters (purity regression pin).
+    const stateUpdater = sectionsSource.match(/setOpenSections\(\(current\) => \{([\s\S]*?)\n\s*\}\)/)?.[1] ?? ''
+    expect(stateUpdater).not.toContain('onExpandedChange')
+    expect(sectionsSource).toContain('onExpandedChange?.(next.size > 1)')
+  })
+
+  it('reports a truthful no-change notice instead of silently ignoring an unchanged wait', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderCard({ fixture: waitingCard(), submitCommand })
+    await user.click(screen.getByRole('button', { name: '保存等待' }))
+
+    expect(await screen.findByText('等待信息没有变化，未提交修改。')).toHaveAttribute('role', 'status')
+    expect(submitCommand).not.toHaveBeenCalled()
   })
 
   it('renders a black description token and compact in-place add affordances for empty fields', async () => {
@@ -758,7 +818,8 @@ describe('full history and dirty composer preservation', () => {
     expect(note).toHaveValue('未保存的进展草稿')
     expect(card().querySelector('form.card-composer[data-composer-dirty="true"]')).not.toBeNull()
 
-    await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
+    // The ⋯ stage editor still switches actions, so the dirty-draft broker must run.
+    await openStageAction(user)
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(onActionChange).toHaveBeenCalledWith('stage')
     expect(screen.getByLabelText('记进展')).toHaveValue('')
@@ -779,7 +840,7 @@ describe('full history and dirty composer preservation', () => {
     const person = screen.getByLabelText('等待谁（人名）')
     await user.type(person, '等王检视')
     expect(person).toHaveValue('等王检视')
-    await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
+    await openStageAction(user)
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('')
     expect(card().querySelectorAll('form.card-composer[data-composer-dirty="true"]')).toHaveLength(0)

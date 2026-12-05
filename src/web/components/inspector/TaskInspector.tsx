@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import type { Operation, TaskPatch } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
 import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../../shared/model'
+import { getStageRank, getWorkflow } from '../../../shared/workflows'
+import { confirmBlockedException } from '../../confirm-blocked-action'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
 import { localDay } from '../../view-models/execution-row'
 import { formatAvailabilityStatus, formatTaskStage, formatTaskTitle } from '../../view-models/task-display'
@@ -19,6 +21,7 @@ import { InspectorRelations } from './InspectorRelations'
 import { LifecycleActions } from './LifecycleActions'
 import { QuickActions } from './QuickActions'
 import { SectionEditor } from './SectionEditor'
+import { useInspectorSubmission } from './useInspectorSubmission'
 
 export interface TaskInspectorProps {
   task: Task | null
@@ -183,6 +186,7 @@ export function TaskInspector({
   const [moreOpen, setMoreOpen] = useState(false)
   const [sectionsDirty, setSectionsDirty] = useState(false)
   const [sectionsExpanded, setSectionsExpanded] = useState(false)
+  const [relationsSectionOpen, setRelationsSectionOpen] = useState(false)
   const [discardNonce, setDiscardNonce] = useState(0)
   const [heroDraft, setHeroDraft] = useState<HeroDraft | null>(null)
   const [heroDirty, setHeroDirty] = useState(false)
@@ -318,6 +322,45 @@ export function TaskInspector({
     setSectionsExpanded((current) => current === expanded ? current : expanded)
   }, [])
 
+  const reportRelationsExpanded = useCallback((expanded: boolean) => {
+    setRelationsSectionOpen((current) => current === expanded ? current : expanded)
+  }, [])
+
+  // A saving-disabled input loses focus in a real browser. Remember the control
+  // that started the submit and restore it (or the nearest still-enabled retry
+  // control in the same form) once the failed command has re-enabled inputs.
+  const retryFocusRef = useRef<HTMLElement | null>(null)
+  const [retryFocusTick, setRetryFocusTick] = useState(0)
+  const submitWithFocusRestore = useCallback(async (operations: Operation[], reason?: string): Promise<boolean> => {
+    const active = document.activeElement
+    retryFocusRef.current = active instanceof HTMLElement && inspectorRef.current?.contains(active) ? active : null
+    const saved = await submitCommand(operations, reason)
+    if (saved) {
+      retryFocusRef.current = null
+      return saved
+    }
+    setRetryFocusTick((current) => current + 1)
+    return saved
+  }, [submitCommand])
+  const { pending: stagePending, submit: submitStageAdvance } = useInspectorSubmission(submitWithFocusRestore, submitting)
+
+  useLayoutEffect(() => {
+    if (retryFocusTick === 0) return
+    const card = inspectorRef.current
+    const previous = retryFocusRef.current
+    retryFocusRef.current = null
+    if (!card) return
+    const enabled = (element: Element | null): element is HTMLElement => element instanceof HTMLElement
+      && !element.hasAttribute('disabled') && !element.closest('[hidden], [inert]')
+    const original = enabled(previous) && previous.isConnected && card.contains(previous) ? previous : null
+    const form = previous?.closest('form') ?? null
+    const retry = original ?? (form
+      ? Array.from(form.querySelectorAll<HTMLElement>('input, textarea, select, button'))
+        .find((candidate) => enabled(candidate) && candidate.getAttribute('type') !== 'hidden') ?? null
+      : null)
+    retry?.focus({ preventScroll: true })
+  }, [retryFocusTick])
+
   useEffect(() => {
     mountedRef.current = true
     return () => { mountedRef.current = false }
@@ -397,6 +440,7 @@ export function TaskInspector({
 
   useEffect(() => {
     setSectionsDirty(false)
+    setRelationsSectionOpen(false)
   }, [task?.id])
 
   // Deep links, quick actions and section actions must never cross-wire the ⋯
@@ -443,7 +487,7 @@ export function TaskInspector({
       : field === 'description' ? '编辑任务描述' : '编辑任务截止'
     if (field === 'title' && !trimmed) return
     setHeroPending(true)
-    const succeeded = await submitCommand([{ type: 'task.update', taskId: task.id, patch }], reason)
+    const succeeded = await submitWithFocusRestore([{ type: 'task.update', taskId: task.id, patch }], reason)
     setHeroPending(false)
     if (!succeeded) return
     setHeroDraft(null)
@@ -720,10 +764,22 @@ export function TaskInspector({
     writeCardPosition(cardPositionRef.current)
   }
 
-  // Stage advance is the stage chip itself: the same guarded action the primary used.
+  // The chip advances directly to the NEXT stage with the existing stage
+  // operation. Arbitrary stage choice stays in ⋯/full editor, and a blocked
+  // advance still requires the explicit exception confirm.
   const advanceStage = () => {
-    if (closedLifecycle) return
-    changeAction('stage')
+    if (!task || closedLifecycle || submitting || stagePending) return
+    const stages = getWorkflow(task.templateId).stages
+    const next = stages[getStageRank(task.templateId, task.stageId) + 1]
+    if (!next) {
+      changeAction('stage')
+      return
+    }
+    if (!confirmBlockedException('推进', status === 'blocked')) return
+    void submitStageAdvance([{
+      type: 'task.stage.change', taskId: task.id, stageId: next.id,
+      source: 'human-report', summary: `推进至${next.label}`,
+    }], '人工推进阶段')
   }
 
   const today = localDay(new Date())
@@ -835,7 +891,6 @@ export function TaskInspector({
               className="task-card-desc task-card-desc-trigger"
               aria-label={`编辑描述：${task.description.trim()}`}
               title="点击编辑描述"
-              style={{ color: 'var(--text)' }}
               onClick={() => beginHeroEdit('description')}
             >{task.description.trim()}</button>
           ) : (
@@ -858,7 +913,8 @@ export function TaskInspector({
                 type="button"
                 className="task-card-stage-chip"
                 data-inspector-action="stage"
-                title="点击推进到下一阶段"
+                title="点击直接推进到下一阶段"
+                disabled={stagePending || submitting}
                 onClick={advanceStage}
               >阶段：{stageLabel} ▾</button>
             )}
@@ -911,7 +967,7 @@ export function TaskInspector({
             <CardMenu
               task={task}
               submitting={submitting}
-              submitCommand={submitCommand}
+              submitCommand={submitWithFocusRestore}
               onOpenFullEditor={() => changeAction('details')}
               onShowHistory={onShowHistory}
               onSelectAction={(action) => changeAction(action)}
@@ -925,7 +981,7 @@ export function TaskInspector({
                 key={`${task.id}-${currentAction}`}
                 task={task}
                 action={currentAction}
-                submitCommand={submitCommand}
+                submitCommand={submitWithFocusRestore}
                 submitting={submitting}
                 blocked={getAvailability(snapshot, task.id).status === 'blocked'}
                 onCancel={() => changeAction(null)}
@@ -938,7 +994,7 @@ export function TaskInspector({
               <SectionEditor
                 key={task.id}
                 task={task}
-                submitCommand={submitCommand}
+                submitCommand={submitWithFocusRestore}
                 submitting={submitting}
                 onCancel={() => changeAction(null)}
                 onSaved={() => handleSaved(task.id, currentAction)}
@@ -951,12 +1007,13 @@ export function TaskInspector({
               snapshot={snapshot}
               summary={summary}
               entries={entries}
-              submitCommand={submitCommand}
+              submitCommand={submitWithFocusRestore}
               submitting={submitting}
               onSelectTask={onSelectTask}
               onCreateRelated={onCreateRelated}
               onDirtyChange={setSectionsDirty}
               onExpandedChange={reportSectionsExpanded}
+              onRelationsExpandedChange={reportRelationsExpanded}
               resetKey={discardNonce}
             />
             {moreOpen && (!currentAction || currentAction === 'details') && (
@@ -975,28 +1032,33 @@ export function TaskInspector({
                   </div>
                 )}
                 <InspectorOverview snapshot={snapshot} task={task} />
-                <InspectorRelations
-                  snapshot={snapshot}
-                  task={task}
-                  onSelectTask={onSelectTask}
-                  readOnly
-                />
-                <InspectorMoreMenu
-                  task={task}
-                  snapshot={snapshot}
-                  onSelectTask={onSelectTask}
-                  onCreateRelated={onCreateRelated}
-                  submitting={submitting}
-                  onRemoveRelation={(dependencyId) => {
-                    void submitCommand([{ type: 'dependency.remove', dependencyId }], '移除任务关系')
-                  }}
-                />
+                {/* The visible 关系 section wins: ⋯ never renders a second relations landmark. */}
+                {!relationsSectionOpen && (
+                  <>
+                    <InspectorRelations
+                      snapshot={snapshot}
+                      task={task}
+                      onSelectTask={onSelectTask}
+                      readOnly
+                    />
+                    <InspectorMoreMenu
+                      task={task}
+                      snapshot={snapshot}
+                      onSelectTask={onSelectTask}
+                      onCreateRelated={onCreateRelated}
+                      submitting={submitting}
+                      onRemoveRelation={(dependencyId) => {
+                        void submitWithFocusRestore([{ type: 'dependency.remove', dependencyId }], '移除任务关系')
+                      }}
+                    />
+                  </>
+                )}
                 {onRequestDelete && (
                   <LifecycleActions
                     key={task.id}
                     task={task}
                     submitting={submitting}
-                    submitCommand={submitCommand}
+                    submitCommand={submitWithFocusRestore}
                     onRequestDelete={onRequestDelete}
                     onDirtyChange={setLifecycleDirty}
                   />

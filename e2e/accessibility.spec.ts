@@ -2,7 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { SCALE_CLOCK, scaleSnapshot } from './seed-scale'
-import { openCardSection,  openCardAction } from './fixtures'
+import { openCardSection, openCardAction } from './fixtures'
 
 const responsiveSnapshot: WorkspaceSnapshot = {
   ...scaleSnapshot,

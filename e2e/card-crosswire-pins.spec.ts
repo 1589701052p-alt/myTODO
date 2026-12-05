@@ -3,14 +3,18 @@ import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { openCardSection, openConciseInspector, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
-// Standing cross-wire pins. Every R1–R6 test was written BEFORE the production
-// fix and watched RED on 6199bbe; R6 is the permanent operation journey.
+// Standing cross-wire pins. R1–R6 were written BEFORE the production fix and
+// watched RED on 6199bbe; R2/R6 stage assertions were migrated honestly when
+// the chip became an instant one-stage advance (watched RED again on 83937b9).
 
 interface CommandOperation {
   type: string
   input?: Record<string, unknown>
   taskId?: string
   patch?: Record<string, unknown>
+  stageId?: string
+  source?: string
+  summary?: string
 }
 
 /** A tiny goal + unrelated leaf so list assertions are not virtualized away. */
@@ -25,8 +29,9 @@ function smallSnapshot(): WorkspaceSnapshot {
   }
 }
 
-async function openMockWorkspace(page: Page, initial: WorkspaceSnapshot): Promise<void> {
+async function openMockWorkspace(page: Page, initial: WorkspaceSnapshot): Promise<Array<{ operations: CommandOperation[]; reason?: string }>> {
   let current = structuredClone(initial)
+  const commands: Array<{ operations: CommandOperation[]; reason?: string }> = []
   await page.route('**/api/snapshot', async (route) => {
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(current) })
   })
@@ -34,7 +39,8 @@ async function openMockWorkspace(page: Page, initial: WorkspaceSnapshot): Promis
     await route.fulfill({ contentType: 'application/json', body: '[]' })
   })
   await page.route('**/api/commands', async (route) => {
-    const body = route.request().postDataJSON() as { operations: CommandOperation[] }
+    const body = route.request().postDataJSON() as { operations: CommandOperation[]; reason?: string }
+    commands.push(body)
     for (const operation of body.operations) {
       if (operation.type === 'task.create' && operation.input) {
         const parentId = (operation.input.parentId as string | null | undefined) ?? null
@@ -61,6 +67,10 @@ async function openMockWorkspace(page: Page, initial: WorkspaceSnapshot): Promis
         current.tasks = current.tasks.map((task) => task.id === operation.taskId
           ? { ...task, ...operation.patch as Partial<Task>, revision: current.revision + 1 }
           : task)
+      } else if (operation.type === 'task.stage.change' && operation.taskId && operation.stageId) {
+        current.tasks = current.tasks.map((task) => task.id === operation.taskId
+          ? { ...task, stageId: operation.stageId!, revision: current.revision + 1 }
+          : task)
       }
     }
     current = { ...current, revision: current.revision + 1 }
@@ -75,6 +85,7 @@ async function openMockWorkspace(page: Page, initial: WorkspaceSnapshot): Promis
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await expect(page.getByText(`当前快照版本：${initial.revision}，共 ${initial.tasks.length} 项任务`)).toBeVisible()
+  return commands
 }
 
 async function expectCleanCard(page: Page): Promise<void> {
@@ -115,15 +126,23 @@ test('R1 cold concise-row open also stays on the clean card', async ({ page }) =
   await expectCleanCard(page)
 })
 
-test('R2 stage chip opens the stage form alone and leaves ⋯ closed', async ({ page }) => {
-  await openMockWorkspace(page, structuredClone(populatedExecutionSnapshot))
+test('R2 stage chip advances one stage instantly without a form or ⋯ cross-wire', async ({ page }) => {
+  const commands = await openMockWorkspace(page, structuredClone(populatedExecutionSnapshot))
   await page.goto('/?selected=layout-goal&inspector=1')
   await expect(page.locator('.task-card')).toBeVisible()
-  // Start with ⋯ deliberately open: an action must close it, never leave it cross-wired.
-  await page.locator('.task-card-more').click()
-  await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'true')
+  // Start with ⋯ deliberately closed: an instant command must not open it.
+  await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
+  const saved = commandResponse(page)
   await page.locator('.task-card-stage-chip').click()
-  await expect(page.getByLabel('推进至阶段')).toBeVisible()
+  await saved
+
+  expect(commands).toHaveLength(1)
+  expect(commands[0].reason).toBe('人工推进阶段')
+  expect(commands[0].operations).toEqual([{
+    type: 'task.stage.change', taskId: 'layout-goal', stageId: 'build',
+    source: 'human-report', summary: '推进至编译或基础验证',
+  }])
+  await expect(page.getByLabel('推进至阶段')).toHaveCount(0)
   await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
   await expect(page.locator('.task-card-more-menu')).toHaveCount(0)
 })
@@ -157,6 +176,9 @@ test('R4 relations are first-class: summary at rest, inline manage on expand, ab
   await page.locator('.task-card-more').click()
   await expect(page.getByRole('button', { name: '管理关系' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
+  // Expanded 关系 + ⋯ must expose exactly one relations landmark in the real app.
+  await expect(page.getByRole('region', { name: '任务关系与外部引用' })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: '更多任务操作' })).toHaveCount(0)
 })
 
 test('R5 close and reopen shows persisted steps on a clean card with nested list rows', async ({ page }) => {
@@ -205,15 +227,13 @@ test('R6 operation journey never cross-wires the legacy wall or ⋯ menu', async
   await openCardSection(page, 'steps')
   await expect(page.locator('.card-step-row').filter({ hasText: '旅程步骤' })).toBeVisible()
 
-  // stage click → stage form only; an already-open ⋯ must be closed by the action.
-  await page.locator('.task-card-more').click()
-  await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'true')
+  // chip click → one instant stage command; ⋯ stays closed and no form opens.
+  const stageSaved = commandResponse(page)
   await page.locator('.task-card-stage-chip').click()
-  await expect(page.getByLabel('推进至阶段')).toBeVisible()
-  await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.locator('.task-card-more-menu')).toHaveCount(0)
-  await page.getByRole('button', { name: '取消操作', exact: true }).click()
+  await stageSaved
   await expectCleanCard(page)
+  await expect(page.getByLabel('推进至阶段')).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.get('action')).toBeNull()
 
   // ⋯ open/close → lifecycle entries, never 管理关系
   await page.locator('.task-card-more').click()

@@ -524,7 +524,7 @@ for (const scenario of [
     page.on('pageerror', (error) => pageErrors.push(error.message))
     await openWorkspace(page, 1100, 900, `/?view=${scenario.slug}&selected=layout-task-1&inspector=1`)
     await expect(page.locator('.task-card')).toBeVisible()
-    await expect(page.locator('.task-card-section-head')).toHaveCount(4)
+    await expect(page.locator('.task-card-section-head')).toHaveCount(5)
     for (const id of ['steps', 'waiting', 'acceptance', 'dynamics']) await openCardSection(page, id)
     await expect(page.locator('.card-accept-progress')).toBeVisible()
     // The legacy reading panels are intentionally behind ⋯; reveal them for the viewport-cap scroll pin.
@@ -595,7 +595,7 @@ test('keeps the real default state at 520px and widens only when a second sectio
 
   const card = page.locator('.task-card')
   const heads = page.locator('.task-card-section-head')
-  await expect(heads).toHaveCount(4)
+  await expect(heads).toHaveCount(5)
   // Real default state: exactly one auto-open section, still at the 520px width.
   await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(1)
   await expect(card).not.toHaveClass(/is-expanded/)
@@ -664,6 +664,9 @@ test('uses one discard confirm across the real WorkspaceContext + TaskInspector 
   await expect(page.getByRole('complementary', { name: /任务检查器/ })).toBeVisible()
   await page.locator('.task-card-hero .task-card-title').click()
   await page.getByLabel('卡片标题').fill('未保存的标题草稿')
+  // The explicit ⋯ → 打开完整编辑器 is the real action change; cold opens are clean.
+  await openCardMenu(page)
+  const fullEditor = page.getByRole('button', { name: '打开完整编辑器' })
 
   const readState = () => page.evaluate(() => {
     const state = window as unknown as { confirmCalls: number }
@@ -679,7 +682,7 @@ test('uses one discard confirm across the real WorkspaceContext + TaskInspector 
   expect(before.action).toBeNull()
 
   await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = false })
-  await page.getByRole('button', { name: '打开所选任务详情' }).click()
+  await fullEditor.click()
   const canceled = await readState()
   await attachMeasurements(testInfo, 'single-confirm-cancel', { before, canceled })
   expect(canceled.confirmCalls).toBe(1)
@@ -688,14 +691,15 @@ test('uses one discard confirm across the real WorkspaceContext + TaskInspector 
   expect(canceled.draft).toBe('未保存的标题草稿')
 
   await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = true })
-  await page.getByRole('button', { name: '打开所选任务详情' }).click()
+  await fullEditor.click()
   await expect.poll(() => page.evaluate(() => new URL(location.href).searchParams.get('action'))).toBe('details')
   await expect(page.getByLabel('卡片标题')).toHaveCount(0)
   const accepted = await readState()
   await attachMeasurements(testInfo, 'single-confirm-accept', { before, accepted })
   expect(accepted.confirmCalls).toBe(2)
   expect(accepted.action).toBe('details')
-  expect(accepted.historyLength).toBe(before.historyLength + 1)
+  // The card's action change is a replaceState transition, not a new history entry.
+  expect(accepted.historyLength).toBe(before.historyLength)
   expect(accepted.draft).toBeNull()
 })
 
@@ -799,20 +803,24 @@ test('auto-expands exactly one section at rest and reveals legacy panels only th
   await expect(page.locator('.task-card-hero')).toBeVisible()
   await expect(page.locator('.task-card-actions')).toHaveCount(0)
   await expect(page.locator('.task-card-meta .task-card-more')).toHaveCount(1)
-  await expect(page.locator('.task-card-relations')).toContainText('关系见左侧图')
-  await expect(page.locator('.task-card-section-head')).toHaveCount(4)
+  await expect(page.locator('.task-card-section[data-section-id="relations"] .task-card-section-badge'))
+    .toHaveText('上游 0 · 下游 0 · 关联 0')
+  await expect(page.locator('.task-card-section-head')).toHaveCount(5)
   await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(1)
   await expect(page.locator('.task-card-section[data-section-id="steps"]')).toHaveAttribute('data-section-id', 'steps')
-  for (const selector of ['.inspector-overview', '.inspector-relations', '.inspector-more-menu', '.inspector-lifecycle']) {
+  for (const selector of ['.inspector-overview', '.inspector-more-menu', '.inspector-lifecycle']) {
     await expect(page.locator(selector)).toHaveCount(0)
   }
+  // The always-mounted 关系 body is collapsed at rest; only ⋯ reveals a live reading panel.
+  await expect(page.locator('.inspector-relations:visible')).toHaveCount(0)
   await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
 
   await page.locator('.task-card-more').click()
   await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'true')
-  for (const selector of ['.inspector-overview', '.inspector-relations', '.inspector-more-menu', '.inspector-lifecycle']) {
+  for (const selector of ['.inspector-overview', '.inspector-more-menu', '.inspector-lifecycle']) {
     await expect(page.locator(selector)).toHaveCount(1)
   }
+  await expect(page.locator('.inspector-relations:visible')).toHaveCount(1)
   expect(pageErrors).toEqual([])
 })
 
@@ -1053,7 +1061,7 @@ test('shows only legal lifecycle actions in the ⋯ menu and runs the gated arch
   const commands = await captureCardCommands(page, populatedExecutionSnapshot)
 
   await page.locator('.task-card-more').click()
-  await expect(page.getByRole('button', { name: '管理关系' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '管理关系' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
   await expect(page.getByRole('button', { name: '归档任务' })).toBeVisible()
   await expect(page.getByRole('button', { name: '废弃任务' })).toBeVisible()
@@ -1070,7 +1078,7 @@ test('shows only legal lifecycle actions in the ⋯ menu and runs the gated arch
   expect(pageErrors).toEqual([])
 })
 
-test('manages relations from the ⋯ panel and keeps related links out of upstream counts', async ({ page }) => {
+test('manages relations from the always-visible 关系 section and keeps related links out of upstream counts', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   const snapshot = structuredClone(populatedExecutionSnapshot)
@@ -1081,14 +1089,12 @@ test('manages relations from the ⋯ panel and keeps related links out of upstre
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1', snapshot)
   const commands = await captureCardCommands(page, snapshot)
 
-  await expect(page.locator('.task-card-relations')).toContainText('关联 1')
-  await expect(page.locator('.task-card-relations')).toContainText('上游 0 · 下游 0')
-  await page.locator('.task-card-more').click()
-  await page.getByRole('button', { name: '管理关系' }).click()
-  const panel = page.getByRole('region', { name: '管理任务关系' })
-  await expect(panel).toBeVisible()
-  await expect(panel.getByRole('button', { name: '新建前置任务' })).toBeVisible()
-  await panel.getByRole('button', { name: '移除关系：关联接口 02：实现批量查询' }).click()
+  const relations = page.locator('.task-card-section[data-section-id="relations"]')
+  await expect(relations.locator('.task-card-section-badge')).toContainText('关联 1')
+  await expect(relations.locator('.task-card-section-badge')).toContainText('上游 0 · 下游 0')
+  await openCardSection(page, 'relations')
+  await expect(relations.getByRole('button', { name: '新建前置任务' })).toBeVisible()
+  await relations.getByRole('button', { name: '移除关系：关联接口 02：实现批量查询' }).click()
   await expect.poll(() => commands.length).toBe(1)
   expect(commands[0].operations).toEqual([{ type: 'dependency.remove', dependencyId: 'e2e-related' }])
   expect(pageErrors).toEqual([])

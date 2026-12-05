@@ -31,8 +31,6 @@ function renderCardMenu(current: Task) {
       task={current}
       submitting={false}
       submitCommand={submitCommand}
-      relationsOpen={false}
-      onToggleRelations={vi.fn()}
       onOpenFullEditor={vi.fn()}
       onShowHistory={vi.fn()}
       onSelectAction={vi.fn()}
@@ -113,8 +111,11 @@ describe('CardMenu per-state lifecycle gating', () => {
     renderCardMenu(current)
 
     expect(lifecycleEntries()).toEqual(expected)
-    expect(screen.getByRole('button', { name: '管理关系' })).toBeInTheDocument()
+    // Relations are a first-class card section, not a ⋯ entry.
+    expect(screen.queryByRole('button', { name: '管理关系' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '打开完整编辑器' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '查看完整修改历史' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重置位置' })).toBeInTheDocument()
   })
 
   it('offers 完成任务 first only at acceptance', () => {

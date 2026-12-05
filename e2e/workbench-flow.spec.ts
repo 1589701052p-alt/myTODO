@@ -589,6 +589,8 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(origin).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
+    // Cold keyboard open is the clean card: reveal ⋯ explicitly for the full editor.
+    await openCardMenu(page)
     const edit = page.getByRole('button', { name: '打开完整编辑器', exact: true })
     if (await edit.getAttribute('aria-pressed') !== 'true') {
       await edit.focus()
@@ -603,10 +605,12 @@ test.describe('real SQLite browser acceptance', () => {
     await page.keyboard.type('键盘真实 SQLite 保存后的下一行动')
     await page.keyboard.press('Control+s')
     await page.keyboard.press('Control+s')
-    await expect(page.getByRole('button', { name: '打开完整编辑器', exact: true })).toBeFocused()
+    await expect(page.getByRole('button', { name: '卡片更多操作' })).toBeFocused()
     expect(browserCommands.filter((operations) => operations.some((operation) => operation.type === 'task.update'))).toHaveLength(1)
     expect(taskByTitle(await snapshot(request), 'MR !911：键盘批量查询').nextAction).toBe('键盘真实 SQLite 保存后的下一行动')
 
+    // The action form closed ⋯; reopen it before tabbing to the advanced actions.
+    await openCardMenu(page)
     await tabUntil(page, '.task-card-advanced-actions button[data-inspector-action="progress"]')
     await expect(page.getByRole('button', { name: '记录进展', exact: true })).toBeFocused()
     await page.keyboard.press('Enter')
@@ -622,7 +626,8 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(page.getByText('人工汇报已提交，任务数据将按最新快照更新。')).toBeVisible()
     await tabUntil(page, '.inspector-action-form .secondary-button')
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('button', { name: '记录进展', exact: true })).toBeFocused()
+    // The action closed ⋯ when it opened; focus returns to the ⋯ toggle itself.
+    await expect(page.getByRole('button', { name: '卡片更多操作' })).toBeFocused()
     expect(taskByTitle(await snapshot(request), 'MR !911：键盘批量查询').stageId).toBe('build')
     await page.keyboard.press('Escape')
     await expect(page.locator('.task-inspector')).toHaveCount(0)

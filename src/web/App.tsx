@@ -551,7 +551,9 @@ function WorkspaceApp() {
     pendingKeyboardReveal.current = null
     const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
     capturedInspectorOrigin.current = { taskId, element: activeElement, scrollY: window.scrollY }
-    selectTask(taskId, { inspector: true, action: 'details' })
+    // Cold selection opens the clean card. Full-editor details are an explicit
+    // ⋯ action, never the default for a node/row/keyboard open.
+    selectTask(taskId, { inspector: true, action: null })
   }, [selectTask])
 
   const openComparison = useCallback(() => {

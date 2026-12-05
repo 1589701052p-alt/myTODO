@@ -261,6 +261,8 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('done')
     await expect(inspector(page, lifecycleTitle).getByText('任务已由所有者确认完成')).toBeVisible()
     await inspector(page, lifecycleTitle).getByRole('button', { name: '取消操作', exact: true }).click()
+    // An action opening closes ⋯; reopen it for the lifecycle group.
+    await openCardMenu(page)
     await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '重开', exact: true }).click())
     await expect(inspector(page, lifecycleTitle).getByText('任务已重开为进行中。')).toBeVisible()
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('active')

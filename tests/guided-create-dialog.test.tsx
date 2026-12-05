@@ -433,6 +433,7 @@ describe('guided creation in App', () => {
     const cancelEditor = screen.queryByRole('button', { name: '取消编辑' })
     if (cancelEditor) await user.click(cancelEditor)
     const inspector = screen.getByRole('complementary', { name: '任务检查器：原任务' })
+    await user.click(within(inspector).getByRole('button', { name: '卡片更多操作' }))
     await user.click(within(inspector).getByRole('button', { name: '更多任务操作' }))
     await user.click(within(inspector).getByRole('button', { name: '新建后续任务' }))
     await user.type(screen.getByLabelText('要做什么？'), '新后续')

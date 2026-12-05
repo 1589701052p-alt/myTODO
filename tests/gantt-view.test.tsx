@@ -176,6 +176,11 @@ describe('GanttView', () => {
     expect(screen.queryByText('已有排期和依赖冲突将在这里展示。')).not.toBeInTheDocument()
 
     await user.click(within(scheduled).getByRole('button', { name: /^打开任务：集成排期/ }))
+    const card = screen.getByRole('complementary', { name: '任务检查器：集成排期' })
+    // Cold selection is the clean card; the full editor is an explicit ⋯ action.
+    expect(within(card).queryByRole('region', { name: '编辑任务：集成排期' })).not.toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: '卡片更多操作' }))
+    await user.click(within(card).getByRole('button', { name: '打开完整编辑器' }))
     const editor = screen.getByRole('region', { name: '编辑任务：集成排期' })
     expect(within(editor).getByLabelText('计划开始')).toHaveValue('2026-11-18')
     expect(within(editor).getByLabelText('计划结束')).toHaveValue('2026-11-18')

@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { populatedGanttSnapshot } from './gantt-fixture'
+import { openCardAction } from './fixtures'
 
 const evidenceDirectory = resolve('.superpowers', 'sdd', '2026-11-19-developer-workbench-ux-redesign')
 
@@ -201,6 +202,8 @@ test('keeps headers fixed and rows synchronized while scrolling and reuses Inspe
   await successorBar.focus()
   await successorBar.press('Enter')
   await expect(page.getByRole('complementary', { name: '任务检查器：集成后续 MR' })).toBeVisible()
+  // Cold opens are the clean card; the date editor is the explicit ⋯ action.
+  await openCardAction(page, '打开完整编辑器')
   await expect(page.getByLabel('计划开始', { exact: true })).toHaveValue('2026-11-03')
   await page.getByRole('button', { name: '关闭任务检查器' }).click()
   await expect(successorBar).toBeFocused()
@@ -285,6 +288,7 @@ for (const width of [390, 320] as const) {
       await successorBar.focus()
       await successorBar.press('Enter')
       await expect(page.getByRole('dialog', { name: '任务检查器：集成后续 MR' })).toBeVisible()
+      await openCardAction(page, '打开完整编辑器')
       await expect(page.getByLabel('计划开始', { exact: true })).toHaveValue('2026-11-03')
       await page.getByRole('button', { name: '关闭任务检查器' }).press('Enter')
       await expect(successorBar).toBeFocused()

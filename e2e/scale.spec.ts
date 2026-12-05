@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { openCardSection, revealWorkspaceList } from './fixtures'
+import { openCardMenu, openCardSection, revealWorkspaceList } from './fixtures'
 import { applyTaskFilter } from '../src/web/workspace/filter-tasks'
 import { buildAgenda } from '../src/shared/agenda'
 import { DEFAULT_WORKSPACE_VIEW_STATE } from '../src/web/workspace/types'
@@ -436,6 +436,8 @@ test('keeps concise-row facts readable and waiting/audit facts in the inspector'
   await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
   const cancel = page.getByRole('button', { name: '取消编辑', exact: true })
   if (await cancel.isVisible()) await cancel.click()
+  // Cold opens are the clean card; legacy reading facts are behind ⋯.
+  await openCardMenu(page)
   const waitingFact = page.locator('.inspector-waiting-fact')
   await expect(waitingFact).toContainText('等待 检视人 11')
   await expect(waitingFact).toContainText('开始于 2026-11-18')

@@ -401,9 +401,9 @@ describe('visible-is-editable hero', () => {
 })
 
 describe('four visible-is-editable sections', () => {
-  it('renders exactly 步骤 / 等待与阻塞 / 验收 / 最近动态 and no 修改历史', () => {
+  it('renders exactly 步骤 / 等待与阻塞 / 验收 / 最近动态 / 关系 and no 修改历史', () => {
     renderCard()
-    expect(sectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态'])
+    expect(sectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态', '关系'])
     expect(card().textContent).not.toContain('修改历史')
     expect(screen.queryByRole('region', { name: '实际任务活动' })).not.toBeInTheDocument()
   })
@@ -415,7 +415,7 @@ describe('four visible-is-editable sections', () => {
     { name: 'closed', fixture: closedCard(), open: 'dynamics' },
   ])('auto-expands $name → $open and keeps the other three collapsed with real summaries', ({ fixture, open }) => {
     renderCard({ fixture })
-    for (const id of ['steps', 'waiting', 'acceptance', 'dynamics']) {
+    for (const id of ['steps', 'waiting', 'acceptance', 'dynamics', 'relations']) {
       expect(head(id)).toHaveAttribute('aria-expanded', id === open ? 'true' : 'false')
     }
     expect(section(open).querySelector('.task-card-section-badge')).toBeInTheDocument()

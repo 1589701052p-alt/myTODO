@@ -85,6 +85,7 @@ describe('responsive accessibility and Inspector containment', () => {
     const dialog = screen.getByRole('dialog', { name: /任务检查器：超长执行单元标题/ })
     expect(dialog).toHaveAttribute('aria-modal', 'true')
     expect(document.querySelector('.workspace-background')).toHaveAttribute('inert')
+    await user.click(within(dialog).getByRole('button', { name: '卡片更多操作' }))
     await user.click(within(dialog).getByRole('button', { name: '打开完整编辑器' }))
     const title = screen.getByLabelText('任务标题')
     title.focus()

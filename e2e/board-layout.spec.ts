@@ -80,7 +80,7 @@ for (const scenario of [
     await attach(testInfo, `${scenario.name}-workspace-measurements`, measurements)
     await page.screenshot({ path: testInfo.outputPath(`workspace-${scenario.name}-${scenario.width}x${scenario.height}.png`) })
 
-    expect.soft(measurements.rowCount).toBe(18)
+    expect.soft(measurements.rowCount).toBe(19)
     expect.soft(measurements.duplicateRowIds).toEqual([])
     expect.soft(measurements.childRowCount).toBe(1)
     expect.soft(measurements.childInViewport).toBe(true)

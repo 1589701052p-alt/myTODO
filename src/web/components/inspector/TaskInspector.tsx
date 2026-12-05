@@ -179,8 +179,8 @@ export function TaskInspector({
   const pendingConfirmedDropRef = useRef(false)
   const [dirty, setDirty] = useState(false)
   const [lifecycleDirty, setLifecycleDirty] = useState(false)
-  const [moreOpen, setMoreOpen] = useState(() => activeAction !== null)
-  const [relationsOpen, setRelationsOpen] = useState(false)
+  // The ⋯ menu is toggled only by its own button; an action opening closes it.
+  const [moreOpen, setMoreOpen] = useState(false)
   const [sectionsDirty, setSectionsDirty] = useState(false)
   const [sectionsExpanded, setSectionsExpanded] = useState(false)
   const [discardNonce, setDiscardNonce] = useState(0)
@@ -296,14 +296,6 @@ export function TaskInspector({
   const status: Availability = task ? getAvailability(snapshot, task.id).status : 'inactive'
   const closedLifecycle = !task || isClosedLifecycle(task.lifecycle)
   const stageLabel = task ? formatTaskStage(task) : ''
-  const relations = useMemo(() => ({
-    upstream: task ? snapshot.dependencies.filter((dependency) =>
-      dependency.kind === 'finish-to-start' && dependency.successorId === task.id).length : 0,
-    downstream: task ? snapshot.dependencies.filter((dependency) =>
-      dependency.kind === 'finish-to-start' && dependency.predecessorId === task.id).length : 0,
-    related: task ? snapshot.dependencies.filter((dependency) =>
-      dependency.kind === 'related' && (dependency.successorId === task.id || dependency.predecessorId === task.id)).length : 0,
-  }), [snapshot.dependencies, task])
   // Advanced forms live in the folded ⋯ surface; the ⋯ menu itself stays concise.
   const advancedActions: Array<{ action: WorkspaceAction; label: string }> = task && !isClosedLifecycle(task.lifecycle)
     ? [
@@ -405,13 +397,13 @@ export function TaskInspector({
 
   useEffect(() => {
     setSectionsDirty(false)
-    setRelationsOpen(false)
   }, [task?.id])
 
-  // Deep links and keyboard shortcuts can activate a form without opening ⋯ first.
+  // Deep links, quick actions and section actions must never cross-wire the ⋯
+  // menu open. The menu is user-toggled only; showing a form closes it.
   useEffect(() => {
-    if (activeAction) setMoreOpen(true)
-  }, [activeAction])
+    if (currentAction) setMoreOpen(false)
+  }, [currentAction])
 
   // Switching tasks ends any inline hero edit; action changes go through the
   // guarded transitions below (confirm, then discard, or keep the draft and action).
@@ -920,8 +912,6 @@ export function TaskInspector({
               task={task}
               submitting={submitting}
               submitCommand={submitCommand}
-              relationsOpen={relationsOpen}
-              onToggleRelations={() => setRelationsOpen((current) => !current)}
               onOpenFullEditor={() => changeAction('details')}
               onShowHistory={onShowHistory}
               onSelectAction={(action) => changeAction(action)}
@@ -964,24 +954,11 @@ export function TaskInspector({
               submitCommand={submitCommand}
               submitting={submitting}
               onSelectTask={onSelectTask}
+              onCreateRelated={onCreateRelated}
               onDirtyChange={setSectionsDirty}
               onExpandedChange={reportSectionsExpanded}
               resetKey={discardNonce}
             />
-            {moreOpen && relationsOpen && !currentAction && (
-              <div className="task-card-relations-panel" id="card-relations-panel" role="region" aria-label="管理任务关系">
-                <InspectorRelations
-                  snapshot={snapshot}
-                  task={task}
-                  onSelectTask={onSelectTask}
-                  onCreateRelated={onCreateRelated}
-                  submitting={submitting}
-                  onRemoveRelation={(dependencyId) => {
-                    void submitCommand([{ type: 'dependency.remove', dependencyId }], '移除任务关系')
-                  }}
-                />
-              </div>
-            )}
             {moreOpen && (!currentAction || currentAction === 'details') && (
               <div className="task-card-advanced">
                 {advancedActions.length > 0 && (
@@ -1026,10 +1003,6 @@ export function TaskInspector({
                 )}
               </div>
             )}
-            <p className="task-card-relations">
-              关系见左侧图 · 上游 {relations.upstream} · 下游 {relations.downstream}
-              {relations.related > 0 && ` · 关联 ${relations.related}`}
-            </p>
           </div>
         </>
       )}

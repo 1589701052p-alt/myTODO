@@ -38,6 +38,23 @@ function isParentTask(snapshot: WorkspaceSnapshot, taskId: string): boolean {
   return snapshot.tasks.some((task) => task.parentId === taskId)
 }
 
+function descendantIds(snapshot: WorkspaceSnapshot, parentId: string): Set<string> {
+  const childrenByParent = new Map<string, string[]>()
+  for (const task of snapshot.tasks) {
+    if (!task.parentId) continue
+    childrenByParent.set(task.parentId, [...(childrenByParent.get(task.parentId) ?? []), task.id])
+  }
+  const all = new Set<string>()
+  const pending = [...(childrenByParent.get(parentId) ?? [])]
+  while (pending.length > 0) {
+    const taskId = pending.pop()!
+    if (all.has(taskId)) continue
+    all.add(taskId)
+    pending.push(...(childrenByParent.get(taskId) ?? []))
+  }
+  return all
+}
+
 function descendantLeafIds(snapshot: WorkspaceSnapshot, parentId: string): Set<string> {
   const childrenByParent = new Map<string, string[]>()
   for (const task of snapshot.tasks) {
@@ -117,6 +134,14 @@ export function WorkspaceView({
     () => effectiveGoalTaskId ? descendantLeafIds(snapshot, effectiveGoalTaskId) : null,
     [effectiveGoalTaskId, snapshot],
   )
+  // Goal focus keeps the parent goal itself in the list so its steps can nest
+  // beneath it; leaf-only highlighting still marks the executable work items.
+  const goalScopeIds = useMemo(
+    () => effectiveGoalTaskId
+      ? new Set([effectiveGoalTaskId, ...descendantIds(snapshot, effectiveGoalTaskId)])
+      : null,
+    [effectiveGoalTaskId, snapshot],
+  )
   const neighborhoodIds = useMemo(() => {
     if (!selectedId) return null
     return new Set([
@@ -127,10 +152,10 @@ export function WorkspaceView({
     ])
   }, [selectedId, trace])
   const listTaskIds = useMemo(() => {
-    if (goalLeafIds) return intersectTaskIds(baseTaskIds, goalLeafIds)
+    if (goalScopeIds) return intersectTaskIds(baseTaskIds, goalScopeIds)
     if (relatedOnly && neighborhoodIds) return intersectTaskIds(baseTaskIds, neighborhoodIds)
     return baseTaskIds
-  }, [baseTaskIds, goalLeafIds, neighborhoodIds, relatedOnly])
+  }, [baseTaskIds, goalScopeIds, neighborhoodIds, relatedOnly])
 
   const registerNavigation = useCallback((navigation: LogicalTaskNavigation | null) => {
     navigationRef.current = navigation
@@ -158,7 +183,7 @@ export function WorkspaceView({
 
   const openNode = useCallback((taskId: string) => {
     if (onEditTask) onEditTask(taskId)
-    else selectTask(taskId, { inspector: true, action: 'details' })
+    else selectTask(taskId, { inspector: true, action: null })
   }, [onEditTask, selectTask])
 
   const handleGraphSelect = useCallback((taskId: string) => {

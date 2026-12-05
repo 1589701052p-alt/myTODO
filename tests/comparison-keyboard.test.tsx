@@ -125,11 +125,17 @@ function primaryTaskId(): string | null {
   return active instanceof HTMLElement ? active.dataset.primaryTask ?? null : null
 }
 
+async function openCardMenu(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  const more = screen.getByRole('button', { name: '卡片更多操作' })
+  if (more.getAttribute('aria-expanded') !== 'true') await user.click(more)
+}
+
 async function openTaskEditor(user: ReturnType<typeof userEvent.setup>, taskId: string): Promise<HTMLElement> {
   const primary = document.querySelector<HTMLElement>(`[data-primary-task="${taskId}"]`)!
   primary.focus()
   await user.keyboard('{Enter}')
   if (!screen.queryByLabelText('任务标题')) {
+    await openCardMenu(user)
     await user.click(screen.getByRole('button', { name: '打开完整编辑器' }))
   }
   return primary
@@ -538,6 +544,7 @@ describe('central keyboard workflow', () => {
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
     await user.keyboard('{Enter}')
     if (!screen.queryByLabelText('任务标题')) {
+      await openCardMenu(user)
       await user.click(screen.getByRole('button', { name: '打开完整编辑器' }))
     }
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({
@@ -600,7 +607,8 @@ describe('central keyboard workflow', () => {
     confirm.mockReturnValue(true)
     await user.keyboard('{Escape}')
     expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '打开完整编辑器' })).toHaveFocus()
+    // The action form closes ⋯; focus returns to the ⋯ button itself.
+    expect(screen.getByRole('button', { name: '卡片更多操作' })).toHaveFocus()
 
     await user.click(screen.getByRole('button', { name: '打开比较（2 项）' }))
     await user.keyboard('{Escape}')

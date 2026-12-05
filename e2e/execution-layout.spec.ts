@@ -95,7 +95,7 @@ test('shows at least 12 populated concise rows in the first desktop viewport wit
   await attachMeasurements(testInfo, 'desktop-concise-measurements', measurements)
   await page.screenshot({ path: testInfo.outputPath('concise-desktop-1440x900.png') })
 
-  expect.soft(measurements.renderedRows).toBe(18)
+  expect.soft(measurements.renderedRows).toBe(19)
   expect.soft(measurements.visibleRows).toBeGreaterThanOrEqual(8)
   expect.soft(measurements.largestInterRowGap ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(48)
   expect.soft(measurements.minimumRowHeight ?? 0).toBeGreaterThanOrEqual(44)
@@ -114,7 +114,7 @@ test('keeps populated mobile concise actions reachable with 44px targets and no 
   await attachMeasurements(testInfo, 'mobile-concise-measurements', measurements)
   await page.screenshot({ path: testInfo.outputPath('concise-mobile-390x844.png') })
 
-  expect.soft(measurements.renderedRows).toBe(18)
+  expect.soft(measurements.renderedRows).toBe(19)
   expect.soft(measurements.visibleRows).toBeGreaterThanOrEqual(1)
   expect.soft(measurements.rootWidth).toBeLessThanOrEqual(390)
   expect.soft(measurements.bodyWidth).toBeLessThanOrEqual(390)

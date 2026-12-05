@@ -19,6 +19,8 @@ import {
   localDateTimeInput,
   makeEditorDraft,
 } from './inspector-operations'
+import { InspectorRelations } from './InspectorRelations'
+import type { CreateRelatedTask } from './types'
 
 export interface CardSectionsProps {
   task: Task
@@ -28,6 +30,8 @@ export interface CardSectionsProps {
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
   submitting: boolean
   onSelectTask: (taskId: string) => void
+  /** Guided creation of related tasks from the always-visible 关系 section. */
+  onCreateRelated?: CreateRelatedTask
   /** Aggregate dirty state of the always-inline forms; the card's close guard owns the confirm. */
   onDirtyChange?: (dirty: boolean) => void
   /** Reports whether any section is expanded so the card can widen. */
@@ -36,7 +40,7 @@ export interface CardSectionsProps {
   resetKey?: number
 }
 
-const SECTION_IDS = ['steps', 'waiting', 'acceptance', 'dynamics'] as const
+const SECTION_IDS = ['steps', 'waiting', 'acceptance', 'dynamics', 'relations'] as const
 type SectionId = (typeof SECTION_IDS)[number]
 
 /** Every inline form reports its own draft so the card's one-confirm broker sees the union. */
@@ -580,6 +584,8 @@ interface CardSection {
   name: string
   badge: string | null
   body: ReactNode
+  /** Read-only relation facts are only mounted when expanded (空字段不占位). */
+  lazy?: boolean
 }
 
 export function CardSections({
@@ -590,6 +596,7 @@ export function CardSections({
   submitCommand,
   submitting,
   onSelectTask,
+  onCreateRelated,
   onDirtyChange,
   onExpandedChange,
   resetKey = 0,
@@ -637,6 +644,12 @@ export function CardSections({
   }
   const latestBadge = orderedEntries(combined)[0] ?? null
   const waiting = task.waitingFor
+  const upstreamCount = snapshot.dependencies.filter((dependency) =>
+    dependency.kind === 'finish-to-start' && dependency.successorId === task.id).length
+  const downstreamCount = snapshot.dependencies.filter((dependency) =>
+    dependency.kind === 'finish-to-start' && dependency.predecessorId === task.id).length
+  const relatedCount = snapshot.dependencies.filter((dependency) =>
+    dependency.kind === 'related' && (dependency.successorId === task.id || dependency.predecessorId === task.id)).length
 
   const sections: CardSection[] = [
     {
@@ -670,18 +683,34 @@ export function CardSections({
         />
       ),
     },
+    {
+      id: 'relations',
+      name: '关系',
+      badge: `上游 ${upstreamCount} · 下游 ${downstreamCount} · 关联 ${relatedCount}`,
+      lazy: true,
+      body: (
+        <InspectorRelations
+          snapshot={snapshot}
+          task={task}
+          onSelectTask={onSelectTask}
+          onCreateRelated={onCreateRelated}
+          submitting={submitting}
+          onRemoveRelation={(dependencyId) => {
+            void submitCommand([{ type: 'dependency.remove', dependencyId }], '移除任务关系')
+          }}
+        />
+      ),
+    },
   ]
 
   const toggle = (id: SectionId) => {
     manualRef.current = true
-    setOpenSections((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      // Report with the click so the card widens in the same render as the section body.
-      onExpandedChange?.(next.size > 1)
-      return next
-    })
+    const next = new Set(openSections)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setOpenSections(next)
+    // Report with the click so the card widens in the same render as the section body.
+    onExpandedChange?.(next.size > 1)
   }
 
   return (
@@ -704,7 +733,7 @@ export function CardSections({
                 {item.badge && <span className="task-card-section-badge" title={item.badge}>{item.badge}</span>}
               </button>
               <div id={bodyId} className="task-card-section-body" hidden={!isOpen}>
-                {item.body}
+                {item.lazy && !isOpen ? null : item.body}
               </div>
             </section>
           )

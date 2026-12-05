@@ -181,14 +181,17 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await page.keyboard.press('Control+a')
   await page.keyboard.press('Backspace')
   await page.keyboard.press('Tab')
+  const logicalRowIds = await page.locator('.concise-row[data-task-id]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-task-id')))
+  // Parent goals are kept in the list now; derive j/k expectations from the real order.
   await page.keyboard.press('j')
-  expect(await activePrimaryTask(page)).toBe(comparedMrIds[1])
+  expect(await activePrimaryTask(page)).toBe(logicalRowIds[0])
   await page.keyboard.press('k')
-  expect(await activePrimaryTask(page)).toBe(comparedMrIds[1])
+  expect(await activePrimaryTask(page)).toBe(logicalRowIds[0])
   await page.keyboard.press('j')
-  expect(await activePrimaryTask(page)).toBe(comparedMrIds[2])
+  expect(await activePrimaryTask(page)).toBe(logicalRowIds[1])
   await page.keyboard.press('k')
-  expect(await activePrimaryTask(page)).toBe(comparedMrIds[1])
+  expect(await activePrimaryTask(page)).toBe(logicalRowIds[0])
 
   await page.keyboard.press('/')
   await page.keyboard.press('Control+a')
@@ -209,7 +212,7 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await page.keyboard.press('Control+s')
   await page.keyboard.press('Control+s')
   await expect.poll(() => commands.length).toBe(1)
-  await expect(page.getByRole('button', { name: '打开完整编辑器' })).toBeFocused()
+  await expect(page.getByRole('button', { name: '卡片更多操作' })).toBeFocused()
   expect(new URL(page.url()).searchParams.get('action')).toBeNull()
   expect(commands[0].operations).toEqual([{
     type: 'task.update', taskId: comparedMrIds[0], patch: { nextAction: '键盘保存：完成真实路由验收' },
@@ -338,7 +341,7 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   expect(inspectorOrigin).not.toBeNull()
   await openPrimaryEditor(page, inspectorOrigin!)
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: '打开完整编辑器' })).toBeFocused()
+  await expect(page.getByRole('button', { name: '卡片更多操作' })).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
   expect(await activePrimaryTask(page)).toBe(inspectorOrigin)
@@ -405,7 +408,7 @@ test('keeps same-view shortcuts and IME Escape from stealing focus or closing ed
   expect(await page.evaluate(() => (window as unknown as { compositionConfirmCalls: number }).compositionConfirmCalls)).toBe(0)
   await title.fill('MR !101：批量查询接口')
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: '打开完整编辑器' })).toBeFocused()
+  await expect(page.getByRole('button', { name: '卡片更多操作' })).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
 

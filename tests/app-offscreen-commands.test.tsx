@@ -144,8 +144,9 @@ describe('logical commands during deferred offscreen reveals', () => {
     await resolveReveal(0)
 
     await waitFor(() => expect(parseWorkspaceUrl(window.location.href).selectedTask).toBe('task-b'))
-    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ inspector: true, activeAction: 'details' })
-    expect(screen.getByRole('region', { name: '编辑任务：任务 B' })).toBeInTheDocument()
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ inspector: true, activeAction: null })
+    expect(document.querySelector('.task-card-title')).toHaveTextContent('任务 B')
+    expect(document.querySelector('.section-editor')).toBeNull()
     expect(screen.queryByRole('region', { name: '编辑任务：任务 A' })).not.toBeInTheDocument()
   })
 
@@ -169,7 +170,7 @@ describe('canceled Inspector-origin reveal', () => {
     const origin = await renderApp()
     origin.focus()
     fireEvent.keyDown(origin, { key: 'Enter' })
-    expect(screen.getByRole('region', { name: '编辑任务：任务 A' })).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: '任务检查器：任务 A' })).toBeInTheDocument()
     origin.remove()
 
     fireEvent.click(screen.getByRole('button', { name: '关闭任务检查器' }))
@@ -189,7 +190,7 @@ describe('canceled Inspector-origin reveal', () => {
     const origin = await renderApp()
     origin.focus()
     fireEvent.keyDown(origin, { key: 'Enter' })
-    expect(screen.getByRole('region', { name: '编辑任务：任务 A' })).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: '任务检查器：任务 A' })).toBeInTheDocument()
     origin.remove()
 
     fireEvent.click(screen.getByRole('button', { name: '关闭任务检查器' }))

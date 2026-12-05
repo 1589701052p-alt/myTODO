@@ -20,6 +20,9 @@ export interface ConciseRowProps {
   selected?: boolean
   traceRole?: ConciseTraceRole
   highlighted?: boolean
+  /** A step row beneath its parent goal; renders indented with its parent id. */
+  nested?: boolean
+  parentTaskId?: string | null
 }
 
 function isInteractiveTarget(target: EventTarget): boolean {
@@ -39,6 +42,8 @@ export function ConciseRow({
   selected,
   traceRole,
   highlighted = false,
+  nested = false,
+  parentTaskId = null,
 }: ConciseRowProps) {
   const { state, preferences, selectTask, toggleCompareTask } = useWorkspace()
   const { task } = data.item
@@ -47,7 +52,7 @@ export function ConciseRow({
   const isSelected = selected ?? state.selectedTask === task.id
   const nextAction = nextActionDisplayText(data.nextActionLabel, data.nextIsAuto, data.missingNextAction)
   const nextActionClass = `concise-next-action${data.missingNextAction ? ' is-optional' : ''}`
-  const hiddenContext = [traceRole ? TRACE_LABELS[traceRole] : null, highlighted ? '目标子项' : null]
+  const hiddenContext = [traceRole ? TRACE_LABELS[traceRole] : null, highlighted ? '目标子项' : null, nested ? '上级任务下的步骤' : null]
     .filter(Boolean)
     .join('，')
 
@@ -77,9 +82,10 @@ export function ConciseRow({
 
   return (
     <article
-      className={`concise-row${focused ? ' is-focused' : ''}${isSelected ? ' is-selected' : ''}${traceRole ? ` is-${traceRole}` : ''}${highlighted ? ' is-goal-highlight' : ''}`}
+      className={`concise-row${focused ? ' is-focused' : ''}${isSelected ? ' is-selected' : ''}${traceRole ? ` is-${traceRole}` : ''}${highlighted ? ' is-goal-highlight' : ''}${nested ? ' is-nested' : ''}`}
       data-task-id={task.id}
       data-primary-task={task.id}
+      data-parent-task-id={nested && parentTaskId ? parentTaskId : undefined}
       aria-label={`简洁项：${data.title}`}
       aria-keyshortcuts="x"
       tabIndex={0}

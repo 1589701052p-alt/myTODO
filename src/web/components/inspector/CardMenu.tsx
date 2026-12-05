@@ -8,8 +8,6 @@ export interface CardMenuProps {
   task: Task
   submitting: boolean
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
-  relationsOpen: boolean
-  onToggleRelations: () => void
   onOpenFullEditor: () => void
   onShowHistory: () => void
   onSelectAction: (action: WorkspaceAction) => void
@@ -26,15 +24,13 @@ const lifecycleReasons: Record<'archive' | 'restore' | 'reopen' | 'discard', str
 }
 
 /**
- * The ⋯ menu: two low-frequency entries, a state-gated lifecycle group and the
- * danger delete. Advanced action forms live in the full editor, not here.
+ * The ⋯ menu: low-frequency entries and a state-gated lifecycle group.
+ * Relations live in their own always-visible card section, not behind ⋯.
  */
 export function CardMenu({
   task,
   submitting,
   submitCommand,
-  relationsOpen,
-  onToggleRelations,
   onOpenFullEditor,
   onShowHistory,
   onSelectAction,
@@ -69,13 +65,6 @@ export function CardMenu({
           className="card-menu-item"
           onClick={onResetPosition}
         >重置位置</button>
-        <button
-          type="button"
-          className="card-menu-item"
-          aria-expanded={relationsOpen}
-          aria-controls={relationsOpen ? 'card-relations-panel' : undefined}
-          onClick={onToggleRelations}
-        >管理关系</button>
         <button
           type="button"
           className="card-menu-item"

@@ -506,14 +506,14 @@ describe('floating task card shell', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('shows four real section summaries at rest, one auto-open, and always-inline editors on expand', async () => {
+  it('shows five real section summaries at rest, one auto-open, and always-inline editors on expand', async () => {
     const user = userEvent.setup()
     renderInspector({ openMenu: false })
     const heads = Array.from(document.querySelectorAll<HTMLButtonElement>('.task-card-section-head'))
-    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态'])
+    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态', '关系'])
     expect(heads.filter((head) => head.getAttribute('aria-expanded') === 'true')).toHaveLength(1)
     const badges = cardBadges()
-    expect(badges).toHaveLength(4)
+    expect(badges).toHaveLength(5)
     expect(badges.some((badge) => badge.includes('流水线通过但覆盖阶段较旧'))).toBe(true)
     expect(badges.some((badge) => badge.includes('完成鉴权开发'))).toBe(true)
     expect(badges).toContain('0/1 完成')
@@ -563,11 +563,11 @@ describe('floating task card shell', () => {
     expect(dynamics).toHaveTextContent('2026-11-19T10:00:00.000Z')
   })
 
-  it('always keeps the four sections, with an inline add row for a leaf task with no steps', () => {
+  it('always keeps the five sections, with an inline add row for a leaf task with no steps', () => {
     const task = makeTask({ id: 'card-leaf', title: '叶子任务', nextAction: '推进' })
     renderInspector({ task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }, openMenu: false })
-    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态'])
-    expect(document.querySelectorAll('.task-card-section-head')).toHaveLength(4)
+    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态', '关系'])
+    expect(document.querySelectorAll('.task-card-section-head')).toHaveLength(5)
     expandCardSection('步骤')
     expect(screen.getByLabelText('添加步骤')).toBeVisible()
     expect(document.querySelectorAll('.card-step-row')).toHaveLength(0)
@@ -603,7 +603,7 @@ describe('floating task card shell', () => {
     await user.click(addDue)
     expect(screen.getByLabelText('截止日期')).toBeVisible()
     await user.click(screen.getByRole('button', { name: '取消截止' }))
-    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态'])
+    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态', '关系'])
     expect(cardBadges()).toContain('＋ 添加')
 
     // 可见即可改: the title is a click-to-edit field, and every empty section is an add row.
@@ -912,7 +912,7 @@ describe('floating task card shell', () => {
     await waitFor(() => expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument())
   })
 
-  it('shows only hero, one primary, ⋯, collapsed sections and a relation hint at rest', async () => {
+  it('shows only hero, ⋯ and collapsed sections at rest, with a real 关系 summary badge', async () => {
     const onActionChange = vi.fn()
     const user = userEvent.setup()
     renderInspector({ onRequestDelete: vi.fn(), onCreateRelated: vi.fn(), onActionChange, openMenu: false })
@@ -922,8 +922,10 @@ describe('floating task card shell', () => {
     expect(card.querySelector('.task-card-actions')).toBeNull()
     expect(card.querySelector('.task-card-meta .task-card-stage-chip')).toBeInTheDocument()
     expect(card.querySelector('.task-card-meta .task-card-more')).toBeInTheDocument()
-    expect(card.querySelector('.task-card-relations')).toHaveTextContent('关系见左侧图 · 上游 1 · 下游 1')
-    expect(card.querySelectorAll('.task-card-section-head')).toHaveLength(4)
+    expect(card.querySelector('.task-card-section[data-section-id="relations"] .task-card-section-badge'))
+      .toHaveTextContent('上游 1 · 下游 1 · 关联 0')
+    expect(card.querySelector('.task-card-relations')).toBeNull()
+    expect(card.querySelectorAll('.task-card-section-head')).toHaveLength(5)
     expect(screen.queryByRole('heading', { name: '概览与下一行动' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '任务关系与外部引用' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '更多任务操作' })).not.toBeInTheDocument()
@@ -931,7 +933,7 @@ describe('floating task card shell', () => {
     expect(screen.queryByRole('button', { name: '管理关系' })).not.toBeInTheDocument()
 
     await openCardMenu(user)
-    expect(screen.getByRole('button', { name: '管理关系' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '管理关系' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
     expect(screen.getByRole('button', { name: '完成任务' })).toBeVisible()
     expect(screen.getByRole('button', { name: '归档任务' })).toBeVisible()
@@ -1529,7 +1531,8 @@ describe('read-only default detail and more menu', () => {
     const user = userEvent.setup()
     renderInspector({ onRequestDelete: vi.fn(), onCreateRelated: vi.fn(), openMenu: false })
     const inspector = screen.getByRole('complementary', { name: '任务检查器：完成受保护接口联调' })
-    expect(inspector).toHaveTextContent('关系见左侧图 · 上游 1 · 下游 1')
+    expect(inspector.querySelector('.task-card-section[data-section-id="relations"] .task-card-section-badge'))
+      .toHaveTextContent('上游 1 · 下游 1 · 关联 0')
     expect(screen.queryByRole('button', { name: '查看完整修改历史' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '确认完成任务' })).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: '清单项：运行集成测试' })).not.toBeInTheDocument()
@@ -1541,7 +1544,7 @@ describe('read-only default detail and more menu', () => {
     expect(screen.queryByRole('button', { name: '打开完整编辑器' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
-    expect(screen.getByRole('button', { name: '管理关系' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '管理关系' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
     expect(screen.getByRole('button', { name: '查看完整修改历史' })).toBeVisible()
     expect(inspector).toHaveTextContent('下一步：补齐联调记录（自动取自步骤）')
@@ -1551,16 +1554,16 @@ describe('read-only default detail and more menu', () => {
     expect(screen.getByRole('button', { name: '推进阶段' })).toBeVisible()
   })
 
-  it('reveals relation writes through the 管理关系 panel', async () => {
+  it('reveals relation writes by expanding the always-visible 关系 section', async () => {
     const submitCommand = successfulSubmit()
     const user = userEvent.setup()
     renderInspector({ onCreateRelated: vi.fn(), submitCommand, openMenu: false })
 
-    await openCardMenu(user)
-    await user.click(screen.getByRole('button', { name: '管理关系' }))
-    expect(screen.getByRole('region', { name: '管理任务关系' })).toBeVisible()
-    expect(screen.getByRole('button', { name: '新建子任务' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' }))
+    expandCardSection('关系')
+    const relations = document.querySelector<HTMLElement>('.task-card-section[data-section-id="relations"]')!
+    expect(relations.querySelector('.task-card-section-head')).toHaveAttribute('aria-expanded', 'true')
+    expect(within(relations).getByRole('button', { name: '新建子任务' })).toBeVisible()
+    await user.click(within(relations).getByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' }))
     expect(submitCommand).toHaveBeenCalledWith([{ type: 'dependency.remove', dependencyId: 'dependency-confirmed' }], '移除任务关系')
   })
 })
@@ -2236,9 +2239,9 @@ describe('dirty selection guards and origin restoration', () => {
 
     await openTaskEditor(user, '任务 A')
     await user.click(screen.getByRole('button', { name: '取消编辑' }))
+    await openCardMenu(user)
     await user.click(screen.getByRole('button', { name: '废弃' }))
     await user.type(screen.getByLabelText('废弃原因（可选）'), '尚未提交的废弃原因')
-    if (route === 'history') await openCardMenu(user)
     await user.click(screen.getByRole('button', { name: button }))
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(screen.getByLabelText('废弃原因（可选）')).toHaveValue('尚未提交的废弃原因')
@@ -2618,7 +2621,7 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
     for (const label of present) expect(screen.getByRole('button', { name: label })).toBeVisible()
     for (const label of absent) expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '管理关系' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '管理关系' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
   })
 
@@ -2652,23 +2655,22 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     expect(onActionChange).toHaveBeenCalledWith('details')
   })
 
-  it('adds and removes dependencies through the 管理关系 panel', async () => {
+  it('adds and removes dependencies through the always-visible 关系 section', async () => {
     const submitCommand = successfulSubmit()
     const onCreateRelated = vi.fn()
     const user = userEvent.setup()
     const { fixture } = renderInspector({ submitCommand, onCreateRelated, openMenu: false })
 
-    await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
-    await user.click(screen.getByRole('button', { name: '管理关系' }))
-    const panel = screen.getByRole('region', { name: '管理任务关系' })
-    expect(within(panel).getByRole('button', { name: '新建前置任务' })).toBeVisible()
-    expect(panel).toBeVisible()
+    expandCardSection('关系')
+    const relations = document.querySelector<HTMLElement>('.task-card-section[data-section-id="relations"]')!
+    expect(within(relations).getByRole('button', { name: '新建前置任务' })).toBeVisible()
+    expect(relations).toBeVisible()
 
-    await user.click(within(panel).getByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' }))
+    await user.click(within(relations).getByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' }))
     expect(submitCommand).toHaveBeenCalledWith(
       [{ type: 'dependency.remove', dependencyId: 'dependency-confirmed' }], '移除任务关系',
     )
-    await user.click(within(panel).getByRole('button', { name: '新建前置任务' }))
+    await user.click(within(relations).getByRole('button', { name: '新建前置任务' }))
     expect(onCreateRelated).toHaveBeenCalledWith('predecessor', fixture.task.id)
   })
 
@@ -2691,8 +2693,10 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     expect(card.textContent).not.toContain('添加证据')
     expect(card.textContent).not.toContain('需要澄清')
     expect(card.textContent).not.toContain('尚未填写')
-    expect(card.querySelector('.task-card-relations')).toHaveTextContent('关联 1')
-    expect(card.querySelector('.task-card-relations')).not.toHaveTextContent('上游 1')
+    expect(card.querySelector('.task-card-section[data-section-id="relations"] .task-card-section-badge'))
+      .toHaveTextContent('关联 1')
+    expect(card.querySelector('.task-card-section[data-section-id="relations"] .task-card-section-badge'))
+      .not.toHaveTextContent('上游 1')
     expect(card.querySelector('.task-card-section-badge')).toBeInTheDocument()
     expect(Array.from(card.querySelectorAll('.task-card-section-badge')).map((badge) => badge.textContent))
       .toContain('第 4 条进展')
@@ -2704,11 +2708,11 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     expect(screen.getByText('所选任务不可用')).toBeInTheDocument()
   })
 
-  it('keeps relation section ids unique when the management and advanced panels are both open', async () => {
+  it('keeps relation section ids unique when the 关系 section and advanced panels are both open', async () => {
     const user = userEvent.setup()
     renderInspector({ onCreateRelated: vi.fn(), openMenu: false })
+    expandCardSection('关系')
     await openCardMenu(user)
-    await user.click(screen.getByRole('button', { name: '管理关系' }))
     await user.click(screen.getByRole('button', { name: '更多任务操作' }))
     const headings = Array.from(document.querySelectorAll<HTMLElement>('.inspector-relations h3'))
     expect(headings.length).toBeGreaterThan(1)

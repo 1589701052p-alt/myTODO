@@ -3279,11 +3279,6 @@ details.gantt-critical-summary {
   background: #fff7f5;
 }
 
-.task-card-relations-panel {
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-}
-
 .task-card-advanced-actions {
   display: flex;
   flex-wrap: wrap;
@@ -3764,16 +3759,6 @@ details.gantt-critical-summary {
 
 .task-card-advanced {
   border-top: 1px solid var(--border);
-}
-
-.task-card-relations {
-  margin: 0;
-  padding: 10px 16px 14px;
-  color: var(--text-2);
-  background: var(--bg);
-  border-top: 1px solid var(--border);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 
 .inspector-section,
@@ -4434,6 +4419,17 @@ details.gantt-critical-summary {
 
 .concise-row.is-selected {
   box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* 步骤行缩进在所属目标行下方；空字段不占位，嵌套也不增加行高。 */
+.concise-row.is-nested {
+  padding-left: 30px;
+  background: var(--bg);
+}
+
+.concise-row.is-nested .concise-title::before {
+  content: '└ ';
+  color: var(--text-2);
 }
 
 .concise-status {

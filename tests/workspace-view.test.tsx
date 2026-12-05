@@ -117,7 +117,7 @@ function ConnectedWorkspaceView({
       }}
       onEditTask={(taskId) => {
         onEditTask(taskId)
-        selectTask(taskId, { inspector: true, action: 'details' })
+        selectTask(taskId, { inspector: true, action: null })
       }}
       onClearFilters={() => {}}
       onRegisterTaskNavigation={registerNavigation}
@@ -182,7 +182,10 @@ describe('WorkspaceView graph-list linkage', () => {
     Element.prototype.scrollIntoView = scrollIntoView
     const { container, onSelectTask } = renderWorkspaceView()
     expect(document.querySelectorAll('[data-graph-node]')).toHaveLength(7)
-    expect(rowIds(container)).toHaveLength(6)
+    expect(rowIds(container)).toHaveLength(7)
+    // The parent goal stays in the list and its children are nested beneath it.
+    expect(container.querySelector('.concise-row[data-task-id="goal"]')).not.toHaveClass('is-nested')
+    expect(container.querySelector('.concise-row[data-task-id="b"]')).toHaveClass('is-nested')
 
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: /图节点：准备装备/ }))
@@ -218,7 +221,7 @@ describe('WorkspaceView graph-list linkage', () => {
     expect(onSelectTask).toHaveBeenCalledWith('goal')
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBe('goal')
     expect(graphNode('goal')).toHaveClass('is-selected')
-    expect(rowIds(container).sort()).toEqual(['leaf-a', 'leaf-b'])
+    expect(rowIds(container).sort()).toEqual(['goal', 'leaf-a', 'leaf-b'])
     expect(container.querySelector('.concise-row[data-task-id="leaf-a"]')).toHaveClass('is-goal-highlight')
     expect(container.querySelector('.concise-row[data-task-id="leaf-b"]')).toHaveClass('is-goal-highlight')
     expect(container.querySelector('.workspace-list')).toHaveAttribute('data-goal-task-id', 'goal')
@@ -230,7 +233,7 @@ describe('WorkspaceView graph-list linkage', () => {
     await user.click(screen.getByRole('button', { name: /图节点：目标甲/ }))
 
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBe('goal')
-    expect(rowIds(container).sort()).toEqual(['leaf-a', 'leaf-b'])
+    expect(rowIds(container).sort()).toEqual(['goal', 'leaf-a', 'leaf-b'])
     expect(container.querySelector('.workspace-list')).toHaveClass('is-goal-focused')
     expect(container.querySelector('.workspace-list')).toHaveAttribute('data-goal-task-id', 'goal')
 
@@ -240,7 +243,7 @@ describe('WorkspaceView graph-list linkage', () => {
     })
 
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
-    await waitFor(() => expect(rowIds(container).sort()).toEqual(['leaf-a', 'leaf-b', 'other']))
+    await waitFor(() => expect(rowIds(container).sort()).toEqual(['goal', 'leaf-a', 'leaf-b', 'other']))
     expect(container.querySelector('.workspace-list')).not.toHaveClass('is-goal-focused')
     expect(container.querySelector('.workspace-list')).not.toHaveAttribute('data-goal-task-id')
     expect(graphNode('goal')).not.toHaveClass('is-selected')
@@ -264,7 +267,7 @@ describe('WorkspaceView graph-list linkage', () => {
   it('disables the neighborhood toggle with no selection and does not filter when selection is cleared', async () => {
     const { container } = renderWorkspaceView()
     expect(within(container).getByRole('checkbox', { name: '只看所选上下游' })).toBeDisabled()
-    expect(rowIds(container).sort()).toEqual(['a', 'b', 'c', 'd', 'outside', 'related'])
+    expect(rowIds(container).sort()).toEqual(['a', 'b', 'c', 'd', 'goal', 'outside', 'related'])
 
     const selectedView = renderWorkspaceView({ url: '/?selected=b' })
     const user = userEvent.setup()
@@ -275,7 +278,7 @@ describe('WorkspaceView graph-list linkage', () => {
       window.history.pushState(null, '', '/')
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
-    await waitFor(() => expect(rowIds(selectedView.container).sort()).toEqual(['a', 'b', 'c', 'd', 'outside', 'related']))
+    await waitFor(() => expect(rowIds(selectedView.container).sort()).toEqual(['a', 'b', 'c', 'd', 'goal', 'outside', 'related']))
     expect(within(selectedView.container).getByRole('checkbox', { name: '只看所选上下游' })).toBeDisabled()
   })
 })

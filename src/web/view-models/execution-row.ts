@@ -34,6 +34,10 @@ export interface ExecutionRowData {
   predecessors: Array<{ id: string; title: string }>
   future: boolean
   intervention: boolean
+  /** True when this row renders indented beneath a displayed parent goal row. */
+  nested?: boolean
+  /** The displayed parent's task id when nested; null/undefined for top-level rows. */
+  nestedUnder?: string | null
 }
 
 const STALE_EVIDENCE_MS = 3 * 86_400_000
@@ -188,7 +192,9 @@ export function sortExecutionRowsByAttention(rows: ExecutionRowData[], focusTask
 
 /**
  * Scope-aware rows for the concise list: keep the agenda order for open leaves,
- * then append closed leaves that the global scope explicitly includes (「包含已完成」).
+ * then append every other visibly scoped task (including parent goals and closed
+ * leaves that the global scope explicitly includes). Parents stay in the list;
+ * `nestExecutionRows` places their steps beneath them at render time.
  */
 export function buildExecutionRows(
   snapshot: WorkspaceSnapshot,
@@ -202,13 +208,46 @@ export function buildExecutionRows(
     .map((item) => buildExecutionRow(snapshot, selectors, item, now))
   if (!visibleTaskIds) return rows
   const included = new Set(rows.map((row) => row.item.task.id))
-  const parentIds = new Set<string>()
   for (const task of snapshot.tasks) {
-    if (task.parentId !== null) parentIds.add(task.parentId)
-  }
-  for (const task of snapshot.tasks) {
-    if (!visibleTaskIds.has(task.id) || included.has(task.id) || parentIds.has(task.id)) continue
+    if (!visibleTaskIds.has(task.id) || included.has(task.id)) continue
     rows.push(buildExecutionRow(snapshot, selectors, { task, reasons: [] }, now))
   }
   return rows
+}
+
+/**
+ * Group displayed parent goals with their steps: each child follows its parent
+ * and is flagged as nested. A row whose parent is not displayed stays a normal
+ * top-level row, so chip filters and virtual navigation still see every row.
+ */
+export function nestExecutionRows(rows: ExecutionRowData[]): ExecutionRowData[] {
+  const byId = new Map(rows.map((row) => [row.item.task.id, row]))
+  const childrenByParent = new Map<string, ExecutionRowData[]>()
+  const roots: ExecutionRowData[] = []
+  for (const row of rows) {
+    const parentId = row.item.task.parentId
+    const parent = parentId && parentId !== row.item.task.id ? byId.get(parentId) : undefined
+    if (parent) {
+      const siblings = childrenByParent.get(parent.item.task.id) ?? []
+      siblings.push(row)
+      childrenByParent.set(parent.item.task.id, siblings)
+    } else {
+      roots.push(row)
+    }
+  }
+  const result: ExecutionRowData[] = []
+  const visited = new Set<string>()
+  const append = (row: ExecutionRowData, nestedUnder: string | null) => {
+    const id = row.item.task.id
+    if (visited.has(id)) return
+    visited.add(id)
+    result.push({ ...row, nested: nestedUnder !== null, nestedUnder })
+    for (const child of childrenByParent.get(id) ?? []) append(child, id)
+  }
+  for (const root of roots) append(root, null)
+  // A malformed parent cycle has no roots; never drop such rows from the list.
+  for (const row of rows) {
+    if (!visited.has(row.item.task.id)) append(row, null)
+  }
+  return result
 }

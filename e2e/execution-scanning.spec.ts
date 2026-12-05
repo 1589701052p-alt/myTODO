@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import type { WorkspaceSnapshot } from '../src/shared/model'
-import { revealWorkspaceList } from './fixtures'
+import { openCardMenu, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 import { SCALE_CLOCK, scaleSnapshot } from './seed-scale'
 
@@ -244,6 +244,8 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
   const waitingRow = page.locator('.concise-row[data-task-id="scale-task-011"]')
   await expect(waitingRow).toBeVisible()
   await openInspectorFromRow(waitingRow, page)
+  // Legacy reading facts live behind ⋯; cold opens are now the clean card.
+  await openCardMenu(page)
   const waitingFact = await page.locator('.inspector-waiting-fact').textContent()
   const rowHeight = await waitingRow.evaluate((element) => element.getBoundingClientRect().height)
   await attach(testInfo, 'concise-scale-waiting-fact', { text: waitingFact, rowHeight })
@@ -304,6 +306,8 @@ test('retains full extreme waiting facts in the inspector without dense-row plac
   const row = page.locator('.concise-row[data-task-id="scale-task-011"]')
   await expect(row).toBeVisible()
   await openInspectorFromRow(row, page)
+  // Legacy reading facts live behind ⋯; cold opens are now the clean card.
+  await openCardMenu(page)
 
   const waitingFact = await page.locator('.inspector-waiting-fact').textContent()
   const rowHeight = await row.evaluate((element) => element.getBoundingClientRect().height)

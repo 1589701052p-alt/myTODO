@@ -38,7 +38,9 @@ export async function openCardAction(page: Page, name: string): Promise<void> {
     await openCardMenu(page)
     return 'pending'
   }, { timeout: 5000 }).toBe('ready')
-  await button.click()
+  // An action opening closes ⋯, so this button unmounts as a direct result of
+  // the click. Skip the stability wait: the click itself is the real interaction.
+  await button.click({ force: true })
 }
 
 export async function dismissFloatingCard(page: Page): Promise<void> {

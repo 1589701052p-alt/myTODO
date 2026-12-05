@@ -5,6 +5,7 @@ import { VirtualTaskList, type VirtualTaskListHandle } from './VirtualTaskList'
 import {
   buildExecutionRows,
   classifyExecutionRow,
+  nestExecutionRows,
   sortExecutionRowsByAttention,
   type ExecutionRowData,
 } from '../view-models/execution-row'
@@ -92,7 +93,10 @@ export function ConciseList({
     () => sortExecutionRowsByAttention(rows, preferences.focusTaskIds),
     [rows, preferences.focusTaskIds],
   )
-  const displayRows = useMemo(() => sortedRows.filter((row) => matchesChip(row, chip)), [sortedRows, chip])
+  const displayRows = useMemo(
+    () => nestExecutionRows(sortedRows.filter((row) => matchesChip(row, chip))),
+    [sortedRows, chip],
+  )
   const logicalTaskIds = useMemo(
     () => displayRows.map((row) => row.item.task.id),
     [displayRows],

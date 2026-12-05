@@ -391,7 +391,6 @@ describe('task deletion in App', () => {
     expect(screen.getByTestId('dependency-graph')).toHaveAttribute('data-reveal-task', createdRootId)
 
     await user.click(screen.getByRole('button', { name: `打开任务图节点：${createdRootId}` }))
-    await user.click(screen.getByRole('button', { name: '取消编辑' }))
     await requestDeletion(user, '待删除图节点')
     await confirmDeletion(user)
 

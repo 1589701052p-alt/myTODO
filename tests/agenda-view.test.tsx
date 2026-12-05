@@ -56,7 +56,10 @@ describe('App workspace integration', () => {
     const node = screen.getByRole('button', { name: /图节点：集成任务/ })
     node.focus()
     await user.keyboard('{Enter}')
-    expect(screen.getByRole('region', { name: '编辑任务：集成任务' })).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: '任务检查器：集成任务' })).toBeInTheDocument()
+    // Cold keyboard open is the clean card: no legacy editor, ⋯ stays closed.
+    expect(screen.queryByRole('region', { name: '编辑任务：集成任务' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '卡片更多操作' })).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('resolves a filtered-out parent goal from the full snapshot in the inspector', async () => {

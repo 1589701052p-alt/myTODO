@@ -78,7 +78,7 @@ async function openConciseEditor(user: ReturnType<typeof userEvent.setup>, title
   row.focus()
   await user.keyboard('{Enter}')
   if (!screen.queryByLabelText('任务标题')) {
-    await user.click(screen.getByRole('button', { name: '打开完整编辑器' }))
+    await openCardAction(user, '打开完整编辑器')
   }
   return row
 }

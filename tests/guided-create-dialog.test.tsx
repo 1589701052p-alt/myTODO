@@ -243,6 +243,40 @@ describe('guided creation in App', () => {
     expect(screen.getByText('已创建“买牛奶”，已在任务工作台中定位')).toBeInTheDocument()
   })
 
+  it('I4 创建并查看 opens the CLEAN card and a selected-node click then toggles off normally', async () => {
+    const store = appWith()
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 0 项任务')
+
+    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await user.type(screen.getByLabelText('要做什么？'), '买牛奶')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+
+    const created = store.read().tasks[0]
+    const card = await screen.findByRole('complementary', { name: '任务检查器：买牛奶' })
+    expect(card.querySelector('.task-card-title')).toHaveTextContent('买牛奶')
+    expect(card.querySelector('.section-editor')).toBeNull()
+    expect(card.querySelector('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({
+      view: 'workspace', selectedTask: created.id, inspector: true, activeAction: null,
+    })
+    const node = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>(`.dependency-graph-node[data-graph-node="${created.id}"]`)
+      expect(element).toBeInTheDocument()
+      return element!
+    })
+    expect(node).toHaveClass('is-selected')
+
+    // The card was genuinely open, so clicking the selected node toggles off
+    // normally instead of the selection-only "nothing happened + deselect" trap.
+    await user.click(node)
+    await waitFor(() => expect(document.querySelector('.task-card')).toBeNull())
+    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
+    expect(parseWorkspaceUrl(window.location.href).inspector).toBe(false)
+  })
+
   it('keeps the development entry and creates sequential children in one atomic changeset', async () => {
     const store = appWith()
     const user = userEvent.setup()
@@ -420,7 +454,7 @@ describe('guided creation in App', () => {
     expect(document.querySelector(`[data-primary-task="${parentId}"]`)).toHaveFocus()
   })
 
-  it('focuses the created successor when an Inspector invoker is unmounted after success', async () => {
+  it('opens the created successor CARD when an Inspector invoker is unmounted after success', async () => {
     const original = makeTask({ id: 'original', title: '原任务' })
     const store = appWith([original])
     window.history.replaceState(null, '', '/?view=workspace')
@@ -441,9 +475,12 @@ describe('guided creation in App', () => {
 
     await waitFor(() => expect(store.read().tasks).toHaveLength(2))
     const created = store.read().tasks.find((task) => task.title === '新后续')!
-    const card = await screen.findByRole('article', { name: '简洁项：新后续' })
-    expect(card).toHaveAttribute('data-primary-task', created.id)
-    await waitFor(() => expect(card).toHaveFocus())
+    const row = await screen.findByRole('article', { name: '简洁项：新后续' })
+    expect(row).toHaveAttribute('data-primary-task', created.id)
+    // 创建并查看 promises the card: focus lands INSIDE the new clean card now
+    // that its Inspector invoker unmounted, rather than on the background row.
+    const createdCard = await screen.findByRole('complementary', { name: '任务检查器：新后续' })
+    await waitFor(() => expect(document.activeElement?.closest('.task-inspector')).toBe(createdCard))
   })
 
   it('preserves filters when a new task is hidden and clears them only on request', async () => {
@@ -504,6 +541,10 @@ describe('guided creation in App', () => {
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(parseWorkspaceUrl(window.location.href).selectedTask).not.toBe('task-a'))
+    expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
+    // Accepting the one broker confirm opens the NEW task's clean card, not a
+    // selection-only state (and no full editor).
+    expect(await screen.findByRole('complementary', { name: '任务检查器：创建任务 C' })).toBeInTheDocument()
     expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
     await waitFor(() => expect(store.read().tasks).toHaveLength(3))
   })

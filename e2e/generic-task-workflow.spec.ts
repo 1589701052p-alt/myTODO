@@ -454,7 +454,10 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     await createThroughUi(page, '溢出后的新任务', [], { preserveWindowScroll: true })
     const created = page.getByRole('article', { name: '简洁项：溢出后的新任务' })
-    await expect(created).toBeFocused()
+    // I4: 创建并查看 now opens the CLEAN card; focus belongs to the card, not
+    // the background row, while the created row is still revealed/scrolled.
+    await expect(page.getByRole('complementary', { name: '任务检查器：溢出后的新任务' })).toBeVisible()
+    await expect(created).not.toBeFocused()
     await page.evaluate(() => new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
     }))
@@ -477,7 +480,8 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(geometry.bottom).toBeLessThanOrEqual(900)
 
     // A different exact window offset must survive view navigation instead of replaying creation reveal.
-    await page.locator('.workspace-list').hover()
+    // 创建并查看 leaves the CLEAN card floating over the list, so set the window
+    // offset directly (a hover there would be intercepted by the card).
     await page.evaluate(() => window.scrollTo({ top: 120, behavior: 'auto' }))
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(120)
     const changedOffset = await page.evaluate(() => window.scrollY)

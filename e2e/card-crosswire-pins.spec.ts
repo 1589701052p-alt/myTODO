@@ -289,6 +289,22 @@ test('R6 operation journey never cross-wires the legacy wall or ⋯ menu', async
   await expect(relations.getByRole('button', { name: '新建前置任务' })).toBeVisible()
   await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
   await expect(page.locator('.section-editor')).toHaveCount(0)
+
+  // Standing I4 journey assertion: 创建并查看 must open the CLEAN card. A
+  // selection-only success left selectedTask set with no card, so the next node
+  // click toggled off instead of opening — the button's promise was broken.
+  const creationSaved = commandResponse(page)
+  await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
+  await dialog.getByLabel('要做什么？').fill('旅程新建任务')
+  await dialog.getByRole('button', { name: '创建并查看', exact: true }).click()
+  await creationSaved
+  const createdCard = page.getByRole('complementary', { name: '任务检查器：旅程新建任务' })
+  await expect(createdCard).toBeVisible()
+  await expect(createdCard.locator('.task-card-title')).toHaveText('旅程新建任务')
+  await expectCleanCard(page)
+  await expect(page.getByLabel('推进至阶段')).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.get('action')).toBeNull()
 })
 
 test('R7 simple 执行 chip previews 待验收 and asks ONE gate confirm; cancel keeps 执行, accept advances', async ({ page }) => {

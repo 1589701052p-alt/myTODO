@@ -122,6 +122,8 @@ function WorkspaceApp() {
   const [graphReveal, setGraphReveal] = useState<{ taskId: string; nonce: number } | null>(null)
   const creationFocusTaskId = useRef<string | null>(null)
   const creationRevealTaskId = useRef<string | null>(null)
+  /** Only the 创建并查看 submit promises a card; 追加步骤 keeps its selection-only reveal. */
+  const creationOpensCardRef = useRef(false)
   const deletedFocusTaskIds = useRef<ReadonlySet<string>>(new Set())
   const deletionInvoker = useRef<HTMLElement | null>(null)
   const deletionAttempt = useRef(0)
@@ -388,13 +390,19 @@ function WorkspaceApp() {
     // The earlier scene-restoration effect and this effect share one commit;
     // consume the intent so later ordinary navigation cannot replay the reveal.
     creationRevealTaskId.current = null
-    if (createRequest || inspectorOpen) return
+    if (createRequest) return
     if (state.view !== 'workspace' || state.selectedTask !== rootTaskId) return
     const createdTarget = getPrimaryTaskTargets()
       .find((candidate) => candidate.dataset.primaryTask === rootTaskId)
       ?? Array.from(document.querySelectorAll<HTMLElement>('[data-graph-node]'))
         .find((candidate) => candidate.dataset.graphNode === rootTaskId)
       ?? null
+    // 创建并查看 opens the CLEAN card: keep the creation reveal scroll so the
+    // new row is fully visible, without stealing focus from the card.
+    if (inspectorOpen) {
+      createdTarget?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      return
+    }
     const focused = focusWorkspaceDestination([createdTarget])
     focused?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [createRequest, inspectorOpen, state.selectedTask, state.view])
@@ -500,6 +508,7 @@ function WorkspaceApp() {
     const succeeded = await workbench.submitCommand(operations, appendToParentId ? '继续拆解任务' : '引导创建任务', { throwOnError: true })
     if (succeeded) {
       creationFocusTaskId.current = result.rootTaskId
+      creationOpensCardRef.current = appendToParentId === undefined
       setCreationNotice(null)
       setPendingCreated(result)
     }
@@ -535,11 +544,15 @@ function WorkspaceApp() {
     if (visible) {
       saveDependencyGraphScene({ mode: 'dependencies' })
       setGraphReveal((current) => ({ taskId: root.id, nonce: (current?.nonce ?? 0) + 1 }))
+      // 创建并查看 must actually open the CLEAN card, not just set a selection:
+      // a selection-only success made the next selected-node click toggle OFF.
+      // This is the same guarded selection path as a graph-node/row open, so a
+      // dirty draft on another task still gets exactly one broker confirm.
       updateState((current) => ({
         ...current,
         view: 'workspace',
         selectedTask: root.id,
-        inspector: pending.hasChildren,
+        inspector: creationOpensCardRef.current,
         activeAction: null,
       }), { guardSelection: true })
     }

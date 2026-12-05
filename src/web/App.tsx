@@ -916,7 +916,11 @@ function WorkspaceApp() {
                               appliedFilterId: null,
                               view: 'workspace',
                               selectedTask: result.rootTaskId,
-                              inspector: result.hasChildren,
+                              // 清除筛选并查看 is the deferred 查看 half of
+                              // 创建并查看: honor the same card promise (the ref
+                              // is valid while this notice shows; a new submit
+                              // clears the notice, and 追加步骤 keeps it false).
+                              inspector: creationOpensCardRef.current,
                               activeAction: null,
                             }))
                             setCreationNotice(null)

@@ -338,3 +338,30 @@ test('R7 simple 执行 chip previews 待验收 and asks ONE gate confirm; cancel
   }])
   await expect(page.getByLabel('推进至阶段')).toHaveCount(0)
 })
+
+test('R8 hidden-filter 清除筛选并查看 opens the CLEAN card (deferred 查看 promise)', async ({ page }) => {
+  await openMockWorkspace(page, smallSnapshot())
+  await page.goto('/?q=完全不存在的搜索词')
+  await expect(page.getByText('当前快照版本：42，共 2 项任务')).toBeVisible()
+
+  const saved = commandResponse(page)
+  await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
+  await dialog.getByLabel('要做什么？').fill('筛选后新建')
+  await dialog.getByRole('button', { name: '创建并查看', exact: true }).click()
+  await saved
+  await expect(page.getByText('已创建，但当前搜索或筛选隐藏了它')).toBeVisible()
+  await expect(page.locator('.task-card')).toHaveCount(0)
+
+  // The remediation button fulfills the SAME 查看 promise: a plain (childless)
+  // task must open its clean card, not leave a selection-only state that makes
+  // the next selected-node click toggle off.
+  await page.getByRole('button', { name: '清除筛选并查看', exact: true }).click()
+  const card = page.getByRole('complementary', { name: '任务检查器：筛选后新建' })
+  await expect(card).toBeVisible()
+  await expect(card.locator('.task-card-title')).toHaveText('筛选后新建')
+  await expectCleanCard(page)
+  await expect(page.getByRole('article', { name: '简洁项：筛选后新建' })).toBeVisible()
+  expect(new URL(page.url()).searchParams.get('q')).toBeNull()
+  expect(new URL(page.url()).searchParams.get('action')).toBeNull()
+})

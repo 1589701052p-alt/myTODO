@@ -277,6 +277,45 @@ describe('guided creation in App', () => {
     expect(parseWorkspaceUrl(window.location.href).inspector).toBe(false)
   })
 
+  it('I5 hidden-filter 清除筛选并查看 opens the CLEAN card for a simple created task', async () => {
+    const store = appWith()
+    window.history.replaceState(null, '', '/?q=完全不存在的搜索词')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 0 项任务')
+
+    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await user.type(screen.getByLabelText('要做什么？'), '筛选后新建')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+
+    expect(await screen.findByText('已创建，但当前搜索或筛选隐藏了它')).toBeInTheDocument()
+    expect(document.querySelector('.task-card')).toBeNull()
+    // The remediation button is the deferred 查看 half of 创建并查看.
+    await user.click(screen.getByRole('button', { name: '清除筛选并查看' }))
+
+    const created = store.read().tasks[0]
+    const card = await screen.findByRole('complementary', { name: '任务检查器：筛选后新建' })
+    expect(card.querySelector('.task-card-title')).toHaveTextContent('筛选后新建')
+    expect(card.querySelector('.section-editor')).toBeNull()
+    expect(card.querySelector('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({
+      view: 'workspace', selectedTask: created.id, inspector: true, activeAction: null,
+    })
+    expect(new URL(window.location.href).searchParams.get('q')).toBeNull()
+    expect(screen.getByRole('article', { name: '简洁项：筛选后新建' })).toBeInTheDocument()
+
+    // No selection-only trap: the selected node click toggles off normally.
+    const node = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>(`.dependency-graph-node[data-graph-node="${created.id}"]`)
+      expect(element).toBeInTheDocument()
+      return element!
+    })
+    await user.click(node)
+    await waitFor(() => expect(document.querySelector('.task-card')).toBeNull())
+    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
+  })
+
   it('keeps the development entry and creates sequential children in one atomic changeset', async () => {
     const store = appWith()
     const user = userEvent.setup()

@@ -141,6 +141,27 @@ describe('dependency graph projection', () => {
     expect(getAvailability(input, 'after').status).toBe('ready')
   })
 
+  it('does not let an AI-suggested edge reorder cluster lanes against compareTasks', () => {
+    // compareTasks puts `after` first (order 0); the AI edge points before→after.
+    // If AI suggestions leaked into orderClusters, `before` would be pulled left.
+    const after = makeTask({ id: 'after', title: '当前任务', order: 0 })
+    const before = makeTask({ id: 'before', title: 'AI 建议前置', order: 1 })
+    const input = snapshot([before, after], [{
+      id: 'suggested', predecessorId: before.id, successorId: after.id,
+      kind: 'finish-to-start', source: 'ai-suggested', revision: 0,
+    }])
+
+    const model = buildDependencyGraph(input)
+
+    expect(model.edges).toEqual([expect.objectContaining({ id: 'suggested', source: 'ai-suggested' })])
+    expect(nodeOf(model, 'after').x).toBeLessThan(nodeOf(model, 'before').x)
+    expect(nodeOf(model, 'after').y).toBe(nodeOf(model, 'before').y)
+    expect(new Set(model.nodes.map((node) => node.x)).size).toBe(model.nodes.length)
+    expect(model.groups).toEqual([])
+    expect(traceDependencyGraph(model, 'after')).toEqual({ upstream: new Set(), downstream: new Set(), related: new Set() })
+    expect(getAvailability(input, 'after').status).toBe('ready')
+  })
+
   it('resolves inherited blockers from the full snapshot without synthesizing a child edge', () => {
     const parent = makeTask({ id: 'parent', title: '准备露营' })
     const child = makeTask({ id: 'child', parentId: 'parent', title: '准备装备' })

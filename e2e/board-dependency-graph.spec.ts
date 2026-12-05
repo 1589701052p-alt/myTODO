@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import type { Dependency, WorkspaceSnapshot } from '../src/shared/model'
+import { buildDependencyGraph } from '../src/web/view-models/dependency-graph'
 import { makeTask } from '../tests/factories'
 import { scaleSnapshot } from './seed-scale'
 
@@ -147,9 +148,14 @@ test('dependency overview supports real zoom, pan, minimap, tracing, keyboard an
 
 test('a related-only root is a peer lane outside every parent-group rectangle', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  await openGraph(page, peerLaneSnapshot())
+  const input = peerLaneSnapshot()
+  await openGraph(page, input)
 
-  const geometry = await page.evaluate(() => {
+  // Mirror expectNoForeignNodeInGroups: membership comes from the view-model
+  // group.taskIds, never from a hardcoded fixture id prefix.
+  const model = buildDependencyGraph(input)
+  const groupMembers = Object.fromEntries(model.groups.map((group) => [group.taskId, group.taskIds]))
+  const geometry = await page.evaluate((groupMembers: Record<string, string[]>) => {
     interface Rect { x: number; y: number; width: number; height: number }
     const rectOf = (element: Element): Rect => {
       const rect = element.querySelector('rect')!
@@ -174,14 +180,18 @@ test('a related-only root is a peer lane outside every parent-group rectangle', 
       goal: nodes.find((node) => node.id === 'peer-goal')!.rect,
       related: related.rect,
       groups,
+      groupIds: groups.map((group) => group.id),
       foreignIntersections: groups.flatMap((group) => nodes
-        .filter((node) => node.id !== group.id && !node.id.startsWith('peer-step'))
+        .filter((node) => !(groupMembers[group.id] ?? []).includes(node.id))
         .filter((node) => intersects(node.rect, group.rect))
         .map((node) => `${node.id} in ${group.id}`)),
       relatedDashed: document.querySelector('[data-edge-id="peer-first-related"]')?.getAttribute('stroke-dasharray') ?? null,
     }
-  })
+  }, groupMembers)
 
+  expect(geometry.groups).toHaveLength(model.groups.length)
+  expect(geometry.groupIds).toEqual(model.groups.map((group) => group.taskId))
+  expect(Object.keys(groupMembers)).toEqual(model.groups.map((group) => group.taskId))
   expect(geometry.related.y).toBe(geometry.goal.y)
   expect(geometry.related.x).toBeGreaterThan(geometry.goal.x)
   expect(geometry.groups).toHaveLength(1)

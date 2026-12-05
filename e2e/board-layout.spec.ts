@@ -184,7 +184,8 @@ test('submits the exact stage command from a keyboard-operated inspector stage a
   const stageAction = page.locator('.task-card-stage-chip')
   await stageAction.focus()
   // This fixture is already at the final stage, so the chip's no-next-stage
-  // fallback opens the ⋯ stage editor; measure the 44px keyboard target first.
+  // fallback calls changeAction('stage'): the inline QuickActions stage form
+  // opens with ⋯ closed. Measure the 44px keyboard target first.
   const actionBounds = await stageAction.boundingBox()
   await page.keyboard.press('Enter')
   const stageSelect = page.getByLabel('推进至阶段')

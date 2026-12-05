@@ -223,8 +223,9 @@ export function buildExecutionRows(
  * Groups are then ordered by their attention band. The band comes from the
  * members that need attention (focus / intervention / waiting / future), not
  * from a ready parent: a focused or blocked step must not be buried under its
- * goal, and a waiting step must not be pulled into the ready band. An all-ready
- * group stays in the ready band. Group membership stays contiguous.
+ * goal, and a waiting step must not be pulled into the ready band. Closed
+ * members stay visible for 包含已完成 but never demote an active group; only an
+ * all-closed group ranks closed. Group membership stays contiguous.
  */
 export function nestExecutionRows(
   rows: ExecutionRowData[],
@@ -282,10 +283,15 @@ function rowAttentionRank(row: ExecutionRowData, focusTaskIds: readonly string[]
   return ATTENTION_RANK[classifyExecutionRow(row, focusTaskIds)]
 }
 
-/** A group follows the most attention-worthy member that is not plain ready. */
+/**
+ * A group follows the most attention-worthy member that is neither plain ready
+ * nor closed. Closed members stay visible (包含已完成) but never define the
+ * band; a group whose members are ALL closed still ranks closed.
+ */
 function groupAttentionRank(members: ExecutionRowData[], focusTaskIds: readonly string[]): number {
-  const attention = members
-    .map((row) => rowAttentionRank(row, focusTaskIds))
-    .filter((rank) => rank !== READY_RANK)
+  const ranks = members.map((row) => rowAttentionRank(row, focusTaskIds))
+  const open = ranks.filter((rank) => rank !== CLOSED_RANK)
+  if (open.length === 0) return CLOSED_RANK
+  const attention = open.filter((rank) => rank !== READY_RANK)
   return attention.length > 0 ? Math.min(...attention) : READY_RANK
 }

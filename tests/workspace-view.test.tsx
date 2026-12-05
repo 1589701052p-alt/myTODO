@@ -298,6 +298,26 @@ describe('WorkspaceView graph-list linkage', () => {
     expect(container.querySelector('.concise-row[data-task-id="focus-step"]')).toHaveClass('is-nested')
     expect(rowIds(container).indexOf('focus-step')).toBeLessThan(rowIds(container).indexOf('intervention'))
   })
+
+  // I3 pin: includeCompleted visibility must not demote an active goal group.
+  it('keeps a ready goal with a done child ahead of future and closed rows', () => {
+    const goal = makeTask({ id: 'done-child-goal', title: '含完成步骤的目标', nextAction: '' })
+    const readyStep = makeTask({ id: 'done-child-ready', parentId: goal.id, title: '可推进步骤', order: 0, nextAction: '推进' })
+    const doneStep = makeTask({ id: 'done-child-done', parentId: goal.id, title: '已完成步骤', order: 1, lifecycle: 'done' })
+    const future = makeTask({ id: 'done-child-future', title: '未来任务', plannedStart: '2999-01-01' })
+    const closed = makeTask({ id: 'done-child-closed', title: '已结束任务', lifecycle: 'done' })
+    const snapshot: WorkspaceSnapshot = {
+      revision: 0,
+      tasks: [goal, readyStep, doneStep, future, closed],
+      dependencies: [],
+      progressEntries: [],
+    }
+    const { container } = renderWorkspaceView({ snapshot })
+    const ids = rowIds(container)
+    expect(ids.indexOf('done-child-goal')).toBeLessThan(ids.indexOf('done-child-future'))
+    expect(ids.indexOf('done-child-goal')).toBeLessThan(ids.indexOf('done-child-closed'))
+    expect(container.querySelector('.concise-row[data-task-id="done-child-done"]')).toHaveClass('is-nested')
+  })
 })
 
 describe('App workspace navigation and scope', () => {

@@ -4,7 +4,7 @@ import { populatedExecutionSnapshot } from './execution-fixture'
 
 // Second-wave pins. Written BEFORE the production fix and watched RED on 1ca5d38.
 
-async function openMockWorkspace(page: Page, initial: WorkspaceSnapshot): Promise<void> {
+async function openMockWorkspace(page: Page, initial: WorkspaceSnapshot, path = '/'): Promise<void> {
   const current = structuredClone(initial)
   await page.route('**/api/snapshot', async (route) => {
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(current) })
@@ -13,7 +13,7 @@ async function openMockWorkspace(page: Page, initial: WorkspaceSnapshot): Promis
     await route.fulfill({ contentType: 'application/json', body: '[]' })
   })
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/')
+  await page.goto(path)
   await expect(page.getByText(`当前快照版本：${initial.revision}，共 ${initial.tasks.length} 项任务`)).toBeVisible()
 }
 
@@ -51,6 +51,28 @@ function attentionSnapshot(): WorkspaceSnapshot {
   return {
     revision: 42,
     tasks: [goalA, stepWait, goalB, stepReady, readyLeaf, focusGoal, focusStep, interventionLeaf],
+    dependencies: [],
+    progressEntries: [],
+  }
+}
+
+function closedChildSnapshot(): WorkspaceSnapshot {
+  const source = structuredClone(populatedExecutionSnapshot)
+  const goal = source.tasks.find((task) => task.id === 'layout-goal')!
+  const leaf = source.tasks.find((task) => task.id === 'layout-task-1')!
+  const clean = {
+    ...leaf,
+    waitingFor: null, blockedPeople: [], hardDue: null, softDue: null, plannedStart: null, plannedEnd: null,
+  }
+  const readyStep: Task = { ...clean, id: 'closed-ready-step', parentId: goal.id, title: '可推进步骤' }
+  const doneChild: Task = { ...clean, id: 'closed-done-child', parentId: goal.id, title: '已完成步骤', lifecycle: 'done' }
+  const futureLeaf: Task = { ...clean, id: 'closed-future-leaf', parentId: null, title: '未来独立任务', plannedStart: '2999-01-01' }
+  const closedLeaf: Task = { ...clean, id: 'closed-leaf', parentId: null, title: '已结束独立任务', lifecycle: 'done' }
+  const closedGoal: Task = { ...goal, id: 'closed-all-goal', title: '已结束目标', parentId: null, lifecycle: 'done' }
+  const closedGoalStep: Task = { ...clean, id: 'closed-all-step', parentId: closedGoal.id, title: '已结束目标步骤', lifecycle: 'done' }
+  return {
+    revision: 42,
+    tasks: [goal, readyStep, doneChild, futureLeaf, closedLeaf, closedGoal, closedGoalStep],
     dependencies: [],
     progressEntries: [],
   }
@@ -100,4 +122,18 @@ test('I2 nesting keeps attention bands and focused steps visible', async ({ page
   expect(ids.indexOf('attn-goal-b')).toBeLessThan(ids.indexOf('layout-goal'))
   expect(ids.indexOf('layout-goal') + 1).toBe(ids.indexOf('attn-step-wait'))
   await expect(page.locator('.concise-row.is-nested[data-parent-task-id="layout-goal"][data-task-id="attn-step-wait"]')).toBeVisible()
+})
+
+test('I3 includeCompleted keeps a ready goal group above future/closed rows', async ({ page }) => {
+  // 包含已完成 (filter-tasks.ts) is what brings closed members into visibleTaskIds.
+  await openMockWorkspace(page, closedChildSnapshot(), '/?completed=1')
+  const ids = await page.locator('.concise-row[data-task-id]').evaluateAll((rows) =>
+    rows.map((row) => row.getAttribute('data-task-id')))
+
+  expect(ids.indexOf('layout-goal')).toBeLessThan(ids.indexOf('closed-future-leaf'))
+  expect(ids.indexOf('layout-goal')).toBeLessThan(ids.indexOf('closed-leaf'))
+  await expect(page.locator('.concise-row.is-nested[data-parent-task-id="layout-goal"][data-task-id="closed-done-child"]')).toBeVisible()
+  // A group whose members are all closed still ranks closed.
+  expect(ids.indexOf('closed-all-goal')).toBeGreaterThan(ids.indexOf('closed-future-leaf'))
+  expect(ids.indexOf('closed-all-goal') + 1).toBe(ids.indexOf('closed-all-step'))
 })

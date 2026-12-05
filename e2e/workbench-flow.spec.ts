@@ -501,6 +501,7 @@ test.describe('real SQLite browser acceptance', () => {
 
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
+    await expect(page.locator('.task-card')).toBeVisible()
     await openCardMenu(page)
     await page.getByRole('button', { name: '查看完整修改历史', exact: true }).click()
     await expect(page.locator('.history-panel')).toBeVisible()

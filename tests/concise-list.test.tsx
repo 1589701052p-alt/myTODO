@@ -720,6 +720,31 @@ describe('ConciseList', () => {
     expect(ids.indexOf('focus-goal') + 1).toBe(ids.indexOf('focus-step'))
     expect(container.querySelector('.focused-count, .concise-focus-count')).toHaveTextContent('当前聚焦 1 项')
   })
+
+  // I3 pin: 包含已完成 must not let one closed child sink a ready goal group.
+  it('keeps a ready goal with a done child above future/closed rows, and an all-closed group last', () => {
+    const goal = makeTask({ id: 'closed-child-goal', title: '含完成步骤的目标', nextAction: '' })
+    const readyStep = makeTask({ id: 'closed-child-ready', parentId: goal.id, title: '可推进步骤', order: 0, nextAction: '推进' })
+    const doneChild = makeTask({ id: 'closed-child-done', parentId: goal.id, title: '已完成步骤', order: 1, lifecycle: 'done' })
+    const futureLeaf = makeTask({ id: 'closed-child-future', title: '未来独立任务', plannedStart: '2999-01-01' })
+    const closedLeaf = makeTask({ id: 'closed-child-closed', title: '已结束独立任务', lifecycle: 'done' })
+    const closedGoal = makeTask({ id: 'all-closed-goal', title: '已结束目标', lifecycle: 'done' })
+    const closedGoalStep = makeTask({ id: 'all-closed-step', parentId: closedGoal.id, title: '已结束目标步骤', lifecycle: 'done' })
+    const input = snapshotOf([goal, readyStep, doneChild, futureLeaf, closedLeaf, closedGoal, closedGoalStep])
+    const { container } = render(
+      <WorkspaceProvider>
+        <ConciseList snapshot={input} visibleTaskIds={new Set(input.tasks.map((task) => task.id))} />
+      </WorkspaceProvider>,
+    )
+    const ids = rowIds(container)
+    expect(ids.indexOf('closed-child-goal')).toBeLessThan(ids.indexOf('closed-child-future'))
+    expect(ids.indexOf('closed-child-goal')).toBeLessThan(ids.indexOf('closed-child-closed'))
+    // The done child stays visible and nested (包含已完成), without defining the band.
+    expect(container.querySelector('.concise-row[data-task-id="closed-child-done"]')).toHaveClass('is-nested')
+    // A group whose members are all closed still ranks closed.
+    expect(ids.indexOf('all-closed-goal')).toBeGreaterThan(ids.indexOf('closed-child-future'))
+    expect(ids.indexOf('all-closed-goal') + 1).toBe(ids.indexOf('all-closed-step'))
+  })
 })
 
 describe('VirtualTaskList concise rows', () => {

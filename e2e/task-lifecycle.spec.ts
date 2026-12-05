@@ -170,13 +170,29 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     expect(relatedLink).toBeDefined()
     expect(getAvailability(current, related.id).status).toBe('ready')
 
+    // I3 control: an otherwise-ready outside task gains one archived child. With
+    // 包含已完成 on, that closed member must NOT demote the group out of ready.
+    const beforeBand = await snapshot(request)
+    const bandChildId = 'lifecycle-band-closed-child'
+    const bandResponse = await request.post('/api/commands', {
+      data: {
+        expectedRevision: beforeBand.revision,
+        reason: '创建包含已完成对照子任务',
+        operations: [
+          { type: 'task.create', input: { id: bandChildId, title: '树外已归档子任务', parentId: related.id } },
+          { type: 'task.archive', taskId: bandChildId },
+        ],
+      },
+    })
+    expect(bandResponse.ok(), await bandResponse.text()).toBe(true)
+
     // A real SQLite source task outside the tree points back at the root and must only be detached on delete.
     const beforeSource = await snapshot(request)
     const sourceResponse = await request.post('/api/commands', {
       data: {
         expectedRevision: beforeSource.revision,
         reason: '创建树外来源任务',
-        operations: [{ type: 'task.create', input: { title: sourceTitle, parentId: null, originTaskId: root.id } }],
+        operations: [{ type: 'task.create', input: { title: sourceTitle, parentId: null, originTaskId: root.id, plannedStart: '2999-01-01' } }],
       },
     })
     expect(sourceResponse.ok(), await sourceResponse.text()).toBe(true)
@@ -219,6 +235,17 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await setInactiveFilter(page, true)
     await expect(lifecycleCard).toBeVisible()
     await expect(lifecycleCard).toContainText('状态：已结束')
+    // I3 (band/order, not just visibility): 包含已完成 shows the closed child but
+    // must not demote the still-ready root group below the future source row.
+    const completedBandIds = await page.locator('.concise-row[data-task-id]').evaluateAll((rows) =>
+      rows.map((row) => row.getAttribute('data-task-id')))
+    expect(completedBandIds.indexOf(root.id)).toBeGreaterThanOrEqual(0)
+    expect(completedBandIds.indexOf(root.id)).toBeLessThan(completedBandIds.indexOf(source.id))
+    // The ready outside group (one archived child) stays ahead of the future source row.
+    expect(completedBandIds.indexOf(related.id)).toBeLessThan(completedBandIds.indexOf(source.id))
+    expect(completedBandIds.indexOf(lifecycle.id)).toBeGreaterThan(completedBandIds.indexOf(root.id))
+    await expect(page.locator(`.concise-row.is-nested[data-parent-task-id="${root.id}"][data-task-id="${lifecycle.id}"]`)).toBeVisible()
+    await expect(page.locator(`.concise-row.is-nested[data-parent-task-id="${related.id}"][data-task-id="${bandChildId}"]`)).toBeVisible()
     await capture(page, testInfo, 'lifecycle-filter-restore-1440x900.png')
     await openLeaf(page, lifecycleTitle)
     await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '恢复', exact: true }).click())
@@ -274,7 +301,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     const treeIds = new Set([root.id, lifecycle.id, progress.id])
     const impactedDependencies = beforeDelete.dependencies.filter((dependency) => treeIds.has(dependency.predecessorId) || treeIds.has(dependency.successorId))
     const impactedProgress = beforeDelete.progressEntries.filter((entry) => treeIds.has(entry.taskId))
-    expect(beforeDelete.tasks).toHaveLength(5)
+    expect(beforeDelete.tasks).toHaveLength(6)
     expect(beforeDelete.tasks.filter((task) => task.parentId === root.id)).toHaveLength(2)
     expect(impactedDependencies.length).toBeGreaterThanOrEqual(2)
     expect(impactedProgress.length).toBeGreaterThanOrEqual(1)
@@ -340,7 +367,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     expect(deleteBody.operations).toEqual([{ type: 'task.delete', taskId: root.id, confirmation: '永久删除' }])
     const afterDelete = await snapshot(request)
     expect(afterDelete.revision).toBeGreaterThan(beforeDelete.revision)
-    expect(afterDelete.tasks).toHaveLength(2)
+    expect(afterDelete.tasks).toHaveLength(3)
     expect(afterDelete.tasks.map((task) => task.title)).toEqual(expect.arrayContaining([relatedTitle, sourceTitle]))
     expect(taskByTitle(afterDelete, sourceTitle).originTaskId).toBeNull()
     expect(taskByTitle(afterDelete, relatedTitle).parentId).toBeNull()
@@ -392,7 +419,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
       progressEntries: ProgressEntry[]
     }
     expect(exported.schemaVersion).toBe(1)
-    expect(exported.tasks).toHaveLength(2)
+    expect(exported.tasks).toHaveLength(3)
     expect(exported.tasks.map((task) => task.title)).toEqual(expect.arrayContaining([relatedTitle, sourceTitle]))
     expect(exported.tasks.find((task) => task.title === sourceTitle)?.originTaskId).toBeNull()
     expect(exported.dependencies).toEqual([])

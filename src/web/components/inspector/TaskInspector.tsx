@@ -3,10 +3,11 @@ import { createPortal } from 'react-dom'
 import type { Operation, TaskPatch } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
 import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../../shared/model'
-import { getStageRank, getWorkflow } from '../../../shared/workflows'
+import { getStageRank, getWorkflow, type WorkflowStage } from '../../../shared/workflows'
 import { confirmBlockedException } from '../../confirm-blocked-action'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
 import { localDay } from '../../view-models/execution-row'
+import { orderedSteps } from '../../view-models/next-action'
 import { formatAvailabilityStatus, formatTaskStage, formatTaskTitle } from '../../view-models/task-display'
 import type { WorkspaceAction } from '../../workspace/types'
 import type { WorkspaceSelectionGuard } from '../../workspace/WorkspaceContext'
@@ -113,6 +114,27 @@ function clampCardPosition(x: number, y: number, rect?: DOMRect | null): CardPos
     x: Math.min(Math.max(x, CARD_EDGE_MARGIN), maxX),
     y: Math.min(Math.max(y, CARD_EDGE_MARGIN), maxY),
   }
+}
+
+/** Presentation-only gate reasons: an owner-completion stage, unfinished steps or criteria. */
+function stageAdvanceReasons(snapshot: WorkspaceSnapshot, task: Task, next: WorkflowStage): string[] {
+  const reasons: string[] = []
+  if (next.requiresOwnerCompletion) reasons.push('该阶段为验收关口')
+  const unfinishedSteps = orderedSteps(snapshot, task.id).filter((step) => step.lifecycle !== 'done').length
+  if (unfinishedSteps > 0) reasons.push(`仍有 ${unfinishedSteps} 个步骤未完成`)
+  const unsatisfiedCriteria = task.criteria.filter((criterion) => !criterion.satisfied).length
+  if (unsatisfiedCriteria > 0) reasons.push(`仍有 ${unsatisfiedCriteria} 项完成条件未满足`)
+  return reasons
+}
+
+/** ONE confirm for the chip: name the target, fold every reason and the blocked
+ *  exception into that same prompt, and keep the ordinary all-done path instant. */
+function confirmStageAdvance(target: string, reasons: string[], blocked: boolean): boolean {
+  if (reasons.length === 0) return confirmBlockedException('推进', blocked)
+  const question = `推进到「${target}」？${reasons.join('；')}。`
+  return window.confirm(blocked
+    ? `${question}该任务仍被前置依赖阻塞，确认记录这次异常推进吗？`
+    : `${question}确认继续推进吗？`)
 }
 
 export function dueLine(task: Task, now: Date): string {
@@ -300,6 +322,13 @@ export function TaskInspector({
   const status: Availability = task ? getAvailability(snapshot, task.id).status : 'inactive'
   const closedLifecycle = !task || isClosedLifecycle(task.lifecycle)
   const stageLabel = task ? formatTaskStage(task) : ''
+  const nextStage = task
+    ? getWorkflow(task.templateId).stages[getStageRank(task.templateId, task.stageId) + 1]
+    : undefined
+  const stageChipTitle = nextStage ? `点击推进到：${nextStage.label}` : '已是最后阶段，点击选择阶段'
+  const stageChipLabel = nextStage
+    ? `推进阶段：${stageLabel} → ${nextStage.label}`
+    : `选择阶段：${stageLabel}（已是最后阶段）`
   // Advanced forms live in the folded ⋯ surface; the ⋯ menu itself stays concise.
   const advancedActions: Array<{ action: WorkspaceAction; label: string }> = task && !isClosedLifecycle(task.lifecycle)
     ? [
@@ -765,8 +794,9 @@ export function TaskInspector({
   }
 
   // The chip advances directly to the NEXT stage with the existing stage
-  // operation. Arbitrary stage choice stays in ⋯/full editor, and a blocked
-  // advance still requires the explicit exception confirm.
+  // operation. Arbitrary stage choice stays in ⋯/full editor. An owner-completion
+  // gate or unfinished work asks ONE confirm naming the target and the reasons;
+  // a blocked exception is folded into that same prompt, never a second one.
   const advanceStage = () => {
     if (!task || closedLifecycle || submitting || stagePending) return
     const stages = getWorkflow(task.templateId).stages
@@ -775,7 +805,7 @@ export function TaskInspector({
       changeAction('stage')
       return
     }
-    if (!confirmBlockedException('推进', status === 'blocked')) return
+    if (!confirmStageAdvance(next.label, stageAdvanceReasons(snapshot, task, next), status === 'blocked')) return
     void submitStageAdvance([{
       type: 'task.stage.change', taskId: task.id, stageId: next.id,
       source: 'human-report', summary: `推进至${next.label}`,
@@ -913,7 +943,8 @@ export function TaskInspector({
                 type="button"
                 className="task-card-stage-chip"
                 data-inspector-action="stage"
-                title="点击直接推进到下一阶段"
+                title={stageChipTitle}
+                aria-label={stageChipLabel}
                 disabled={stagePending || submitting}
                 onClick={advanceStage}
               >阶段：{stageLabel} ▾</button>

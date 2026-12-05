@@ -946,19 +946,28 @@ describe('floating task card shell', () => {
     expect(onActionChange).toHaveBeenCalledWith('details')
   })
 
-  it('advances one stage directly from the chip while arbitrary stage choice stays in ⋯', async () => {
+  it('advances one ALL-DONE ordinary stage directly from the chip while arbitrary stage choice stays in ⋯', async () => {
     const fixture = richFixture()
+    // The chip stays instant only when no gate stage and no unfinished work applies.
+    const allDoneSnapshot: WorkspaceSnapshot = {
+      ...fixture.snapshot,
+      tasks: fixture.snapshot.tasks.map((candidate) => candidate.parentId === fixture.parent.id
+        ? { ...candidate, lifecycle: 'done' as const }
+        : candidate),
+    }
     const submitCommand = successfulSubmit()
     const onActionChange = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm')
     const user = userEvent.setup()
     renderInspector({
-      task: fixture.parent, snapshot: fixture.snapshot,
+      task: fixture.parent, snapshot: allDoneSnapshot,
       submitCommand, onActionChange, openMenu: false,
     })
     const meta = document.querySelector<HTMLElement>('.task-card-meta')!
     const chip = meta.querySelector<HTMLElement>('.task-card-stage-chip')!
     expect(chip).toHaveTextContent('阶段：实现 ▾')
     await user.click(chip)
+    expect(confirm).not.toHaveBeenCalled()
     expect(onActionChange).not.toHaveBeenCalled()
     expect(screen.queryByLabelText('推进至阶段')).not.toBeInTheDocument()
     expect(submitCommand).toHaveBeenCalledWith([{

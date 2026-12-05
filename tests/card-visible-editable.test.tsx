@@ -73,6 +73,49 @@ function closedCard(): CardFixture {
   return { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [entry({ taskId: task.id, summary: '归档' })] } }
 }
 
+/** The reported user path: a simple 执行 task whose next stage is the 待验收 owner gate. */
+function simpleGateCard(options: { stepDone?: boolean; unsatisfiedCriterion?: boolean; blocked?: boolean } = {}): CardFixture {
+  const task = makeTask({
+    id: 'simple-task', title: '验收示例目标', templateId: 'simple', stageId: 'work',
+    criteria: options.unsatisfiedCriterion
+      ? [{ id: 'simple-c1', text: '验收证据齐备', required: true, satisfied: false }]
+      : [],
+  })
+  const step = makeTask({
+    id: 'simple-step', parentId: task.id, title: '待完成步骤',
+    lifecycle: options.stepDone ? 'done' : 'active',
+  })
+  const predecessor = makeTask({ id: 'simple-pred', title: '未完成前置' })
+  return {
+    task,
+    snapshot: {
+      revision: 1,
+      tasks: [task, step, ...(options.blocked ? [predecessor] : [])],
+      dependencies: options.blocked
+        ? [{
+          id: 'simple-dep', predecessorId: predecessor.id, successorId: task.id,
+          kind: 'finish-to-start', source: 'human-report', revision: 0,
+        }]
+        : [],
+      progressEntries: [],
+    },
+  }
+}
+
+/** An ordinary (non-gate) next stage with every step and criterion complete. */
+function allDoneDevelopmentCard(): CardFixture {
+  const source = readyGoal()
+  return {
+    task: source.task,
+    snapshot: {
+      ...source.snapshot,
+      tasks: source.snapshot.tasks.map((candidate) => candidate.parentId === source.task.id
+        ? { ...candidate, lifecycle: 'done' as const }
+        : candidate),
+    },
+  }
+}
+
 interface RenderOptions {
   fixture?: CardFixture
   submitCommand?: ReturnType<typeof successfulSubmit>
@@ -181,12 +224,16 @@ describe('visible-is-editable hero', () => {
     expect(card().querySelector('.task-card-stage-chip')).toHaveTextContent('阶段：实现')
   })
 
-  it('advances exactly one workflow stage directly from the chip', async () => {
+  it('confirms before advancing one workflow stage from the chip with unfinished work', async () => {
     const onActionChange = vi.fn()
     const submitCommand = successfulSubmit()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const user = userEvent.setup()
     renderCard({ onActionChange, submitCommand })
     await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(String(confirm.mock.calls[0][0])).toContain('编译或基础验证')
+    expect(String(confirm.mock.calls[0][0])).toContain('仍有 1 个步骤未完成')
     expect(onActionChange).not.toHaveBeenCalled()
     expect(screen.queryByLabelText('推进至阶段')).not.toBeInTheDocument()
     expect(submitCommand).toHaveBeenCalledWith([{
@@ -207,7 +254,8 @@ describe('visible-is-editable hero', () => {
     const submitCommand = successfulSubmit()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
-    renderCard({ onActionChange, submitCommand })
+    // All work is done and the next stage is an ordinary stage: no gate confirm.
+    renderCard({ fixture: allDoneDevelopmentCard(), onActionChange, submitCommand })
     expand('dynamics')
     await user.type(screen.getByLabelText('记进展'), '未保存的进展草稿')
     await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
@@ -457,6 +505,142 @@ describe('visible-is-editable hero', () => {
     expect(screen.getByLabelText('截止日期')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '取消截止' }))
     expect(card()).not.toHaveClass('is-dragging')
+  })
+})
+
+describe('stage chip target preview and one-confirm gate', () => {
+  it('previews the concrete simple-template gate target in title and aria-label', () => {
+    renderCard({ fixture: simpleGateCard() })
+    const chip = card().querySelector<HTMLElement>('.task-card-stage-chip')!
+    expect(chip).toHaveAttribute('title', '点击推进到：待验收')
+    expect(chip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
+  })
+
+  it('previews the concrete ordinary development target in title and aria-label', () => {
+    renderCard({ fixture: allDoneDevelopmentCard() })
+    const chip = card().querySelector<HTMLElement>('.task-card-stage-chip')!
+    expect(chip).toHaveAttribute('title', '点击推进到：编译或基础验证')
+    expect(chip).toHaveAttribute('aria-label', '推进阶段：实现 → 编译或基础验证')
+  })
+
+  it('asks ONE confirm naming 待验收 and its reasons; cancel keeps 执行 without a history push', async () => {
+    const submitCommand = successfulSubmit()
+    const onActionChange = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderCard({ fixture: simpleGateCard(), submitCommand, onActionChange })
+    const chip = card().querySelector<HTMLElement>('.task-card-stage-chip')!
+
+    await user.click(chip)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    const message = String(confirm.mock.calls[0][0])
+    expect(message).toContain('待验收')
+    expect(message).toContain('该阶段为验收关口')
+    expect(message).toContain('仍有 1 个步骤未完成')
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(onActionChange).not.toHaveBeenCalled()
+    expect(chip).toHaveTextContent('阶段：执行')
+
+    confirm.mockReturnValue(true)
+    await user.click(chip)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.stage.change', taskId: 'simple-task', stageId: 'acceptance',
+      source: 'human-report', summary: '推进至待验收',
+    }], '人工推进阶段')
+  })
+
+  it('still confirms an ALL-DONE advance into the 待验收 owner gate (migrated chip-instant pin)', async () => {
+    const submitCommand = successfulSubmit()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderCard({ fixture: simpleGateCard({ stepDone: true }), submitCommand })
+    const chip = card().querySelector<HTMLElement>('.task-card-stage-chip')!
+
+    await user.click(chip)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    const message = String(confirm.mock.calls[0][0])
+    expect(message).toContain('待验收')
+    expect(message).toContain('该阶段为验收关口')
+    expect(message).not.toContain('个步骤未完成')
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(chip).toHaveTextContent('阶段：执行')
+
+    confirm.mockReturnValue(true)
+    await user.click(chip)
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.stage.change', taskId: 'simple-task', stageId: 'acceptance',
+      source: 'human-report', summary: '推进至待验收',
+    }], '人工推进阶段')
+  })
+
+  it('advances an ALL-DONE ordinary next stage instantly with no confirm', async () => {
+    const submitCommand = successfulSubmit()
+    const confirm = vi.spyOn(window, 'confirm')
+    const user = userEvent.setup()
+    renderCard({ fixture: allDoneDevelopmentCard(), submitCommand })
+    await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.stage.change', taskId: 'card-task', stageId: 'build',
+      source: 'human-report', summary: '推进至编译或基础验证',
+    }], '人工推进阶段')
+  })
+
+  it('confirms once for unsatisfied completion criteria on an ordinary next stage', async () => {
+    const fixture = allDoneDevelopmentCard()
+    fixture.task = {
+      ...fixture.task,
+      criteria: [{ id: 'card-c1', text: '证据齐备', required: true, satisfied: false }],
+    }
+    fixture.snapshot = {
+      ...fixture.snapshot,
+      tasks: fixture.snapshot.tasks.map((candidate) => candidate.id === fixture.task.id ? fixture.task : candidate),
+    }
+    const submitCommand = successfulSubmit()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderCard({ fixture, submitCommand })
+    await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    const message = String(confirm.mock.calls[0][0])
+    expect(message).toContain('编译或基础验证')
+    expect(message).toContain('仍有 1 项完成条件未满足')
+    expect(submitCommand).not.toHaveBeenCalled()
+  })
+
+  it('folds the blocked exception into the SAME single gate confirm', async () => {
+    const submitCommand = successfulSubmit()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderCard({ fixture: simpleGateCard({ blocked: true }), submitCommand })
+    await user.click(card().querySelector<HTMLElement>('.task-card-stage-chip')!)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    const message = String(confirm.mock.calls[0][0])
+    expect(message).toContain('待验收')
+    expect(message).toContain('该任务仍被前置依赖阻塞')
+    expect(message).toContain('确认记录这次异常推进吗')
+    expect(submitCommand).not.toHaveBeenCalled()
+  })
+
+  it('keeps the final-stage ⋯/inline-form fallback with truthful no-target wording', async () => {
+    const final = makeTask({ id: 'final-task', title: '验收中', templateId: 'simple', stageId: 'acceptance' })
+    const fixture: CardFixture = {
+      task: final,
+      snapshot: { revision: 1, tasks: [final], dependencies: [], progressEntries: [] },
+    }
+    const onActionChange = vi.fn()
+    const submitCommand = successfulSubmit()
+    const confirm = vi.spyOn(window, 'confirm')
+    const user = userEvent.setup()
+    renderCard({ fixture, onActionChange, submitCommand })
+    const chip = card().querySelector<HTMLElement>('.task-card-stage-chip')!
+    expect(chip).toHaveAttribute('title', '已是最后阶段，点击选择阶段')
+    expect(chip).toHaveAttribute('aria-label', '选择阶段：待验收（已是最后阶段）')
+    await user.click(chip)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(onActionChange).toHaveBeenCalledWith('stage')
   })
 })
 

@@ -5,7 +5,9 @@ import { populatedExecutionSnapshot } from './execution-fixture'
 
 // Standing cross-wire pins. R1–R6 were written BEFORE the production fix and
 // watched RED on 6199bbe; R2/R6 stage assertions were migrated honestly when
-// the chip became an instant one-stage advance (watched RED again on 83937b9).
+// the chip became an instant one-stage advance (watched RED again on 83937b9),
+// and again on 9802f2b for the gate rule: R2 now proves the all-done ordinary
+// transition stays instant, R6 proves an unfinished step asks ONE confirm.
 
 interface CommandOperation {
   type: string
@@ -27,6 +29,31 @@ function smallSnapshot(): WorkspaceSnapshot {
     tasks: [goal, { ...leaf, parentId: null }],
     progressEntries: source.progressEntries.filter((entry) => entry.taskId === leaf.id),
   }
+}
+
+/** Every step of layout-goal is done: an ordinary (non-gate) advance stays instant. */
+function allDoneSnapshot(): WorkspaceSnapshot {
+  const source = structuredClone(populatedExecutionSnapshot)
+  return {
+    ...source,
+    tasks: source.tasks.map((task) => task.parentId === 'layout-goal'
+      ? { ...task, lifecycle: 'done' as const }
+      : task),
+  }
+}
+
+/** The reported user path: simple 执行 with an unfinished step, next = 待验收 gate. */
+function simpleGateSnapshot(): WorkspaceSnapshot {
+  const goal = structuredClone(populatedExecutionSnapshot).tasks.find((task) => task.id === 'layout-goal')!
+  const task: Task = {
+    ...goal, id: 'simple-goal', title: '验收示例目标',
+    templateId: 'simple', stageId: 'work', criteria: [],
+  }
+  const step: Task = {
+    ...goal, id: 'simple-step', parentId: task.id, title: '待完成步骤',
+    order: 1, templateId: 'simple', stageId: 'work', criteria: [],
+  }
+  return { revision: 7, tasks: [task, step], dependencies: [], progressEntries: [] }
 }
 
 async function openMockWorkspace(page: Page, initial: WorkspaceSnapshot): Promise<Array<{ operations: CommandOperation[]; reason?: string }>> {
@@ -126,15 +153,21 @@ test('R1 cold concise-row open also stays on the clean card', async ({ page }) =
   await expectCleanCard(page)
 })
 
-test('R2 stage chip advances one stage instantly without a form or ⋯ cross-wire', async ({ page }) => {
-  const commands = await openMockWorkspace(page, structuredClone(populatedExecutionSnapshot))
+test('R2 all-done ordinary stage chip advances instantly without a form or ⋯ cross-wire', async ({ page }) => {
+  const commands = await openMockWorkspace(page, allDoneSnapshot())
   await page.goto('/?selected=layout-goal&inspector=1')
   await expect(page.locator('.task-card')).toBeVisible()
   // Start with ⋯ deliberately closed: an instant command must not open it.
   await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
+  const chip = page.locator('.task-card-stage-chip')
+  await expect(chip).toHaveAttribute('title', '点击推进到：编译或基础验证')
+  await expect(chip).toHaveAttribute('aria-label', '推进阶段：实现 → 编译或基础验证')
+  const dialogs: string[] = []
+  page.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.dismiss() })
   const saved = commandResponse(page)
-  await page.locator('.task-card-stage-chip').click()
+  await chip.click()
   await saved
+  expect(dialogs).toHaveLength(0)
 
   expect(commands).toHaveLength(1)
   expect(commands[0].reason).toBe('人工推进阶段')
@@ -227,10 +260,16 @@ test('R6 operation journey never cross-wires the legacy wall or ⋯ menu', async
   await openCardSection(page, 'steps')
   await expect(page.locator('.card-step-row').filter({ hasText: '旅程步骤' })).toBeVisible()
 
-  // chip click → one instant stage command; ⋯ stays closed and no form opens.
+  // The added step is unfinished: ONE confirm names the target + reason, then
+  // the stage command lands; ⋯ stays closed and no form opens.
+  const dialogs: string[] = []
+  page.once('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept() })
   const stageSaved = commandResponse(page)
   await page.locator('.task-card-stage-chip').click()
   await stageSaved
+  expect(dialogs).toHaveLength(1)
+  expect(dialogs[0]).toContain('编译或基础验证')
+  expect(dialogs[0]).toContain('仍有 1 个步骤未完成')
   await expectCleanCard(page)
   await expect(page.getByLabel('推进至阶段')).toHaveCount(0)
   expect(new URL(page.url()).searchParams.get('action')).toBeNull()
@@ -250,4 +289,36 @@ test('R6 operation journey never cross-wires the legacy wall or ⋯ menu', async
   await expect(relations.getByRole('button', { name: '新建前置任务' })).toBeVisible()
   await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
   await expect(page.locator('.section-editor')).toHaveCount(0)
+})
+
+test('R7 simple 执行 chip previews 待验收 and asks ONE gate confirm; cancel keeps 执行, accept advances', async ({ page }) => {
+  const commands = await openMockWorkspace(page, simpleGateSnapshot())
+  await page.goto('/?selected=simple-goal&inspector=1')
+  await expect(page.locator('.task-card')).toBeVisible()
+  const chip = page.locator('.task-card-stage-chip')
+  await expect(chip).toHaveAttribute('title', '点击推进到：待验收')
+  await expect(chip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
+
+  const dialogs: string[] = []
+  page.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.dismiss() })
+  await chip.click()
+  await expect.poll(() => dialogs.length).toBe(1)
+  expect(dialogs[0]).toContain('待验收')
+  expect(dialogs[0]).toContain('该阶段为验收关口')
+  expect(dialogs[0]).toContain('仍有 1 个步骤未完成')
+  await expect(chip).toContainText('阶段：执行')
+  expect(commands).toHaveLength(0)
+  page.removeAllListeners('dialog')
+
+  page.once('dialog', async (dialog) => { await dialog.accept() })
+  const saved = commandResponse(page)
+  await chip.click()
+  await saved
+  expect(commands).toHaveLength(1)
+  expect(commands[0].reason).toBe('人工推进阶段')
+  expect(commands[0].operations).toEqual([{
+    type: 'task.stage.change', taskId: 'simple-goal', stageId: 'acceptance',
+    source: 'human-report', summary: '推进至待验收',
+  }])
+  await expect(page.getByLabel('推进至阶段')).toHaveCount(0)
 })

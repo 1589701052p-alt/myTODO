@@ -582,7 +582,7 @@ for (const scenario of [
   })
 }
 
-test('keeps the real default state at 520px and widens only when a second section opens', async ({ page }, testInfo) => {
+test('keeps a constant 620px desktop width at rest / one / two open sections', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
@@ -596,22 +596,31 @@ test('keeps the real default state at 520px and widens only when a second sectio
   const card = page.locator('.task-card')
   const heads = page.locator('.task-card-section-head')
   await expect(heads).toHaveCount(5)
-  // Real default state: exactly one auto-open section, still at the 520px width.
+  // Real default state: exactly one auto-open section at the constant desktop width.
   await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(1)
-  await expect(card).not.toHaveClass(/is-expanded/)
   const atRest = await measureCardGeometry(page)
   await attachMeasurements(testInfo, 'default-card-geometry', atRest)
 
-  // A second open section is the only thing that widens the card to 620px.
+  // A second open section grows the height, never the width.
   await openCardSection(page, 'waiting')
   await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(2)
   await expect(page.locator('.task-card-section[data-section-id="steps"] .card-add-form')).toBeVisible()
-  await expect(card).toHaveClass(/is-expanded/)
+  expect(await card.getAttribute('class')).not.toContain('is-expanded')
   const expanded = await measureCardGeometry(page)
   await attachMeasurements(testInfo, 'two-section-card-geometry', expanded)
   await page.screenshot({ path: testInfo.outputPath('floating-card-desktop-1440x900.png') })
 
-  for (const geometry of [atRest, expanded]) {
+  // Back to one section, then every section collapsed: still the same width.
+  await heads.nth(1).click()
+  await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(1)
+  const backAtRest = await measureCardGeometry(page)
+  await attachMeasurements(testInfo, 'back-to-default-card-geometry', backAtRest)
+  await heads.nth(0).click()
+  await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(0)
+  const fullyCollapsed = await measureCardGeometry(page)
+  await attachMeasurements(testInfo, 'fully-collapsed-card-geometry', fullyCollapsed)
+
+  for (const geometry of [atRest, expanded, backAtRest, fullyCollapsed]) {
     // The card overlays the workspace; the primary area still fills the full layout width.
     expect.soft(geometry.primaryWidth).toBeGreaterThanOrEqual(geometry.layoutWidth - 1)
     expect.soft(geometry.cardTop).toBeGreaterThanOrEqual(geometry.headerBottom + 16)
@@ -632,22 +641,11 @@ test('keeps the real default state at 520px and widens only when a second sectio
     expect.soft(geometry.bodyWidth).toBeLessThanOrEqual(1440)
     expect.soft(geometry.dockCount).toBe(0)
   }
-  expect(atRest.cardWidth).toBeGreaterThanOrEqual(500)
-  expect(atRest.cardWidth).toBeLessThanOrEqual(540)
-  expect(expanded.cardWidth).toBeGreaterThanOrEqual(600)
-  expect(expanded.cardWidth).toBeLessThanOrEqual(640)
-  expect(expanded.cardWidth).toBeGreaterThan(atRest.cardWidth + 60)
+  for (const geometry of [atRest, expanded, backAtRest, fullyCollapsed]) {
+    expect(geometry.cardWidth).toBe(620)
+    expect(geometry.cardComputedWidth).toBe(620)
+  }
   expect(expanded.cardHeight).toBeGreaterThan(atRest.cardHeight + 80)
-  expect(await card.getAttribute('class')).toContain('is-expanded')
-
-  // Closing the second section returns to the real 520px default.
-  await heads.nth(1).click()
-  await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(1)
-  await expect(card).not.toHaveClass(/is-expanded/)
-  const backAtRest = await measureCardGeometry(page)
-  await attachMeasurements(testInfo, 'back-to-default-card-geometry', backAtRest)
-  expect(backAtRest.cardWidth).toBeGreaterThanOrEqual(500)
-  expect(backAtRest.cardWidth).toBeLessThanOrEqual(540)
   expect(pageErrors).toEqual([])
 })
 
@@ -703,7 +701,7 @@ test('uses one discard confirm across the real WorkspaceContext + TaskInspector 
   expect(accepted.draft).toBeNull()
 })
 
-test('keeps real card content read-first and grows to readable width before viewport-cap scrolling', async ({ page }, testInfo) => {
+test('keeps real card content read-first at constant width with card-level scrolling at the viewport cap', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
@@ -727,26 +725,25 @@ test('keeps real card content read-first and grows to readable width before view
   await page.getByRole('button', { name: '取消截止' }).click()
   await expect(addDue).toBeVisible()
 
-  // Real default state, never a synthetic fully-collapsed card: one auto-open section at 520px.
+  // Real default state, never a synthetic fully-collapsed card: one auto-open section at 620px.
   await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(1)
-  await expect(card).not.toHaveClass(/is-expanded/)
   const defaultGeometry = await measureCardGeometry(page)
   await attachMeasurements(testInfo, 'default-readability-geometry', defaultGeometry)
-  expect(defaultGeometry.cardWidth).toBeGreaterThanOrEqual(500)
-  expect(defaultGeometry.cardWidth).toBeLessThanOrEqual(540)
+  expect(defaultGeometry.cardWidth).toBe(620)
 
-  // Opening a second section widens the card to 620px (and grows real content).
+  // Opening a second section grows real content without changing the width.
   await openCardSection(page, 'waiting')
   await expect(card.locator('.task-card-section[data-section-id="steps"] .card-step-row').first()).toBeVisible()
   await expect(card.locator('.task-card-section[data-section-id="steps"] .card-add-form')).toBeVisible()
-  await expect(card).toHaveClass(/is-expanded/)
   const firstExpanded = await measureCardGeometry(page)
   await attachMeasurements(testInfo, 'grow-on-expand', { defaultGeometry, firstExpanded })
-  expect(firstExpanded.cardWidth).toBeGreaterThanOrEqual(600)
-  expect(firstExpanded.cardWidth).toBeLessThanOrEqual(640)
-  expect(firstExpanded.cardWidth).toBeGreaterThan(defaultGeometry.cardWidth + 60)
+  expect(firstExpanded.cardWidth).toBe(defaultGeometry.cardWidth)
+  expect(firstExpanded.cardComputedWidth).toBe(620)
+  // This long goal already fills the viewport cap at rest; more open sections
+  // grow scroll height, never the visible card height or its width.
   expect(firstExpanded.cardScrollHeight).toBeGreaterThan(defaultGeometry.cardScrollHeight + 80)
-  expect(firstExpanded.cardHeight).toBeGreaterThan(520)
+  expect(defaultGeometry.cardHeight).toBeGreaterThanOrEqual(defaultGeometry.cardMaxHeight - 2)
+  expect(firstExpanded.cardHeight).toBeGreaterThanOrEqual(firstExpanded.cardMaxHeight - 2)
   expect(firstExpanded.cardBottom).toBeLessThanOrEqual(876)
   expect(firstExpanded.sectionsMaxHeight).toBe('none')
   expect(firstExpanded.sectionsOverflowY).toBe('visible')
@@ -1178,8 +1175,7 @@ test('restores a dragged position after reload and resets it from ⋯ to the def
   expect(geometry.cardTop).toBeLessThanOrEqual(geometry.headerBottom + 28)
   expect(1440 - geometry.cardRight).toBeGreaterThanOrEqual(20)
   expect(1440 - geometry.cardRight).toBeLessThanOrEqual(28)
-  expect(geometry.cardWidth).toBeGreaterThanOrEqual(500)
-  expect(geometry.cardWidth).toBeLessThanOrEqual(540)
+  expect(geometry.cardWidth).toBe(620)
 })
 
 test('re-clamps a dragged card into view when a section expands or the viewport shrinks', async ({ page }) => {
@@ -1189,10 +1185,9 @@ test('re-clamps a dragged card into view when a section expands or the viewport 
   const dragged = await cardBounds(page)
   expect(dragged.bottom).toBeLessThanOrEqual(892)
 
-  // steps is the auto-open default section: opening waiting is the second section,
-  // which is what widens the card to 620px and forces a real re-clamp.
+  // steps is the auto-open default section: opening waiting grows the card
+  // height and forces a real re-clamp while its width stays constant.
   await openCardSection(page, 'waiting')
-  await expect(page.locator('.task-card')).toHaveClass(/is-expanded/)
   await expect.poll(async () => (await cardBounds(page)).bottom).toBeLessThanOrEqual(892)
   const expanded = await cardBounds(page)
   expect(expanded.y).toBeGreaterThanOrEqual(8)
@@ -1258,7 +1253,6 @@ test('stays axe-clean with the focusable drag grip in the expanded card', async 
   expect(await page.evaluate(() => localStorage.getItem('local-workbench.card.pos'))).not.toBeNull()
 
   await openCardSection(page, 'waiting')
-  await expect(page.locator('.task-card')).toHaveClass(/is-expanded/)
   await openCardMenu(page)
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
   expect(axe.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
@@ -1301,13 +1295,11 @@ test('re-clamps again when a second section grows the dragged card', async ({ pa
   const dragged = await cardBounds(page)
   expect(dragged.bottom).toBeLessThanOrEqual(1392)
   await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(1)
-  await expect(page.locator('.task-card')).not.toHaveClass(/is-expanded/)
 
-  // steps is auto-open at rest; waiting is the second section (620px), acceptance
-  // is the third and grows the card again. Both growth steps must re-clamp strictly.
+  // steps is auto-open at rest; waiting is the second section and acceptance
+  // is the third. Both growth steps must re-clamp strictly.
   const heads = page.locator('.task-card-section-head')
   await openCardSection(page, 'waiting')
-  await expect(page.locator('.task-card')).toHaveClass(/is-expanded/)
   await expect.poll(async () => (await cardBounds(page)).bottom).toBeLessThanOrEqual(1392)
   const first = await cardBounds(page)
   const firstScroll = await page.locator('.task-card').evaluate((element) => element.scrollHeight)
@@ -1371,7 +1363,7 @@ test('drags from the visible grip while other hero buttons stay inert', async ({
   await dragGrip(page, -120, 80)
   const moved = await cardBounds(page)
   expect(moved.inlineLeft).not.toBe('')
-  expect(moved.x).toBeLessThan(1440 - 520 - 24)
+  expect(moved.x).toBeLessThan(1440 - 620 - 24)
 })
 
 test('gives the desktop hero touch-action none and leaves the mobile sheet scrollable', async ({ page }) => {

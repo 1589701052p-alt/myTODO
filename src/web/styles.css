@@ -21,8 +21,7 @@
   --app-header-height: 112px;
   --card-inset: 24px;
   --card-top-gap: 20px;
-  --card-width: 520px;
-  --card-width-expanded: 620px;
+  --card-width: 620px;
 }
 
 * {
@@ -2923,10 +2922,6 @@ details.gantt-critical-summary {
   box-shadow: 0 18px 48px rgb(23 32 51 / 18%);
 }
 
-.task-inspector.is-expanded {
-  width: min(var(--card-width-expanded), calc(100vw - (var(--card-inset) * 2)));
-}
-
 .inspector-header {
   display: flex;
   flex: none;
@@ -3607,6 +3602,22 @@ details.gantt-critical-summary {
   font-size: 11px;
 }
 
+.card-criterion-delete {
+  flex: none;
+  min-height: 36px;
+  padding: 4px 8px;
+  color: #8b261f;
+  background: var(--surface);
+  border: 1px solid #e6aaa2;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.card-criterion-delete:hover,
+.card-criterion-delete:focus-visible { background: var(--bg); }
+
 .card-accept-progress {
   margin: 0 0 8px;
   color: var(--text);
@@ -4000,8 +4011,7 @@ details.gantt-critical-summary {
     padding: 0;
   }
 
-  .task-inspector,
-  .task-inspector.is-expanded {
+  .task-inspector {
     position: fixed;
     z-index: 100;
     inset: 0;
@@ -4045,6 +4055,7 @@ details.gantt-critical-summary {
   .card-step-mark,
   .card-inline-cancel,
   .card-criterion-row input[type="checkbox"],
+  .card-criterion-delete,
   .card-dyn-exact-toggle,
   .card-add-form button,
   .task-card-section-head,

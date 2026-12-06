@@ -2,6 +2,7 @@
 
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { readFileSync } from 'node:fs'
 import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation } from '../src/shared/commands'
@@ -102,7 +103,6 @@ function setViewport(width: number, height: number) {
 interface CardGeometryStub {
   width?: number
   height?: number
-  expandedWidth?: number
   expandedHeight?: number
   /** Height while sections are open, keyed by the number of expanded section heads. */
   heightForExpanded?: (expandedCount: number) => number
@@ -110,19 +110,26 @@ interface CardGeometryStub {
   defaultTop?: number
 }
 
+/** jsdom has no CSS layout: read the real desktop width token from the stylesheet. */
+function desktopCardWidth(): number {
+  const css = readFileSync('src/web/styles.css', 'utf8')
+  const match = css.match(/--card-width:\s*(\d+)px/)
+  if (!match) throw new Error('Missing --card-width token in styles.css')
+  return Number(match[1])
+}
+
 /** jsdom has no layout: give the floating card a realistic rect whose origin follows its inline position. */
 function stubCardGeometry(options: CardGeometryStub = {}) {
   // jsdom has no layout: collapse the auto-open section so every drag/clamp pin
   // starts from the same baseline, then scale the stub rect by the live number of
-  // expanded section heads (the card's one auto-open section is still 520px).
+  // expanded section heads. Width is constant; only height grows with sections.
   for (const head of document.querySelectorAll<HTMLElement>('.task-card-section-head[aria-expanded="true"]')) {
     fireEvent.click(head)
   }
   const card = document.querySelector<HTMLElement>('.task-card')!
   const hero = card.querySelector<HTMLElement>('.task-card-hero')!
-  const width = options.width ?? 520
+  const width = options.width ?? desktopCardWidth()
   const height = options.height ?? 400
-  const expandedWidth = options.expandedWidth ?? 620
   const expandedHeight = options.expandedHeight ?? 700
   const defaultLeft = options.defaultLeft ?? 100
   const defaultTop = options.defaultTop ?? 100
@@ -132,17 +139,13 @@ function stubCardGeometry(options: CardGeometryStub = {}) {
     const left = Number.isFinite(rawLeft) ? rawLeft : defaultLeft
     const top = Number.isFinite(rawTop) ? rawTop : defaultTop
     const expandedCount = card.querySelectorAll('.task-card-section-head[aria-expanded="true"]').length
-    // One auto-open section is the 520px default; widening starts at two open sections.
-    // Height, however, grows with every open section body (the ResizeObserver re-clamps).
-    const expanded = card.classList.contains('is-expanded') || expandedCount > 1
-    const actualWidth = expanded ? expandedWidth : width
     const actualHeight = expandedCount > 0
       ? options.heightForExpanded?.(expandedCount) ?? expandedHeight
       : height
     return {
       x: left, y: top, left, top,
-      right: left + actualWidth, bottom: top + actualHeight,
-      width: actualWidth, height: actualHeight,
+      right: left + width, bottom: top + actualHeight,
+      width, height: actualHeight,
       toJSON: () => ({}),
     } as DOMRect
   })
@@ -447,26 +450,26 @@ describe('floating task card shell', () => {
     expect(onSelectTask).toHaveBeenCalledWith('child')
   })
 
-  it('auto-expands one section at rest at 520px and widens only when a second section opens', () => {
+  it('keeps a constant 620px card width at rest / one / two open sections', () => {
     renderInspector({ openMenu: false })
-    const card = document.querySelector<HTMLElement>('.task-card')!
     const heads = Array.from(document.querySelectorAll<HTMLButtonElement>('.task-card-section-head'))
     const openHeads = () => heads.filter((head) => head.getAttribute('aria-expanded') === 'true')
     expect(openHeads()).toHaveLength(1)
-    expect(card).not.toHaveClass('is-expanded')
 
-    const second = heads.find((head) => head.getAttribute('aria-expanded') === 'false')!
-    fireEvent.click(second)
-    expect(openHeads()).toHaveLength(2)
-    expect(card).toHaveClass('is-expanded')
-
-    fireEvent.click(second)
-    expect(openHeads()).toHaveLength(1)
-    expect(card).not.toHaveClass('is-expanded')
-
-    // Collapsing every section is still the 520px default, never a widened card.
-    fireEvent.click(openHeads()[0])
+    // jsdom has no CSS layout: the stub reads the real --card-width token.
+    const { card } = stubCardGeometry()
     expect(openHeads()).toHaveLength(0)
+    expect(card.getBoundingClientRect().width).toBe(620)
+    expect(card.getBoundingClientRect().height).toBe(400)
+
+    fireEvent.click(heads[0])
+    expect(openHeads()).toHaveLength(1)
+    expect(card.getBoundingClientRect().width).toBe(620)
+    expect(card.getBoundingClientRect().height).toBeGreaterThan(400)
+
+    fireEvent.click(heads[1])
+    expect(openHeads()).toHaveLength(2)
+    expect(card.getBoundingClientRect().width).toBe(620)
     expect(card).not.toHaveClass('is-expanded')
   })
 
@@ -2876,7 +2879,7 @@ describe('draggable floating card', () => {
     pointerMove(hero, -4000, 110)
     expect(card.style.left).toBe('8px')
     pointerMove(hero, 5000, 110)
-    expect(card.style.left).toBe('672px')
+    expect(card.style.left).toBe('572px')
     pointerMove(hero, 110, -4000)
     expect(card.style.top).toBe('8px')
     expect(card.style.left).toBe('100px')
@@ -2999,36 +3002,34 @@ describe('draggable floating card', () => {
     const grip = screen.getByRole('button', { name: '拖动卡片' })
     expect(fireEvent.keyDown(grip, { key: 'ArrowRight' })).toBe(false)
     expect(fireEvent.keyDown(grip, { key: 'ArrowDown', shiftKey: true })).toBe(false)
-    expect(card.style.left).toBe('32px')
+    expect(card.style.left).toBe('8px')
     expect(card.style.top).toBe('52px')
-    expect(JSON.parse(window.localStorage.getItem(CARD_POSITION_KEY)!)).toEqual({ x: 32, y: 52 })
+    expect(JSON.parse(window.localStorage.getItem(CARD_POSITION_KEY)!)).toEqual({ x: 8, y: 52 })
   })
 
-  it('re-clamps an out-of-viewport position when a second section widens the card', () => {
+  it('re-clamps an out-of-viewport position when section bodies grow, with constant width', () => {
     const triggerResize = stubResizeObserver()
     setViewport(1000, 600)
     renderInspector({ openMenu: false })
-    const { card, hero } = stubCardGeometry({ expandedWidth: 620, expandedHeight: 700 })
+    const { card, hero } = stubCardGeometry({ expandedHeight: 700 })
     const title = hero.querySelector<HTMLElement>('.task-card-title')!
     pointerDown(title, 110, 110)
     pointerMove(hero, 460, 190)
     pointerUp(hero, 460, 190)
-    expect(card.style.left).toBe('450px')
+    expect(card.style.left).toBe('372px')
     expect(card.style.top).toBe('180px')
 
-    // A single auto-open section stays at 520px: growth alone re-clamps the top,
-    // and only the second section widens the card enough to re-clamp the left edge.
+    // Width is constant at 620px; growing height alone re-clamps the top edge.
     const heads = document.querySelectorAll<HTMLElement>('.task-card-section-head')
     fireEvent.click(heads[0])
     triggerResize()
-    expect(card).not.toHaveClass('is-expanded')
-    expect(card.getBoundingClientRect().width).toBe(520)
-    expect(card.style.left).toBe('450px')
+    expect(card.getBoundingClientRect().width).toBe(620)
+    expect(card.style.left).toBe('372px')
     expect(card.style.top).toBe('8px')
 
     fireEvent.click(heads[1])
     triggerResize()
-    expect(card).toHaveClass('is-expanded')
+    expect(heads[1]).toHaveAttribute('aria-expanded', 'true')
     expect(card.getBoundingClientRect().width).toBe(620)
     expect(card.style.left).toBe('372px')
     expect(card.style.top).toBe('8px')
@@ -3042,12 +3043,12 @@ describe('draggable floating card', () => {
     pointerDown(title, 110, 110)
     pointerMove(hero, 610, 410)
     pointerUp(hero, 610, 410)
-    expect(card.style.left).toBe('600px')
+    expect(card.style.left).toBe('572px')
     expect(card.style.top).toBe('400px')
 
     setViewport(800, 500)
     act(() => { window.dispatchEvent(new Event('resize')) })
-    expect(card.style.left).toBe('272px')
+    expect(card.style.left).toBe('172px')
     expect(card.style.top).toBe('92px')
   })
 
@@ -3123,9 +3124,7 @@ describe('draggable floating card', () => {
     setViewport(1000, 900)
     renderInspector({ openMenu: false })
     const { card, hero } = stubCardGeometry({
-      width: 520,
       height: 400,
-      expandedWidth: 620,
       heightForExpanded: (count) => count === 1 ? 520 : 700,
     })
     const title = hero.querySelector<HTMLElement>('.task-card-title')!
@@ -3137,18 +3136,18 @@ describe('draggable floating card', () => {
     const heads = document.querySelectorAll<HTMLElement>('.task-card-section-head')
     fireEvent.click(heads[0])
     triggerResize()
-    expect(card).not.toHaveClass('is-expanded')
-    expect(card.getBoundingClientRect().width).toBe(520)
+    expect(card.getBoundingClientRect().width).toBe(620)
     expect(card.getBoundingClientRect().height).toBe(520)
+    expect(card.style.left).toBe('300px')
     expect(card.style.top).toBe('372px')
     expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(892)
 
     fireEvent.click(heads[1])
     triggerResize()
     expect(heads[1]).toHaveAttribute('aria-expanded', 'true')
-    expect(card).toHaveClass('is-expanded')
     expect(card.getBoundingClientRect().width).toBe(620)
     expect(card.getBoundingClientRect().height).toBe(700)
+    expect(card.style.left).toBe('300px')
     expect(card.style.top).toBe('192px')
     expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(892)
   })

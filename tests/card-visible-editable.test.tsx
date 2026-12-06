@@ -119,27 +119,53 @@ function allDoneDevelopmentCard(): CardFixture {
 interface RenderOptions {
   fixture?: CardFixture
   submitCommand?: ReturnType<typeof successfulSubmit>
+  submitting?: boolean
   onActionChange?: (action: string | null) => void
   onShowHistory?: () => void
   onClose?: () => void
 }
 
-function renderCard(options: RenderOptions = {}) {
-  const fixture = options.fixture ?? readyGoal()
-  const submitCommand = options.submitCommand ?? successfulSubmit()
-  const utils = render(
+function cardElement(fixture: CardFixture, submitCommand: ReturnType<typeof successfulSubmit>, options: RenderOptions = {}) {
+  return (
     <TaskInspector
       task={fixture.task}
       snapshot={fixture.snapshot}
       activeAction={null}
       submitCommand={submitCommand}
+      submitting={options.submitting}
       onActionChange={options.onActionChange ?? vi.fn()}
       onClose={options.onClose ?? vi.fn()}
       onSelectTask={vi.fn()}
       onShowHistory={options.onShowHistory ?? vi.fn()}
-    />,
+    />
   )
-  return { ...utils, fixture, submitCommand }
+}
+
+function renderCard(options: RenderOptions = {}) {
+  const fixture = options.fixture ?? readyGoal()
+  const submitCommand = options.submitCommand ?? successfulSubmit()
+  const utils = render(cardElement(fixture, submitCommand, options))
+  return { ...utils, fixture, submitCommand, options }
+}
+
+/** Re-render with the saved snapshot; the real app refreshes task data only after a successful command. */
+function rerenderSavedCard(
+  view: ReturnType<typeof renderCard>,
+  fixture: CardFixture,
+) {
+  view.rerender(cardElement(fixture, view.submitCommand, view.options))
+}
+
+function acceptanceCard(): CardFixture {
+  const fixture = readyGoal()
+  fixture.task = {
+    ...fixture.task,
+    criteria: [
+      { id: 'c1', text: '代码已检视', required: true, satisfied: false },
+      { id: 'c2', text: '回归用例全绿', required: true, satisfied: true },
+    ],
+  }
+  return fixture
 }
 
 function card(): HTMLElement {
@@ -663,19 +689,29 @@ describe('four visible-is-editable sections', () => {
       expect(head(id)).toHaveAttribute('aria-expanded', id === open ? 'true' : 'false')
     }
     expect(section(open).querySelector('.task-card-section-badge')).toBeInTheDocument()
-    // One auto-open section is the real default state: it stays at 520px (no is-expanded).
+    // One auto-open section is the real default; section count no longer changes width.
+    expect(card().querySelectorAll('.task-card-section-head[aria-expanded="true"]')).toHaveLength(1)
     expect(card()).not.toHaveClass('is-expanded')
   })
 
-  it('widens the card only when a second section opens, and returns to default at one section', () => {
+  it('keeps one constant 620px desktop width at rest / one / two open sections', () => {
+    const css = readFileSync('src/web/styles.css', 'utf8')
+    const inspectorSource = readFileSync('src/web/components/inspector/TaskInspector.tsx', 'utf8')
+    expect(css).toMatch(/--card-width:\s*620px/)
+    // No expanded-width switch and no dead class left behind for it.
+    expect(css).not.toContain('--card-width-expanded')
+    expect(css).not.toContain('.task-inspector.is-expanded')
+    expect(inspectorSource).not.toContain("' is-expanded'")
+
     renderCard()
-    expect(head('steps')).toHaveAttribute('aria-expanded', 'true')
+    const openHeads = () => document.querySelectorAll('.task-card-section-head[aria-expanded="true"]')
+    expect(openHeads()).toHaveLength(1)
+    fireEvent.click(head('steps'))
+    expect(openHeads()).toHaveLength(0)
     expect(card()).not.toHaveClass('is-expanded')
     fireEvent.click(head('waiting'))
-    expect(head('waiting')).toHaveAttribute('aria-expanded', 'true')
-    expect(card()).toHaveClass('is-expanded')
-    fireEvent.click(head('waiting'))
-    expect(head('waiting')).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(head('acceptance'))
+    expect(openHeads()).toHaveLength(2)
     expect(card()).not.toHaveClass('is-expanded')
   })
 
@@ -712,6 +748,8 @@ describe('four visible-is-editable sections', () => {
     expect(screen.getByLabelText('添加步骤')).toBeVisible()
     expect(screen.getByLabelText('添加验收条件')).toBeVisible()
     expect(screen.getByLabelText('记进展')).toBeVisible()
+    // The empty-state add row stays the only acceptance affordance until a row exists.
+    expect(section('acceptance').querySelectorAll('.card-criterion-delete')).toHaveLength(0)
   })
 
   it('adds a step from the inline add row using task.create', async () => {
@@ -834,6 +872,8 @@ describe('four visible-is-editable sections', () => {
     const progress = section('acceptance')
     expect(within(progress).getByText('验收 0/1 满足')).toBeInTheDocument()
     expect(progress.querySelector('.card-accept-bar')).toBeInTheDocument()
+    // The new delete affordance does not displace or intercept toggle/rename.
+    expect(within(progress).getByRole('button', { name: '删除验收条件：代码已检视' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('checkbox', { name: '验收条件：代码已检视' }))
     expect(submitCommand).toHaveBeenLastCalledWith([{
@@ -848,6 +888,68 @@ describe('four visible-is-editable sections', () => {
     expect(submitCommand).toHaveBeenLastCalledWith([{
       type: 'criterion.upsert', taskId: 'card-task', criterion: { id: 'c1', text: '代码已双人检视', required: true },
     }], '更新验收条件')
+  })
+
+  it('deletes a saved acceptance criterion with criterion.remove, then drops the row and refreshes the badge', async () => {
+    const submitCommand = successfulSubmit()
+    const confirm = vi.spyOn(window, 'confirm')
+    const user = userEvent.setup()
+    const fixture = acceptanceCard()
+    const view = renderCard({ fixture, submitCommand })
+    expand('acceptance')
+    expect(section('acceptance').querySelectorAll('.card-criterion-row')).toHaveLength(2)
+    expect(within(section('acceptance')).getByText('验收 1/2 满足')).toBeInTheDocument()
+    expect(section('acceptance').querySelector('.task-card-section-badge')).toHaveTextContent('1/2 满足')
+
+    const removeButton = within(section('acceptance')).getByRole('button', { name: '删除验收条件：代码已检视' })
+    expect(removeButton).toHaveAttribute('title', '删除')
+    await user.click(removeButton)
+    await waitFor(() => expect(submitCommand).toHaveBeenLastCalledWith([{
+      type: 'criterion.remove', taskId: 'card-task', criterionId: 'c1',
+    }], '删除验收条件'))
+    // History undo is the safety net: deleting needs no extra confirm.
+    expect(confirm).not.toHaveBeenCalled()
+
+    // Saved-only refresh: the row stays until the app receives the saved snapshot.
+    expect(section('acceptance').querySelectorAll('.card-criterion-row')).toHaveLength(2)
+    fixture.task = {
+      ...fixture.task,
+      criteria: fixture.task.criteria.filter((criterion) => criterion.id !== 'c1'),
+    }
+    rerenderSavedCard(view, fixture)
+    const after = section('acceptance')
+    expect(after.querySelectorAll('.card-criterion-row')).toHaveLength(1)
+    expect(within(after).getByText('验收 1/1 满足')).toBeInTheDocument()
+    expect(after.querySelector('.task-card-section-badge')).toHaveTextContent('1/1 满足')
+    expect(within(after).queryByRole('button', { name: '删除验收条件：代码已检视' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the criterion row when its delete command fails', async () => {
+    const submitCommand = failingSubmit()
+    const confirm = vi.spyOn(window, 'confirm')
+    const user = userEvent.setup()
+    renderCard({ fixture: acceptanceCard(), submitCommand })
+    expand('acceptance')
+    const removeButton = within(section('acceptance')).getByRole('button', { name: '删除验收条件：代码已检视' })
+    await user.click(removeButton)
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    expect(section('acceptance').querySelectorAll('.card-criterion-row')).toHaveLength(2)
+    expect(within(section('acceptance')).getByText('验收 1/2 满足')).toBeInTheDocument()
+    expect(section('acceptance').querySelector('.task-card-section-badge')).toHaveTextContent('1/2 满足')
+    expect(removeButton).toBeEnabled()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('disables per-criterion delete while a command is submitting', () => {
+    const fixture = acceptanceCard()
+    const view = renderCard({ fixture, submitting: true })
+    expand('acceptance')
+    const removeButton = within(section('acceptance')).getByRole('button', { name: '删除验收条件：代码已检视' })
+    expect(removeButton).toBeDisabled()
+    expect(screen.getByLabelText('添加验收条件')).toBeDisabled()
+
+    view.rerender(cardElement(fixture, view.submitCommand, { ...view.options, submitting: false }))
+    expect(within(section('acceptance')).getByRole('button', { name: '删除验收条件：代码已检视' })).toBeEnabled()
   })
 
   it('records a note-only progress inline from the dynamics add row', async () => {

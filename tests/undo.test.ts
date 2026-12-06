@@ -258,6 +258,28 @@ describe('changeset undo', () => {
     ])
   })
 
+  it('restores a criterion removed from the card through 修改历史 undo', () => {
+    const task = makeTask({
+      id: 'criteria-task',
+      criteria: [{ id: 'c1', text: '证据齐备', required: true, satisfied: false }],
+    })
+    const harness = createCommandHarness([task])
+    const removed = harness.execute([
+      { type: 'criterion.remove', taskId: task.id, criterionId: 'c1' },
+    ])
+    expect(harness.store.read().tasks[0].criteria).toEqual([])
+
+    const undone = harness.execute([
+      { type: 'changeset.undo', changeSetId: removed.changeSetId },
+    ])
+    expect(harness.store.read().tasks[0].criteria).toEqual([
+      expect.objectContaining({ id: 'c1', text: '证据齐备', required: true, satisfied: false }),
+    ])
+    expect(harness.store.getChangeSet(undone.changeSetId)).toMatchObject({
+      undoOf: removed.changeSetId,
+    })
+  })
+
   it('restores a permanently deleted tree and detached origin while preserving a later unrelated edit', () => {
     const harness = createCommandHarness()
     harness.execute([

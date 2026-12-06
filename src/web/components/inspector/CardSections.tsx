@@ -34,7 +34,7 @@ export interface CardSectionsProps {
   onCreateRelated?: CreateRelatedTask
   /** Aggregate dirty state of the always-inline forms; the card's close guard owns the confirm. */
   onDirtyChange?: (dirty: boolean) => void
-  /** Reports whether any section is expanded so the card can widen. */
+  /** Reports multi-section growth so a dragged card re-clamps as bodies grow. */
   onExpandedChange?: (expanded: boolean) => void
   /** Reports the always-visible 关系 section so ⋯ never renders a duplicate landmark. */
   onRelationsExpandedChange?: (expanded: boolean) => void
@@ -432,6 +432,12 @@ function AcceptanceBody({ task, submitCommand, submitting }: SectionBodyProps) {
     void submitCommand([buildCriterionToggleOperation(task.id, criterionId, next)], '更新验收条件')
   }
 
+  const remove = (criterionId: string) => {
+    if (submitting) return
+    // No optimistic removal: the saved snapshot alone refreshes rows and the badge.
+    void submitCommand([{ type: 'criterion.remove', taskId: task.id, criterionId }], '删除验收条件')
+  }
+
   const add = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const text = name.trim()
@@ -477,6 +483,14 @@ function AcceptanceBody({ task, submitCommand, submitting }: SectionBodyProps) {
                 }], '更新验收条件')}
               />
               {criterion.required && <span className="card-criterion-required">必需</span>}
+              <button
+                type="button"
+                className="card-criterion-delete"
+                aria-label={`删除验收条件：${criterion.text}`}
+                title="删除"
+                disabled={submitting}
+                onClick={() => remove(criterion.id)}
+              >删除</button>
             </li>
           ))}
         </ul>
@@ -642,8 +656,7 @@ export function CardSections({
   }, [])
   const sectionsDirty = Object.values(dirtyForms).some(Boolean)
   useEffect(() => onDirtyChange?.(sectionsDirty), [sectionsDirty, onDirtyChange])
-  // The single auto-open section is the 520px default; only a second open section
-  // widens the card (620px). Decoupled so auto-expand never changes the width.
+  // Width is constant; report multi-section growth so the card re-clamps as bodies expand.
   useEffect(() => onExpandedChange?.(openSections.size > 1), [openSections, onExpandedChange])
   useEffect(() => onRelationsExpandedChange?.(openSections.has('relations')), [openSections, onRelationsExpandedChange])
 
@@ -722,7 +735,7 @@ export function CardSections({
     if (next.has(id)) next.delete(id)
     else next.add(id)
     setOpenSections(next)
-    // Report with the click so the card widens in the same render as the section body.
+    // Report with the click so a dragged card re-clamps in the same render as the section body.
     onExpandedChange?.(next.size > 1)
   }
 

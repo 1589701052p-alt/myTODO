@@ -406,7 +406,7 @@ export function TaskInspector({
   }, [portalHost])
 
   // A second section, a composer or new content can grow the card without the
-  // is-expanded boolean changing. Re-clamp on real size changes instead.
+  // sectionsExpanded flag changing. Re-clamp on real size changes instead.
   useEffect(() => {
     if (mobile || typeof ResizeObserver === 'undefined') return
     const card = inspectorRef.current
@@ -863,7 +863,7 @@ export function TaskInspector({
   const inspector = (
     <aside
       ref={inspectorRef}
-      className={`task-inspector task-card${mobile ? ' is-mobile' : ''}${currentAction ? ' has-active-action' : ''}${sectionsExpanded ? ' is-expanded' : ''}${dragging ? ' is-dragging' : ''}`}
+      className={`task-inspector task-card${mobile ? ' is-mobile' : ''}${currentAction ? ' has-active-action' : ''}${dragging ? ' is-dragging' : ''}`}
       role={mobile ? 'dialog' : undefined}
       aria-modal={mobile ? 'true' : undefined}
       inert={obscured ? true : undefined}

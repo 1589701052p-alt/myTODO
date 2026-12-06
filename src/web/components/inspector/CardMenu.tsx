@@ -14,6 +14,10 @@ export interface CardMenuProps {
   /** Clears the stored drag position and returns the card to its default inset. */
   onResetPosition: () => void
   onRequestDelete?: (taskId: string) => void
+  /** The folded 最近动态 panel is toggled here, never auto-expanded by task status. */
+  dynamicsOpen: boolean
+  dynamicsPanelId: string
+  onToggleDynamics: () => void
 }
 
 const lifecycleReasons: Record<'archive' | 'restore' | 'reopen' | 'discard', string> = {
@@ -25,7 +29,8 @@ const lifecycleReasons: Record<'archive' | 'restore' | 'reopen' | 'discard', str
 
 /**
  * The ⋯ menu: low-frequency entries and a state-gated lifecycle group.
- * Relations live in their own always-visible card section, not behind ⋯.
+ * Relations live in their own always-visible card section, not behind ⋯;
+ * 最近动态 is a truthful toggle for the panel below that stack.
  */
 export function CardMenu({
   task,
@@ -36,6 +41,9 @@ export function CardMenu({
   onSelectAction,
   onResetPosition,
   onRequestDelete,
+  dynamicsOpen,
+  dynamicsPanelId,
+  onToggleDynamics,
 }: CardMenuProps) {
   const [pending, setPending] = useState(false)
   const { canArchive, canDiscard, canRestore, canReopen, canComplete } = lifecyclePermissions(task)
@@ -60,6 +68,13 @@ export function CardMenu({
   return (
     <div className="task-card-more-menu card-menu" role="group" aria-label="任务操作">
       <div className="card-menu-group" role="group" aria-label="更多">
+        <button
+          type="button"
+          className="card-menu-item"
+          aria-expanded={dynamicsOpen}
+          aria-controls={dynamicsPanelId}
+          onClick={onToggleDynamics}
+        >最近动态</button>
         <button
           type="button"
           className="card-menu-item"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { Operation, TaskPatch } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
@@ -209,6 +209,10 @@ export function TaskInspector({
   const [sectionsDirty, setSectionsDirty] = useState(false)
   const [sectionsExpanded, setSectionsExpanded] = useState(false)
   const [relationsSectionOpen, setRelationsSectionOpen] = useState(false)
+  // Manually toggled through ⋯ only: a closed/inactive status must never auto-open it.
+  const [dynamicsOpen, setDynamicsOpen] = useState(false)
+  const rawDynamicsId = useId()
+  const dynamicsPanelId = `card-dynamics-${rawDynamicsId.replace(/:/g, '')}`
   const [discardNonce, setDiscardNonce] = useState(0)
   const [heroDraft, setHeroDraft] = useState<HeroDraft | null>(null)
   const [heroDirty, setHeroDirty] = useState(false)
@@ -470,6 +474,7 @@ export function TaskInspector({
   useEffect(() => {
     setSectionsDirty(false)
     setRelationsSectionOpen(false)
+    setDynamicsOpen(false)
   }, [task?.id])
 
   // Deep links, quick actions and section actions must never cross-wire the ⋯
@@ -688,13 +693,16 @@ export function TaskInspector({
       && (currentAction || heroDraft !== null || sectionsDirty)) {
       event.preventDefault()
       const target = event.target instanceof Element ? event.target : null
+      // A collapsed dynamics draft stays dirty for the close guard, but a hidden
+      // composer is never a Ctrl+S target; only visible dirty composers are saved.
       const composerForms = Array.from(inspectorRef.current?.querySelectorAll<HTMLFormElement>('form.card-composer') ?? [])
+        .filter((form) => !form.closest('[hidden]'))
       const focusedComposer = target?.closest<HTMLFormElement>('form.card-composer') ?? null
       const activeElement = document.activeElement instanceof Element ? document.activeElement : null
       const activeComposer = composerForms.find((form) => activeElement && form.contains(activeElement)) ?? focusedComposer
       const dirtyComposers = composerForms.filter((form) => form.dataset.composerDirty === 'true')
       const activeDirtyComposer = activeComposer && dirtyComposers.includes(activeComposer) ? activeComposer : null
-      const firstOpenComposer = composerForms.find((form) => !form.hidden) ?? null
+      const firstOpenComposer = composerForms[0] ?? null
       const heroForm = heroFormRef.current
       const legacyForm = formRef.current
       const composerFallback = sectionsDirty
@@ -1004,6 +1012,9 @@ export function TaskInspector({
               onSelectAction={(action) => changeAction(action)}
               onResetPosition={resetCardPosition}
               onRequestDelete={onRequestDelete}
+              dynamicsOpen={dynamicsOpen}
+              dynamicsPanelId={dynamicsPanelId}
+              onToggleDynamics={() => setDynamicsOpen((current) => !current)}
             />
           )}
           <div className="inspector-content">
@@ -1036,7 +1047,6 @@ export function TaskInspector({
             <CardSections
               task={task}
               snapshot={snapshot}
-              summary={summary}
               entries={entries}
               submitCommand={submitWithFocusRestore}
               submitting={submitting}
@@ -1046,6 +1056,8 @@ export function TaskInspector({
               onExpandedChange={reportSectionsExpanded}
               onRelationsExpandedChange={reportRelationsExpanded}
               resetKey={discardNonce}
+              dynamicsOpen={dynamicsOpen}
+              dynamicsPanelId={dynamicsPanelId}
             />
             {moreOpen && (!currentAction || currentAction === 'details') && (
               <div className="task-card-advanced">

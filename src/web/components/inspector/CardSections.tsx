@@ -5,7 +5,6 @@ import {
 import type { Operation } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../../../shared/model'
-import type { ProgressSummary } from '../../../shared/progress-summary'
 import { formatAvailabilityReasons, formatEvidenceAge, formatTaskStage, formatTaskTitle } from '../../view-models/task-display'
 import { orderedSteps } from '../../view-models/next-action'
 import { buildAppendGuidedStepsOperations, buildSequenceReorderOperations } from '../create/create-operations'
@@ -25,7 +24,6 @@ import type { CreateRelatedTask } from './types'
 export interface CardSectionsProps {
   task: Task
   snapshot: WorkspaceSnapshot
-  summary: ProgressSummary
   entries: ProgressEntry[]
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
   submitting: boolean
@@ -40,9 +38,12 @@ export interface CardSectionsProps {
   onRelationsExpandedChange?: (expanded: boolean) => void
   /** Incremented by the card after a confirmed discard so inline drafts are dropped. */
   resetKey?: number
+  /** 最近动态 is folded behind ⋯: manually toggled, collapsed by default, never auto-opened. */
+  dynamicsOpen: boolean
+  dynamicsPanelId: string
 }
 
-const SECTION_IDS = ['steps', 'waiting', 'acceptance', 'dynamics', 'relations'] as const
+const SECTION_IDS = ['steps', 'waiting', 'acceptance', 'relations'] as const
 type SectionId = (typeof SECTION_IDS)[number]
 
 /** Every inline form reports its own draft so the card's one-confirm broker sees the union. */
@@ -616,7 +617,6 @@ interface CardSection {
 export function CardSections({
   task,
   snapshot,
-  summary,
   entries,
   submitCommand,
   submitting,
@@ -626,12 +626,14 @@ export function CardSections({
   onExpandedChange,
   onRelationsExpandedChange,
   resetKey = 0,
+  dynamicsOpen,
+  dynamicsPanelId,
 }: CardSectionsProps) {
   const baseId = useId().replace(/:/g, '')
   const status = getAvailability(snapshot, task.id).status
   const autoSection: SectionId = status === 'ready' ? 'steps'
     : status === 'waiting' || status === 'blocked' ? 'waiting'
-      : 'dynamics'
+      : 'steps'
   const [openSections, setOpenSections] = useState<ReadonlySet<string>>(() => new Set([autoSection]))
   const manualRef = useRef(false)
   const [dirtyForms, setDirtyForms] = useState<Record<string, boolean>>({})
@@ -657,18 +659,15 @@ export function CardSections({
   const sectionsDirty = Object.values(dirtyForms).some(Boolean)
   useEffect(() => onDirtyChange?.(sectionsDirty), [sectionsDirty, onDirtyChange])
   // Width is constant; report multi-section growth so the card re-clamps as bodies expand.
-  useEffect(() => onExpandedChange?.(openSections.size > 1), [openSections, onExpandedChange])
+  // The folded dynamics panel grows the card just like a second stack section.
+  useEffect(() => onExpandedChange?.(openSections.size > 1 || (dynamicsOpen && openSections.size > 0)),
+    [openSections, dynamicsOpen, onExpandedChange])
   useEffect(() => onRelationsExpandedChange?.(openSections.has('relations')), [openSections, onRelationsExpandedChange])
 
   const steps = orderedSteps(snapshot, task.id)
   const doneSteps = steps.filter((step) => step.lifecycle === 'done').length
   const criteriaSatisfied = task.criteria.filter((criterion) => criterion.satisfied).length
   const reasons = formatAvailabilityReasons(snapshot, task.id)
-  const combined = [...entries]
-  if (summary.latestEvidence && !combined.some((item) => item.id === summary.latestEvidence!.id)) {
-    combined.push(summary.latestEvidence)
-  }
-  const latestBadge = orderedEntries(combined)[0] ?? null
   const waiting = task.waitingFor
   const upstreamCount = snapshot.dependencies.filter((dependency) =>
     dependency.kind === 'finish-to-start' && dependency.successorId === task.id).length
@@ -697,17 +696,6 @@ export function CardSections({
       name: '验收',
       badge: `${criteriaSatisfied}/${task.criteria.length} 满足`,
       body: <AcceptanceBody task={task} snapshot={snapshot} status={status} submitCommand={submitCommand} submitting={submitting} onSelectTask={onSelectTask} />,
-    },
-    {
-      id: 'dynamics',
-      name: '最近动态',
-      badge: latestBadge?.summary ?? null,
-      body: (
-        <DynamicsBody
-          task={task} snapshot={snapshot} status={status}
-          entries={entries} submitCommand={submitCommand} submitting={submitting} onSelectTask={onSelectTask}
-        />
-      ),
     },
     {
       id: 'relations',
@@ -765,6 +753,24 @@ export function CardSections({
           )
         })}
       </div>
+      {/* Low-importance dynamics live below the four-section stack, behind ⋯. The body stays
+          mounted while hidden so a collapsed draft survives and joins the same dirty union. */}
+      <section
+        className="task-card-section task-card-dynamics-panel"
+        data-section-id="dynamics"
+        id={dynamicsPanelId}
+        aria-labelledby={`${baseId}-dynamics-heading`}
+        hidden={!dynamicsOpen}
+        key={`dynamics-${resetKey}`}
+      >
+        <div className="task-card-section-body" id={`${baseId}-dynamics-body`}>
+          <h3 className="task-card-dynamics-heading" id={`${baseId}-dynamics-heading`}>最近动态</h3>
+          <DynamicsBody
+            task={task} snapshot={snapshot} status={status}
+            entries={entries} submitCommand={submitCommand} submitting={submitting} onSelectTask={onSelectTask}
+          />
+        </div>
+      </section>
     </ComposerContext.Provider>
   )
 }

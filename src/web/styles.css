@@ -3418,6 +3418,17 @@ details.gantt-critical-summary {
 
 .task-card-section-body[hidden] { display: none; }
 
+/* 最近动态 is a folded panel below the four-section stack, not another stack row. */
+.task-card-dynamics-panel[hidden] { display: none; }
+
+.task-card-dynamics-heading {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
 /* 可见即可改：内联输入跨越整张卡片；20px 内边距放在 composer 内部，
    这样表单宽度不会被 section body 减去 40px，仍然等于卡片宽度。 */
 .task-card-section-body > .card-composer {
@@ -4066,6 +4077,7 @@ details.gantt-critical-summary {
   .inspector-lifecycle-actions button,
   .inspector-danger-zone button,
   .inspector-section-heading button,
+  .inspector-more-toggle,
   .inspector-relation-link,
   .completion-panel button,
   .section-editor fieldset > .secondary-button,

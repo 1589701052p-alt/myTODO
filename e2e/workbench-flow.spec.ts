@@ -3,7 +3,7 @@ import type { ChangeSet, Operation } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
 import { getAvailability } from '../src/shared/availability'
-import { e2eDatabasePath, openCardAction, openCardMenu, openCardSection } from './fixtures'
+import { e2eDatabasePath, openCardAction, openCardMenu, openDynamicsPanel } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 const parentTitle = '开发者并行工作台：鉴权、批量查询与发布验收的真实交付目标'
@@ -367,7 +367,7 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(page.getByText('进展记录已提交，来源与时间已保存。')).toBeVisible()
     await page.getByRole('button', { name: '取消操作', exact: true }).click()
     await expect(page.locator('.inspector-action-form')).toHaveCount(0)
-    await openCardSection(page, 'dynamics')
+    await openDynamicsPanel(page)
     await page.getByRole('button', { name: '显示精确时间' }).click()
     const strictEvidence = evidenceResponse.snapshot.progressEntries.find((entry) => entry.summary === '鉴权与批量查询回归全部通过，严格 UTC 证据可追溯')
     expect(strictEvidence).toMatchObject({
@@ -394,11 +394,13 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(dynamics).not.toContainText('CI 无效时间')
 
     await page.reload()
+    await openDynamicsPanel(page)
     await expect(page.locator('.task-card-section[data-section-id="dynamics"]')).toContainText('CI 构建 #901（UTC 严格证据）')
     await page.goto('/')
     await expect(page.locator(`.concise-row[data-task-id="${mr1.id}"] .concise-next-action`))
       .toContainText('用严格 UTC 证据完成鉴权回归，再进入检视与返工闭环')
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
+    await openDynamicsPanel(page)
     await expect(page.locator('.task-card-section[data-section-id="dynamics"]')).toContainText('CI 构建 #901（UTC 严格证据）')
     await page.goto(`/?selected=${parent.id}&inspector=1`)
     await openCardMenu(page)
@@ -527,7 +529,7 @@ test.describe('real SQLite browser acceptance', () => {
     await openCardMenu(page)
     await expect(page.locator('.inspector-status-line')).toContainText('进行中')
     await expect(page.locator('.inspector-status-line')).toContainText('待验收')
-    await openCardSection(page, 'dynamics')
+    await openDynamicsPanel(page)
     await expect(page.locator('.task-card-section[data-section-id="dynamics"]')).toContainText('严格 UTC 证据可追溯')
     await capture(page, testInfo, '14-real-history-restored-inspector-1440x900.png')
 

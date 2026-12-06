@@ -172,9 +172,34 @@ function card(): HTMLElement {
   return document.querySelector<HTMLElement>('.task-card')!
 }
 
+/** 最近动态 is folded behind ⋯; the four primary sections stay in the stack. */
+function dynamicsEntry(): HTMLElement | null {
+  return screen.queryByRole('button', { name: '最近动态' })
+}
+
+function openCardMore(): void {
+  const more = screen.getByRole('button', { name: '卡片更多操作' })
+  if (more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more)
+}
+
+function openDynamics(): void {
+  openCardMore()
+  const entry = dynamicsEntry()
+  if (!entry) return
+  if (entry.getAttribute('aria-expanded') !== 'true') fireEvent.click(entry)
+}
+
+function dynamicsPanel(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('.task-card-dynamics-panel')
+}
+
+function stackSections(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.task-card-sections > .task-card-section'))
+}
+
 /** Arbitrary stage choice stays in the ⋯ stage action; the chip itself advances one stage. */
 async function openStageAction(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
+  openCardMore()
   await user.click(screen.getByRole('button', { name: /^推进阶段$/ }))
 }
 
@@ -194,6 +219,7 @@ function sectionNames(): string[] {
 }
 
 function expand(id: string): void {
+  if (id === 'dynamics') { openDynamics(); return }
   const button = head(id)
   if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button)
 }
@@ -670,22 +696,125 @@ describe('stage chip target preview and one-confirm gate', () => {
   })
 })
 
-describe('four visible-is-editable sections', () => {
-  it('renders exactly 步骤 / 等待与阻塞 / 验收 / 最近动态 / 关系 and no 修改历史', () => {
+describe('four visible-is-editable sections and a folded dynamics panel', () => {
+  it('renders exactly 步骤 / 等待与阻塞 / 验收 / 关系 in the stack and no 修改历史', () => {
     renderCard()
-    expect(sectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态', '关系'])
+    expect(sectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '关系'])
+    expect(stackSections()).toHaveLength(4)
+    expect(card().querySelector('.task-card-sections [data-section-id="dynamics"]')).toBeNull()
+    expect(card().querySelector('.task-card-sections .task-card-section-badge[title*="完成接口联调"]')).toBeNull()
     expect(card().textContent).not.toContain('修改历史')
     expect(screen.queryByRole('region', { name: '实际任务活动' })).not.toBeInTheDocument()
+  })
+
+  it('keeps 最近动态 behind ⋯ at rest with a truthful collapsed toggle and hidden panel', () => {
+    renderCard()
+    expect(dynamicsEntry()).toBeNull()
+    openCardMore()
+    const entry = dynamicsEntry()
+    expect(entry).not.toBeNull()
+    expect(entry).toHaveAttribute('aria-expanded', 'false')
+    expect(entry!.getAttribute('aria-controls')).toMatch(/^card-dynamics-/)
+    const panel = dynamicsPanel()
+    expect(panel).not.toBeNull()
+    expect(panel).toHaveAttribute('hidden')
+    expect(panel!.previousElementSibling).toHaveClass('task-card-sections')
+    expect(stackSections()).toHaveLength(4)
+  })
+
+  it('opens 最近动态 through ⋯ and shows the existing log and add row below the stack', () => {
+    renderCard()
+    openDynamics()
+    const entry = dynamicsEntry()!
+    expect(entry).toHaveAttribute('aria-expanded', 'true')
+    const panel = dynamicsPanel()!
+    expect(panel).not.toHaveAttribute('hidden')
+    expect(panel.previousElementSibling).toHaveClass('task-card-sections')
+    expect(within(panel).getByLabelText('记进展')).toBeVisible()
+    expect(within(panel).getByText('完成接口联调')).toBeVisible()
+    expect(panel.querySelector('.card-dyn-row time')).toHaveAttribute('datetime', '2026-12-01T08:00:00.000Z')
+    expect(panel.querySelector('.card-add-form')).toBeInTheDocument()
+    expect(sectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '关系'])
+  })
+
+  it('never auto-opens 最近动态 for a closed/inactive task and auto-expands 步骤 instead', () => {
+    renderCard({ fixture: closedCard() })
+    expect(head('steps')).toHaveAttribute('aria-expanded', 'true')
+    for (const id of ['waiting', 'acceptance', 'relations']) {
+      expect(head(id)).toHaveAttribute('aria-expanded', 'false')
+    }
+    expect(card().querySelectorAll('.task-card-section-head[aria-expanded="true"]')).toHaveLength(1)
+    openCardMore()
+    expect(dynamicsEntry()).toHaveAttribute('aria-expanded', 'false')
+    expect(dynamicsPanel()).toHaveAttribute('hidden')
+  })
+
+  it('submits an open dirty dynamics draft with Ctrl+S and clears it only after a saved command', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderCard({ submitCommand })
+    openDynamics()
+    expect(dynamicsEntry()).toHaveAttribute('aria-expanded', 'true')
+    expect(dynamicsPanel()).not.toHaveAttribute('hidden')
+    const note = screen.getByLabelText('记进展')
+    await user.type(note, '键盘保存的折叠进展')
+    fireEvent.keyDown(note, { key: 's', ctrlKey: true })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'progress.add', taskId: 'card-task', moveToStage: false,
+      entry: { kind: 'human-report', summary: '键盘保存的折叠进展', observedStageId: 'implement' },
+    }], '记进展'))
+    await waitFor(() => expect(screen.getByLabelText('记进展')).toHaveValue(''))
+  })
+
+  it('keeps a collapsed dynamics draft through one close confirm and resets it after a confirmed discard', async () => {
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderCard({ onClose })
+    openDynamics()
+    const note = screen.getByLabelText('记进展')
+    await user.type(note, '折叠后仍保留的草稿')
+    await user.click(dynamicsEntry()!)
+    expect(dynamicsEntry()).toHaveAttribute('aria-expanded', 'false')
+    expect(dynamicsPanel()).toHaveAttribute('hidden')
+    expect(note).not.toBeVisible()
+    expect(note).toHaveValue('折叠后仍保留的草稿')
+
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(note).toHaveValue('折叠后仍保留的草稿')
+
+    confirm.mockReturnValue(true)
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('记进展')).toHaveValue('')
+    expect(card().querySelectorAll('form.card-composer[data-composer-dirty="true"]')).toHaveLength(0)
+  })
+
+  it('does not submit a hidden dynamics draft with Ctrl+S while the panel is collapsed', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderCard({ submitCommand })
+    openDynamics()
+    await user.type(screen.getByLabelText('记进展'), '隐藏的进展草稿')
+    await user.click(dynamicsEntry()!)
+    const cleanStep = screen.getByLabelText('添加步骤')
+    cleanStep.focus()
+    fireEvent.keyDown(cleanStep, { key: 's', ctrlKey: true })
+    await waitFor(() => expect(screen.getByLabelText('记进展')).toHaveValue('隐藏的进展草稿'))
+    expect(submitCommand).not.toHaveBeenCalled()
   })
 
   it.each([
     { name: 'ready', fixture: readyGoal(), open: 'steps' },
     { name: 'waiting', fixture: waitingCard(), open: 'waiting' },
     { name: 'blocked', fixture: blockedCard(), open: 'waiting' },
-    { name: 'closed', fixture: closedCard(), open: 'dynamics' },
+    { name: 'closed', fixture: closedCard(), open: 'steps' },
   ])('auto-expands $name → $open and keeps the other three collapsed with real summaries', ({ fixture, open }) => {
     renderCard({ fixture })
-    for (const id of ['steps', 'waiting', 'acceptance', 'dynamics', 'relations']) {
+    for (const id of ['steps', 'waiting', 'acceptance', 'relations']) {
       expect(head(id)).toHaveAttribute('aria-expanded', id === open ? 'true' : 'false')
     }
     expect(section(open).querySelector('.task-card-section-badge')).toBeInTheDocument()
@@ -738,13 +867,15 @@ describe('four visible-is-editable sections', () => {
     expect(screen.queryByRole('button', { name: '设置等待' })).not.toBeInTheDocument()
   })
 
-  it('offers inline add rows for empty steps, acceptance and dynamics', () => {
+  it('offers inline add rows for empty steps, acceptance and the folded dynamics panel', () => {
     const bare = makeTask({ id: 'bare-task', title: '空白任务' })
     renderCard({ fixture: { task: bare, snapshot: { revision: 1, tasks: [bare], dependencies: [], progressEntries: [] } } })
     for (const id of ['steps', 'acceptance', 'dynamics']) {
       expand(id)
       expect(section(id).querySelector('.card-add-form')).toBeInTheDocument()
     }
+    expect(sectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '关系'])
+    expect(dynamicsEntry()).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByLabelText('添加步骤')).toBeVisible()
     expect(screen.getByLabelText('添加验收条件')).toBeVisible()
     expect(screen.getByLabelText('记进展')).toBeVisible()

@@ -1,8 +1,17 @@
 import { fireEvent, screen } from '@testing-library/react'
 import type userEvent from '@testing-library/user-event'
 
+/** 最近动态 is folded behind ⋯; opening it reveals the existing add row. */
+export function openDynamicsPanel(): void {
+  openCardMenu()
+  const toggle = screen.queryByRole('button', { name: '最近动态' })
+  if (!toggle) throw new Error('Missing ⋯ 最近动态 entry')
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle)
+}
+
 /** Opens a card section that is collapsed by default. */
 export function expandCardSection(name: string): void {
+  if (name === '最近动态') { openDynamicsPanel(); return }
   const head = Array.from(document.querySelectorAll<HTMLElement>('.task-card-section-head'))
     .find((candidate) => candidate.querySelector('.task-card-section-name')?.textContent?.trim() === name)
   if (!head) throw new Error(`Missing card section: ${name}`)

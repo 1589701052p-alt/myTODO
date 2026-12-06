@@ -2,7 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { SCALE_CLOCK, scaleSnapshot } from './seed-scale'
-import { openCardSection, openCardAction } from './fixtures'
+import { openDynamicsPanel, openCardAction } from './fixtures'
 
 const responsiveSnapshot: WorkspaceSnapshot = {
   ...scaleSnapshot,
@@ -164,7 +164,7 @@ test('keeps an expanded task-card section and its revealed composer axe-clean', 
   const selectedId = responsiveSnapshot.tasks[0].id
   await open(page, 390, 844, `/?selected=${selectedId}&inspector=1`, responsiveSnapshot)
   await page.getByRole('dialog', { name: /任务检查器：/ }).waitFor()
-  await openCardSection(page, 'dynamics')
+  await openDynamicsPanel(page)
   await expect(page.locator('.card-section-edit-toggle')).toHaveCount(0)
   await expect(page.getByLabel('记进展', { exact: true })).toBeVisible()
   await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(0)

@@ -341,11 +341,26 @@ function DeepLinkInspector({
 const migratedSectionNames: Record<string, string> = {
   '进展与验收': '最近动态',
   '步骤（目标）': '步骤',
-  '修改历史': '最近动态',
+}
+
+/** 最近动态 is folded behind ⋯; its toggle replaces the old stack head. */
+function openCardMoreMenuSync(): void {
+  const more = screen.queryByRole('button', { name: '卡片更多操作' })
+  if (more && more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more)
+}
+
+function dynamicsToggle(): HTMLElement | null {
+  return screen.queryByRole('button', { name: '最近动态' })
 }
 
 function cardSectionHead(name: string): HTMLElement {
   const target = migratedSectionNames[name] ?? name
+  if (target === '最近动态') {
+    openCardMoreMenuSync()
+    const toggle = dynamicsToggle()
+    if (!toggle) throw new Error('Missing ⋯ 最近动态 entry')
+    return toggle
+  }
   const head = Array.from(document.querySelectorAll<HTMLElement>('.task-card-section-head'))
     .find((candidate) => candidate.querySelector('.task-card-section-name')?.textContent?.trim() === target)
   if (!head) throw new Error(`Missing card section: ${target}`)
@@ -510,15 +525,16 @@ describe('floating task card shell', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('shows five real section summaries at rest, one auto-open, and always-inline editors on expand', async () => {
+  it('shows four real section summaries at rest, one auto-open, and a folded dynamics panel on demand', async () => {
     const user = userEvent.setup()
     renderInspector({ openMenu: false })
     const heads = Array.from(document.querySelectorAll<HTMLButtonElement>('.task-card-section-head'))
-    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态', '关系'])
+    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '关系'])
+    expect(heads).toHaveLength(4)
     expect(heads.filter((head) => head.getAttribute('aria-expanded') === 'true')).toHaveLength(1)
     const badges = cardBadges()
-    expect(badges).toHaveLength(5)
-    expect(badges.some((badge) => badge.includes('流水线通过但覆盖阶段较旧'))).toBe(true)
+    expect(badges).toHaveLength(4)
+    expect(badges.some((badge) => badge.includes('流水线通过但覆盖阶段较旧'))).toBe(false)
     expect(badges.some((badge) => badge.includes('完成鉴权开发'))).toBe(true)
     expect(badges).toContain('0/1 完成')
     expect(badges).toContain('0/2 满足')
@@ -534,7 +550,9 @@ describe('floating task card shell', () => {
     expect(acceptance.querySelector('.card-add-form')).toBeInTheDocument()
 
     expandCardSection('最近动态')
-    const dynamics = document.querySelector<HTMLElement>('.task-card-section[data-section-id="dynamics"]')!
+    expect(dynamicsToggle()).toHaveAttribute('aria-expanded', 'true')
+    const dynamics = document.querySelector<HTMLElement>('.task-card-dynamics-panel')!
+    expect(dynamics.previousElementSibling).toHaveClass('task-card-sections')
     expect(within(dynamics).getByLabelText('记进展')).toBeVisible()
     expect(within(dynamics).getByText('来源：CI 构建 #88')).toBeVisible()
     expect(within(dynamics).getByText('进展记录存在冲突，需人工核对')).toBeVisible()
@@ -567,11 +585,11 @@ describe('floating task card shell', () => {
     expect(dynamics).toHaveTextContent('2026-11-19T10:00:00.000Z')
   })
 
-  it('always keeps the five sections, with an inline add row for a leaf task with no steps', () => {
+  it('always keeps the four stack sections, with an inline add row for a leaf task with no steps', () => {
     const task = makeTask({ id: 'card-leaf', title: '叶子任务', nextAction: '推进' })
     renderInspector({ task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }, openMenu: false })
-    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态', '关系'])
-    expect(document.querySelectorAll('.task-card-section-head')).toHaveLength(5)
+    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '关系'])
+    expect(document.querySelectorAll('.task-card-section-head')).toHaveLength(4)
     expandCardSection('步骤')
     expect(screen.getByLabelText('添加步骤')).toBeVisible()
     expect(document.querySelectorAll('.card-step-row')).toHaveLength(0)
@@ -607,7 +625,7 @@ describe('floating task card shell', () => {
     await user.click(addDue)
     expect(screen.getByLabelText('截止日期')).toBeVisible()
     await user.click(screen.getByRole('button', { name: '取消截止' }))
-    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '最近动态', '关系'])
+    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '关系'])
     expect(cardBadges()).toContain('＋ 添加')
 
     // 可见即可改: the title is a click-to-edit field, and every empty section is an add row.
@@ -708,7 +726,8 @@ describe('floating task card shell', () => {
     expandCardSection('步骤')
     expect(screen.getByLabelText('添加步骤')).toBeVisible()
     expect(document.querySelector('.card-section-edit-toggle')).toBeNull()
-    expect(screen.queryByRole('button', { name: '查看完整修改历史' })).not.toBeInTheDocument()
+    // 最近动态 is opened through ⋯, so the history entry is now legitimately visible.
+    expect(screen.getByRole('button', { name: '查看完整修改历史' })).toBeVisible()
   })
 
   it('edits the hero description inline through the existing task.update command', async () => {
@@ -929,7 +948,7 @@ describe('floating task card shell', () => {
     expect(card.querySelector('.task-card-section[data-section-id="relations"] .task-card-section-badge'))
       .toHaveTextContent('上游 1 · 下游 1 · 关联 0')
     expect(card.querySelector('.task-card-relations')).toBeNull()
-    expect(card.querySelectorAll('.task-card-section-head')).toHaveLength(5)
+    expect(card.querySelectorAll('.task-card-section-head')).toHaveLength(4)
     expect(screen.queryByRole('heading', { name: '概览与下一行动' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '任务关系与外部引用' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '更多任务操作' })).not.toBeInTheDocument()
@@ -1159,12 +1178,14 @@ describe('truthful inspector reading and deep-linked sections', () => {
     expect(fixture.task.title).toBe('完成受保护接口联调')
   })
 
-  it('keeps real descendant evidence in the parent badge without inventing parent activity rows', () => {
+  it('leaves no dynamics badge in the stack and keeps the folded parent log free of invented rows', () => {
     const fixture = richFixture()
     renderInspector({ task: fixture.parent, snapshot: fixture.snapshot, openMenu: false })
-    expect(cardBadges().some((badge) => badge.includes('流水线通过但覆盖阶段较旧'))).toBe(true)
+    expect(cardBadges().some((badge) => badge.includes('流水线通过但覆盖阶段较旧'))).toBe(false)
+    const cardElement = document.querySelector<HTMLElement>('.task-card')!
+    expect(cardElement.querySelector('.task-card-sections [data-section-id="dynamics"]')).toBeNull()
     expandCardSection('最近动态')
-    const dynamics = document.querySelector<HTMLElement>('.task-card-section[data-section-id="dynamics"]')!
+    const dynamics = document.querySelector<HTMLElement>('.task-card-dynamics-panel')!
     expect(within(dynamics).getByText('当前没有进展记录。')).toBeVisible()
     expect(dynamics.querySelectorAll('.card-dyn-row')).toHaveLength(0)
     expect(screen.queryByText('暂无任务活动')).not.toBeInTheDocument()
@@ -1223,7 +1244,7 @@ describe('truthful inspector reading and deep-linked sections', () => {
 
     await user.click(screen.getByRole('button', { name: '该任务依赖于：完成鉴权开发' }))
     expect(onSelectTask).toHaveBeenCalledWith('predecessor')
-    expandCardSection('修改历史')
+    await openCardMenu(user)
     await user.click(screen.getByRole('button', { name: '查看完整修改历史' }))
     expect(onShowHistory).toHaveBeenCalledTimes(1)
   })
@@ -2725,7 +2746,7 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     expect(onCreateRelated).toHaveBeenCalledWith('predecessor', fixture.task.id)
   })
 
-  it('scrubs jargon, separates related links in the hint, and keeps the activity badge truthful', () => {
+  it('scrubs jargon, separates related links in the hint, and keeps the folded activity log truthful', () => {
     const task = makeTask({ id: 'scrub-task', title: '干净任务', nextAction: '' })
     const related = makeTask({ id: 'scrub-related', title: '关联任务' })
     const entries = Array.from({ length: 5 }, (_, index) => entry({
@@ -2749,8 +2770,11 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     expect(card.querySelector('.task-card-section[data-section-id="relations"] .task-card-section-badge'))
       .not.toHaveTextContent('上游 1')
     expect(card.querySelector('.task-card-section-badge')).toBeInTheDocument()
-    expect(Array.from(card.querySelectorAll('.task-card-section-badge')).map((badge) => badge.textContent))
-      .toContain('第 4 条进展')
+    expect(cardBadges()).not.toContain('第 4 条进展')
+    expandCardSection('最近动态')
+    const dynamics = document.querySelector<HTMLElement>('.task-card-dynamics-panel')!
+    expect(within(dynamics).getByText('第 4 条进展')).toBeVisible()
+    expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '关系'])
   })
 
   it('omits the status pill when the selected task is unavailable', () => {

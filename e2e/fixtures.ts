@@ -18,11 +18,33 @@ export async function openCardMenu(page: Page): Promise<void> {
   await expect(more).toHaveAttribute('aria-expanded', 'true')
 }
 
-/** Opens one of the four always-inline sections by its stable data-section-id. */
+/** Opens one of the four always-inline stack sections by its stable data-section-id. */
 export async function openCardSection(page: Page, id: string): Promise<void> {
-  const head = page.locator(`.task-card-section[data-section-id="${id}"] .task-card-section-head`)
+  const head = page.locator(`.task-card-sections > .task-card-section[data-section-id="${id}"] .task-card-section-head`)
   if (await head.getAttribute('aria-expanded') !== 'true') await head.click()
   await expect(head).toHaveAttribute('aria-expanded', 'true')
+}
+
+/** 最近动态 is folded behind ⋯, never a stack section and never auto-expanded. */
+export async function openDynamicsPanel(page: Page): Promise<void> {
+  await openCardMenu(page)
+  const toggle = page.getByRole('button', { name: '最近动态', exact: true })
+  await expect(toggle).toHaveAttribute('aria-controls', /^card-dynamics-/)
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  const panel = page.locator('.task-card-dynamics-panel')
+  await expect(panel).toHaveCount(1)
+  await expect(panel).toBeVisible()
+  expect(await panel.evaluate((element) => element.previousElementSibling?.classList.contains('task-card-sections'))).toBe(true)
+  await expect(page.getByLabel('记进展')).toBeVisible()
+}
+
+export async function closeDynamicsPanel(page: Page): Promise<void> {
+  await openCardMenu(page)
+  const toggle = page.getByRole('button', { name: '最近动态', exact: true })
+  if (await toggle.getAttribute('aria-expanded') === 'true') await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('.task-card-dynamics-panel')).toBeHidden()
 }
 
 /** The chip advances one stage instantly; arbitrary stage choice lives in ⋯/full editor. */

@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import type { Operation } from '../src/shared/commands'
-import { e2eDatabasePath, openCardSection } from './fixtures'
+import { e2eDatabasePath, openCardSection, openDynamicsPanel, closeDynamicsPanel } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 const taskId = 'criteria-delete-stable-width'
@@ -163,6 +163,95 @@ test.describe('real-app self verification: criteria delete + stable width', () =
     await page.goto(`/?selected=${taskId}&inspector=1`)
     await openCardSection(page, 'acceptance')
     await expect(page.getByRole('button', { name: '删除验收条件：临时验收条件' })).toBeVisible()
+    expect(pageErrors).toEqual([])
+  })
+})
+
+test.describe('real-app self verification: folded 最近动态', () => {
+  test.use({ timezoneId: 'UTC', actionTimeout: 15_000 })
+  test.setTimeout(180_000)
+
+  test.beforeEach(() => {
+    resetE2EDatabase({ WORKBENCH_E2E: '1', WORKBENCH_DB_PATH: e2eDatabasePath })
+  })
+
+  test('clean four-section stack, ⋯ panel, real progress add and one dirty close confirm', async ({ page, request }, testInfo) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+    await page.addInitScript(() => {
+      Object.assign(window, { dynamicsConfirmCalls: 0 })
+      window.confirm = () => {
+        const state = window as unknown as { dynamicsConfirmCalls: number }
+        state.dynamicsConfirmCalls += 1
+        return true
+      }
+    })
+    const confirmCalls = () => page.evaluate(() => (window as unknown as { dynamicsConfirmCalls: number }).dynamicsConfirmCalls)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const foldedTaskId = 'dynamics-folded-self-verify'
+    const foldedTaskTitle = '最近动态折叠真实应用自检'
+    await apiCommand(request, [
+      { type: 'task.create', input: { id: foldedTaskId, title: foldedTaskTitle, templateId: 'development', nextAction: '打开折叠自检卡片' } },
+    ], '准备折叠动态自检任务')
+
+    await page.goto(`/?selected=${foldedTaskId}&inspector=1`)
+    await expect(page.locator('.task-card')).toBeVisible()
+    await expect(page.locator('.task-card-sections > .task-card-section')).toHaveCount(4)
+    await expect(page.locator('.task-card-sections .task-card-section-name'))
+      .toHaveText(['步骤', '等待与阻塞', '验收', '关系'])
+    await expect(page.locator('.task-card-sections [data-section-id="dynamics"]')).toHaveCount(0)
+    await expect(page.locator('.task-card-dynamics-panel')).toHaveCount(1)
+    await expect(page.locator('.task-card-dynamics-panel')).toBeHidden()
+
+    await openDynamicsPanel(page)
+    const entry = page.getByRole('button', { name: '最近动态', exact: true })
+    await expect(entry).toHaveAttribute('aria-expanded', 'true')
+    const note = page.getByLabel('记进展')
+    await expect(note).toBeVisible()
+    const log = page.locator('.task-card-dynamics-panel .card-dyn-list')
+
+    await note.fill('真实应用记一条进展')
+    const saved = commandResponse(page)
+    await note.press('Enter')
+    expect((await saved).ok()).toBe(true)
+    await expect(log).toContainText('真实应用记一条进展')
+    await expect(note).toHaveValue('')
+
+    await note.fill('键盘保存的真实进展')
+    const keyboardSaved = commandResponse(page)
+    await page.keyboard.press('Control+s')
+    expect((await keyboardSaved).ok()).toBe(true)
+    await expect(log).toContainText('键盘保存的真实进展')
+    await expect(note).toHaveValue('')
+
+    await note.fill('折叠保留的真实草稿')
+    await closeDynamicsPanel(page)
+    await expect(note).toBeHidden()
+    await expect(note).toHaveValue('折叠保留的真实草稿')
+    await openDynamicsPanel(page)
+    await expect(note).toHaveValue('折叠保留的真实草稿')
+
+    const screenshot = testInfo.outputPath('dynamics-folded-self-verify.png')
+    await page.screenshot({ path: screenshot })
+    const measurements = {
+      stackSections: 4,
+      panelOpen: await entry.getAttribute('aria-expanded'),
+      progressRows: await page.locator('.task-card-dynamics-panel .card-dyn-row').count(),
+      draft: await note.inputValue(),
+      confirmBeforeClose: await confirmCalls(),
+      screenshot,
+      pageErrors,
+    }
+    console.log('dynamics-folded-self-verify:', JSON.stringify(measurements))
+    await testInfo.attach('dynamics-folded-self-verify', {
+      body: JSON.stringify(measurements, null, 2),
+      contentType: 'application/json',
+    })
+
+    await page.getByRole('button', { name: '关闭任务检查器' }).click()
+    await expect.poll(confirmCalls).toBe(1)
+    await expect(page.locator('.task-card')).toHaveCount(0)
+    expect(await confirmCalls()).toBe(1)
     expect(pageErrors).toEqual([])
   })
 })

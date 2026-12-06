@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import type { WorkspaceSnapshot } from '../src/shared/model'
-import { openCardMenu, revealWorkspaceList } from './fixtures'
+import { openCardMenu, openDynamicsPanel, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 import { SCALE_CLOCK, scaleSnapshot } from './seed-scale'
 
@@ -175,6 +175,7 @@ for (const scenario of [
     await expect(row).toBeVisible()
 
     if (!scenario.docked) await openInspectorFromRow(row, page)
+    await openDynamicsPanel(page)
     const measurements = {
       rows: await measureRows(page),
       next: await measureCell(row, '.concise-next-action'),
@@ -208,6 +209,7 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
   const first = page.locator('.concise-row[data-task-id="scale-task-013"]')
   await expect(first).toBeVisible()
   await openInspectorFromRow(first, page)
+  await openDynamicsPanel(page)
   const initial = {
     rows: await measureRows(page),
     next: await measureCell(first, '.concise-next-action'),
@@ -233,6 +235,7 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
   const conflict = page.locator('.concise-row[data-task-id="scale-task-059"]')
   await expect(conflict).toBeVisible()
   await openInspectorFromRow(conflict, page)
+  await openDynamicsPanel(page)
   const conflictEvidence = await page.locator('.task-card-section[data-section-id="dynamics"]').textContent()
   await attach(testInfo, 'concise-scale-conflict-evidence', { text: conflictEvidence })
   await page.screenshot({ path: testInfo.outputPath('scale-concise-conflict-1440x900.png') })
@@ -273,6 +276,7 @@ test('keeps concise facts and inspector evidence visible in the docked narrow-de
     const row = page.locator('.concise-row[data-task-id="layout-task-1"]')
     await expect(row).toBeVisible()
 
+    await openDynamicsPanel(page)
     const measurements = {
       rows: await measureRows(page),
       next: await measureCell(row, '.concise-next-action'),

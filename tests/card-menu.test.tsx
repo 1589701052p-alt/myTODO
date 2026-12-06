@@ -23,7 +23,13 @@ function snapshotOf(tasks: Task[], dependencies: WorkspaceSnapshot['dependencies
   return { revision: 1, tasks, dependencies, progressEntries: [] }
 }
 
-function renderCardMenu(current: Task) {
+interface MenuOptions {
+  dynamicsOpen?: boolean
+  dynamicsPanelId?: string
+  onToggleDynamics?: () => void
+}
+
+function renderCardMenu(current: Task, options: MenuOptions = {}) {
   const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
     .mockResolvedValue(true)
   render(
@@ -36,6 +42,9 @@ function renderCardMenu(current: Task) {
       onSelectAction={vi.fn()}
       onResetPosition={vi.fn()}
       onRequestDelete={vi.fn()}
+      dynamicsOpen={options.dynamicsOpen ?? false}
+      dynamicsPanelId={options.dynamicsPanelId ?? 'card-dynamics-panel'}
+      onToggleDynamics={options.onToggleDynamics ?? vi.fn()}
     />,
   )
   return submitCommand
@@ -142,5 +151,24 @@ describe('CardMenu per-state lifecycle gating', () => {
     await waitFor(() => expect(discardCommand).toHaveBeenCalledWith(
       [{ type: 'task.restore', taskId: discarded.id }], '恢复任务',
     ))
+  })
+})
+
+describe('folded 最近动态 menu entry', () => {
+  it('offers a truthful collapsed toggle pointing at the folded panel', () => {
+    const onToggleDynamics = vi.fn()
+    renderCardMenu(task('dynamics-collapsed'), { dynamicsOpen: false, onToggleDynamics })
+    const entry = screen.getByRole('button', { name: '最近动态' })
+    expect(entry).toHaveAttribute('aria-expanded', 'false')
+    expect(entry).toHaveAttribute('aria-controls', 'card-dynamics-panel')
+    expect(screen.getByRole('group', { name: '更多' })).toContainElement(entry)
+    fireEvent.click(entry)
+    expect(onToggleDynamics).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports an expanded folded panel without adding a lifecycle entry', () => {
+    renderCardMenu(task('dynamics-open'), { dynamicsOpen: true })
+    expect(screen.getByRole('button', { name: '最近动态' })).toHaveAttribute('aria-expanded', 'true')
+    expect(lifecycleEntries()).toEqual(OPEN_ENTRIES)
   })
 })

@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { openStageForm, openCardAction, openCardMenu, openCardSection, openConciseInspector, revealWorkspaceList } from './fixtures'
+import { openStageForm, openCardAction, openCardMenu, openCardSection, openDynamicsPanel, closeDynamicsPanel, openConciseInspector, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
 async function openWorkspace(
@@ -524,8 +524,9 @@ for (const scenario of [
     page.on('pageerror', (error) => pageErrors.push(error.message))
     await openWorkspace(page, 1100, 900, `/?view=${scenario.slug}&selected=layout-task-1&inspector=1`)
     await expect(page.locator('.task-card')).toBeVisible()
-    await expect(page.locator('.task-card-section-head')).toHaveCount(5)
-    for (const id of ['steps', 'waiting', 'acceptance', 'dynamics']) await openCardSection(page, id)
+    await expect(page.locator('.task-card-section-head')).toHaveCount(4)
+    for (const id of ['steps', 'waiting', 'acceptance']) await openCardSection(page, id)
+    await openDynamicsPanel(page)
     await expect(page.locator('.card-accept-progress')).toBeVisible()
     // The legacy reading panels are intentionally behind ⋯; reveal them for the viewport-cap scroll pin.
     await openCardMenu(page)
@@ -595,7 +596,7 @@ test('keeps a constant 620px desktop width at rest / one / two open sections', a
 
   const card = page.locator('.task-card')
   const heads = page.locator('.task-card-section-head')
-  await expect(heads).toHaveCount(5)
+  await expect(heads).toHaveCount(4)
   // Real default state: exactly one auto-open section at the constant desktop width.
   await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(1)
   const atRest = await measureCardGeometry(page)
@@ -711,11 +712,13 @@ test('keeps real card content read-first at constant width with card-level scrol
     expect(atRest).not.toContain(placeholder)
   }
   const badges = await card.locator('.task-card-section-badge').allTextContents()
-  expect(badges.some((badge) => badge.includes('流水线完成'))).toBe(true)
+  // 最近动态 is no longer a stack row: no badge may summarise its log in the main area.
+  expect(badges.some((badge) => badge.includes('流水线完成'))).toBe(false)
+  expect(badges).toHaveLength(4)
   expect(badges).toContain('0/18 完成')
   await expect(card.locator('.task-card-due')).toHaveCount(0)
   await expect(card.locator('.task-card-stage-chip')).toBeVisible()
-  await expect(card.locator('.task-card-section-badge').filter({ hasText: '流水线完成' })).toBeVisible()
+  await expect(card.locator('.task-card-section-badge').filter({ hasText: '流水线完成' })).toHaveCount(0)
   // 空字段不占位 ≠ 空字段不可改：＋ 截止是真实入口，复用现有 hero 截止编辑器。
   const addDue = card.locator('.task-card-due-add')
   await expect(addDue).toBeVisible()
@@ -751,7 +754,10 @@ test('keeps real card content read-first at constant width with card-level scrol
   if (firstAtViewportCap) expect(firstExpanded.cardScrollHeight).toBeGreaterThan(firstExpanded.cardClientHeight)
   else expect(firstExpanded.cardScrollHeight).toBeLessThanOrEqual(firstExpanded.cardClientHeight + 2)
 
-  await openCardSection(page, 'dynamics')
+  await openDynamicsPanel(page)
+  // The parent has no own progress entries: the folded panel must not invent descendant rows.
+  await expect(page.locator('.task-card-dynamics-panel .card-empty')).toHaveText('当前没有进展记录。')
+  await expect(page.locator('.task-card-dynamics-panel .card-dyn-row')).toHaveCount(0)
   await openCardSection(page, 'acceptance')
   await expect(page.getByLabel('记进展')).toBeVisible()
   await expect(page.locator('.card-section-edit-toggle')).toHaveCount(0)
@@ -789,6 +795,10 @@ test('keeps real card content read-first at constant width with card-level scrol
   expect(scrolling.maximum).toBeGreaterThan(0)
   expect(scrolling.reachedScrollTop).toBe(scrolling.maximum)
   await page.screenshot({ path: testInfo.outputPath('read-first-grown-card-1440x900.png') })
+  // Descendant evidence is still readable in the child's folded panel, not a parent badge.
+  await page.goto('/?selected=layout-task-1&inspector=1')
+  await openDynamicsPanel(page)
+  await expect(page.locator('.task-card-dynamics-panel .card-dyn-list')).toContainText('流水线完成')
   expect(pageErrors).toEqual([])
 })
 
@@ -802,7 +812,11 @@ test('auto-expands exactly one section at rest and reveals legacy panels only th
   await expect(page.locator('.task-card-meta .task-card-more')).toHaveCount(1)
   await expect(page.locator('.task-card-section[data-section-id="relations"] .task-card-section-badge'))
     .toHaveText('上游 0 · 下游 0 · 关联 0')
-  await expect(page.locator('.task-card-section-head')).toHaveCount(5)
+  await expect(page.locator('.task-card-section-head')).toHaveCount(4)
+  await expect(page.locator('.task-card-sections > .task-card-section')).toHaveCount(4)
+  await expect(page.locator('.task-card-sections [data-section-id="dynamics"]')).toHaveCount(0)
+  await expect(page.locator('.task-card-dynamics-panel')).toHaveCount(1)
+  await expect(page.locator('.task-card-dynamics-panel')).toBeHidden()
   await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(1)
   await expect(page.locator('.task-card-section[data-section-id="steps"]')).toHaveAttribute('data-section-id', 'steps')
   for (const selector of ['.inspector-overview', '.inspector-more-menu', '.inspector-lifecycle']) {
@@ -814,6 +828,9 @@ test('auto-expands exactly one section at rest and reveals legacy panels only th
 
   await page.locator('.task-card-more').click()
   await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'true')
+  const dynamicsEntry = page.getByRole('button', { name: '最近动态', exact: true })
+  await expect(dynamicsEntry).toHaveAttribute('aria-expanded', 'false')
+  await expect(dynamicsEntry).toHaveAttribute('aria-controls', /^card-dynamics-/)
   for (const selector of ['.inspector-overview', '.inspector-more-menu', '.inspector-lifecycle']) {
     await expect(page.locator(selector)).toHaveCount(1)
   }
@@ -1000,7 +1017,7 @@ test('records inline progress with and without a link through the real command p
   const commands = await captureCardCommands(page, populatedExecutionSnapshot)
   const stageId = populatedExecutionSnapshot.tasks.find((task) => task.id === 'layout-task-1')!.stageId
 
-  await openCardSection(page, 'dynamics')
+  await openDynamicsPanel(page)
   await expect(page.getByLabel('记进展')).toBeVisible()
   await expect(page.locator('.card-section-edit-toggle')).toHaveCount(0)
   await page.getByLabel('记进展').fill('浏览器内联进展')
@@ -1426,7 +1443,7 @@ test('pins single relative time, hidden empty description and an inline empty-wa
   await expect(page.getByLabel('跟进日期')).toBeVisible()
   await expect(page.locator('.card-section-edit-toggle')).toHaveCount(0)
 
-  await openCardSection(page, 'dynamics')
+  await openDynamicsPanel(page)
   const timeCounts = await page.evaluate(() => Array.from(document.querySelectorAll('.card-dyn-row'))
     .map((row) => row.querySelectorAll('time').length))
   expect(timeCounts.length).toBeGreaterThan(0)
@@ -1489,7 +1506,7 @@ test('a confirmed discard empties inline section drafts and leaves the card clea
   })
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
   const confirmCalls = () => page.evaluate(() => (window as unknown as { discardConfirmCalls: number }).discardConfirmCalls)
-  await openCardSection(page, 'dynamics')
+  await openDynamicsPanel(page)
   const note = page.getByLabel('记进展')
   const waitingDraft = page.locator('.task-card-section[data-section-id="waiting"]')
   await note.fill('未保存的进展草稿')
@@ -1691,4 +1708,73 @@ test('writes a displayed 跟进 date back to waitingFor.nextFollowUp and clears 
     waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: null, note: '第二轮意见' },
   })
   expect(commands[1].operations[0].patch?.hardDue).toBeUndefined()
+})
+
+test('folds 最近动态 behind ⋯ and never auto-opens it for a closed/inactive task', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  const closed = structuredClone(populatedExecutionSnapshot)
+  closed.tasks.find((task) => task.id === 'layout-task-1')!.lifecycle = 'done'
+  await openWorkspace(page, 1440, 900, '/?completed=1&selected=layout-task-1&inspector=1', closed)
+
+  await expect(page.locator('.task-card-sections > .task-card-section')).toHaveCount(4)
+  await expect(page.locator('.task-card-sections .task-card-section-name'))
+    .toHaveText(['步骤', '等待与阻塞', '验收', '关系'])
+  await expect(page.locator('.task-card-sections [data-section-id="dynamics"]')).toHaveCount(0)
+  await expect(page.locator('.task-card-dynamics-panel')).toHaveCount(1)
+  await expect(page.locator('.task-card-dynamics-panel')).toBeHidden()
+  await expect(page.locator('.task-card-section-head[aria-expanded="true"]')).toHaveCount(1)
+  await expect(page.locator('.task-card-section[data-section-id="steps"] .task-card-section-head'))
+    .toHaveAttribute('aria-expanded', 'true')
+
+  await openCardMenu(page)
+  const entry = page.getByRole('button', { name: '最近动态', exact: true })
+  await expect(entry).toHaveAttribute('aria-expanded', 'false')
+  await expect(entry).toHaveAttribute('aria-controls', /^card-dynamics-/)
+  await openDynamicsPanel(page)
+  await expect(entry).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('.task-card-dynamics-panel .card-dyn-list')).toContainText('流水线完成')
+  await expect(page.getByLabel('记进展')).toBeVisible()
+  await closeDynamicsPanel(page)
+  await expect(entry).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('.task-card-dynamics-panel')).toBeHidden()
+  expect(pageErrors).toEqual([])
+})
+
+test('keeps a folded dynamics draft through collapse, Ctrl+S and one close confirm', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { foldedConfirmCalls: 0 })
+    window.confirm = () => {
+      const state = window as unknown as { foldedConfirmCalls: number }
+      state.foldedConfirmCalls += 1
+      return true
+    }
+  })
+  const confirmCalls = () => page.evaluate(() => (window as unknown as { foldedConfirmCalls: number }).foldedConfirmCalls)
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  const commands = await captureCardCommands(page, populatedExecutionSnapshot)
+  await openDynamicsPanel(page)
+  const note = page.getByLabel('记进展')
+  await note.fill('折叠后仍保留的草稿')
+
+  await closeDynamicsPanel(page)
+  await expect(note).toBeHidden()
+  await expect(note).toHaveValue('折叠后仍保留的草稿')
+  await openDynamicsPanel(page)
+  await expect(note).toHaveValue('折叠后仍保留的草稿')
+
+  await note.press('Control+s')
+  await expect.poll(() => commands.length).toBe(1)
+  expect(commands[0].reason).toBe('记进展')
+  expect(commands[0].operations).toEqual([{
+    type: 'progress.add', taskId: 'layout-task-1', moveToStage: false,
+    entry: { kind: 'human-report', summary: '折叠后仍保留的草稿', observedStageId: 'review' },
+  }])
+  await expect(note).toHaveValue('')
+
+  await note.fill('关闭前的未保存草稿')
+  await page.getByRole('button', { name: '关闭任务检查器' }).click()
+  await expect.poll(confirmCalls).toBe(1)
+  await expect(page.locator('.task-card')).toHaveCount(0)
+  expect(await confirmCalls()).toBe(1)
 })

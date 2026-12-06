@@ -1262,4 +1262,48 @@ describe('full history and dirty composer preservation', () => {
     expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('')
     expect(card().querySelectorAll('form.card-composer[data-composer-dirty="true"]')).toHaveLength(0)
   })
+
+  it('saves a collapsed STACK draft with Ctrl+S instead of silently no-oping', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderCard({ submitCommand })
+    expand('acceptance')
+    const criterion = screen.getByLabelText('添加验收条件')
+    await user.type(criterion, '折叠栈分区草稿')
+    await user.click(head('acceptance'))
+    expect(head('acceptance')).toHaveAttribute('aria-expanded', 'false')
+    expect(criterion).not.toBeVisible()
+
+    // An explicit save shortcut must still reach drafts in collapsed stack bodies.
+    fireEvent.keyDown(card(), { key: 's', ctrlKey: true })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'criterion.upsert', taskId: 'card-task',
+      criterion: { id: expect.any(String), text: '折叠栈分区草稿', required: true },
+    }], '添加验收条件'))
+  })
+
+  it('keeps a collapsed DYNAMICS draft out of Ctrl+S while close still confirms once', async () => {
+    const submitCommand = successfulSubmit()
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderCard({ submitCommand, onClose })
+    openDynamics()
+    const note = screen.getByLabelText('记进展')
+    await user.type(note, '折叠动态草稿')
+    await user.click(dynamicsEntry()!)
+    expect(dynamicsPanel()).toHaveAttribute('hidden')
+
+    // Focus the hidden draft itself: the folded panel is still not a save target.
+    note.focus()
+    fireEvent.keyDown(note, { key: 's', ctrlKey: true })
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(note).toHaveValue('折叠动态草稿')
+
+    // The same hidden draft remains in the one-confirm close broker.
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(note).toHaveValue('折叠动态草稿')
+  })
 })

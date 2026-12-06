@@ -693,21 +693,24 @@ export function TaskInspector({
       && (currentAction || heroDraft !== null || sectionsDirty)) {
       event.preventDefault()
       const target = event.target instanceof Element ? event.target : null
-      // A collapsed dynamics draft stays dirty for the close guard, but a hidden
-      // composer is never a Ctrl+S target; only visible dirty composers are saved.
+      // Only the hidden DYNAMICS panel subtree is excluded: collapsed stack
+      // sections keep their drafts reachable by the explicit save shortcut.
+      const inHiddenDynamics = (element: Element | null): boolean =>
+        Boolean(element?.closest('.task-card-dynamics-panel[hidden]'))
       const composerForms = Array.from(inspectorRef.current?.querySelectorAll<HTMLFormElement>('form.card-composer') ?? [])
-        .filter((form) => !form.closest('[hidden]'))
+        .filter((form) => !form.hidden && !inHiddenDynamics(form))
       const focusedComposer = target?.closest<HTMLFormElement>('form.card-composer') ?? null
+      const reachableFocusedComposer = focusedComposer && !inHiddenDynamics(focusedComposer) ? focusedComposer : null
       const activeElement = document.activeElement instanceof Element ? document.activeElement : null
-      const activeComposer = composerForms.find((form) => activeElement && form.contains(activeElement)) ?? focusedComposer
+      const activeComposer = composerForms.find((form) => activeElement && form.contains(activeElement)) ?? reachableFocusedComposer
       const dirtyComposers = composerForms.filter((form) => form.dataset.composerDirty === 'true')
       const activeDirtyComposer = activeComposer && dirtyComposers.includes(activeComposer) ? activeComposer : null
-      const firstOpenComposer = composerForms[0] ?? null
+      const firstReachableComposer = composerForms[0] ?? null
       const heroForm = heroFormRef.current
       const legacyForm = formRef.current
       const composerFallback = sectionsDirty
-        ? activeDirtyComposer ?? dirtyComposers[0] ?? focusedComposer ?? firstOpenComposer ?? heroForm ?? legacyForm
-        : focusedComposer ?? heroForm ?? legacyForm
+        ? activeDirtyComposer ?? dirtyComposers[0] ?? reachableFocusedComposer ?? firstReachableComposer ?? heroForm ?? legacyForm
+        : reachableFocusedComposer ?? heroForm ?? legacyForm
       const form = heroForm && target && heroForm.contains(target)
         ? heroForm
         : legacyForm && target && legacyForm.contains(target)

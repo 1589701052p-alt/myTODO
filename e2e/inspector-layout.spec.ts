@@ -1778,3 +1778,47 @@ test('keeps a folded dynamics draft through collapse, Ctrl+S and one close confi
   await expect(page.locator('.task-card')).toHaveCount(0)
   expect(await confirmCalls()).toBe(1)
 })
+
+test('Ctrl+S reaches collapsed stack drafts but not collapsed dynamics drafts', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { m1ConfirmCalls: 0 })
+    window.confirm = () => {
+      const state = window as unknown as { m1ConfirmCalls: number }
+      state.m1ConfirmCalls += 1
+      return true
+    }
+  })
+  const confirmCalls = () => page.evaluate(() => (window as unknown as { m1ConfirmCalls: number }).m1ConfirmCalls)
+  await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  const commands = await captureCardCommands(page, populatedExecutionSnapshot)
+
+  await openCardSection(page, 'acceptance')
+  const criterion = page.getByLabel('添加验收条件')
+  await criterion.fill('折叠栈分区草稿')
+  const acceptanceHead = page.locator('.task-card-section[data-section-id="acceptance"] .task-card-section-head')
+  await acceptanceHead.click()
+  await expect(acceptanceHead).toHaveAttribute('aria-expanded', 'false')
+  await expect(criterion).toBeHidden()
+  await page.locator('.task-card').focus()
+  await page.keyboard.press('Control+s')
+  await expect.poll(() => commands.length).toBe(1)
+  expect(commands[0].reason).toBe('添加验收条件')
+
+  await openDynamicsPanel(page)
+  const note = page.getByLabel('记进展')
+  await note.fill('折叠动态草稿')
+  await closeDynamicsPanel(page)
+  await expect(note).toBeHidden()
+  // A keydown targeted at the hidden dynamics input must not save that draft.
+  await page.evaluate(() => {
+    const hidden = document.querySelector<HTMLElement>('input[aria-label="记进展"]')
+    hidden?.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
+  })
+  expect(commands).toHaveLength(1)
+  await expect(note).toHaveValue('折叠动态草稿')
+
+  await page.getByRole('button', { name: '关闭任务检查器' }).click()
+  await expect.poll(confirmCalls).toBe(1)
+  await expect(page.locator('.task-card')).toHaveCount(0)
+  expect(await confirmCalls()).toBe(1)
+})

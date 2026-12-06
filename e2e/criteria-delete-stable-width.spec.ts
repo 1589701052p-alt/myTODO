@@ -1,4 +1,3 @@
-import { resolve } from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import type { Operation } from '../src/shared/commands'
@@ -7,9 +6,6 @@ import { resetE2EDatabase } from './reset-database'
 
 const taskId = 'criteria-delete-stable-width'
 const taskTitle = '验收条件删除与稳定宽度自检任务'
-const screenshotPath = resolve(
-  '.superpowers/sdd/2026-12-06-criteria-delete-stable-width/task-1-self-verify.png',
-)
 
 async function apiCommand(request: APIRequestContext, operations: Operation[], reason: string) {
   const current = await request.get('/api/snapshot')
@@ -120,7 +116,6 @@ test.describe('real-app self verification: criteria delete + stable width', () =
     expect(finalSize.width).toBe(atRest.width)
     const screenshot = testInfo.outputPath('criteria-delete-stable-width.png')
     await page.screenshot({ path: screenshot })
-    await page.screenshot({ path: screenshotPath })
 
     const measurements = {
       atRest, twoSections, collapsed, finalSize,

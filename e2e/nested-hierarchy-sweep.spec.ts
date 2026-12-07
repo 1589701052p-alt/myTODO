@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { expect, test, type APIRequestContext, type Page, type Response, type TestInfo } from '@playwright/test'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { buildDependencyGraph } from '../src/web/view-models/dependency-graph'
@@ -47,6 +48,19 @@ async function createGoalWithChildren(page: Page, goalTitle: string, childTitles
   await dialog.getByRole('button', { name: '创建并查看' }).click()
   await saved
   await expect(dialog).toHaveCount(0)
+}
+
+/** Add one real step while its parent card is open, then read it back from SQLite. */
+async function addStep(page: Page, taskId: string, parentTitle: string, stepTitle: string): Promise<void> {
+  await page.goto(`/?completed=1&selected=${taskId}&inspector=1`)
+  await expect(page.getByRole('complementary', { name: `任务检查器：${parentTitle}` })).toBeVisible()
+  await openCardSection(page, 'steps')
+  const addInput = page.getByLabel('添加步骤')
+  await addInput.fill(stepTitle)
+  const saved = commandResponse(page)
+  await addInput.press('Enter')
+  await saved
+  await expect(page.locator('.card-step-row').filter({ hasText: stepTitle })).toBeVisible()
 }
 
 async function capture(page: Page, testInfo: TestInfo, name: string): Promise<void> {
@@ -265,6 +279,163 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
         parentNextAction: (await childNextAction.textContent())?.trim(),
         grandchildLifecycle: taskByTitle(await snapshot(request), grandTitle).lifecycle,
         pageErrors: errors,
+      }, null, 2),
+      contentType: 'application/json',
+    })
+    expect(errors).toEqual([])
+  })
+
+  // Standing sweep extension: the guided 按顺序执行 edge joins two parents that
+  // each own a visible sub-box. Both endpoints must be measured on DOM box rects,
+  // and the sibling leaf→leaf edge must stay on node rects.
+  test('create → two parent sub-boxes → box→box anchors measured from real DOM rects', async ({ page, request }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+
+    const goalTitle = '框锚点验收目标'
+    const childTitle = '准备组'
+    const siblingTitle = '执行组'
+    const grandTitle = '准备子步骤'
+    const grandSiblingTitle = '执行子步骤'
+    await createGoalWithChildren(page, goalTitle, [childTitle, siblingTitle])
+    let current = await snapshot(request)
+    const goal = taskByTitle(current, goalTitle)
+    const child = taskByTitle(current, childTitle)
+    const sibling = taskByTitle(current, siblingTitle)
+    const sequence = current.dependencies.find((candidate) =>
+      candidate.predecessorId === child.id && candidate.successorId === sibling.id)
+    expect(sequence, 'guided 按顺序执行 must create the real child→sibling dependency').toBeTruthy()
+
+    // The user's reported path: a goal, a child step with its own child, and the
+    // sequenced sibling. Both children become parents with visible sub-boxes.
+    await addStep(page, child.id, childTitle, grandTitle)
+    await addStep(page, sibling.id, siblingTitle, grandSiblingTitle)
+    current = await snapshot(request)
+    const grand = taskByTitle(current, grandTitle)
+    const grandSibling = taskByTitle(current, grandSiblingTitle)
+
+    // Existing dependency.add command only: put both grandchildren in the next
+    // column so the two parent boxes are disjoint and the arrow reads left→right.
+    const aligned = await request.post('/api/commands', {
+      data: {
+        expectedRevision: current.revision,
+        reason: '对齐两组子框层级以验证框→框锚点',
+        operations: [{
+          type: 'dependency.add', predecessorId: grand.id, successorId: grandSibling.id,
+          kind: 'finish-to-start', role: 'manual', source: 'human-report',
+        }],
+      },
+    })
+    expect(aligned.ok(), await aligned.text()).toBe(true)
+    current = await snapshot(request)
+    const model = buildDependencyGraph(current)
+    const childBox = groupById(model, child.id)
+    const siblingBox = groupById(model, sibling.id)
+    expect(childBox.taskIds).toEqual([child.id, grand.id])
+    expect(siblingBox.taskIds).toEqual([sibling.id, grandSibling.id])
+    const leafEdge = current.dependencies.find((candidate) =>
+      candidate.predecessorId === grand.id && candidate.successorId === grandSibling.id)
+    expect(leafEdge).toBeTruthy()
+
+    await page.goto('/?completed=1')
+    await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
+    await expect(page.locator('[data-graph-node]')).toHaveCount(5)
+    await page.getByRole('button', { name: '适应画布', exact: true }).click()
+    // A 1:1 view makes the box boundary (not just the 10px inset) visible.
+    await page.getByRole('button', { name: '重置视图', exact: true }).click()
+    await page.evaluate(() => new Promise<void>((done) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => done()))
+    }))
+    const shotDir = resolve('.superpowers/sdd/2026-12-07-box-anchored-edges')
+    await page.screenshot({ path: resolve(shotDir, 'box-anchor-real-app-1440x900.png'), fullPage: true })
+    await page.locator('.dependency-graph-viewport').screenshot({ path: resolve(shotDir, 'box-anchor-subbox-graph.png') })
+
+    const geometry = await page.evaluate(({ ids, fromMembers, toMembers }) => {
+      interface Rect { x: number; y: number; width: number; height: number }
+      interface Point { x: number; y: number }
+      const rectOf = (element: Element): Rect => {
+        const rect = element.querySelector('rect')!
+        const transform = element.getAttribute('transform')?.match(/translate\(([-\d.]+) ([-\d.]+)\)/)
+        return {
+          x: transform ? Number(transform[1]) : Number(rect.getAttribute('x') ?? 0),
+          y: transform ? Number(transform[2]) : Number(rect.getAttribute('y') ?? 0),
+          width: Number(rect.getAttribute('width')),
+          height: Number(rect.getAttribute('height')),
+        }
+      }
+      const groupRect = (id: string) => rectOf(document.querySelector(`.dependency-graph-group[data-group-id="${id}"]`)!)
+      const nodeRect = (id: string) => rectOf(document.querySelector(`[data-graph-node="${id}"]`)!)
+      const points = (id: string): { start: Point; end: Point } => {
+        const d = document.querySelector(`[data-edge-id="${id}"]`)!.getAttribute('d')!
+        const match = d.match(/^M\s+([-\d.]+)\s+([-\d.]+)\s+C\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+)$/)
+        if (!match) throw new Error(`Unexpected edge path for ${id}: ${d}`)
+        return { start: { x: Number(match[1]), y: Number(match[2]) }, end: { x: Number(match[7]), y: Number(match[8]) } }
+      }
+      const onBoundary = (rect: Rect, point: Point, tolerance = 0.51) => {
+        const withinX = point.x >= rect.x - tolerance && point.x <= rect.x + rect.width + tolerance
+        const withinY = point.y >= rect.y - tolerance && point.y <= rect.y + rect.height + tolerance
+        return withinX && withinY && (
+          Math.abs(point.x - rect.x) <= tolerance
+          || Math.abs(point.x - rect.x - rect.width) <= tolerance
+          || Math.abs(point.y - rect.y) <= tolerance
+          || Math.abs(point.y - rect.y - rect.height) <= tolerance
+        )
+      }
+      const fromBox = groupRect(ids.child)
+      const toBox = groupRect(ids.sibling)
+      const sequence = points(ids.sequenceEdge)
+      const leaf = points(ids.leafEdge)
+      return {
+        fromBox, toBox,
+        grandNode: nodeRect(ids.grand), grandSiblingNode: nodeRect(ids.grandSibling),
+        sequenceStart: sequence.start, sequenceEnd: sequence.end,
+        leafStart: leaf.start, leafEnd: leaf.end,
+        sequenceStartOnFromBox: onBoundary(fromBox, sequence.start),
+        sequenceEndOnToBox: onBoundary(toBox, sequence.end),
+        sequenceStartOnFromInner: fromMembers.map((id) => onBoundary(nodeRect(id), sequence.start)),
+        sequenceEndOnToInner: toMembers.map((id) => onBoundary(nodeRect(id), sequence.end)),
+        leafStartOnGrandNode: onBoundary(nodeRect(ids.grand), leaf.start),
+        leafEndOnGrandSiblingNode: onBoundary(nodeRect(ids.grandSibling), leaf.end),
+        sequenceMarkerEnd: document.querySelector(`[data-edge-id="${ids.sequenceEdge}"]`)!.getAttribute('marker-end'),
+        domGroupIds: [...document.querySelectorAll('.dependency-graph-group[data-group-id]')]
+          .map((group) => group.getAttribute('data-group-id')!),
+      }
+    }, {
+      ids: {
+        child: child.id, sibling: sibling.id, grand: grand.id, grandSibling: grandSibling.id,
+        sequenceEdge: sequence!.id, leafEdge: leafEdge!.id,
+      },
+      fromMembers: childBox.taskIds,
+      toMembers: siblingBox.taskIds,
+    })
+
+    expect(geometry.domGroupIds).toEqual(model.groups.map((group) => group.taskId))
+    expect(geometry.sequenceStartOnFromBox, 'arrow must leave the whole child sub-box').toBe(true)
+    expect(geometry.sequenceEndOnToBox, 'arrow must enter the whole sibling sub-box').toBe(true)
+    expect(geometry.sequenceStartOnFromInner).toEqual(childBox.taskIds.map(() => false))
+    expect(geometry.sequenceEndOnToInner).toEqual(siblingBox.taskIds.map(() => false))
+    expect(geometry.sequenceStart.x).toBeCloseTo(geometry.fromBox.x + geometry.fromBox.width, 1)
+    expect(geometry.sequenceStart.y).toBeCloseTo(geometry.fromBox.y + geometry.fromBox.height / 2, 1)
+    expect(geometry.sequenceEnd.x).toBeCloseTo(geometry.toBox.x, 1)
+    expect(geometry.sequenceEnd.y).toBeCloseTo(geometry.toBox.y + geometry.toBox.height / 2, 1)
+    expect(geometry.sequenceMarkerEnd).toMatch(/^url\(#dependency-arrow-/)
+    expect(geometry.leafStartOnGrandNode, 'leaf endpoints keep node anchors').toBe(true)
+    expect(geometry.leafEndOnGrandSiblingNode).toBe(true)
+    expect(model.edges.find((edge) => edge.id === sequence!.id)).toMatchObject({
+      fromRect: geometry.fromBox, toRect: geometry.toBox,
+    })
+    expect(model.edges.find((edge) => edge.id === leafEdge!.id)).toMatchObject({
+      fromRect: geometry.grandNode, toRect: geometry.grandSiblingNode,
+    })
+    await capture(page, testInfo, 'box-anchor-subbox-1440x900.png')
+    await testInfo.attach('box-anchor-dom', {
+      body: JSON.stringify({
+        taskIds: { goal: goal.id, child: child.id, grand: grand.id, sibling: sibling.id, grandSibling: grandSibling.id },
+        sequenceEdgeId: sequence!.id, leafEdgeId: leafEdge!.id,
+        groups: model.groups, geometry,
       }, null, 2),
       contentType: 'application/json',
     })

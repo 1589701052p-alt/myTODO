@@ -53,26 +53,28 @@ function shortTitle(title: string): string {
   return title.length > 24 ? `${title.slice(0, 23)}…` : title
 }
 
-function edgePath(edge: DependencyGraphEdge, nodeById: Map<string, DependencyGraphNode>): string | null {
-  const source = nodeById.get(edge.fromTaskId)
-  const target = nodeById.get(edge.toTaskId)
-  if (!source || !target) return null
-  if (Math.abs(source.x - target.x) > 1) {
-    const forward = target.x > source.x
-    const startX = source.x + (forward ? source.width : 0)
-    const endX = target.x + (forward ? 0 : target.width)
-    const startY = source.y + source.height / 2
-    const endY = target.y + target.height / 2
+/** Pure projection from the edge's anchor rects to facing boundary midpoints. */
+function edgePath(edge: DependencyGraphEdge): string {
+  const from = edge.fromRect
+  const to = edge.toRect
+  const fromCenterX = from.x + from.width / 2
+  const toCenterX = to.x + to.width / 2
+  if (Math.abs(fromCenterX - toCenterX) > 1) {
+    const forward = toCenterX > fromCenterX
+    const startX = from.x + (forward ? from.width : 0)
+    const endX = to.x + (forward ? 0 : to.width)
+    const startY = from.y + from.height / 2
+    const endY = to.y + to.height / 2
     const middleX = (startX + endX) / 2
     return `M ${startX} ${startY} C ${middleX} ${startY}, ${middleX} ${endY}, ${endX} ${endY}`
   }
-  const forward = target.y > source.y
-  const startY = source.y + (forward ? source.height : 0)
-  const endY = target.y + (forward ? 0 : target.height)
-  const startX = source.x + source.width / 2
-  const endX = target.x + target.width / 2
+  const fromCenterY = from.y + from.height / 2
+  const toCenterY = to.y + to.height / 2
+  const forward = toCenterY > fromCenterY
+  const startY = from.y + (forward ? from.height : 0)
+  const endY = to.y + (forward ? 0 : to.height)
   const middleY = (startY + endY) / 2
-  return `M ${startX} ${startY} C ${startX} ${middleY}, ${endX} ${middleY}, ${endX} ${endY}`
+  return `M ${fromCenterX} ${startY} C ${fromCenterX} ${middleY}, ${toCenterX} ${middleY}, ${toCenterX} ${endY}`
 }
 
 export function DependencyGraph({
@@ -390,8 +392,7 @@ export function DependencyGraph({
                 </g>
               ))}
               {model.edges.map((edge) => {
-                const path = edgePath(edge, nodeById)
-                if (!path) return null
+                const path = edgePath(edge)
                 const suggested = edge.source === 'ai-suggested'
                 const traced = !(suggested && edge.kind === 'finish-to-start')
                   && highlighted.has(edge.fromTaskId) && highlighted.has(edge.toTaskId)

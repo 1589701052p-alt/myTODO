@@ -23,12 +23,22 @@ export interface DependencyGraphNode {
   blockers: DependencyGraphBlocker[]
 }
 
+export interface DependencyGraphRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export interface DependencyGraphEdge {
   id: string
   fromTaskId: string
   toTaskId: string
   kind: 'finish-to-start' | 'related'
   source: Dependency['source']
+  /** Whole-step box when that endpoint has visible children, else its node rect. */
+  fromRect: DependencyGraphRect
+  toRect: DependencyGraphRect
 }
 
 export interface DependencyGraphGroup {
@@ -76,6 +86,13 @@ function compareTasks(left: Task, right: Task): number {
 
 function compareEdges(left: Dependency, right: Dependency): number {
   return compareIds(left.id, right.id)
+}
+
+/** Geometric containment of the other endpoint's node in a candidate group box. */
+function rectContains(outer: DependencyGraphRect, inner: DependencyGraphRect): boolean {
+  return inner.x >= outer.x && inner.y >= outer.y
+    && inner.x + inner.width <= outer.x + outer.width
+    && inner.y + inner.height <= outer.y + outer.height
 }
 
 function taskLayers(tasks: Task[], dependencies: Dependency[]): Map<string, number> {
@@ -400,14 +417,30 @@ export function buildDependencyGraph(
       blockers,
     }
   }).sort((left, right) => compareIds(left.taskId, right.taskId))
+  const groups = graphGroups(clusters, nodes)
+  const nodeById = new Map(nodes.map((node) => [node.taskId, node]))
+  const groupByTaskId = new Map(groups.map((group) => [group.taskId, group]))
+  /**
+   * A box with visible children means the WHOLE step completes: anchor on that
+   * box unless the other endpoint's node lies inside it. Then the edge is
+   * internal to the box and must stay on the individual node instead.
+   */
+  const anchorRect = (endpointId: string, otherEndpointId: string): DependencyGraphRect => {
+    const endpoint = nodeById.get(endpointId)!
+    const other = nodeById.get(otherEndpointId)!
+    const box = groupByTaskId.get(endpointId)
+    const rect = box && !rectContains(box, other) ? box : endpoint
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+  }
   const edges = visibleDependencies.map((dependency) => ({
     id: dependency.id,
     fromTaskId: dependency.predecessorId,
     toTaskId: dependency.successorId,
     kind: dependency.kind,
     source: dependency.source,
+    fromRect: anchorRect(dependency.predecessorId, dependency.successorId),
+    toRect: anchorRect(dependency.successorId, dependency.predecessorId),
   }))
-  const groups = graphGroups(clusters, nodes)
   const nodeRight = Math.max(0, ...nodes.map((node) => node.x + node.width))
   const nodeBottom = Math.max(0, ...nodes.map((node) => node.y + node.height))
   const groupRight = Math.max(0, ...groups.map((group) => group.x + group.width))

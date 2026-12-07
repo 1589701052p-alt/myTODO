@@ -62,6 +62,49 @@ function renderWorkspace({
   )
 }
 
+interface Rect { x: number; y: number; width: number; height: number }
+interface Point { x: number; y: number }
+
+/** SVG world-space rect: groups use x/y on the rect, nodes use a translate transform. */
+function domRect(element: Element): Rect {
+  const rect = element.querySelector('rect')!
+  const transform = element.getAttribute('transform')?.match(/translate\(([-\d.]+) ([-\d.]+)\)/)
+  return {
+    x: transform ? Number(transform[1]) : Number(rect.getAttribute('x') ?? 0),
+    y: transform ? Number(transform[2]) : Number(rect.getAttribute('y') ?? 0),
+    width: Number(rect.getAttribute('width')),
+    height: Number(rect.getAttribute('height')),
+  }
+}
+
+function boxOf(taskId: string): Rect {
+  return domRect(document.querySelector(`.dependency-graph-group[data-group-id="${taskId}"]`)!)
+}
+
+function nodeBox(taskId: string): Rect {
+  return domRect(document.querySelector(`[data-graph-node="${taskId}"]`)!)
+}
+
+function edgeEndpoints(edgeId: string): { start: Point; end: Point } {
+  const path = document.querySelector(`[data-edge-id="${edgeId}"]`)!.getAttribute('d')!
+  const match = path.match(/^M\s+([-\d.]+)\s+([-\d.]+)\s+C\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+)$/)
+  if (!match) throw new Error(`Unexpected edge path for ${edgeId}: ${path}`)
+  return {
+    start: { x: Number(match[1]), y: Number(match[2]) },
+    end: { x: Number(match[7]), y: Number(match[8]) },
+  }
+}
+
+function onBoundary(rect: Rect, point: Point, tolerance = 0.51): boolean {
+  const withinX = point.x >= rect.x - tolerance && point.x <= rect.x + rect.width + tolerance
+  const withinY = point.y >= rect.y - tolerance && point.y <= rect.y + rect.height + tolerance
+  if (!withinX || !withinY) return false
+  return Math.abs(point.x - rect.x) <= tolerance
+    || Math.abs(point.x - rect.x - rect.width) <= tolerance
+    || Math.abs(point.y - rect.y) <= tolerance
+    || Math.abs(point.y - rect.y - rect.height) <= tolerance
+}
+
 beforeEach(() => {
   window.sessionStorage.clear()
   window.localStorage.clear()
@@ -353,5 +396,133 @@ describe('workspace dependency graph', () => {
     expect(screen.getByRole('region', { name: '依赖图画布' })).toBeInTheDocument()
     expect(document.querySelector('svg.dependency-graph-canvas')).toHaveAttribute('data-scale', scale)
     expect(document.querySelector('svg.dependency-graph-canvas')).toHaveAttribute('data-pan-x', panX)
+  })
+})
+
+function relation(id: string, from: string, to: string, kind: Dependency['kind'] = 'finish-to-start', source: Dependency['source'] = 'human-report'): Dependency {
+  return { id, predecessorId: from, successorId: to, kind, source, revision: 0 }
+}
+
+describe('box-anchored edge rendering', () => {
+  it('starts a parent endpoint on its sub-box boundary, never on any inner node boundary', () => {
+    const goal = makeTask({ id: 'goal', title: '验收示例目标', order: 0 })
+    const first = makeTask({ id: 'first', parentId: 'goal', title: '第一步：准备', order: 1 })
+    const grand = makeTask({ id: 'grand', parentId: 'first', title: '准备材料', order: 2 })
+    const second = makeTask({ id: 'second', parentId: 'goal', title: '第二步：执行', order: 3 })
+    renderWorkspace({
+      snapshot: {
+        revision: 1, tasks: [goal, first, grand, second],
+        dependencies: [relation('first-second', 'first', 'second')], progressEntries: [],
+      },
+    })
+
+    const { start, end } = edgeEndpoints('first-second')
+    const firstBox = boxOf('first')
+    const secondNode = nodeBox('second')
+    expect(onBoundary(firstBox, start), 'edge must leave the whole sub-box').toBe(true)
+    expect(start.x).toBeCloseTo(firstBox.x + firstBox.width, 1)
+    expect(start.y).toBeCloseTo(firstBox.y + firstBox.height / 2, 1)
+    expect(onBoundary(nodeBox('first'), start), 'edge must not start on its own node').toBe(false)
+    expect(onBoundary(nodeBox('grand'), start), 'edge must not start on an inner child node').toBe(false)
+
+    expect(onBoundary(secondNode, end), 'leaf endpoint stays on the node rect').toBe(true)
+    expect(end.x).toBeCloseTo(secondNode.x, 1)
+    expect(end.y).toBeCloseTo(secondNode.y + secondNode.height / 2, 1)
+    expect(document.querySelector('[data-edge-id="first-second"]')!.getAttribute('marker-end')).toMatch(/^url\(#dependency-arrow-/)
+  })
+
+  it('anchors a leaf endpoint to its node and an incoming parent endpoint to its root box', () => {
+    const before = makeTask({ id: 'before', title: '外部前置', order: 0 })
+    const goal = makeTask({ id: 'goal', title: '目标', order: 1 })
+    const child = makeTask({ id: 'child', parentId: 'goal', title: '子步骤', order: 2 })
+    renderWorkspace({
+      snapshot: {
+        revision: 1, tasks: [before, goal, child],
+        dependencies: [relation('before-goal', 'before', 'goal')], progressEntries: [],
+      },
+    })
+
+    const { start, end } = edgeEndpoints('before-goal')
+    const beforeNode = nodeBox('before')
+    const goalBox = boxOf('goal')
+    expect(onBoundary(beforeNode, start)).toBe(true)
+    expect(start.x).toBeCloseTo(beforeNode.x + beforeNode.width, 1)
+    expect(onBoundary(goalBox, end), 'incoming edge must enter the whole group box').toBe(true)
+    expect(end.x).toBeCloseTo(goalBox.x, 1)
+    expect(onBoundary(nodeBox('goal'), end)).toBe(false)
+    expect(onBoundary(nodeBox('child'), end)).toBe(false)
+  })
+
+  it('anchors both parent endpoints to both group boxes', () => {
+    const goalA = makeTask({ id: 'goal-a', title: '目标 A', order: 0 })
+    const first = makeTask({ id: 'first', parentId: 'goal-a', title: '第一步 A', order: 1 })
+    const grand = makeTask({ id: 'grand', parentId: 'first', title: '孙步骤 A', order: 2 })
+    const goalB = makeTask({ id: 'goal-b', title: '目标 B', order: 3 })
+    const second = makeTask({ id: 'second', parentId: 'goal-b', title: '第一步 B', order: 4 })
+    const grand2 = makeTask({ id: 'grand-2', parentId: 'second', title: '孙步骤 B', order: 5 })
+    renderWorkspace({
+      snapshot: {
+        revision: 1, tasks: [goalA, first, grand, goalB, second, grand2],
+        dependencies: [relation('first-second', 'first', 'second')], progressEntries: [],
+      },
+    })
+
+    const { start, end } = edgeEndpoints('first-second')
+    const firstBox = boxOf('first')
+    const secondBox = boxOf('second')
+    expect(onBoundary(firstBox, start)).toBe(true)
+    expect(start.x).toBeCloseTo(firstBox.x + firstBox.width, 1)
+    expect(onBoundary(secondBox, end)).toBe(true)
+    expect(end.x).toBeCloseTo(secondBox.x, 1)
+    for (const id of ['first', 'grand']) expect(onBoundary(nodeBox(id), start), `${id} node boundary`).toBe(false)
+    for (const id of ['second', 'grand-2']) expect(onBoundary(nodeBox(id), end), `${id} node boundary`).toBe(false)
+    expect(document.querySelector('[data-edge-id="first-second"]')!.getAttribute('marker-end')).toMatch(/^url\(#dependency-arrow-/)
+  })
+
+  it('keeps a related link dashed between peer lanes while the parent anchors to its box', () => {
+    const goal = makeTask({ id: 'goal', title: '验收示例目标', order: 0 })
+    const first = makeTask({ id: 'first', parentId: 'goal', title: '第一步：准备', order: 1 })
+    const grand = makeTask({ id: 'grand', parentId: 'first', title: '准备材料', order: 2 })
+    const related = makeTask({ id: 'related', title: '树外关联任务', order: 3 })
+    renderWorkspace({
+      snapshot: {
+        revision: 1, tasks: [goal, first, grand, related],
+        dependencies: [relation('first-related', 'first', 'related', 'related')], progressEntries: [],
+      },
+      selectedTaskId: 'first',
+    })
+
+    const edge = document.querySelector('[data-edge-id="first-related"]')!
+    const { start, end } = edgeEndpoints('first-related')
+    expect(edge).toHaveAttribute('stroke-dasharray', '6 4')
+    expect(edge).toHaveClass('related')
+    expect(edge).not.toHaveAttribute('marker-end')
+    expect(onBoundary(boxOf('first'), start)).toBe(true)
+    expect(onBoundary(nodeBox('first'), start)).toBe(false)
+    expect(onBoundary(nodeBox('related'), end)).toBe(true)
+    expect(nodeBox('related').y).toBe(nodeBox('goal').y)
+    expect(nodeBox('related').x).toBeGreaterThanOrEqual(boxOf('goal').x + boxOf('goal').width)
+    expect(within(screen.getByRole('region', { name: '依赖关系列表' })).getByRole('button', { name: '关联任务：树外关联任务' })).toBeInTheDocument()
+  })
+
+  it('keeps the AI-suggested dotted style while the parent anchors to its box', () => {
+    const goal = makeTask({ id: 'goal', title: '验收示例目标', order: 0 })
+    const first = makeTask({ id: 'first', parentId: 'goal', title: '第一步：准备', order: 1 })
+    const grand = makeTask({ id: 'grand', parentId: 'first', title: '准备材料', order: 2 })
+    const second = makeTask({ id: 'second', parentId: 'goal', title: '第二步：执行', order: 3 })
+    renderWorkspace({
+      snapshot: {
+        revision: 1, tasks: [goal, first, grand, second],
+        dependencies: [relation('suggested', 'first', 'second', 'finish-to-start', 'ai-suggested')], progressEntries: [],
+      },
+    })
+
+    const edge = document.querySelector('[data-edge-id="suggested"]')!
+    const { start, end } = edgeEndpoints('suggested')
+    expect(edge).toHaveAttribute('stroke-dasharray', '2 4')
+    expect(edge).toHaveClass('ai-suggested')
+    expect(onBoundary(boxOf('first'), start)).toBe(true)
+    expect(onBoundary(nodeBox('first'), start)).toBe(false)
+    expect(onBoundary(nodeBox('second'), end)).toBe(true)
   })
 })

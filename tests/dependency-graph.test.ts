@@ -42,6 +42,17 @@ function groupOf(model: DependencyGraphModel, taskId: string) {
   return group
 }
 
+/** A plain rect copy keeps edge-anchor pins independent of extra model fields. */
+function rectOf(shape: Rect): Rect {
+  return { x: shape.x, y: shape.y, width: shape.width, height: shape.height }
+}
+
+function edgeOf(model: DependencyGraphModel, id: string) {
+  const edge = model.edges.find((candidate) => candidate.id === id)
+  if (!edge) throw new Error(`Missing graph edge: ${id}`)
+  return edge
+}
+
 /** No group rectangle may claim a task that is not one of its members. */
 function expectNoForeignNodeInGroups(model: DependencyGraphModel): void {
   for (const group of model.groups) {
@@ -64,6 +75,26 @@ function peerLaneSnapshot(): WorkspaceSnapshot {
   ])
 }
 
+/** Two parent sub-boxes, one containing parent→child edge, leaf lanes and a peer relation. */
+function boxAnchorSnapshot(): WorkspaceSnapshot {
+  const goal = makeTask({ id: 'goal', title: '验收示例目标', order: 0 })
+  const first = makeTask({ id: 'first', parentId: 'goal', title: '第一步：准备', order: 1 })
+  const grand = makeTask({ id: 'grand', parentId: 'first', title: '准备材料', order: 2 })
+  const second = makeTask({ id: 'second', parentId: 'goal', title: '第二步：执行', order: 3 })
+  const grand2 = makeTask({ id: 'grand-2', parentId: 'second', title: '环境就绪', order: 4 })
+  const before = makeTask({ id: 'before', title: '外部前置', order: 5 })
+  const after = makeTask({ id: 'after', title: '外部后续', order: 6 })
+  const related = makeTask({ id: 'related', title: '树外关联任务', order: 7 })
+  return snapshot([goal, first, grand, second, grand2, before, after, related], [
+    dependency('before-second', 'before', 'second'),
+    dependency('first-second', 'first', 'second'),
+    dependency('first-after', 'first', 'after'),
+    dependency('first-grand', 'first', 'grand'),
+    dependency('goal-first', 'goal', 'first'),
+    dependency('first-related', 'first', 'related', 'related'),
+  ])
+}
+
 describe('dependency graph projection', () => {
   it('keeps “B depends on A” directed from A to B and excludes related links from execution traces', () => {
     const a = makeTask({ id: 'a', title: '确认日期', lifecycle: 'done' })
@@ -74,9 +105,17 @@ describe('dependency graph projection', () => {
       dependency('b-reference', 'b', 'reference', 'related'),
     ]))
 
+    // MIGRATED EDGE PIN: exact edge identity plus the two anchor rects. Every
+    // task here is a leaf, so both anchors must be that task's own node rect.
     expect(model.edges).toEqual([
-      { id: 'a-b', fromTaskId: 'a', toTaskId: 'b', kind: 'finish-to-start', source: 'human-report' },
-      { id: 'b-reference', fromTaskId: 'b', toTaskId: 'reference', kind: 'related', source: 'human-report' },
+      {
+        id: 'a-b', fromTaskId: 'a', toTaskId: 'b', kind: 'finish-to-start', source: 'human-report',
+        fromRect: rectOf(nodeOf(model, 'a')), toRect: rectOf(nodeOf(model, 'b')),
+      },
+      {
+        id: 'b-reference', fromTaskId: 'b', toTaskId: 'reference', kind: 'related', source: 'human-report',
+        fromRect: rectOf(nodeOf(model, 'b')), toRect: rectOf(nodeOf(model, 'reference')),
+      },
     ])
     expect(model.nodes.find((node) => node.taskId === 'b')).toMatchObject({
       title: '准备装备', availability: 'ready', stageLabel: '执行',
@@ -93,7 +132,12 @@ describe('dependency graph projection', () => {
     const child = makeTask({ id: 'child', parentId: 'parent', title: '购买车票' })
     const model = buildDependencyGraph(snapshot([parent, child, before], [dependency('before-parent', 'before', 'parent')]))
 
-    expect(model.edges).toEqual([{ id: 'before-parent', fromTaskId: 'before', toTaskId: 'parent', kind: 'finish-to-start', source: 'human-report' }])
+    // MIGRATED EDGE PIN: `before` is a leaf (node rect) and `parent` owns the
+    // only group box, so the incoming edge must anchor to that box.
+    expect(model.edges).toEqual([{
+      id: 'before-parent', fromTaskId: 'before', toTaskId: 'parent', kind: 'finish-to-start', source: 'human-report',
+      fromRect: rectOf(nodeOf(model, 'before')), toRect: rectOf(groupOf(model, 'parent')),
+    }])
     expect(model.edges).not.toContainEqual(expect.objectContaining({ toTaskId: 'child' }))
     expect(model.nodes.find((node) => node.taskId === 'child')?.availability).toBe('blocked')
     expect(model.groups).toHaveLength(1)
@@ -142,7 +186,12 @@ describe('dependency graph projection', () => {
 
     const model = buildDependencyGraph(input)
 
-    expect(model.edges).toEqual([expect.objectContaining({ id: 'suggested', source: 'ai-suggested' })])
+    // MIGRATED EDGE PIN: a suggested edge is still a plain leaf→leaf edge with
+    // node-rect anchors; only its source/kind differ.
+    expect(model.edges).toEqual([{
+      id: 'suggested', fromTaskId: 'before', toTaskId: 'after', kind: 'finish-to-start', source: 'ai-suggested',
+      fromRect: rectOf(nodeOf(model, 'before')), toRect: rectOf(nodeOf(model, 'after')),
+    }])
     // MIGRATED GEOMETRY PIN: AI suggestions do not create execution layers; both
     // roots stay peer-height in their own lanes instead of sharing a column.
     expect(model.nodes.find((node) => node.taskId === 'before')!.y)
@@ -165,7 +214,12 @@ describe('dependency graph projection', () => {
 
     const model = buildDependencyGraph(input)
 
-    expect(model.edges).toEqual([expect.objectContaining({ id: 'suggested', source: 'ai-suggested' })])
+    // MIGRATED EDGE PIN: a suggested edge is still a plain leaf→leaf edge with
+    // node-rect anchors; only its source/kind differ.
+    expect(model.edges).toEqual([{
+      id: 'suggested', fromTaskId: 'before', toTaskId: 'after', kind: 'finish-to-start', source: 'ai-suggested',
+      fromRect: rectOf(nodeOf(model, 'before')), toRect: rectOf(nodeOf(model, 'after')),
+    }])
     expect(nodeOf(model, 'after').x).toBeLessThan(nodeOf(model, 'before').x)
     expect(nodeOf(model, 'after').y).toBe(nodeOf(model, 'before').y)
     expect(new Set(model.nodes.map((node) => node.x)).size).toBe(model.nodes.length)
@@ -414,6 +468,63 @@ describe('cluster peer lanes', () => {
   })
 })
 
+describe('box-anchored edge rects', () => {
+  it('anchors a parent endpoint to its own group box and a leaf endpoint to its node rect', () => {
+    const model = buildDependencyGraph(boxAnchorSnapshot())
+    const firstBox = rectOf(groupOf(model, 'first'))
+    const secondBox = rectOf(groupOf(model, 'second'))
+
+    const parentToLeaf = edgeOf(model, 'first-after')
+    expect(parentToLeaf.fromRect).toEqual(firstBox)
+    expect(parentToLeaf.fromRect).not.toEqual(rectOf(nodeOf(model, 'first')))
+    expect(parentToLeaf.toRect).toEqual(rectOf(nodeOf(model, 'after')))
+
+    const leafToParent = edgeOf(model, 'before-second')
+    expect(leafToParent.fromRect).toEqual(rectOf(nodeOf(model, 'before')))
+    expect(leafToParent.toRect).toEqual(secondBox)
+    expect(leafToParent.toRect).not.toEqual(rectOf(nodeOf(model, 'second')))
+  })
+
+  it('anchors both parent endpoints to their own group boxes', () => {
+    const model = buildDependencyGraph(boxAnchorSnapshot())
+    const edge = edgeOf(model, 'first-second')
+
+    expect(edge.fromRect).toEqual(rectOf(groupOf(model, 'first')))
+    expect(edge.toRect).toEqual(rectOf(groupOf(model, 'second')))
+    expect(edge.fromRect).not.toEqual(rectOf(nodeOf(model, 'first')))
+    expect(edge.toRect).not.toEqual(rectOf(nodeOf(model, 'second')))
+  })
+
+  it('falls back to node rects when the other endpoint lies inside the endpoint box', () => {
+    const model = buildDependencyGraph(boxAnchorSnapshot())
+
+    // The parent→child edge stays inside the parent's own sub-box.
+    const inside = edgeOf(model, 'first-grand')
+    expect(inside.fromRect).toEqual(rectOf(nodeOf(model, 'first')))
+    expect(inside.fromRect).not.toEqual(rectOf(groupOf(model, 'first')))
+    expect(inside.toRect).toEqual(rectOf(nodeOf(model, 'grand')))
+
+    // A root box contains its child node, but the child box never contains its root.
+    const rootToChild = edgeOf(model, 'goal-first')
+    expect(rootToChild.fromRect).toEqual(rectOf(nodeOf(model, 'goal')))
+    expect(rootToChild.fromRect).not.toEqual(rectOf(groupOf(model, 'goal')))
+    expect(rootToChild.toRect).toEqual(rectOf(groupOf(model, 'first')))
+  })
+
+  it('keeps a related link non-directional while anchoring its parent endpoint to the box', () => {
+    const model = buildDependencyGraph(boxAnchorSnapshot())
+    const edge = edgeOf(model, 'first-related')
+
+    expect(edge.kind).toBe('related')
+    expect(edge.fromRect).toEqual(rectOf(groupOf(model, 'first')))
+    expect(edge.toRect).toEqual(rectOf(nodeOf(model, 'related')))
+    expect(contains(groupOf(model, 'first'), nodeOf(model, 'related'))).toBe(false)
+    expect(traceDependencyGraph(model, 'first').related).toEqual(new Set(['related']))
+    expect(traceDependencyGraph(model, 'first').upstream).toEqual(new Set(['goal']))
+    expect(traceDependencyGraph(model, 'first').downstream).toEqual(new Set(['second', 'grand', 'after']))
+  })
+})
+
 describe('dependency graph tracing and scale', () => {
   it('returns all upstream and downstream nodes while related stays non-directional', () => {
     const tasks = ['a', 'b', 'c', 'd', 'e', 'r1', 'r2'].map((id) => makeTask({ id }))
@@ -442,6 +553,9 @@ describe('dependency graph tracing and scale', () => {
 
     expect(model.nodes).toHaveLength(120)
     expect(model.edges).toHaveLength(200)
+    // MIGRATED SCALE PIN: every one of the 200 edges still carries finite anchors.
+    expect(model.edges.every((edge) => edge.fromRect.width > 0 && edge.fromRect.height > 0
+      && edge.toRect.width > 0 && edge.toRect.height > 0)).toBe(true)
     expect(traceDependencyGraph(model, 'task-000').downstream.size).toBe(119)
     expect(model).toEqual(buildDependencyGraph(snapshot(tasks, dependencies)))
     expect(model.nodes.every((node) => node.x >= 0 && node.y >= 0 && node.width > 0 && node.height > 0)).toBe(true)

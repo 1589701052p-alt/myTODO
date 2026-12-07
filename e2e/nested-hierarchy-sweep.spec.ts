@@ -4,6 +4,17 @@ import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { buildDependencyGraph } from '../src/web/view-models/dependency-graph'
 import { e2eDatabasePath, openCardAction, openCardSection, revealWorkspaceList } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
+import {
+  contains as fixwaveContains,
+  createGoalWithChildren as createFixwaveGoal,
+  createRoot as createFixwaveRoot,
+  dragGripWorld,
+  foreignCollisions as fixwaveForeignCollisions,
+  graphGeometry as fixwaveGeometry,
+  openGraph as openFixwaveGraph,
+  settle as settleFixwave,
+  type GraphGeometry as FixwaveGeometry,
+} from './graph-fixwave-fixtures'
 
 // Standing F1/F2 sweep: create → child → grandchild under child → exact graph
 // sub-box → complete the grandchild from its own card → parent badge/next action.
@@ -1054,6 +1065,67 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
         autoTargets: auto.targets, draggedOffsets: dragged.stored,
         pushedParY: dragged.targets[parGoal.id].y - auto.targets[parGoal.id].y,
         reloadedOffsets: reloaded.stored, resetStored: reset.stored, pageErrors: errors,
+      }, null, 2),
+      contentType: 'application/json',
+    })
+    expect(errors).toEqual([])
+  })
+
+  // Fix-wave standing sweep extension: a small dragged subtree landing FULLY
+  // inside a foreign cluster box must still be pushed out (containment direction),
+  // with a persisted push and zero DOM overlap on real SQLite.
+  test('FIXWAVE standing sweep containment-landing drag settles at zero overlap and persists', async ({ page, request }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+
+    const goalTitle = '扫描容纳盒簇'
+    const childTitles = ['扫描盒内子 A', '扫描盒内子 B']
+    const leafTitle = '扫描落入小叶'
+    await createFixwaveGoal(page, goalTitle, childTitles, false)
+    await page.goto('/?completed=1')
+    await createFixwaveRoot(page, leafTitle)
+    const current = await snapshot(request)
+    const goal = taskByTitle(current, goalTitle)
+    const leaf = taskByTitle(current, leafTitle)
+    await openFixwaveGraph(page)
+
+    const auto = await fixwaveGeometry(page)
+    const box = auto.groups[goal.id]
+    const leafRect = auto.targets[leaf.id]
+    expect(box, 'foreign parent box exists').toBeTruthy()
+    const worldDx = box.x + 14 - leafRect.x
+    const worldDy = box.y + 60 - leafRect.y
+    await dragGripWorld(page, leaf.id, worldDx, worldDy)
+    const dragged = await fixwaveGeometry(page)
+    const nonDescendantBoxesContaining = (geometry: FixwaveGeometry, draggedId: string): string[] => {
+      const rect = geometry.targets[draggedId]
+      return Object.entries(geometry.groups)
+        .filter(([id]) => !(geometry.members[id] ?? []).includes(draggedId))
+        .filter(([, groupRect]) => fixwaveContains(groupRect, rect))
+        .map(([id]) => id)
+    }
+    expect(dragged.stored?.[goal.id], 'containing foreign box is pushed and persisted').toBeTruthy()
+    expect(fixwaveContains(dragged.groups[goal.id], dragged.targets[leaf.id]), 'leaf must not rest inside the foreign box').toBe(false)
+    expect(nonDescendantBoxesContaining(dragged, leaf.id), 'no non-descendant box contains the dragged leaf').toEqual([])
+    expect(fixwaveForeignCollisions(dragged, [leaf.id]), 'zero DOM overlap after containment landing').toEqual([])
+    await capture(page, testInfo, 'fixwave-containment-landing-1440x900.png')
+
+    await page.reload()
+    await openFixwaveGraph(page)
+    const reloaded = await fixwaveGeometry(page)
+    expect(reloaded.stored?.[goal.id], 'push persists across reload').toEqual(dragged.stored![goal.id])
+    expect(nonDescendantBoxesContaining(reloaded, leaf.id)).toEqual([])
+    expect(fixwaveForeignCollisions(reloaded, [leaf.id])).toEqual([])
+
+    await testInfo.attach('fixwave-containment-sweep', {
+      body: JSON.stringify({
+        ids: { goal: goal.id, leaf: leaf.id }, autoBox: box, autoLeaf: leafRect,
+        worldDx, worldDy, draggedOffsets: dragged.stored,
+        pushedBoxY: dragged.groups[goal.id].y - box.y,
+        reloadedOffsets: reloaded.stored, pageErrors: errors,
       }, null, 2),
       contentType: 'application/json',
     })

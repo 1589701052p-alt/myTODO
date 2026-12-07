@@ -30,6 +30,18 @@ function intersects(left: Rect, right: Rect): boolean {
     && left.y < right.y + right.height && right.y < left.y + left.height
 }
 
+function contains(outer: Rect, inner: Rect): boolean {
+  return inner.x >= outer.x && inner.y >= outer.y
+    && inner.x + inner.width <= outer.x + outer.width
+    && inner.y + inner.height <= outer.y + outer.height
+}
+
+function groupOf(model: DependencyGraphModel, taskId: string) {
+  const group = model.groups.find((candidate) => candidate.taskId === taskId)
+  if (!group) throw new Error(`Missing graph group: ${taskId}`)
+  return group
+}
+
 /** No group rectangle may claim a task that is not one of its members. */
 function expectNoForeignNodeInGroups(model: DependencyGraphModel): void {
   for (const group of model.groups) {
@@ -268,7 +280,7 @@ describe('cluster peer lanes', () => {
     expectNoForeignNodeInGroups(model)
   })
 
-  it('confines nested parent-child groups to their own cluster columns', () => {
+  it('confines nested parent-child groups to their own cluster columns and exact subtree members', () => {
     const goal = makeTask({ id: 'goal', title: '目标', order: 0 })
     const child = makeTask({ id: 'child', parentId: 'goal', title: '子目标', order: 1 })
     const grandchild = makeTask({ id: 'grandchild', parentId: 'child', title: '孙步骤', order: 2 })
@@ -278,12 +290,74 @@ describe('cluster peer lanes', () => {
       dependency('child-grandchild', 'child', 'grandchild'),
     ]))
 
-    expect(model.groups.map((group) => group.taskId)).toEqual(['goal', 'other'])
-    expect(model.groups[0].taskIds).toEqual(['goal', 'child', 'grandchild'])
-    expect(model.groups[1].taskIds).toEqual(['other', 'other-child'])
+    // MIGRATED GROUP PIN: the root box still owns the whole cluster, and the
+    // nested parent additionally owns exactly its own DFS subtree.
+    expect(model.groups.map((group) => group.taskId)).toEqual(['goal', 'child', 'other'])
+    expect(groupOf(model, 'goal')).toMatchObject({
+      title: '目标', kind: 'root', depth: 0, taskIds: ['goal', 'child', 'grandchild'],
+    })
+    expect(groupOf(model, 'child')).toMatchObject({
+      title: '子目标', kind: 'nested', depth: 1, taskIds: ['child', 'grandchild'],
+    })
+    expect(groupOf(model, 'other')).toMatchObject({
+      title: '另一棵树', kind: 'root', depth: 0, taskIds: ['other', 'other-child'],
+    })
     expectNoForeignNodeInGroups(model)
     expect(nodeOf(model, 'goal').y).toBe(nodeOf(model, 'other').y)
     expect(nodeOf(model, 'grandchild').x).toBeGreaterThan(nodeOf(model, 'child').x)
+    expect(intersects(groupOf(model, 'child'), nodeOf(model, 'other-child'))).toBe(false)
+  })
+
+  it('draws every parent sub-box with exact DFS members while peer roots stay outside', () => {
+    const goal = makeTask({ id: 'goal', title: '目标', order: 0 })
+    const childA = makeTask({ id: 'child-a', parentId: 'goal', title: '子目标 A', order: 1 })
+    const grandA = makeTask({ id: 'grand-a', parentId: 'child-a', title: '孙步骤 A', order: 2 })
+    const childB = makeTask({ id: 'child-b', parentId: 'goal', title: '子目标 B', order: 3 })
+    const grandB = makeTask({ id: 'grand-b', parentId: 'child-b', title: '孙步骤 B', order: 4 })
+    const related = makeTask({ id: 'related', title: '树外关联任务', order: 5 })
+    const model = buildDependencyGraph(snapshot([goal, childA, grandA, childB, grandB, related], [
+      dependency('child-a-grand-a', 'child-a', 'grand-a'),
+      dependency('child-b-grand-b', 'child-b', 'grand-b'),
+      dependency('child-a-related', 'child-a', 'related', 'related'),
+    ]))
+
+    expect(model.groups.map((group) => group.taskId)).toEqual(['goal', 'child-a', 'child-b'])
+    const rootBox = groupOf(model, 'goal')
+    const childABox = groupOf(model, 'child-a')
+    const childBBox = groupOf(model, 'child-b')
+    expect(rootBox).toMatchObject({ title: '目标', kind: 'root', depth: 0 })
+    expect(new Set(rootBox.taskIds)).toEqual(new Set(['goal', 'child-a', 'grand-a', 'child-b', 'grand-b']))
+    expect(childABox).toMatchObject({ title: '子目标 A', kind: 'nested', depth: 1, taskIds: ['child-a', 'grand-a'] })
+    expect(childBBox).toMatchObject({ title: '子目标 B', kind: 'nested', depth: 1, taskIds: ['child-b', 'grand-b'] })
+    expect(childABox.taskIds).not.toContain('child-b')
+    expect(intersects(childABox, nodeOf(model, 'child-b'))).toBe(false)
+    expect(intersects(childABox, nodeOf(model, 'grand-b'))).toBe(false)
+    for (const taskId of rootBox.taskIds) {
+      expect(contains(rootBox, nodeOf(model, taskId)), `root box misses ${taskId}`).toBe(true)
+    }
+    expectNoForeignNodeInGroups(model)
+
+    // DFS rows keep both sibling subtrees contiguous; dependency layers still
+    // order each chain left→right within the cluster.
+    const rows = ['goal', 'child-a', 'grand-a', 'child-b', 'grand-b'].map((id) => nodeOf(model, id).y)
+    expect(rows).toEqual([...rows].sort((left, right) => left - right))
+    expect(nodeOf(model, 'child-a').x).toBeLessThan(nodeOf(model, 'grand-a').x)
+    expect(nodeOf(model, 'child-b').x).toBeLessThan(nodeOf(model, 'grand-b').x)
+
+    // Related-only roots remain peer lanes outside every root and nested box.
+    expect(nodeOf(model, 'related').y).toBe(nodeOf(model, 'goal').y)
+    const groupRight = Math.max(...model.groups.map((group) => group.x + group.width))
+    expect(nodeOf(model, 'related').x).toBeGreaterThanOrEqual(groupRight)
+    expect(model.groups.every((group) => !group.taskIds.includes('related'))).toBe(true)
+    expect(model.hiddenRelationTaskCount).toBe(0)
+    expect(model.width).toBeGreaterThanOrEqual(Math.max(
+      ...model.nodes.map((node) => node.x + node.width),
+      ...model.groups.map((group) => group.x + group.width),
+    ))
+    expect(model.height).toBeGreaterThanOrEqual(Math.max(
+      ...model.nodes.map((node) => node.y + node.height),
+      ...model.groups.map((group) => group.y + group.height),
+    ))
   })
 
   it('keeps filtering and hidden-neighbor semantics in the lane layout', () => {

@@ -2,9 +2,11 @@
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Dependency, WorkspaceSnapshot } from '../src/shared/model'
 import { saveDependencyGraphScene } from '../src/web/components/board/dependency-graph-storage'
+import { buildDependencyGraph } from '../src/web/view-models/dependency-graph'
 import { WorkspaceView } from '../src/web/views/WorkspaceView'
 import { WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
 import { makeTask } from './factories'
@@ -126,6 +128,56 @@ describe('workspace dependency graph', () => {
     const group = document.querySelector('.dependency-graph-group[data-group-id="goal"] rect')!
     const groupRight = Number(group.getAttribute('x')!) + Number(group.getAttribute('width')!)
     expect(columnX(target)).toBeGreaterThanOrEqual(groupRight)
+  })
+
+  it('renders nested parent sub-boxes with exact DOM membership and confined geometry', () => {
+    const goal = makeTask({ id: 'goal', title: '目标', order: 0 })
+    const child = makeTask({ id: 'child', parentId: 'goal', title: '子目标', order: 1 })
+    const grandchild = makeTask({ id: 'grandchild', parentId: 'child', title: '孙步骤', order: 2 })
+    const sibling = makeTask({ id: 'sibling', parentId: 'goal', title: '同级步骤', order: 3 })
+    const input: WorkspaceSnapshot = {
+      revision: 1, tasks: [goal, child, grandchild, sibling], dependencies: [], progressEntries: [],
+    }
+    renderWorkspace({ snapshot: input })
+    const model = buildDependencyGraph(input)
+    const groups = [...document.querySelectorAll<SVGGElement>('.dependency-graph-group[data-group-id]')]
+    expect(groups.map((group) => group.getAttribute('data-group-id'))).toEqual(model.groups.map((group) => group.taskId))
+    expect(groups.map((group) => group.getAttribute('data-group-task-ids')))
+      .toEqual(model.groups.map((group) => group.taskIds.join(',')))
+
+    const childBox = document.querySelector('.dependency-graph-group[data-group-id="child"]')!
+    expect(childBox).toHaveAttribute('data-group-kind', 'nested')
+    expect(childBox).toHaveAttribute('data-group-task-ids', 'child,grandchild')
+    expect(childBox.querySelector('text')).toHaveTextContent('子目标')
+    expect(document.querySelector('.dependency-graph-group[data-group-id="goal"]'))
+      .toHaveAttribute('data-group-kind', 'root')
+
+    const css = readFileSync('src/web/styles.css', 'utf8')
+    expect(css).toMatch(/\.dependency-graph-group\[data-group-kind="nested"\] rect\s*\{[^}]*stroke:/)
+    expect(css).toMatch(/\.dependency-graph-group\[data-group-kind="nested"\] text\s*\{[^}]*fill:/)
+
+    const rectOf = (element: Element) => {
+      const rect = element.querySelector('rect')!
+      const transform = element.getAttribute('transform')?.match(/translate\(([-\d.]+) ([-\d.]+)\)/)
+      return {
+        x: transform ? Number(transform[1]) : Number(rect.getAttribute('x') ?? 0),
+        y: transform ? Number(transform[2]) : Number(rect.getAttribute('y') ?? 0),
+        width: Number(rect.getAttribute('width')),
+        height: Number(rect.getAttribute('height')),
+      }
+    }
+    const intersects = (left: ReturnType<typeof rectOf>, right: ReturnType<typeof rectOf>) =>
+      left.x < right.x + right.width && right.x < left.x + left.width
+      && left.y < right.y + right.height && right.y < left.y + left.height
+    const nodes = new Map([...document.querySelectorAll('[data-graph-node]')]
+      .map((element) => [element.getAttribute('data-graph-node')!, rectOf(element)]))
+    const childRect = rectOf(childBox)
+    expect(intersects(childRect, nodes.get('sibling')!)).toBe(false)
+    expect(intersects(childRect, nodes.get('goal')!)).toBe(false)
+    expect(childRect.x).toBeLessThanOrEqual(nodes.get('child')!.x)
+    expect(childRect.y).toBeLessThanOrEqual(nodes.get('child')!.y)
+    expect(childRect.x + childRect.width).toBeGreaterThanOrEqual(nodes.get('grandchild')!.x + nodes.get('grandchild')!.width)
+    expect(childRect.y + childRect.height).toBeGreaterThanOrEqual(nodes.get('grandchild')!.y + nodes.get('grandchild')!.height)
   })
 
   it('provides bounded zoom, fit, reset, keyboard pan and a minimap', async () => {

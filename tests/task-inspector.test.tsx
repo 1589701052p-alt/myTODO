@@ -450,19 +450,29 @@ describe('floating task card shell', () => {
     expect(fixture.task.title).toBe('完成受保护接口联调')
   })
 
-  it('selects the derived next step from the highlighted step row instead of a hero chip', async () => {
+  it('renders the step marker as a truthful status link and keeps completion on the step card', async () => {
     const onSelectTask = vi.fn()
+    const submitCommand = successfulSubmit()
     const user = userEvent.setup()
     const ready = richFixture()
     ready.snapshot.dependencies = []
-    renderInspector({ onSelectTask, openMenu: false, snapshot: ready.snapshot })
+    renderInspector({ onSelectTask, submitCommand, openMenu: false, snapshot: ready.snapshot })
 
     expandCardSection('步骤')
     const row = document.querySelector<HTMLElement>('.task-card-section[data-section-id="steps"] .is-blocker')!
     expect(row).toHaveAttribute('data-highlight', 'ready')
     expect(row).toHaveTextContent('补齐联调记录')
-    await user.click(screen.getByRole('button', { name: '打开步骤：补齐联调记录' }))
+    const marker = screen.getByRole('button', { name: '打开步骤以推进或完成：补齐联调记录' })
+    expect(marker).toHaveAttribute('title', '打开步骤以推进或完成：补齐联调记录')
+    expect(marker).toHaveAttribute('data-affordance', 'link')
+    expect(marker.querySelector('.card-step-open')).toHaveTextContent('↗')
+    const css = readFileSync('src/web/styles.css', 'utf8')
+    expect(css).toMatch(/\.card-step-mark\s*\{[^}]*color:\s*var\(--accent\)/)
+    expect(css).toMatch(/\.card-step-mark\s*\{[^}]*cursor:\s*pointer/)
+    expect(css).toMatch(/\.card-step-mark:hover[^{]*\{[^}]*text-decoration:\s*underline/)
+    await user.click(marker)
     expect(onSelectTask).toHaveBeenCalledWith('child')
+    expect(submitCommand).not.toHaveBeenCalled()
   })
 
   it('keeps a constant 620px card width at rest / one / two open sections', () => {

@@ -195,13 +195,33 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     const marker = parentCard.getByRole('button', { name: `打开步骤以推进或完成：${grandTitle}` })
     await expect(marker).toHaveAttribute('title', `打开步骤以推进或完成：${grandTitle}`)
     await marker.hover()
-    const markerStyle = await marker.evaluate((element) => {
+    // P2: derive the expected accent from the live --accent token instead of a
+    // hardcoded rgb value, then prove a retheme keeps the sweep honest.
+    const readMarkerStyle = () => marker.evaluate((element) => {
       const style = getComputedStyle(element)
-      return { color: style.color, cursor: style.cursor, textDecorationLine: style.textDecorationLine }
+      const probe = document.createElement('span')
+      probe.style.color = 'var(--accent)'
+      document.body.appendChild(probe)
+      const accentColor = getComputedStyle(probe).color
+      probe.remove()
+      return {
+        color: style.color,
+        cursor: style.cursor,
+        textDecorationLine: style.textDecorationLine,
+        accentColor,
+      }
     })
-    expect(markerStyle.color).toBe('rgb(79, 70, 229)')
+    const markerStyle = await readMarkerStyle()
+    expect(markerStyle.accentColor).not.toBe('')
+    expect(markerStyle.color).toBe(markerStyle.accentColor)
     expect(markerStyle.cursor).toBe('pointer')
     expect(markerStyle.textDecorationLine).toBe('underline')
+
+    await page.evaluate(() => document.documentElement.style.setProperty('--accent', '#0f766e'))
+    const rethemeStyle = await readMarkerStyle()
+    expect(rethemeStyle.color).toBe(rethemeStyle.accentColor)
+    expect(rethemeStyle.color).not.toBe(markerStyle.color)
+    await page.evaluate(() => document.documentElement.style.removeProperty('--accent'))
 
     let markerCommands = 0
     const countMarkerCommands = (response: Response) => {

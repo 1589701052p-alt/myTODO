@@ -235,10 +235,17 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await setInactiveFilter(page, true)
     await expect(lifecycleCard).toBeVisible()
     await expect(lifecycleCard).toContainText('状态：已结束')
-    // I3 (band/order, not just visibility): 包含已完成 shows the closed child but
-    // must not demote the still-ready root group below the future source row.
+    // MIGRATED I3: 包含已完成 keeps the closed child visible and its group
+    // contiguous. Manual root order (task.order, then id) decides root
+    // placement; attention bands are metadata/chip filters, not row order.
     const completedBandIds = await page.locator('.concise-row[data-task-id]').evaluateAll((rows) =>
       rows.map((row) => row.getAttribute('data-task-id')))
+    const bandSnapshot = await snapshot(request)
+    const manualRoots = bandSnapshot.tasks
+      .filter((task) => task.parentId === null)
+      .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id))
+      .map((task) => task.id)
+    expect(completedBandIds.filter((taskId) => manualRoots.includes(taskId ?? ''))).toEqual(manualRoots)
     expect(completedBandIds.indexOf(root.id)).toBeGreaterThanOrEqual(0)
     expect(completedBandIds.indexOf(root.id)).toBeLessThan(completedBandIds.indexOf(source.id))
     // The ready outside group (one archived child) stays ahead of the future source row.

@@ -283,29 +283,34 @@ describe('WorkspaceView graph-list linkage', () => {
     expect(within(selectedView.container).getByRole('checkbox', { name: '只看所选上下游' })).toBeDisabled()
   })
 
-  // I2 pin: a focused child must not be buried under its non-focused goal.
-  it('puts a focused step and its goal at the top of the nested list', () => {
+  // I2 migrated: focus is a count + highlight, while manual order keeps the
+  // goal group contiguous instead of pulling it to the top by attention.
+  it('keeps a focused step contiguous under its goal in manual root order', () => {
     window.localStorage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, JSON.stringify({
       version: 1, focusTaskIds: ['focus-step'], savedFilters: [],
     }))
-    const goal = makeTask({ id: 'focus-goal', title: '聚焦目标', nextAction: '' })
+    const goal = makeTask({ id: 'focus-goal', title: '聚焦目标', order: 0, nextAction: '' })
     const focusStep = makeTask({ id: 'focus-step', parentId: goal.id, title: '聚焦步骤', order: 0, nextAction: '推进' })
-    const intervention = makeTask({ id: 'intervention', title: '受阻任务', blockedPeople: ['阻塞者'] })
-    const ready = makeTask({ id: 'ready', title: '可推进任务', nextAction: '推进' })
+    const intervention = makeTask({ id: 'intervention', title: '受阻任务', order: 1, blockedPeople: ['阻塞者'] })
+    const ready = makeTask({ id: 'ready', title: '可推进任务', order: 2, nextAction: '推进' })
     const snapshot: WorkspaceSnapshot = { revision: 0, tasks: [goal, focusStep, intervention, ready], dependencies: [], progressEntries: [] }
     const { container } = renderWorkspaceView({ snapshot })
-    expect(rowIds(container).slice(0, 2)).toEqual(['focus-goal', 'focus-step'])
+    expect(rowIds(container)).toEqual(['focus-goal', 'focus-step', 'intervention', 'ready'])
     expect(container.querySelector('.concise-row[data-task-id="focus-step"]')).toHaveClass('is-nested')
-    expect(rowIds(container).indexOf('focus-step')).toBeLessThan(rowIds(container).indexOf('intervention'))
+    expect(container.querySelector('.concise-row[data-task-id="focus-step"]')).toHaveClass('is-focused')
+    expect(container.querySelector('.concise-row[data-task-id="focus-goal"]'))
+      .toHaveAttribute('data-attention-band', 'focus')
+    expect(container.querySelector('.concise-focus-count')).toHaveTextContent('当前聚焦 1 项')
   })
 
-  // I3 pin: includeCompleted visibility must not demote an active goal group.
-  it('keeps a ready goal with a done child ahead of future and closed rows', () => {
-    const goal = makeTask({ id: 'done-child-goal', title: '含完成步骤的目标', nextAction: '' })
+  // I3 migrated: 包含已完成 keeps closed members visible inside their group;
+  // manual task.order decides root placement.
+  it('keeps manual root order and group contiguity with a done child', () => {
+    const goal = makeTask({ id: 'done-child-goal', title: '含完成步骤的目标', order: 0, nextAction: '' })
     const readyStep = makeTask({ id: 'done-child-ready', parentId: goal.id, title: '可推进步骤', order: 0, nextAction: '推进' })
     const doneStep = makeTask({ id: 'done-child-done', parentId: goal.id, title: '已完成步骤', order: 1, lifecycle: 'done' })
-    const future = makeTask({ id: 'done-child-future', title: '未来任务', plannedStart: '2999-01-01' })
-    const closed = makeTask({ id: 'done-child-closed', title: '已结束任务', lifecycle: 'done' })
+    const future = makeTask({ id: 'done-child-future', title: '未来任务', order: 1, plannedStart: '2999-01-01' })
+    const closed = makeTask({ id: 'done-child-closed', title: '已结束任务', order: 2, lifecycle: 'done' })
     const snapshot: WorkspaceSnapshot = {
       revision: 0,
       tasks: [goal, readyStep, doneStep, future, closed],

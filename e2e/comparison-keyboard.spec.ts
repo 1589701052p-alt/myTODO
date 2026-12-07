@@ -4,7 +4,7 @@ import AxeBuilder from '@axe-core/playwright'
 import type { CommandEnvelope } from '../src/shared/commands'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { GANTT_HEADER_HEIGHT } from '../src/web/view-models/gantt-layout'
-import { buildExecutionRows, nestExecutionRows, sortExecutionRowsByAttention } from '../src/web/view-models/execution-row'
+import { buildExecutionRows, nestExecutionRows } from '../src/web/view-models/execution-row'
 import { getSnapshotPerformanceSelectors } from '../src/web/view-models/performance-selectors'
 import { applyTaskFilter } from '../src/web/workspace/filter-tasks'
 import { DEFAULT_WORKSPACE_VIEW_STATE } from '../src/web/workspace/types'
@@ -12,14 +12,14 @@ import { comparisonBrowserSnapshot, comparedMrIds } from './comparison-fixture'
 
 const COMPARISON_CLOCK = new Date('2026-11-19T12:00:00.000Z')
 
-/** j/k expectations come from the same view-model/displayRows source the list registers. */
+/** j/k expectations come from the same manual-order displayRows source the list registers. */
 function expectedConciseRowIds(): string[] {
   const visibleTaskIds = new Set(
     applyTaskFilter(comparisonBrowserSnapshot, DEFAULT_WORKSPACE_VIEW_STATE, COMPARISON_CLOCK).map((task) => task.id),
   )
   const selectors = getSnapshotPerformanceSelectors(comparisonBrowserSnapshot)
   const rows = buildExecutionRows(comparisonBrowserSnapshot, selectors, visibleTaskIds, COMPARISON_CLOCK)
-  return nestExecutionRows(sortExecutionRowsByAttention(rows, []), []).map((row) => row.item.task.id)
+  return nestExecutionRows(rows, []).map((row) => row.item.task.id)
 }
 
 async function tabUntil(page: Page, selector: string, maximum = 24) {

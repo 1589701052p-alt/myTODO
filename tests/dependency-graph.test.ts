@@ -371,6 +371,47 @@ describe('cluster peer lanes', () => {
     expectNoForeignNodeInGroups(model)
     expect(nodeOf(model, 'goal').y).toBe(nodeOf(model, 'related').y)
   })
+
+  // P1: every earlier fixture stopped at a leaf grandchild, leaving box-in-box
+  // unpinned. A depth-2 parent with visible children must own its own nested
+  // box, stacked inside both ancestor boxes, with exact members and no foreign
+  // node crossing any boundary.
+  it('stacks nested sub-boxes for a depth-2 parent and confines every visible member', () => {
+    const goal = makeTask({ id: 'goal', title: '目标', order: 0 })
+    const child = makeTask({ id: 'child', parentId: 'goal', title: '子目标', order: 1 })
+    const grandchild = makeTask({ id: 'grandchild', parentId: 'child', title: '孙目标', order: 2 })
+    const greatA = makeTask({ id: 'great-a', parentId: 'grandchild', title: '曾孙步骤 A', order: 3 })
+    const greatB = makeTask({ id: 'great-b', parentId: 'grandchild', title: '曾孙步骤 B', order: 4 })
+    const sibling = makeTask({ id: 'sibling', parentId: 'goal', title: '同级步骤', order: 5 })
+    const model = buildDependencyGraph(snapshot([goal, child, grandchild, greatA, greatB, sibling], [
+      dependency('grandchild-great-a', 'grandchild', 'great-a'),
+      dependency('great-a-great-b', 'great-a', 'great-b'),
+    ]))
+
+    expect(model.groups.map((group) => group.taskId)).toEqual(['goal', 'child', 'grandchild'])
+    const rootBox = groupOf(model, 'goal')
+    const childBox = groupOf(model, 'child')
+    const grandBox = groupOf(model, 'grandchild')
+    expect(rootBox).toMatchObject({ kind: 'root', depth: 0 })
+    expect(new Set(rootBox.taskIds)).toEqual(new Set(['goal', 'child', 'grandchild', 'great-a', 'great-b', 'sibling']))
+    expect(childBox).toMatchObject({ kind: 'nested', depth: 1 })
+    expect(new Set(childBox.taskIds)).toEqual(new Set(['child', 'grandchild', 'great-a', 'great-b']))
+    expect(grandBox).toMatchObject({ kind: 'nested', depth: 2 })
+    expect(new Set(grandBox.taskIds)).toEqual(new Set(['grandchild', 'great-a', 'great-b']))
+
+    // Box-in-box confinement, not just membership: each nested rectangle sits
+    // entirely inside its parent rectangle.
+    expect(contains(rootBox, childBox), 'child box escapes root box').toBe(true)
+    expect(contains(rootBox, grandBox), 'grandchild box escapes root box').toBe(true)
+    expect(contains(childBox, grandBox), 'grandchild box escapes child box').toBe(true)
+    for (const taskId of grandBox.taskIds) {
+      expect(contains(grandBox, nodeOf(model, taskId)), `grandchild box misses ${taskId}`).toBe(true)
+      expect(contains(childBox, nodeOf(model, taskId)), `child box misses ${taskId}`).toBe(true)
+      expect(contains(rootBox, nodeOf(model, taskId)), `root box misses ${taskId}`).toBe(true)
+    }
+    expect(intersects(grandBox, nodeOf(model, 'sibling')), 'sibling leaks into the depth-2 box').toBe(false)
+    expectNoForeignNodeInGroups(model)
+  })
 })
 
 describe('dependency graph tracing and scale', () => {

@@ -27,31 +27,31 @@ function attentionSnapshot(): WorkspaceSnapshot {
 
   const stepWait: Task = {
     ...leaf,
-    id: 'attn-step-wait', parentId: goalA.id, title: '等待步骤',
+    id: 'attn-step-wait', parentId: goalA.id, title: '等待步骤', order: 0,
     waitingFor: { person: '王检视', since: '2026-11-01', nextFollowUp: null, note: '' },
     blockedPeople: [], hardDue: null, softDue: null, plannedStart: null, plannedEnd: null,
   }
-  const goalB: Task = { ...goalA, id: 'attn-goal-b', title: '第二目标', parentId: null }
+  const goalB: Task = { ...goalA, id: 'attn-goal-b', title: '第二目标', parentId: null, order: 1 }
   const stepReady: Task = {
-    ...secondLeaf, id: 'attn-step-ready', parentId: goalB.id, title: '可推进步骤',
+    ...secondLeaf, id: 'attn-step-ready', parentId: goalB.id, title: '可推进步骤', order: 0,
     waitingFor: null, blockedPeople: [], hardDue: null, softDue: null,
   }
   const readyLeaf: Task = {
-    ...thirdLeaf, id: 'attn-ready-leaf', parentId: null, title: '独立可推进',
+    ...thirdLeaf, id: 'attn-ready-leaf', parentId: null, title: '独立可推进', order: 3,
     waitingFor: null, blockedPeople: [], hardDue: null, softDue: null,
   }
-  const focusGoal: Task = { ...goalA, id: 'attn-focus-goal', title: '聚焦目标', parentId: null }
+  const focusGoal: Task = { ...goalA, id: 'attn-focus-goal', title: '聚焦目标', parentId: null, order: 0 }
   const focusStep: Task = {
-    ...leaf, id: 'attn-focus-step', parentId: focusGoal.id, title: '聚焦步骤',
+    ...leaf, id: 'attn-focus-step', parentId: focusGoal.id, title: '聚焦步骤', order: 0,
     waitingFor: null, blockedPeople: [], hardDue: null, softDue: null, plannedStart: null, plannedEnd: null,
   }
   const interventionLeaf: Task = {
-    ...thirdLeaf, id: 'attn-intervention', parentId: null, title: '受阻任务',
+    ...thirdLeaf, id: 'attn-intervention', parentId: null, title: '受阻任务', order: 4,
     blockedPeople: ['阻塞者'], waitingFor: null, hardDue: null, softDue: null,
   }
   return {
     revision: 42,
-    tasks: [goalA, stepWait, goalB, stepReady, readyLeaf, focusGoal, focusStep, interventionLeaf],
+    tasks: [{ ...goalA, order: 2 }, stepWait, goalB, stepReady, readyLeaf, focusGoal, focusStep, interventionLeaf],
     dependencies: [],
     progressEntries: [],
   }
@@ -65,15 +65,15 @@ function closedChildSnapshot(): WorkspaceSnapshot {
     ...leaf,
     waitingFor: null, blockedPeople: [], hardDue: null, softDue: null, plannedStart: null, plannedEnd: null,
   }
-  const readyStep: Task = { ...clean, id: 'closed-ready-step', parentId: goal.id, title: '可推进步骤' }
-  const doneChild: Task = { ...clean, id: 'closed-done-child', parentId: goal.id, title: '已完成步骤', lifecycle: 'done' }
-  const futureLeaf: Task = { ...clean, id: 'closed-future-leaf', parentId: null, title: '未来独立任务', plannedStart: '2999-01-01' }
-  const closedLeaf: Task = { ...clean, id: 'closed-leaf', parentId: null, title: '已结束独立任务', lifecycle: 'done' }
-  const closedGoal: Task = { ...goal, id: 'closed-all-goal', title: '已结束目标', parentId: null, lifecycle: 'done' }
-  const closedGoalStep: Task = { ...clean, id: 'closed-all-step', parentId: closedGoal.id, title: '已结束目标步骤', lifecycle: 'done' }
+  const readyStep: Task = { ...clean, id: 'closed-ready-step', parentId: goal.id, title: '可推进步骤', order: 0 }
+  const doneChild: Task = { ...clean, id: 'closed-done-child', parentId: goal.id, title: '已完成步骤', order: 1, lifecycle: 'done' }
+  const futureLeaf: Task = { ...clean, id: 'closed-future-leaf', parentId: null, title: '未来独立任务', order: 1, plannedStart: '2999-01-01' }
+  const closedLeaf: Task = { ...clean, id: 'closed-leaf', parentId: null, title: '已结束独立任务', order: 2, lifecycle: 'done' }
+  const closedGoal: Task = { ...goal, id: 'closed-all-goal', title: '已结束目标', parentId: null, order: 3, lifecycle: 'done' }
+  const closedGoalStep: Task = { ...clean, id: 'closed-all-step', parentId: closedGoal.id, title: '已结束目标步骤', order: 0, lifecycle: 'done' }
   return {
     revision: 42,
-    tasks: [goal, readyStep, doneChild, futureLeaf, closedLeaf, closedGoal, closedGoalStep],
+    tasks: [{ ...goal, order: 0 }, readyStep, doneChild, futureLeaf, closedLeaf, closedGoal, closedGoalStep],
     dependencies: [],
     progressEntries: [],
   }
@@ -101,7 +101,7 @@ test('I1 graph node Enter/详情 opens the full editor', async ({ page }) => {
   expect(new URL(page.url()).searchParams.get('action')).toBe('details')
 })
 
-test('I2 nesting keeps attention bands and focused steps visible', async ({ page }) => {
+test('I2 manual order keeps groups contiguous, focus counts and chip bands visible', async ({ page }) => {
   await page.addInitScript(() => {
     try {
       localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({
@@ -113,16 +113,31 @@ test('I2 nesting keeps attention bands and focused steps visible', async ({ page
   const ids = await page.locator('.concise-row[data-task-id]').evaluateAll((rows) =>
     rows.map((row) => row.getAttribute('data-task-id')))
 
-  // A focused step and its goal lead the list instead of being buried below
-  // intervention/ready rows.
+  // Manual root order (task.order) leads, and each parent stays contiguous
+  // with its children; focus no longer repositions root rows.
   expect(ids.slice(0, 2)).toEqual(['attn-focus-goal', 'attn-focus-step'])
-  expect(ids.indexOf('attn-focus-step')).toBeLessThan(ids.indexOf('attn-intervention'))
+  expect(ids.slice(0, 6)).toEqual([
+    'attn-focus-goal', 'attn-focus-step', 'attn-goal-b', 'attn-step-ready',
+    'layout-goal', 'attn-step-wait',
+  ])
+  expect(await page.locator('.concise-row[data-task-id="attn-focus-goal"]').getAttribute('data-attention-band')).toBe('focus')
+  expect(await page.locator('.concise-row[data-task-id="layout-goal"]').getAttribute('data-attention-band')).toBe('waitingBlocked')
+  await expect(page.locator('.concise-focus-count')).toHaveText('当前聚焦 1 项')
+  await expect(page.locator('.concise-row[data-task-id="attn-focus-step"]')).toHaveClass(/is-focused/)
   await expect(page.locator('.concise-row.is-nested[data-parent-task-id="attn-focus-goal"][data-task-id="attn-focus-step"]')).toBeVisible()
 
-  // A ready goal with a waiting step must follow the all-ready group.
-  expect(ids.indexOf('attn-goal-b')).toBeLessThan(ids.indexOf('layout-goal'))
-  expect(ids.indexOf('layout-goal') + 1).toBe(ids.indexOf('attn-step-wait'))
-  await expect(page.locator('.concise-row.is-nested[data-parent-task-id="layout-goal"][data-task-id="attn-step-wait"]')).toBeVisible()
+  // Attention remains a chip filter, not row reordering: 需要处理 shows only
+  // the intervention row and does not pull the ready rows to the front.
+  await page.locator('.concise-chip').filter({ hasText: '需要处理' }).click()
+  expect(await page.locator('.concise-row[data-task-id]').evaluateAll((rows) =>
+    rows.map((row) => row.getAttribute('data-task-id')))).toEqual(['attn-intervention'])
+  await page.locator('.concise-chip').filter({ hasText: '全部' }).click()
+  const restored = await page.locator('.concise-row[data-task-id]').evaluateAll((rows) =>
+    rows.map((row) => row.getAttribute('data-task-id')))
+  expect(restored.slice(0, 6)).toEqual([
+    'attn-focus-goal', 'attn-focus-step', 'attn-goal-b', 'attn-step-ready',
+    'layout-goal', 'attn-step-wait',
+  ])
 })
 
 test('I4 nested rows indent by depth with a distinct hover surface and one hierarchy cue', async ({ page }) => {
@@ -163,16 +178,19 @@ test('I4 nested rows indent by depth with a distinct hover surface and one hiera
   await expect(grandRow.locator('.visually-hidden').filter({ hasText: '上级任务下的步骤' })).toHaveCount(1)
 })
 
-test('I3 includeCompleted keeps a ready goal group above future/closed rows', async ({ page }) => {
+test('I3 manual order keeps a ready goal group ahead of future/closed rows with closed members visible', async ({ page }) => {
   // 包含已完成 (filter-tasks.ts) is what brings closed members into visibleTaskIds.
   await openMockWorkspace(page, closedChildSnapshot(), '/?completed=1')
   const ids = await page.locator('.concise-row[data-task-id]').evaluateAll((rows) =>
     rows.map((row) => row.getAttribute('data-task-id')))
 
+  expect(ids.slice(0, 3)).toEqual(['layout-goal', 'closed-ready-step', 'closed-done-child'])
   expect(ids.indexOf('layout-goal')).toBeLessThan(ids.indexOf('closed-future-leaf'))
   expect(ids.indexOf('layout-goal')).toBeLessThan(ids.indexOf('closed-leaf'))
+  expect(await page.locator('.concise-row[data-task-id="layout-goal"]').getAttribute('data-attention-band')).toBe('ready')
   await expect(page.locator('.concise-row.is-nested[data-parent-task-id="layout-goal"][data-task-id="closed-done-child"]')).toBeVisible()
-  // A group whose members are all closed still ranks closed.
+  // The all-closed group carries the closed band, stays contiguous and last.
+  expect(await page.locator('.concise-row[data-task-id="closed-all-goal"]').getAttribute('data-attention-band')).toBe('closed')
   expect(ids.indexOf('closed-all-goal')).toBeGreaterThan(ids.indexOf('closed-future-leaf'))
   expect(ids.indexOf('closed-all-goal') + 1).toBe(ids.indexOf('closed-all-step'))
 })

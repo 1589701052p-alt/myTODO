@@ -335,7 +335,9 @@ describe('closed lifecycle never asks for a next action', () => {
         <ConciseList snapshot={input} visibleTaskIds={new Set(['open', 'closed'])} />
       </WorkspaceProvider>,
     )
-    expect(rowIds(container)).toEqual(['open', 'closed'])
+    // Manual order: both roots share order 0, so id is the stable tie-break.
+    // Attention no longer repositions root rows; the closed row stays visible.
+    expect(rowIds(container)).toEqual(['closed', 'open'])
     const closedRow = container.querySelector<HTMLElement>('.concise-row[data-task-id="closed"]')!
     expect(closedRow).toHaveTextContent('状态：已结束')
     expect(closedRow).not.toHaveTextContent('需要澄清')
@@ -367,13 +369,25 @@ describe('ConciseList', () => {
     expect(rows[1]?.availability.status).toBe('ready')
   })
 
-  it('sorts intervention to the top without section headings and leaves a missing next action in ready', () => {
+  it('keeps manual root order while attention stays a band badge and chip filter', () => {
     const { container } = render(
       <WorkspaceProvider>
         <ConciseList snapshot={attentionSnapshot()} visibleTaskIds={attentionIds()} />
       </WorkspaceProvider>,
     )
+    // All four roots share order 0: canonical manual order falls back to id.
+    // Attention is expressed as a band badge + the 需要处理 chip, not row order.
     expect(rowIds(container)).toEqual(['intervention', 'missing-next', 'ready-a', 'waiting'])
+    expect(container.querySelector('.concise-row[data-task-id="intervention"]'))
+      .toHaveAttribute('data-attention-band', 'intervention')
+    expect(container.querySelector('.concise-row[data-task-id="ready-a"]'))
+      .toHaveAttribute('data-attention-band', 'ready')
+    expect(container.querySelector('.concise-row[data-task-id="waiting"]'))
+      .toHaveAttribute('data-attention-band', 'waitingBlocked')
+    const chips = screen.getByRole('group', { name: '清单筛选' })
+    fireEvent.click(within(chips).getByRole('button', { name: '需要处理' }))
+    expect(rowIds(container)).toEqual(['intervention'])
+    fireEvent.click(within(chips).getByRole('button', { name: '全部' }))
     expect(container.querySelector('.concise-row[data-task-id="missing-next"] .concise-next-action'))
       .toHaveClass('is-optional')
     expect(screen.queryByRole('heading', { name: /需要干预|需要澄清/ })).not.toBeInTheDocument()
@@ -680,16 +694,16 @@ describe('ConciseList', () => {
     expect(container.querySelectorAll('article:not(.concise-row)')).toHaveLength(0)
   })
 
-  // I2 pins: nesting must not override attention order.
-  it('keeps a waiting-step group in the waiting band instead of the ready parent band', () => {
-    const goalWaiting = makeTask({ id: 'goal-wait', title: '等待步骤的目标', nextAction: '' })
+  // I2 pins migrated from attention-order to manual-order + group contiguity.
+  it('keeps the waiting-step group contiguous in manual root order with its attention band', () => {
+    const goalWaiting = makeTask({ id: 'goal-wait', title: '等待步骤的目标', nextAction: '', order: 1 })
     const waitingStep = makeTask({
       id: 'waiting-step', parentId: 'goal-wait', title: '等待的步骤', order: 0, nextAction: '等待反馈',
       waitingFor: { person: '王检视', since: '2026-11-01', nextFollowUp: null, note: '' },
     })
-    const goalReady = makeTask({ id: 'goal-ready', title: '可推进目标', nextAction: '' })
+    const goalReady = makeTask({ id: 'goal-ready', title: '可推进目标', nextAction: '', order: 0 })
     const readyStep = makeTask({ id: 'ready-step', parentId: 'goal-ready', title: '可推进步骤', order: 0, nextAction: '推进' })
-    const readyLeaf = makeTask({ id: 'ready-leaf', title: '独立可推进', nextAction: '推进' })
+    const readyLeaf = makeTask({ id: 'ready-leaf', title: '独立可推进', nextAction: '推进', order: 2 })
     const input = snapshotOf([goalWaiting, waitingStep, goalReady, readyStep, readyLeaf])
     const { container } = render(
       <WorkspaceProvider>
@@ -700,16 +714,20 @@ describe('ConciseList', () => {
     expect(ids.indexOf('goal-ready')).toBeLessThan(ids.indexOf('goal-wait'))
     expect(ids.indexOf('goal-wait') + 1).toBe(ids.indexOf('waiting-step'))
     expect(container.querySelector('.concise-row[data-task-id="waiting-step"]')).toHaveClass('is-nested')
+    expect(container.querySelector('.concise-row[data-task-id="waiting-step"]'))
+      .toHaveAttribute('data-attention-band', 'waitingBlocked')
+    expect(container.querySelector('.concise-row[data-task-id="goal-ready"]'))
+      .toHaveAttribute('data-attention-band', 'ready')
   })
 
-  it('does not bury a focused step under its non-focused ready goal', () => {
+  it('keeps focus counts and group contiguity in manual order instead of attention reordering', () => {
     window.localStorage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, JSON.stringify({
       version: 1, focusTaskIds: ['focus-step'], savedFilters: [],
     }))
-    const interventionLeaf = makeTask({ id: 'intervention-leaf', title: '受阻独立任务', blockedPeople: ['阻塞者'] })
-    const goal = makeTask({ id: 'focus-goal', title: '聚焦步骤的目标', nextAction: '' })
+    const interventionLeaf = makeTask({ id: 'intervention-leaf', title: '受阻独立任务', order: 1, blockedPeople: ['阻塞者'] })
+    const goal = makeTask({ id: 'focus-goal', title: '聚焦步骤的目标', order: 0, nextAction: '' })
     const focusStep = makeTask({ id: 'focus-step', parentId: 'focus-goal', title: '聚焦步骤', order: 0, nextAction: '推进' })
-    const readyLeaf = makeTask({ id: 'ready-leaf', title: '独立可推进', nextAction: '推进' })
+    const readyLeaf = makeTask({ id: 'ready-leaf', title: '独立可推进', order: 2, nextAction: '推进' })
     const input = snapshotOf([interventionLeaf, goal, focusStep, readyLeaf])
     const { container } = render(
       <WorkspaceProvider>
@@ -717,8 +735,10 @@ describe('ConciseList', () => {
       </WorkspaceProvider>,
     )
     const ids = rowIds(container)
-    expect(ids.indexOf('focus-step')).toBeLessThan(ids.indexOf('intervention-leaf'))
-    expect(ids.indexOf('focus-goal') + 1).toBe(ids.indexOf('focus-step'))
+    expect(ids).toEqual(['focus-goal', 'focus-step', 'intervention-leaf', 'ready-leaf'])
+    expect(container.querySelector('.concise-row[data-task-id="focus-goal"]'))
+      .toHaveAttribute('data-attention-band', 'focus')
+    expect(container.querySelector('.concise-row[data-task-id="focus-step"]')).toHaveClass('is-focused')
     expect(container.querySelector('.focused-count, .concise-focus-count')).toHaveTextContent('当前聚焦 1 项')
   })
 
@@ -745,15 +765,16 @@ describe('ConciseList', () => {
     expect(grandchildRow.textContent).not.toContain('└')
   })
 
-  // I3 pin: 包含已完成 must not let one closed child sink a ready goal group.
-  it('keeps a ready goal with a done child above future/closed rows, and an all-closed group last', () => {
-    const goal = makeTask({ id: 'closed-child-goal', title: '含完成步骤的目标', nextAction: '' })
+  // I3 migrated: 包含已完成 keeps closed members visible and contiguous, while
+  // the manual root order (task.order) decides where each group sits.
+  it('keeps manual root order and group contiguity with done children and an all-closed group last', () => {
+    const goal = makeTask({ id: 'closed-child-goal', title: '含完成步骤的目标', order: 0, nextAction: '' })
     const readyStep = makeTask({ id: 'closed-child-ready', parentId: goal.id, title: '可推进步骤', order: 0, nextAction: '推进' })
     const doneChild = makeTask({ id: 'closed-child-done', parentId: goal.id, title: '已完成步骤', order: 1, lifecycle: 'done' })
-    const futureLeaf = makeTask({ id: 'closed-child-future', title: '未来独立任务', plannedStart: '2999-01-01' })
-    const closedLeaf = makeTask({ id: 'closed-child-closed', title: '已结束独立任务', lifecycle: 'done' })
-    const closedGoal = makeTask({ id: 'all-closed-goal', title: '已结束目标', lifecycle: 'done' })
-    const closedGoalStep = makeTask({ id: 'all-closed-step', parentId: closedGoal.id, title: '已结束目标步骤', lifecycle: 'done' })
+    const futureLeaf = makeTask({ id: 'closed-child-future', title: '未来独立任务', order: 1, plannedStart: '2999-01-01' })
+    const closedLeaf = makeTask({ id: 'closed-child-closed', title: '已结束独立任务', order: 2, lifecycle: 'done' })
+    const closedGoal = makeTask({ id: 'all-closed-goal', title: '已结束目标', order: 3, lifecycle: 'done' })
+    const closedGoalStep = makeTask({ id: 'all-closed-step', parentId: closedGoal.id, title: '已结束目标步骤', order: 0, lifecycle: 'done' })
     const input = snapshotOf([goal, readyStep, doneChild, futureLeaf, closedLeaf, closedGoal, closedGoalStep])
     const { container } = render(
       <WorkspaceProvider>
@@ -763,9 +784,14 @@ describe('ConciseList', () => {
     const ids = rowIds(container)
     expect(ids.indexOf('closed-child-goal')).toBeLessThan(ids.indexOf('closed-child-future'))
     expect(ids.indexOf('closed-child-goal')).toBeLessThan(ids.indexOf('closed-child-closed'))
-    // The done child stays visible and nested (包含已完成), without defining the band.
+    // The done child stays visible and nested (包含已完成) without changing
+    // the group's ready band.
     expect(container.querySelector('.concise-row[data-task-id="closed-child-done"]')).toHaveClass('is-nested')
-    // A group whose members are all closed still ranks closed.
+    expect(container.querySelector('.concise-row[data-task-id="closed-child-goal"]'))
+      .toHaveAttribute('data-attention-band', 'ready')
+    // A group whose members are all closed carries the closed band and stays last.
+    expect(container.querySelector('.concise-row[data-task-id="all-closed-goal"]'))
+      .toHaveAttribute('data-attention-band', 'closed')
     expect(ids.indexOf('all-closed-goal')).toBeGreaterThan(ids.indexOf('closed-child-future'))
     expect(ids.indexOf('all-closed-goal') + 1).toBe(ids.indexOf('all-closed-step'))
   })

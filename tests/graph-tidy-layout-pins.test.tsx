@@ -331,6 +331,31 @@ describe('L4 draggable boxes with persisted whole-subtree offsets (RED on 9c2aa6
     }
   })
 
+  // Fix-wave pin (RED on 4962173): a dedicated transparent hit rect must be the
+  // last-painted, zoom-stable pointer target, and grips must come after nodes.
+  it('puts the grip layer last with a pointer-events:all hit rect and subtle visual', () => {
+    renderGraph(tidySnapshot())
+    const grips = document.querySelector('g.dependency-graph-grips')!
+    expect(grips).toBeTruthy()
+    const transformed = document.querySelector('.dependency-graph-canvas > g[transform]')!
+    const layers = [...transformed.children]
+    expect(layers.indexOf(grips)).toBe(layers.length - 1)
+    expect(layers.findIndex((layer) => layer.querySelector('[data-graph-node]'))).toBeLessThan(layers.indexOf(grips))
+    for (const handle of document.querySelectorAll('[data-graph-grip]')) {
+      const hit = handle.querySelector('rect.dependency-graph-grip-hit')!
+      const visual = handle.querySelector('rect.dependency-graph-grip-visual')!
+      expect(hit, 'dedicated zoom-stable hit rect').toBeTruthy()
+      expect(visual, 'subtle visual chip').toBeTruthy()
+      const hitSize = Number(hit.getAttribute('width'))
+      const visualSize = Number(visual.getAttribute('width'))
+      expect(hitSize).toBeGreaterThan(visualSize)
+      expect(hit.getAttribute('class')).toBe('dependency-graph-grip-hit')
+    }
+    const css = readFileSync('src/web/styles.css', 'utf8')
+    expect(css).toMatch(/\.dependency-graph-grip-hit\s*\{[^}]*pointer-events:\s*all/)
+    expect(css).toMatch(/\.dependency-graph-grip-visual\s*\{[^}]*pointer-events:\s*none/)
+  })
+
   it('nudges a whole subtree with Arrow (16) and Shift+Arrow (48) and persists to localStorage', () => {
     renderGraph(tidySnapshot())
     const before = { parent: nodeBox('step-1'), child: nodeBox('sub-1'), sibling: nodeBox('step-2') }

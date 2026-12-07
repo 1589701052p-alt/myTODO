@@ -733,4 +733,134 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     })
     expect(errors).toEqual([])
   })
+
+  // Fix-wave standing sweep: grips must win hit-testing in their own area, keep
+  // a zoom-stable hit target, and support pointer drag / dblclick / keyboard
+  // through the real app (no explicit fit — new steps must be re-framed).
+  test('drag grips win hit-testing and drive pointer drag, dblclick reset and keyboard nudge', async ({ page, request }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+
+    // Plain create + steps added from the open card (no navigation, mirroring
+    // the controller's real-app sweep): the cluster grows after a single-node
+    // reveal, so the new boxes must be re-framed or their grips are clipped.
+    const goalTitle = '抓握验收目标'
+    await page.getByRole('button', { name: '新建任务', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
+    await expect(dialog).toBeVisible()
+    await dialog.getByLabel('要做什么？').fill(goalTitle)
+    const created = commandResponse(page)
+    await dialog.getByRole('button', { name: '创建并查看' }).click()
+    await created
+    await expect(dialog).toHaveCount(0)
+    let current = await snapshot(request)
+    const goal = taskByTitle(current, goalTitle)
+    await page.locator('.task-card').first().waitFor()
+    await openCardSection(page, 'steps')
+    for (const stepTitle of ['抓握第一步', '抓握第二步']) {
+      const add = page.getByLabel('添加步骤')
+      await add.fill(stepTitle)
+      const saved = commandResponse(page)
+      await add.press('Enter')
+      await saved
+      await expect(page.locator('.card-step-row').filter({ hasText: stepTitle })).toBeVisible()
+    }
+    await page.getByRole('button', { name: '关闭任务检查器' }).click()
+    await expect(page.locator('.task-card')).toHaveCount(0)
+    current = await snapshot(request)
+    const steps = ['抓握第一步', '抓握第二步'].map((title) => taskByTitle(current, title))
+    await expect(page.locator('[data-graph-node]')).toHaveCount(3)
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+
+    const hitReport = await page.evaluate(() => {
+      const svg = document.querySelector('.dependency-graph-canvas')!.getBoundingClientRect()
+      const grips = [...document.querySelectorAll('[data-graph-grip]')].map((grip) => {
+        const b = grip.getBoundingClientRect()
+        const el = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
+        return {
+          id: grip.getAttribute('data-graph-grip')!,
+          width: b.width,
+          height: b.height,
+          topClass: el?.getAttribute('class') ?? null,
+          topGrip: el?.closest('[data-graph-grip]')?.getAttribute('data-graph-grip') ?? null,
+        }
+      })
+      const nodes = [...document.querySelectorAll('[data-graph-node]')].map((node) => {
+        const b = node.getBoundingClientRect()
+        return b.left >= svg.left - 1 && b.right <= svg.right + 1 && b.top >= svg.top - 1 && b.bottom <= svg.bottom + 1
+      })
+      const scale = Number(document.querySelector('.dependency-graph-canvas')!.getAttribute('data-scale'))
+      return { grips, nodesAllInsideViewport: nodes.every(Boolean), scale }
+    })
+    expect(hitReport.nodesAllInsideViewport, 'grown cluster is re-framed into the canvas').toBe(true)
+    expect(hitReport.grips).toHaveLength(3)
+    for (const hit of hitReport.grips) {
+      expect(hit.topGrip, `${hit.id}: elementFromPoint wins`).toBe(hit.id)
+      expect(hit.topClass, `${hit.id}: dedicated hit rect`).toBe('dependency-graph-grip-hit')
+      expect(hit.width).toBeGreaterThanOrEqual(16)
+      expect(hit.height).toBeGreaterThanOrEqual(16)
+    }
+
+    const world = () => page.evaluate(() => {
+      const out: Record<string, { x: number; y: number }> = {}
+      for (const node of document.querySelectorAll('[data-graph-node]')) {
+        const m = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(node.getAttribute('transform') ?? '')
+        out[node.getAttribute('data-graph-node')!] = { x: Number(m?.[1] ?? 0), y: Number(m?.[2] ?? 0) }
+      }
+      return out
+    })
+    const auto = await world()
+    const grip = page.locator(`[data-graph-grip="${goal.id}"]`)
+    const bounds = await grip.boundingBox()
+    expect(bounds).not.toBeNull()
+    const cx = bounds!.x + bounds!.width / 2
+    const cy = bounds!.y + bounds!.height / 2
+    await page.mouse.move(cx, cy)
+    await page.mouse.down()
+    await page.mouse.move(cx + 60, cy + 24, { steps: 8 })
+    await page.mouse.up()
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    const offset = await page.evaluate(() => JSON.parse(localStorage.getItem('local-workbench.graph.pos') ?? 'null') as Record<string, { x: number; y: number }> | null)
+    expect(offset?.[goal.id], 'pointer drag persists the goal offset').toBeTruthy()
+    const dragged = await world()
+    for (const id of [goal.id, ...steps.map((step) => step.id)]) {
+      expect(dragged[id].x - auto[id].x, `${id} subtree x`).toBeCloseTo(offset![goal.id].x, 0)
+      expect(dragged[id].y - auto[id].y, `${id} subtree y`).toBeCloseTo(offset![goal.id].y, 0)
+    }
+    await capture(page, testInfo, 'sweep-grip-drag-1440x900.png')
+
+    await page.reload()
+    await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
+    const reloaded = await world()
+    for (const id of [goal.id, ...steps.map((step) => step.id)]) {
+      expect(reloaded[id].x - auto[id].x, `${id} offset persists`).toBeCloseTo(offset![goal.id].x, 0)
+    }
+
+    // Playwright dblclick is actionability-checked: it fails if anything else
+    // intercepts the grip (the exact regression this sweep pins).
+    await page.locator(`[data-graph-grip="${goal.id}"]`).dblclick()
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    const reset = await world()
+    for (const id of [goal.id, ...steps.map((step) => step.id)]) {
+      expect(reset[id].x).toBeCloseTo(auto[id].x, 0)
+    }
+    expect(await page.evaluate(() => localStorage.getItem('local-workbench.graph.pos'))).toBeNull()
+
+    // Keyboard nudge stays unchanged (16 / Shift 48).
+    const leafGrip = page.locator(`[data-graph-grip="${steps[0].id}"]`)
+    await leafGrip.focus()
+    await page.keyboard.press('ArrowRight')
+    expect((await world())[steps[0].id].x - auto[steps[0].id].x).toBeCloseTo(16, 0)
+    await page.keyboard.press('Shift+ArrowRight')
+    expect((await world())[steps[0].id].x - auto[steps[0].id].x).toBeCloseTo(64, 0)
+
+    await testInfo.attach('grip-hit-order-sweep', {
+      body: JSON.stringify({ taskIds: { goal: goal.id, steps: steps.map((step) => step.id) }, hitReport, offset, pageErrors: errors }, null, 2),
+      contentType: 'application/json',
+    })
+    expect(errors).toEqual([])
+  })
 })

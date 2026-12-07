@@ -55,7 +55,17 @@ const maximumScale = 2.5
 const availabilityLabels = { ready: '可推进', waiting: '等待', blocked: '阻塞', inactive: '已结束' } as const
 const nudgeStep = 16
 const nudgeShiftStep = 48
-const gripSize = 20
+/** Grip sizes are SCREEN pixels: world geometry is inverse-scaled at render. */
+const gripHitScreen = 24
+const gripVisualScreen = 16
+const gripInsetScreen = 3
+/**
+ * Cap the hit rect below half a node's width (220/2 = 110): a grip sits at the
+ * top-right corner and must NEVER reach the box center, or it would intercept
+ * ordinary node clicks at low zoom. With the inset cap the pair stays < 110.
+ */
+const gripMaxWorld = 88
+const gripMaxInsetWorld = 8
 
 function clampScale(value: number): number {
   return Math.min(maximumScale, Math.max(minimumScale, value))
@@ -297,6 +307,32 @@ export function DependencyGraph({
     didInitialFit.current = true
     fitTo({ width: bounds.width, height: bounds.height })
   }, [fitTo])
+
+  /**
+   * A creation reveal focuses ONE task; when steps are then added the cluster
+   * grows and the new boxes (and their drag grips) can sit outside the clipped
+   * viewport, making them pointer-dead. Re-frame on node-set GROWTH only, and
+   * never override a restored session transform (reveal/zoom semantics intact).
+   */
+  const nodeCount = layout.nodes.length
+  const fittedNodeCount = useRef<number | null>(null)
+  useEffect(() => {
+    const previous = fittedNodeCount.current
+    fittedNodeCount.current = nodeCount
+    if (previous === null || nodeCount <= previous || initialScene?.transformSaved) return
+    const bounds = viewportRef.current?.getBoundingClientRect()
+    if (!bounds || bounds.width <= 0 || bounds.height <= 0) return
+    // A reveal that already framed the new hierarchy is left untouched; only
+    // re-frame when grown nodes actually fall outside the clipped canvas.
+    const allVisible = layout.nodes.every((node) => {
+      const left = pan.x + node.x * scale
+      const top = pan.y + node.y * scale
+      const right = pan.x + (node.x + node.width) * scale
+      const bottom = pan.y + (node.y + node.height) * scale
+      return left >= 0 && top >= 0 && right <= bounds.width && bottom <= bounds.height
+    })
+    if (!allVisible) fit()
+  }, [fit, initialScene, layout.nodes, nodeCount, pan.x, pan.y, scale])
 
   const reveal = useCallback((taskId: string) => {
     const selected = nodeById.get(taskId)
@@ -551,6 +587,14 @@ export function DependencyGraph({
     ]
   }, [layout.groups, layout.nodes])
 
+  // Inverse-scale the grip geometry: the hit target is ~24 SCREEN px at any zoom
+  // (capped in world units so extreme zoom-out cannot blanket the canvas).
+  const gripScale = Math.max(minimumScale, scale)
+  const hitWorld = Math.min(gripHitScreen / gripScale, gripMaxWorld)
+  const visualWorld = Math.min(gripVisualScreen / gripScale, hitWorld)
+  const insetWorld = Math.min(gripInsetScreen / gripScale, gripMaxInsetWorld)
+  const gripFont = hitWorld * 0.58
+
   return (
     <section className="dependency-graph" aria-label="任务依赖总览">
       <div className="dependency-graph-toolbar" role="group" aria-label="依赖图工具">
@@ -686,39 +730,43 @@ export function DependencyGraph({
                   <text aria-hidden="true" className="dependency-node-action" x="12" y="66">点击追溯 · Enter 打开详情编辑器</text>
                 </g>
               ))}
+              {/* LAST layer in the SVG: grips always paint above nodes and boxes. */}
               <g className="dependency-graph-grips">
-                {gripTargets.map(({ taskId, title, rect }) => (
-                  <g
-                    key={taskId}
-                    className="dependency-graph-grip"
-                    data-graph-grip={taskId}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`调整图节点位置：${shortTitle(title)}，方向键微调，双击复位`}
-                    onPointerDown={beginDrag(taskId)}
-                    onPointerMove={moveDrag}
-                    onPointerUp={endDrag}
-                    onPointerCancel={endDrag}
-                    onKeyDown={handleGripKeyDown(taskId)}
-                    onDoubleClick={(event) => { event.stopPropagation(); resetOffset(taskId) }}
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    <rect
-                      x={rect.x + rect.width - gripSize - 4}
-                      y={rect.y + 3}
-                      width={gripSize}
-                      height={gripSize}
-                      rx={4 / scale}
-                    />
-                    <text
-                      x={rect.x + rect.width - gripSize / 2 - 4}
-                      y={rect.y + 3 + gripSize * 0.72}
-                      textAnchor="middle"
-                      fontSize={14}
-                      aria-hidden="true"
-                    >⋮</text>
-                  </g>
-                ))}
+                {gripTargets.map(({ taskId, title, rect }) => {
+                  const gx = rect.x + rect.width - hitWorld - insetWorld
+                  const gy = rect.y + insetWorld
+                  const vx = gx + (hitWorld - visualWorld) / 2
+                  const vy = gy + (hitWorld - visualWorld) / 2
+                  return (
+                    <g
+                      key={taskId}
+                      className="dependency-graph-grip"
+                      data-graph-grip={taskId}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`调整图节点位置：${shortTitle(title)}，方向键微调，双击复位`}
+                      onPointerDown={beginDrag(taskId)}
+                      onPointerMove={moveDrag}
+                      onPointerUp={endDrag}
+                      onPointerCancel={endDrag}
+                      onKeyDown={handleGripKeyDown(taskId)}
+                      onDoubleClick={(event) => { event.stopPropagation(); resetOffset(taskId) }}
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      {/* Transparent, pointer-events:all hit target wins elementFromPoint. */}
+                      <rect className="dependency-graph-grip-hit" x={gx} y={gy} width={hitWorld} height={hitWorld} rx={3 / gripScale} />
+                      {/* Subtle visible chip never steals pointer events. */}
+                      <rect className="dependency-graph-grip-visual" x={vx} y={vy} width={visualWorld} height={visualWorld} rx={3 / gripScale} />
+                      <text
+                        x={gx + hitWorld / 2}
+                        y={gy + hitWorld / 2 + gripFont * 0.35}
+                        textAnchor="middle"
+                        fontSize={gripFont}
+                        aria-hidden="true"
+                      >⋮</text>
+                    </g>
+                  )
+                })}
               </g>
             </g>
           </svg>

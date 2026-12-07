@@ -2208,6 +2208,9 @@ details.gantt-critical-summary {
   font-size: 9px;
 }
 
+/* The grip layer is the LAST SVG layer, so its hit targets win hit-testing.
+   A transparent pointer-events:all hit rect stays ~24 screen px at any zoom;
+   the visible chip is smaller/subtle and never intercepts pointer events. */
 .dependency-graph-grip {
   cursor: grab;
   outline: none;
@@ -2217,14 +2220,21 @@ details.gantt-critical-summary {
   cursor: grabbing;
 }
 
-.dependency-graph-grip > rect {
+.dependency-graph-grip-hit {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+}
+
+.dependency-graph-grip-visual {
   fill: #ffffff;
   stroke: #9eacc2;
   stroke-width: 1;
+  pointer-events: none;
 }
 
-.dependency-graph-grip:hover > rect,
-.dependency-graph-grip:focus-visible > rect {
+.dependency-graph-grip:hover > .dependency-graph-grip-visual,
+.dependency-graph-grip:focus-visible > .dependency-graph-grip-visual {
   stroke: #183d78;
   stroke-width: 2;
 }

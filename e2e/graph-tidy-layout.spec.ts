@@ -126,6 +126,25 @@ test.describe('graph tidy layout real-app self-verify', () => {
     expect(auto.nodes[ids.goal].y).toBeLessThan(siblingYs[0])
     expect(rootBox.x + rootBox.width / 2).toBeCloseTo(spanCenter, 1)
 
+    // Fix-wave real-app proof: elementFromPoint at every grip center resolves to
+    // the grip's dedicated hit rect, with a zoom-stable >=16px target.
+    const gripHits = await page.evaluate(() => [...document.querySelectorAll('[data-graph-grip]')].map((grip) => {
+      const b = grip.getBoundingClientRect()
+      const el = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
+      return {
+        id: grip.getAttribute('data-graph-grip')!,
+        width: b.width, height: b.height,
+        topClass: el?.getAttribute('class') ?? null,
+        topGrip: el?.closest('[data-graph-grip]')?.getAttribute('data-graph-grip') ?? null,
+      }
+    }))
+    for (const hit of gripHits) {
+      expect(hit.topGrip, `${hit.id}: elementFromPoint wins`).toBe(hit.id)
+      expect(hit.topClass, `${hit.id}: dedicated hit rect`).toBe('dependency-graph-grip-hit')
+      expect(hit.width).toBeGreaterThanOrEqual(16)
+      expect(hit.height).toBeGreaterThanOrEqual(16)
+    }
+
     // L3 nearest-anchor DOM proof on the real sequence edge.
     const anchors = await page.evaluate(({ edgeId, fromId, toId }) => {
       interface Point { x: number; y: number }
@@ -244,11 +263,23 @@ test.describe('graph tidy layout real-app self-verify', () => {
     const nudged64 = await worldGeometry(page)
     expect(nudged64.nodes[ids.steps[0]].x - auto.nodes[ids.steps[0]].x).toBeCloseTo(64, 0)
 
-    // Double-click a node resets just its own offset.
+    // Double-click a NODE resets just its own offset (original L4 behavior).
     await page.locator(`[data-graph-node="${ids.steps[0]}"]`).dblclick()
     await settle(page)
     const dblReset = await worldGeometry(page)
     expect(dblReset.nodes[ids.steps[0]].x).toBeCloseTo(auto.nodes[ids.steps[0]].x, 0)
+
+    // Fix-wave: double-click the GRIP itself (Playwright actionability-checked)
+    // must also reset, proving grip hit-testing wins in its own area.
+    const step2Grip = page.locator(`[data-graph-grip="${ids.steps[1]}"]`)
+    await step2Grip.focus()
+    await page.keyboard.press('ArrowRight')
+    await settle(page)
+    expect((await worldGeometry(page)).nodes[ids.steps[1]].x - auto.nodes[ids.steps[1]].x).toBeCloseTo(16, 0)
+    await step2Grip.dblclick()
+    await settle(page)
+    expect((await worldGeometry(page)).nodes[ids.steps[1]].x).toBeCloseTo(auto.nodes[ids.steps[1]].x, 0)
+
     await page.getByRole('button', { name: '重置布局', exact: true }).click()
     await settle(page)
     await page.screenshot({ path: resolve(shotDir, 'reset-layout-restored-1440x900.png'), fullPage: true })
@@ -257,7 +288,7 @@ test.describe('graph tidy layout real-app self-verify', () => {
       body: JSON.stringify({
         taskIds: ids, sequenceEdgeId: sequence!.id,
         siblingYs, siblingXs, spanCenter, parentBoxCenterX: rootBox.x + rootBox.width / 2,
-        anchors, deltas, persistedOffset: JSON.parse(dragged.stored ?? 'null'),
+        anchors, gripHits, deltas, persistedOffset: JSON.parse(dragged.stored ?? 'null'),
         reloaded: allIds.map((id) => ({ id, x: reloaded.nodes[id].x, y: reloaded.nodes[id].y })),
         nudged16X: nudged16.nodes[ids.steps[0]].x, nudged64X: nudged64.nodes[ids.steps[0]].x,
         dblResetX: dblReset.nodes[ids.steps[0]].x, pageErrors: errors,

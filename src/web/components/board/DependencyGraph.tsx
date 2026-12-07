@@ -24,6 +24,8 @@ import {
   applyGraphOffsets,
   loadGraphPositions,
   saveGraphPositions,
+  displaceGraphOffsets,
+  withoutGraphPushes,
   type GraphOffset,
   type GraphOffsets,
 } from './dependency-graph-storage'
@@ -356,6 +358,9 @@ export function DependencyGraph({
   const [initialScene] = useState(() => loadDependencyGraphScene())
   const [initialOffsets] = useState<GraphOffsets>(() => loadGraphPositions())
   const [offsets, setOffsets] = useState<GraphOffsets>(initialOffsets)
+  /** Synchronous mirror for pointer/keyboard handlers; updated only by commitOffsets. */
+  const offsetsRef = useRef<GraphOffsets>(initialOffsets)
+  const pushedRef = useRef<GraphOffsets>({})
   const [scale, setScale] = useState(initialScene?.scale ?? 1)
   const scaleRef = useRef(scale)
   scaleRef.current = scale
@@ -494,24 +499,36 @@ export function DependencyGraph({
 
   // Manual offsets are user-owned view state: persisted (try/catch inside the
   // storage module), applied on top of AUTO layout, and never mutate the model.
+  // Pushed offsets share the same flat map (and therefore the same storage).
   useEffect(() => {
     saveGraphPositions(offsets)
   }, [offsets])
 
+  const commitOffsets = useCallback((next: GraphOffsets, pushed: GraphOffsets) => {
+    offsetsRef.current = next
+    pushedRef.current = pushed
+    setOffsets(next)
+  }, [])
+  /** Every interaction recomputes pushes from the user offsets, then persists both. */
+  const changeOffset = useCallback((mutate: (base: GraphOffsets) => GraphOffsets, pinnedIds: string[] = []) => {
+    const base = mutate(withoutGraphPushes(offsetsRef.current, pushedRef.current))
+    const settled = displaceGraphOffsets(model, base, Object.keys(base), pinnedIds)
+    commitOffsets(settled.offsets, settled.pushed)
+  }, [commitOffsets, model])
   const setOffset = useCallback((taskId: string, next: GraphOffset | null) => {
-    setOffsets((current) => {
-      const copy = { ...current }
+    changeOffset((base) => {
+      const copy = { ...base }
       if (next === null) delete copy[taskId]
       else copy[taskId] = next
       return copy
-    })
-  }, [])
+    }, next === null ? [taskId] : [])
+  }, [changeOffset])
   const resetOffset = useCallback((taskId: string) => setOffset(taskId, null), [setOffset])
-  const resetLayout = () => setOffsets({})
+  const resetLayout = () => commitOffsets({}, {})
   const nudge = (taskId: string, dx: number, dy: number) => {
-    setOffsets((current) => {
-      const base = current[taskId] ?? { x: 0, y: 0 }
-      return { ...current, [taskId]: { x: base.x + dx, y: base.y + dy } }
+    changeOffset((base) => {
+      const current = base[taskId] ?? { x: 0, y: 0 }
+      return { ...base, [taskId]: { x: current.x + dx, y: current.y + dy } }
     })
   }
   const arrowStep = (event: KeyboardEvent<SVGGElement>): Point | undefined => {
@@ -580,7 +597,7 @@ export function DependencyGraph({
       taskId,
       pointerId: event.pointerId,
       start: { x: event.clientX, y: event.clientY },
-      origin: offsets[taskId] ?? { x: 0, y: 0 },
+      origin: withoutGraphPushes(offsetsRef.current, pushedRef.current)[taskId] ?? { x: 0, y: 0 },
     }
   }
   const moveDrag = (event: PointerEvent<SVGGElement>) => {
@@ -844,7 +861,7 @@ export function DependencyGraph({
           </select>
         </label>
       </div>
-      <p className="dependency-graph-help">点击节点或父框标题带追溯关系，Enter 打开详情编辑器。画布支持方向键平移、滚轮/触控板或 +/- 缩放、0 适应；关联使用虚线且不表示阻塞，点线表示 AI 建议依赖（不阻塞）。拖动框/节点右上角 ⋮ 微调位置并自动记住（方向键 16px、Shift 48px），双击复位，「重置布局」清空全部微调。</p>
+      <p className="dependency-graph-help">点击节点或父框标题带追溯关系，Enter 打开详情编辑器。画布支持方向键平移、滚轮/触控板或 +/- 缩放、0 适应；关联使用虚线且不表示阻塞，点线表示 AI 建议依赖（不阻塞）。串行依赖横排、并行与无关联任务纵排；拖动框/节点右上角 ⋮ 微调位置并自动记住，非后代任务会被最小位移推开并同样记住（方向键 16px、Shift 48px），双击复位，「重置布局」清空全部微调与推开位移。</p>
       {layout.hiddenRelationTaskCount > 0 && (
         <div className="dependency-graph-hidden" role="status">
           <span>{layout.hiddenRelationTaskCount} 个关联端点被当前筛选隐藏</span>

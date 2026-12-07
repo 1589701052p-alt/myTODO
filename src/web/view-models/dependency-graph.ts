@@ -93,6 +93,8 @@ const NODE_WIDTH = 220
 const NODE_HEIGHT = 76
 /** Content-tight horizontal gaps: the old LAYER_GAP 88 left dead-grid whitespace. */
 const SIBLING_GAP = 36
+/** Parallel rows inside one parent stack with a tighter vertical gap. */
+const ROW_GAP = 24
 const CLUSTER_GAP = 44
 /** Clearance between a title band / leaf bottom and the next depth row. */
 const DEPTH_GAP = 28
@@ -128,6 +130,11 @@ function insetX(kind: DependencyGraphGroup['kind']): number {
 
 function bottomInset(kind: DependencyGraphGroup['kind']): number {
   return kind === 'root' ? ROOT_BOTTOM_INSET : NESTED_BOTTOM_INSET
+}
+
+/** Shared with the offset overlay: manual drags must keep the same box insets. */
+export function graphGroupInsets(kind: DependencyGraphGroup['kind']): { insetX: number; bottomInset: number; depthGap: number } {
+  return { insetX: insetX(kind), bottomInset: bottomInset(kind), depthGap: DEPTH_GAP }
 }
 
 /**
@@ -192,44 +199,233 @@ function subtreeMembers(tree: ClusterTree, rootId: string): string[] {
 }
 
 /**
- * AUTO layout (initial only): peel clusters left→right in `orderClusters` order
- * and give each a tidy-tree horizontal span. A parent's band occupies the top
- * of its box; all children start one DEPTH_GAP below that band. Manual subtree
- * offsets are applied later by the component, never here.
+ * O1 AUTO layout: sequence-linked units form one horizontal row left→right;
+ * parallel units / unrelated root clusters stack into vertical rows at ONE x.
+ * The rule is recursive: each parent measures its children rows first (so the
+ * box shape follows its content), then places its band above the children area.
+ * Manual subtree offsets are overlaid by the component, never here.
  */
-function layoutClusters(clusters: GraphCluster[], trees: Map<string, ClusterTree>): Map<string, { x: number; y: number }> {
-  const positions = new Map<string, { x: number; y: number }>()
-  let cursor = CANVAS_PADDING
-  for (const cluster of clusters) {
-    const tree = trees.get(cluster.root.id)!
-    const kindOf = (id: string): DependencyGraphGroup['kind'] => id === cluster.root.id ? 'root' : 'nested'
-    const place = (id: string, y: number): { left: number; right: number; bottom: number } => {
-      const kids = tree.children.get(id) ?? []
-      if (kids.length === 0) {
-        const left = cursor
-        cursor = left + NODE_WIDTH + SIBLING_GAP
-        positions.set(id, { x: left, y })
-        return { left, right: left + NODE_WIDTH, bottom: y + NODE_HEIGHT }
-      }
-      const kind = kindOf(id)
-      const childY = y + bandHeight(kind) + DEPTH_GAP
-      const spans = kids.map((child) => place(child.id, childY))
-      const left = Math.min(...spans.map((span) => span.left))
-      const right = Math.max(...spans.map((span) => span.right))
-      const parentX = (left + right) / 2 - NODE_WIDTH / 2
-      positions.set(id, { x: parentX, y })
-      // Parent centering is preserved; no parent node rect is rendered. The
-      // parent x is only a centering guard for a degenerate narrow span.
-      return {
-        left: Math.min(left, parentX),
-        right: Math.max(right, parentX + NODE_WIDTH),
-        bottom: Math.max(...spans.map((span) => span.bottom)) + bottomInset(kind),
+interface SequencePair { from: string; to: string }
+interface UnitSize { width: number; height: number }
+interface TreeLayout {
+  positions: Map<string, { x: number; y: number }>
+  sizes: Map<string, UnitSize>
+}
+
+/** Map a scope's raw finish-to-start links onto its immediate child units. */
+function scopePairs(pairs: SequencePair[], unitOf: ReadonlyMap<string, string>): Array<[string, string]> {
+  const seen = new Set<string>()
+  const scoped: Array<[string, string]> = []
+  for (const pair of pairs) {
+    const from = unitOf.get(pair.from)
+    const to = unitOf.get(pair.to)
+    if (!from || !to || from === to) continue
+    const key = `${from}\0${to}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    scoped.push([from, to])
+  }
+  return scoped
+}
+
+/**
+ * Longest-path columns give every sequence successor a higher x; a greedy walk
+ * then lays each linear chain into one row. Branch/merger units and unlinked
+ * units become their own rows but SHARE their column x, so parallel siblings
+ * stack vertically. Cycles fall back to finite column-0 rows instead of
+ * recursing forever, so every unit is placed exactly once.
+ */
+interface SequenceScope {
+  rows: string[][]
+  columns: Map<string, number>
+}
+
+function sequenceScope(
+  units: string[],
+  pairs: Array<[string, string]>,
+  compare: (left: string, right: string) => number,
+): SequenceScope {
+  const unitSet = new Set(units)
+  const successors = new Map<string, string[]>()
+  const indegree = new Map<string, number>(units.map((id) => [id, 0]))
+  for (const [from, to] of pairs) {
+    if (!unitSet.has(from) || !unitSet.has(to)) continue
+    successors.set(from, [...(successors.get(from) ?? []), to])
+    indegree.set(to, (indegree.get(to) ?? 0) + 1)
+  }
+  const columns = new Map<string, number>(units.map((id) => [id, 0]))
+  const remaining = new Map(indegree)
+  const processed = new Set<string>()
+  const ready = units.filter((id) => remaining.get(id) === 0).sort(compare)
+  while (ready.length > 0) {
+    const id = ready.shift()!
+    if (processed.has(id)) continue
+    processed.add(id)
+    const column = columns.get(id) ?? 0
+    for (const successor of (successors.get(id) ?? []).sort(compare)) {
+      if (processed.has(successor)) continue
+      columns.set(successor, Math.max(columns.get(successor) ?? 0, column + 1))
+      const left = (remaining.get(successor) ?? 0) - 1
+      remaining.set(successor, left)
+      if (left === 0) {
+        ready.push(successor)
+        ready.sort(compare)
       }
     }
-    place(cluster.root.id, CANVAS_PADDING)
-    cursor += CLUSTER_GAP
   }
-  return positions
+  const order = (left: string, right: string) =>
+    (columns.get(left) ?? 0) - (columns.get(right) ?? 0) || compare(left, right)
+  const assigned = new Set<string>()
+  const rows: string[][] = []
+  for (const start of [...units].sort(order)) {
+    if (assigned.has(start)) continue
+    const row = [start]
+    assigned.add(start)
+    let current = start
+    while (true) {
+      const next = (successors.get(current) ?? [])
+        .filter((id) => !assigned.has(id) && (columns.get(id) ?? 0) > (columns.get(current) ?? 0))
+        .sort(order)[0]
+      if (!next) break
+      row.push(next)
+      assigned.add(next)
+      current = next
+    }
+    rows.push(row)
+  }
+  return { rows, columns }
+}
+
+/** Shared column widths keep parallel rows on the same x while chains stay tight. */
+interface ScopeGeometry {
+  columnX: (column: number) => number
+  rowHeights: number[]
+  width: number
+  height: number
+}
+
+function scopeGeometry(
+  scope: SequenceScope,
+  sizes: ReadonlyMap<string, UnitSize>,
+  gapX: number,
+  gapY: number,
+): ScopeGeometry {
+  const columnWidths = new Map<number, number>()
+  for (const row of scope.rows) {
+    for (const id of row) {
+      const column = scope.columns.get(id) ?? 0
+      columnWidths.set(column, Math.max(columnWidths.get(column) ?? 0, sizes.get(id)?.width ?? 0))
+    }
+  }
+  const maxColumn = Math.max(0, ...scope.columns.values())
+  const columnXs = new Map<number, number>()
+  let cursor = 0
+  for (let column = 0; column <= maxColumn; column += 1) {
+    columnXs.set(column, cursor)
+    cursor += (columnWidths.get(column) ?? 0) + gapX
+  }
+  const rowHeights = scope.rows.map((row) => Math.max(0, ...row.map((id) => sizes.get(id)?.height ?? 0)))
+  return {
+    columnX: (column) => columnXs.get(column) ?? 0,
+    rowHeights,
+    width: Math.max(0, cursor - gapX),
+    height: rowHeights.reduce((sum, height, index) => sum + height + (index > 0 ? gapY : 0), 0),
+  }
+}
+
+function layoutTrees(
+  clusters: GraphCluster[],
+  trees: Map<string, ClusterTree>,
+  pairs: SequencePair[],
+): TreeLayout {
+  const rootById = new Map(clusters.map((cluster) => [cluster.root.id, cluster.root]))
+  const taskById = new Map(clusters.flatMap((cluster) => cluster.tasks.map((task) => [task.id, task] as const)))
+  const treeByTaskId = new Map<string, ClusterTree>()
+  const kindById = new Map<string, DependencyGraphGroup['kind']>()
+  const unitOfCluster = new Map<string, string>()
+  const unitOfParent = new Map<string, Map<string, string>>()
+  for (const cluster of clusters) {
+    const tree = trees.get(cluster.root.id)!
+    kindById.set(cluster.root.id, 'root')
+    for (const task of cluster.tasks) {
+      treeByTaskId.set(task.id, tree)
+      unitOfCluster.set(task.id, cluster.root.id)
+      if (task.id !== cluster.root.id) kindById.set(task.id, 'nested')
+    }
+    for (const [parentId, kids] of tree.children) {
+      if (kids.length === 0) continue
+      const unitOf = new Map<string, string>()
+      for (const child of kids) {
+        for (const member of subtreeMembers(tree, child.id)) unitOf.set(member, child.id)
+      }
+      unitOfParent.set(parentId, unitOf)
+    }
+  }
+  const compareRoot = (left: string, right: string) =>
+    compareTasks(rootById.get(left)!, rootById.get(right)!) || compareIds(left, right)
+  const compareChild = (left: string, right: string) =>
+    compareTasks(taskById.get(left)!, taskById.get(right)!) || compareIds(left, right)
+  const scopesByParent = new Map<string, SequenceScope>()
+  const scopeOf = (parentId: string): SequenceScope => {
+    const cached = scopesByParent.get(parentId)
+    if (cached) return cached
+    const tree = treeByTaskId.get(parentId)!
+    const units = (tree.children.get(parentId) ?? []).map((child) => child.id)
+    const scope = sequenceScope(units, scopePairs(pairs, unitOfParent.get(parentId)!), compareChild)
+    scopesByParent.set(parentId, scope)
+    return scope
+  }
+  const sizes = new Map<string, UnitSize>()
+  const measure = (id: string): UnitSize => {
+    const cached = sizes.get(id)
+    if (cached) return cached
+    const tree = treeByTaskId.get(id)!
+    const kids = tree.children.get(id) ?? []
+    if (kids.length === 0) {
+      const size = { width: NODE_WIDTH, height: NODE_HEIGHT }
+      sizes.set(id, size)
+      return size
+    }
+    const kind = kindById.get(id) ?? 'nested'
+    const scope = scopeOf(id)
+    for (const row of scope.rows) for (const childId of row) measure(childId)
+    const geometry = scopeGeometry(scope, sizes, SIBLING_GAP, ROW_GAP)
+    const size = {
+      width: geometry.width + 2 * insetX(kind),
+      height: bandHeight(kind) + DEPTH_GAP + geometry.height + bottomInset(kind),
+    }
+    sizes.set(id, size)
+    return size
+  }
+  const positions = new Map<string, { x: number; y: number }>()
+  const place = (id: string, x: number, y: number): void => {
+    positions.set(id, { x, y })
+    const tree = treeByTaskId.get(id)!
+    if ((tree.children.get(id) ?? []).length === 0) return
+    const kind = kindById.get(id) ?? 'nested'
+    const scope = scopeOf(id)
+    const geometry = scopeGeometry(scope, sizes, SIBLING_GAP, ROW_GAP)
+    let rowY = y + bandHeight(kind) + DEPTH_GAP
+    for (const [rowIndex, row] of scope.rows.entries()) {
+      for (const childId of row) {
+        const column = scope.columns.get(childId) ?? 0
+        place(childId, x + insetX(kind) + geometry.columnX(column), rowY)
+      }
+      rowY += geometry.rowHeights[rowIndex] + ROW_GAP
+    }
+  }
+  const topScope = sequenceScope(clusters.map((cluster) => cluster.root.id), scopePairs(pairs, unitOfCluster), compareRoot)
+  for (const row of topScope.rows) for (const rootId of row) measure(rootId)
+  const topGeometry = scopeGeometry(topScope, sizes, CLUSTER_GAP, CLUSTER_GAP)
+  let rowY = CANVAS_PADDING
+  for (const [rowIndex, row] of topScope.rows.entries()) {
+    for (const rootId of row) {
+      const column = topScope.columns.get(rootId) ?? 0
+      place(rootId, CANVAS_PADDING + topGeometry.columnX(column), rowY)
+    }
+    rowY += topGeometry.rowHeights[rowIndex] + CLUSTER_GAP
+  }
+  return { positions, sizes }
 }
 
 /**
@@ -323,44 +519,6 @@ function graphClusters(tasks: Task[]): GraphCluster[] {
   }).sort((left, right) => compareTasks(left.root, right.root) || compareIds(left.root.id, right.root.id))
 }
 
-/** Order lanes by cross-lane finish-to-start edges so every chain still reads left→right. */
-function orderClusters(clusters: GraphCluster[], dependencies: Dependency[]): GraphCluster[] {
-  const laneOf = new Map<string, string>()
-  for (const cluster of clusters) {
-    for (const task of cluster.tasks) laneOf.set(task.id, cluster.root.id)
-  }
-  const successors = new Map<string, Set<string>>()
-  const indegree = new Map(clusters.map((cluster) => [cluster.root.id, 0]))
-  for (const dependency of [...dependencies].sort(compareEdges)) {
-    if (dependency.kind !== 'finish-to-start' || dependency.source !== 'human-report') continue
-    const from = laneOf.get(dependency.predecessorId)
-    const to = laneOf.get(dependency.successorId)
-    if (!from || !to || from === to) continue
-    const targets = successors.get(from) ?? new Set<string>()
-    if (targets.has(to)) continue
-    targets.add(to)
-    successors.set(from, targets)
-    indegree.set(to, (indegree.get(to) ?? 0) + 1)
-  }
-
-  const remaining = new Map(clusters.map((cluster) => [cluster.root.id, cluster]))
-  const ordered: GraphCluster[] = []
-  const byRoot = (left: GraphCluster, right: GraphCluster) =>
-    compareTasks(left.root, right.root) || compareIds(left.root.id, right.root.id)
-  while (remaining.size > 0) {
-    const ready = [...remaining.values()].filter((cluster) => indegree.get(cluster.root.id) === 0).sort(byRoot)
-    if (ready.length === 0) break
-    const next = ready[0]
-    ordered.push(next)
-    remaining.delete(next.root.id)
-    for (const successor of successors.get(next.root.id) ?? []) {
-      indegree.set(successor, (indegree.get(successor) ?? 0) - 1)
-    }
-  }
-  // Legacy cross-lane cycles get the same stable finite fallback as taskLayers.
-  for (const cluster of [...remaining.values()].sort(byRoot)) ordered.push(cluster)
-  return ordered
-}
 
 function taskFacts(snapshot: WorkspaceSnapshot, task: Task): TaskFacts {
   const availability = getAvailability(snapshot, task.id)
@@ -389,20 +547,18 @@ function taskFacts(snapshot: WorkspaceSnapshot, task: Task): TaskFacts {
 }
 
 /**
- * Group boxes are computed bottom-up from descendant shapes ONLY: a nested
- * parent contributes its whole box, a leaf contributes its node rect, and the
- * owning parent contributes just its top title band (never a same-name node).
+ * Parent boxes use the recursive O1 measurement: a chain makes a wide box, a
+ * parallel stack makes a tall one, and the band is its top edge. Group geometry
+ * is produced from the same sizes/positions used for the leaves, so every
+ * member target is inside its ancestors' boxes without a second bottom-up pass.
  */
 function graphGroups(
   clusters: GraphCluster[],
   trees: Map<string, ClusterTree>,
-  nodes: DependencyGraphNode[],
   factsById: ReadonlyMap<string, TaskFacts>,
   bandTaskIds: ReadonlySet<string>,
-  positions: ReadonlyMap<string, { x: number; y: number }>,
+  layout: TreeLayout,
 ): DependencyGraphGroup[] {
-  const leafNodeById = new Map(nodes.map((node) => [node.taskId, node]))
-  const groupRectByTaskId = new Map<string, DependencyGraphRect>()
   const candidates: Array<DependencyGraphGroup & { clusterIndex: number }> = []
   clusters.forEach((cluster, clusterIndex) => {
     const tree = trees.get(cluster.root.id)!
@@ -410,24 +566,8 @@ function graphGroups(
       .filter(([parentId, kids]) => kids.length > 0 && bandTaskIds.has(parentId))
       .sort(([left], [right]) => (tree.depth.get(right) ?? 0) - (tree.depth.get(left) ?? 0)
         || compareIds(left, right))
-    for (const [parentId, kids] of parents) {
-      const childShapes: DependencyGraphRect[] = []
-      for (const child of kids) {
-        const shape = groupRectByTaskId.get(child.id) ?? leafNodeById.get(child.id)
-        if (shape) childShapes.push(shape)
-      }
-      if (childShapes.length === 0) continue
+    for (const [parentId] of parents) {
       const kind: DependencyGraphGroup['kind'] = parentId === cluster.root.id ? 'root' : 'nested'
-      const parentPosition = positions.get(parentId)!
-      const minX = Math.min(...childShapes.map((shape) => shape.x), parentPosition.x)
-      const maxX = Math.max(...childShapes.map((shape) => shape.x + shape.width), parentPosition.x + NODE_WIDTH)
-      const maxY = Math.max(...childShapes.map((shape) => shape.y + shape.height))
-      const x = Math.max(0, minX - insetX(kind))
-      const y = parentPosition.y
-      const width = maxX + insetX(kind) - x
-      const height = maxY + bottomInset(kind) - y
-      const rect = { x, y, width, height }
-      groupRectByTaskId.set(parentId, rect)
       const facts = factsById.get(parentId)!
       candidates.push({
         taskId: parentId,
@@ -435,7 +575,8 @@ function graphGroups(
         taskIds: subtreeMembers(tree, parentId),
         kind,
         depth: tree.depth.get(parentId) ?? 0,
-        ...rect,
+        ...layout.positions.get(parentId)!,
+        ...layout.sizes.get(parentId)!,
         bandHeight: bandHeight(kind),
         stageLabel: facts.stageLabel,
         availability: facts.availability,
@@ -479,10 +620,14 @@ export function buildDependencyGraph(
   for (const tree of trees.values()) {
     for (const [parentId, kids] of tree.children) if (kids.length > 0) bandTaskIds.add(parentId)
   }
-  // AUTO layout is the initial baseline only: cross-lane order still comes from
-  // finish-to-start edges, while sibling order/depth/span come from the tidy tree.
+  // O1 AUTO layout: human-reported finish-to-start links (guided sequences and
+  // manual dependencies alike) chain units horizontally; everything else stacks.
   // Manual subtree offsets are overlaid by the component and never re-run this.
-  const positions = layoutClusters(orderClusters(clusters, visibleDependencies), trees)
+  const sequencePairs: SequencePair[] = visibleDependencies
+    .filter((dependency) => dependency.kind === 'finish-to-start' && dependency.source === 'human-report')
+    .map((dependency) => ({ from: dependency.predecessorId, to: dependency.successorId }))
+  const layout = layoutTrees(clusters, trees, sequencePairs)
+  const positions = layout.positions
   const factsById = new Map(visibleTasks.map((task) => [task.id, taskFacts(snapshot, task)]))
 
   const nodes: DependencyGraphNode[] = visibleTasks
@@ -502,7 +647,7 @@ export function buildDependencyGraph(
       }
     })
     .sort((left, right) => compareIds(left.taskId, right.taskId))
-  const groups = graphGroups(clusters, trees, nodes, factsById, bandTaskIds, positions)
+  const groups = graphGroups(clusters, trees, factsById, bandTaskIds, layout)
   const groupByTaskId = new Map(groups.map((group) => [group.taskId, group]))
   const bandRectByTaskId = new Map(groups.map((group) => [group.taskId, {
     x: group.x, y: group.y, width: group.width, height: group.bandHeight,

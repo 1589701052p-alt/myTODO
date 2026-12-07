@@ -145,6 +145,32 @@ test.describe('parent title band real-app self-verify', () => {
     current = await snapshot(request)
     const grandA = taskByTitle(current, grandFirst)
     const grandB = taskByTitle(current, grandSecond)
+
+    // Existing dependency.add command only: make two real parent→child edges
+    // visible so the nested containment route can be measured and screenshotted.
+    const wantedNestedDependencies = [
+      { predecessorId: goal.id, successorId: first.id },
+      { predecessorId: first.id, successorId: grandA.id },
+    ]
+    const nestedOperations = wantedNestedDependencies
+      .filter(({ predecessorId, successorId }) => !current.dependencies.some((candidate) =>
+        candidate.predecessorId === predecessorId && candidate.successorId === successorId))
+      .map(({ predecessorId, successorId }) => ({
+        type: 'dependency.add', predecessorId, successorId, kind: 'finish-to-start', role: 'manual', source: 'human-report',
+      }))
+    if (nestedOperations.length > 0) {
+      const nestedSaved = await request.post('/api/commands', {
+        data: { expectedRevision: current.revision, reason: '验证父框标题带到子框顶部的嵌套连线', operations: nestedOperations },
+      })
+      expect(nestedSaved.ok(), await nestedSaved.text()).toBe(true)
+      current = await snapshot(request)
+    }
+    const goalToFirstEdge = current.dependencies.find((candidate) =>
+      candidate.predecessorId === goal.id && candidate.successorId === first.id)!
+    const firstToGrandAEdge = current.dependencies.find((candidate) =>
+      candidate.predecessorId === first.id && candidate.successorId === grandA.id)!
+    expect(goalToFirstEdge, 'goal→first nested edge exists').toBeTruthy()
+    expect(firstToGrandAEdge, 'first→grandchild nested edge exists').toBeTruthy()
     const model = buildDependencyGraph(current)
     const parentIds = model.groups.map((group) => group.taskId)
     const leafIds = model.nodes.map((node) => node.taskId)
@@ -168,6 +194,20 @@ test.describe('parent title band real-app self-verify', () => {
         count: [...document.querySelectorAll('.dependency-graph-canvas text')]
           .filter((element) => element.textContent?.trim() === title).length,
       }))
+      const bandTitleLayout = [...document.querySelectorAll('[data-graph-band]')].map((band) => {
+        const title = band.querySelector('.dependency-graph-band-title')!
+        const meta = band.querySelector('.dependency-graph-band-meta')!
+        const titleX = Number(title.getAttribute('data-graph-band-title-x'))
+        const titleWidth = Number(title.getAttribute('data-graph-band-title-width'))
+        const maxWidth = Number(title.getAttribute('data-graph-band-title-max-width'))
+        const metaX = Number(meta.getAttribute('data-graph-band-meta-x'))
+        const metaWidth = Number(meta.getAttribute('data-graph-band-meta-width'))
+        return {
+          tooltip: band.querySelector('title')?.textContent?.trim() ?? '',
+          widthWithinMax: titleWidth <= maxWidth,
+          noMetaOverlap: titleX + titleWidth + 8 <= metaX - metaWidth,
+        }
+      })
       return {
         groupTitles,
         duplicateNodeTitles: nodeTitles.filter((title) => groupTitles.includes(title)),
@@ -178,6 +218,7 @@ test.describe('parent title band real-app self-verify', () => {
         targetCount: document.querySelectorAll('[data-graph-target]').length,
         targetOrders: [...document.querySelectorAll('[data-graph-target]')]
           .map((element) => element.getAttribute('data-graph-target-order')),
+        bandTitleLayout,
       }
     })
     expect(new Set(bandOnly.groupTitles)).toEqual(new Set([goalTitle, firstTitle, secondTitle]))
@@ -188,6 +229,115 @@ test.describe('parent title band real-app self-verify', () => {
     expect(bandOnly.nodeCount).toBe(leafIds.length)
     expect(bandOnly.targetCount).toBe(parentIds.length + leafIds.length)
     expect(bandOnly.targetOrders).toEqual(bandOnly.targetOrders.map((_, index) => String(index)))
+    expect(bandOnly.bandTitleLayout.every((entry) => entry.tooltip.length > 0), 'every band has a full-title tooltip').toBe(true)
+    expect(bandOnly.bandTitleLayout.every((entry) => entry.widthWithinMax && entry.noMetaOverlap), 'band titles do not overlap status labels').toBe(true)
+
+    // Minimap readability: ancestor boxes paint before descendants, are translucent,
+    // edge lines paint above them, and the selected leaf marker remains visible.
+    await page.locator(`[data-graph-target="${grandA.id}"]`).click()
+    await settle(page)
+    const minimapReport = await page.evaluate(({ goalId, firstId, grandAId, secondId }) => {
+      const svg = document.querySelector('.dependency-minimap svg')!
+      const markers = [...svg.querySelectorAll<SVGRectElement>('[data-graph-minimap-target]')]
+      const order = (id: string) => markers.findIndex((marker) => marker.getAttribute('data-graph-minimap-target') === id)
+      const groupMarker = markers.find((marker) => marker.getAttribute('data-graph-minimap-target') === goalId)!
+      const selectedMarker = markers[markers.length - 1]
+      const children = [...svg.children]
+      const groupMarkers = children.filter((child) => child.matches('rect.is-group'))
+      const edgeLines = children.filter((child) => child.matches('line[data-minimap-edge-id]'))
+      return {
+        markerCount: markers.length,
+        ancestorBeforeNestedGroup: order(goalId) < order(firstId),
+        ancestorBeforeDescendantLeaf: order(goalId) < order(grandAId),
+        nestedGroupBeforeLeaf: order(firstId) < order(grandAId),
+        siblingGroupBeforeLeaf: order(secondId) < order(grandAId),
+        selectedLast: selectedMarker?.getAttribute('data-graph-minimap-target') === grandAId,
+        selectedClass: selectedMarker?.classList.contains('is-selected') ?? false,
+        groupFillOpacity: Number(getComputedStyle(groupMarker).fillOpacity),
+        edgesAboveGroups: Math.min(...edgeLines.map((line) => children.indexOf(line)))
+          > Math.max(...groupMarkers.map((marker) => children.indexOf(marker))),
+        markerOrders: markers.map((marker) => Number(marker.getAttribute('data-graph-minimap-order'))),
+      }
+    }, { goalId: goal.id, firstId: first.id, grandAId: grandA.id, secondId: second.id })
+    expect(minimapReport.ancestorBeforeNestedGroup).toBe(true)
+    expect(minimapReport.ancestorBeforeDescendantLeaf).toBe(true)
+    expect(minimapReport.nestedGroupBeforeLeaf).toBe(true)
+    expect(minimapReport.siblingGroupBeforeLeaf).toBe(true)
+    expect(minimapReport.selectedLast).toBe(true)
+    expect(minimapReport.selectedClass).toBe(true)
+    expect(minimapReport.groupFillOpacity).toBeLessThan(1)
+    expect(minimapReport.edgesAboveGroups).toBe(true)
+    expect(minimapReport.markerOrders).toEqual(minimapReport.markerOrders.map((_, index) => index))
+    await settle(page)
+    await page.screenshot({ path: resolve(shotDir, '06-minimap-readable-full-1440x900.png'), fullPage: true })
+    await page.locator('.dependency-minimap').screenshot({ path: resolve(shotDir, '06-minimap-readable.png') })
+
+    // Nested containment edges: parent band bottom → child top, with no exterior corridor.
+    const nestedEdges = await page.evaluate(({ goalId, firstId, secondId, grandAId, edgeIds }) => {
+      interface Rect { x: number; y: number; width: number; height: number }
+      const rectOf = (element: Element): Rect => {
+        const rect = element.querySelector('rect')!
+        const transform = element.getAttribute('transform')?.match(/translate\(([-\d.]+) ([-\d.]+)\)/)
+        return {
+          x: transform ? Number(transform[1]) : Number(rect.getAttribute('x') ?? 0),
+          y: transform ? Number(transform[2]) : Number(rect.getAttribute('y') ?? 0),
+          width: Number(rect.getAttribute('width')),
+          height: Number(rect.getAttribute('height')),
+        }
+      }
+      const bandRect = (id: string): Rect => {
+        const rect = document.querySelector(`[data-graph-band="${id}"] .dependency-graph-band-fill`)!
+        return {
+          x: Number(rect.getAttribute('x') ?? 0), y: Number(rect.getAttribute('y') ?? 0),
+          width: Number(rect.getAttribute('width')), height: Number(rect.getAttribute('height')),
+        }
+      }
+      const targetRect = (id: string) => rectOf(document.querySelector(`[data-graph-target="${id}"]`)!)
+      const groupRect = (id: string) => rectOf(document.querySelector(`.dependency-graph-group[data-group-id="${id}"]`)!)
+      const points = (id: string) => {
+        const d = document.querySelector(`[data-edge-id="${id}"]`)!.getAttribute('d')!
+        const m = d.match(/^M\s+([-\d.]+)\s+([-\d.]+)\s+C\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+)$/)
+        if (!m) throw new Error(`Unexpected nested edge path: ${d}`)
+        return { start: { x: Number(m[1]), y: Number(m[2]) }, end: { x: Number(m[7]), y: Number(m[8]) } }
+      }
+      const secondBox = groupRect(secondId)
+      const measure = (edgeId: string, parentId: string, childId: string) => {
+        const band = bandRect(parentId)
+        const child = targetRect(childId)
+        const { start, end } = points(edgeId)
+        return {
+          path: document.querySelector(`[data-edge-id="${edgeId}"]`)!.getAttribute('d')!,
+          startOnBandBottom: Math.abs(start.y - (band.y + band.height)) < 0.01,
+          endOnChildTop: Math.abs(end.y - child.y) < 0.01,
+          sharedX: Math.abs(start.x - end.x) < 0.01,
+          downward: start.y < end.y,
+          withinChildX: start.x >= child.x && start.x <= child.x + child.width,
+          beforeSiblingSpan: start.x < secondBox.x,
+          markerEnd: document.querySelector(`[data-edge-id="${edgeId}"]`)!.getAttribute('marker-end'),
+        }
+      }
+      return {
+        goalToFirst: measure(edgeIds.goalToFirst, goalId, firstId),
+        firstToGrandA: measure(edgeIds.firstToGrandA, firstId, grandAId),
+      }
+    }, {
+      goalId: goal.id, firstId: first.id, secondId: second.id, grandAId: grandA.id,
+      edgeIds: { goalToFirst: goalToFirstEdge.id, firstToGrandA: firstToGrandAEdge.id },
+    })
+    for (const [name, measurement] of Object.entries(nestedEdges)) {
+      expect(measurement.startOnBandBottom, `${name} starts on parent band bottom`).toBe(true)
+      expect(measurement.endOnChildTop, `${name} ends on child top`).toBe(true)
+      expect(measurement.sharedX, `${name} uses mutual nearest-perimeter x`).toBe(true)
+      expect(measurement.downward, `${name} points downward`).toBe(true)
+      expect(measurement.withinChildX, `${name} stays inside child span`).toBe(true)
+      expect(measurement.beforeSiblingSpan, `${name} does not cross sibling span`).toBe(true)
+      expect(measurement.markerEnd).toMatch(/^url\(#dependency-arrow-/)
+    }
+    await page.goto('/?completed=1')
+    await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
+    await page.getByRole('button', { name: '适应画布', exact: true }).click()
+    await settle(page)
+    await capture(page, '07-nested-containment-edges')
 
     const goalBand = page.locator(`[data-graph-band="${goal.id}"]`)
     const goalBandFill = goalBand.locator('.dependency-graph-band-fill')
@@ -279,6 +429,9 @@ test.describe('parent title band real-app self-verify', () => {
         taskIds: { goal: goal.id, first: first.id, second: second.id, grandA: grandA.id, grandB: grandB.id },
         modelGroups: model.groups,
         bandOnly,
+        minimapReport,
+        nestedEdges,
+        nestedEdgeIds: { goalToFirst: goalToFirstEdge.id, firstToGrandA: firstToGrandAEdge.id },
         auto: { groups: auto.groups, targets: auto.targets },
         offset,
         reloaded: { groups: reloaded.groups, targets: reloaded.targets },

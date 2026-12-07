@@ -87,6 +87,10 @@ function groupBox(id: string): Rect {
   return domRect(document.querySelector(`.dependency-graph-group[data-group-id="${id}"]`)!)
 }
 
+function bandBox(id: string): Rect {
+  return { ...groupBox(id), height: bandHeight(id) }
+}
+
 function groupIds(): string[] {
   return [...document.querySelectorAll('.dependency-graph-group[data-group-id]')]
     .map((element) => element.getAttribute('data-group-id')!)
@@ -292,20 +296,25 @@ describe('L3 nearest-point perimeter anchors (RED on 9c2aa65)', () => {
     expect(document.querySelector('[data-edge-id="first-second"]')!.getAttribute('marker-end')).toMatch(/^url\(#dependency-arrow-/)
   })
 
-  it('routes the nested parent→box edge through the unchanged crossing fallback', () => {
+  it('routes the nested parent→box edge from band bottom to child top', () => {
     renderGraph(boxSnapshot())
-    const from = nodeBox('goal')
+    const parentBox = nodeBox('goal')
+    const from = bandBox('goal')
     const to = groupBox('first')
     const edge = document.querySelector('[data-edge-id="goal-first"]')!
     const path = edge.getAttribute('d')!
     const cubic = cubicOf('goal-first')
-    expect(contains(from, to), 'nested child box lives inside its parent box').toBe(true)
-    expect(path).toBe(crossingFallbackPath(from, to))
+    expect(contains(parentBox, to), 'nested child box lives inside its parent box').toBe(true)
+    expect(path, 'containment uses nearest anchors, not the outer corridor').not.toBe(crossingFallbackPath(parentBox, to))
     expect(onBoundary(from, cubic.start)).toBe(true)
+    expect(cubic.start.y).toBeCloseTo(from.y + from.height, 1)
+    expect(cubic.end.y).toBeCloseTo(to.y, 1)
+    expect(cubic.start.x).toBeCloseTo(cubic.end.x, 1)
     expect(onBoundary(to, cubic.end)).toBe(true)
     const tangent = { x: cubic.end.x - cubic.c2.x, y: cubic.end.y - cubic.c2.y }
     const inward = { x: to.x + to.width / 2 - cubic.end.x, y: to.y + to.height / 2 - cubic.end.y }
     expect(tangent.x * inward.x + tangent.y * inward.y, 'arrowhead tangent into nested box').toBeGreaterThan(0)
+    expect(curveEntersInterior(cubic, from), 'curve does not enter the source band').toBe(false)
     expect(curveEntersInterior(cubic, to), 'curve does not enter the target interior').toBe(false)
     expect(edge.getAttribute('marker-end')).toMatch(/^url\(#dependency-arrow-/)
   })

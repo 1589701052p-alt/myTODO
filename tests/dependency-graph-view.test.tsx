@@ -90,6 +90,16 @@ function leafBox(taskId: string): Rect {
   return domRect(document.querySelector(`[data-graph-node="${taskId}"]`)!)
 }
 
+function bandBox(taskId: string): Rect {
+  const rect = document.querySelector(`[data-graph-band="${taskId}"] .dependency-graph-band-fill`)!
+  return {
+    x: Number(rect.getAttribute('x') ?? 0),
+    y: Number(rect.getAttribute('y') ?? 0),
+    width: Number(rect.getAttribute('width')),
+    height: Number(rect.getAttribute('height')),
+  }
+}
+
 function contains(outer: Rect, inner: Rect): boolean {
   return inner.x >= outer.x && inner.y >= outer.y
     && inner.x + inner.width <= outer.x + outer.width
@@ -623,25 +633,26 @@ describe('box-anchored edge rendering', () => {
     expect(aBox.x + aBox.width).toBeLessThan(bBox.x)
     expect(aBox.y).toBe(bBox.y)
 
-    // Root→child uses the parent box anchor (no same-name root node rect).
+    // Root→child uses the parent title-band bottom (no same-name root node).
+    const goalBand = bandBox('goal')
     const goalToA = cubicOf('goal-a')
-    expect(onBoundary(goalBox, goalToA.start)).toBe(true)
+    expect(onBoundary(goalBand, goalToA.start), 'nested edge starts on parent band bottom').toBe(true)
+    expect(goalToA.start.y).toBeCloseTo(goalBand.y + goalBand.height, 1)
+    expect(goalToA.end.y).toBeCloseTo(aBox.y, 1)
+    expect(goalToA.start.x).toBeCloseTo(goalToA.end.x, 1)
+    expect(goalToA.start.x, 'nested edge stays before sibling span').toBeLessThan(bBox.x)
     expect(contains(goalBox, aBox), 'nested child box is inside its parent box').toBe(true)
     expect(document.querySelector('[data-graph-node="goal"]'), 'root parent has no node rect').toBeNull()
 
     for (const [edgeId, source, target] of [
-      ['goal-a', goalBox, aBox],
+      ['goal-a', goalBand, aBox],
       ['a-b', aBox, bBox],
     ] as const) {
       const cubic = cubicOf(edgeId)
       expect(onBoundary(source, cubic.start), `${edgeId} starts on the source boundary`).toBe(true)
       expect(onBoundary(target, cubic.end), `${edgeId} ends on the target boundary`).toBe(true)
       expect(tangentIntoTarget(cubic, target), `${edgeId} arrowhead tangent points into the target`).toBe(true)
-      // A nested child box is INSIDE its parent box, so that internal edge must
-      // traverse the parent interior. Disjoint sibling boxes still never do.
-      if (!contains(source, target)) {
-        expect(curveEntersInterior(cubic, source), `${edgeId} curve re-enters the source interior`).toBe(false)
-      }
+      expect(curveEntersInterior(cubic, source), `${edgeId} curve re-enters the source interior`).toBe(false)
       expect(document.querySelector(`[data-edge-id="${edgeId}"]`)!.getAttribute('marker-end'))
         .toMatch(/^url\(#dependency-arrow-/)
     }

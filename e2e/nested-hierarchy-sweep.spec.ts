@@ -202,7 +202,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     const bandReport = await page.evaluate(() => {
       const groupTitles = [...document.querySelectorAll('[data-graph-band] .dependency-graph-band-title')]
         .map((element) => element.textContent?.trim() ?? '')
-      const nodeTitles = [...document.querySelectorAll('[data-graph-target] > title')]
+      const nodeTitles = [...document.querySelectorAll('[data-graph-node] > title')]
         .map((element) => element.textContent?.trim() ?? '')
       const parentIds = [...document.querySelectorAll('[data-graph-band]')]
         .map((element) => element.getAttribute('data-graph-band')!)

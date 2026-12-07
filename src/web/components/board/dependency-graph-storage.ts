@@ -134,6 +134,8 @@ export function applyGraphOffsets(model: DependencyGraphModel, offsets: GraphOff
   const groups = model.groups.map((group) => shiftRect(group, shift.get(group.taskId)))
   const edges = model.edges.map((edge) => ({
     ...edge,
+    ...(edge.fromBandRect ? { fromBandRect: shiftRect(edge.fromBandRect, shift.get(edge.fromTaskId)) } : {}),
+    ...(edge.toBandRect ? { toBandRect: shiftRect(edge.toBandRect, shift.get(edge.toTaskId)) } : {}),
     fromRect: shiftRect(edge.fromRect, shift.get(edge.fromTaskId)),
     toRect: shiftRect(edge.toRect, shift.get(edge.toTaskId)),
   }))

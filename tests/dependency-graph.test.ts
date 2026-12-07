@@ -57,6 +57,12 @@ function rectOf(shape: Rect): Rect {
   return { x: shape.x, y: shape.y, width: shape.width, height: shape.height }
 }
 
+/** Parent title-band rect carried on edges for containment routing. */
+function bandRectOf(model: DependencyGraphModel, taskId: string): Rect {
+  const group = groupOf(model, taskId)
+  return { x: group.x, y: group.y, width: group.width, height: group.bandHeight }
+}
+
 function edgeOf(model: DependencyGraphModel, id: string) {
   const edge = model.edges.find((candidate) => candidate.id === id)
   if (!edge) throw new Error(`Missing graph edge: ${id}`)
@@ -145,9 +151,11 @@ describe('dependency graph projection', () => {
     const model = buildDependencyGraph(snapshot([parent, child, before], [dependency('before-parent', 'before', 'parent')]))
 
     // MIGRATED EDGE PIN: `before` is a leaf (node rect) and `parent` owns the
-    // only group box, so the incoming edge must anchor to that box.
+    // only group box, so the incoming edge anchors to that box and carries the
+    // parent band rect used for containment routing.
     expect(model.edges).toEqual([{
       id: 'before-parent', fromTaskId: 'before', toTaskId: 'parent', kind: 'finish-to-start', source: 'human-report',
+      toBandRect: bandRectOf(model, 'parent'),
       fromRect: rectOf(nodeOf(model, 'before')), toRect: rectOf(groupOf(model, 'parent')),
     }])
     expect(model.edges).not.toContainEqual(expect.objectContaining({ toTaskId: 'child' }))

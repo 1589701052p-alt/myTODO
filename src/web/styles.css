@@ -2229,8 +2229,7 @@ details.gantt-critical-summary {
   stroke-width: 3;
 }
 
-.dependency-graph-edge.is-dimmed,
-.dependency-graph-node.is-dimmed {
+.dependency-graph-edge.is-dimmed {
   opacity: 0.18;
 }
 
@@ -2373,12 +2372,31 @@ details.gantt-critical-summary {
   stroke-dasharray: 20 14;
 }
 
-.dependency-minimap svg > rect:not(.dependency-minimap-background, .dependency-minimap-viewport) {
+.dependency-minimap svg > rect[data-graph-minimap-target] {
   fill: #9eb5dc;
+  stroke: #71809b;
+  stroke-width: 1;
+}
+
+.dependency-minimap svg > rect.is-group {
+  fill: #9eb5dc;
+  fill-opacity: 0.22;
+  stroke: #71809b;
+  stroke-width: 2;
 }
 
 .dependency-minimap svg > rect.is-selected {
   fill: #24599a;
+  fill-opacity: 1;
+  stroke: #183d78;
+  stroke-width: 4;
+}
+
+.dependency-minimap svg > rect.is-selected.is-group {
+  fill: #24599a;
+  fill-opacity: 0.35;
+  stroke: #183d78;
+  stroke-width: 4;
 }
 
 .dependency-minimap-viewport {

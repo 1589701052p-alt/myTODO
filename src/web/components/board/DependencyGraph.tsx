@@ -78,6 +78,43 @@ function shortTitle(title: string): string {
   return title.length > 24 ? `${title.slice(0, 23)}…` : title
 }
 
+function compareIds(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+const wideCharacter = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︐-︙︰-﹯＀-｠￠-￦]/
+
+/** Deterministic CJK-aware text measurement; no canvas dependency in jsdom/e2e. */
+function measureBandText(text: string, fontSize: number, _fontWeight = 700): number {
+  return [...text].reduce((width, character) => width + (wideCharacter.test(character) ? fontSize : fontSize * 0.58), 0)
+}
+
+/** Fit one title into the band strip left of the status label and drag grip. */
+function fitBandTitle(title: string, maxWidth: number): { text: string; width: number } {
+  const ellipsis = '…'
+  const fullWidth = measureBandText(title, 12)
+  if (fullWidth <= maxWidth) return { text: title, width: fullWidth }
+  if (maxWidth <= 0) return { text: '', width: 0 }
+  const ellipsisWidth = measureBandText(ellipsis, 12)
+  if (maxWidth <= ellipsisWidth) return { text: ellipsis, width: maxWidth }
+  let fitted = ''
+  let width = 0
+  for (const character of title) {
+    const characterWidth = measureBandText(character, 12)
+    if (width + characterWidth + ellipsisWidth > maxWidth) break
+    fitted += character
+    width += characterWidth
+  }
+  return { text: `${fitted}${ellipsis}`, width: width + ellipsisWidth }
+}
+
+interface MinimapMarker {
+  taskId: string
+  kind: 'group' | 'leaf'
+  depth: number
+  order: number
+}
+
 const corridorGap = 24
 
 function rectRight(rect: DependencyGraphRect): number {
@@ -94,6 +131,21 @@ function rectCenterX(rect: DependencyGraphRect): number {
 
 function rectCenterY(rect: DependencyGraphRect): number {
   return rect.y + rect.height / 2
+}
+
+function rectContains(outer: DependencyGraphRect, inner: DependencyGraphRect): boolean {
+  return inner.x >= outer.x && inner.y >= outer.y
+    && inner.x + inner.width <= outer.x + outer.width
+    && inner.y + inner.height <= outer.y + outer.height
+}
+
+function rectArea(rect: DependencyGraphRect): number {
+  return rect.width * rect.height
+}
+
+/** Minimal geometric containment (strictly larger box), used only for nested edges. */
+function strictlyContains(outer: DependencyGraphRect, inner: DependencyGraphRect): boolean {
+  return rectContains(outer, inner) && rectArea(outer) > rectArea(inner)
 }
 
 /**
@@ -225,15 +277,29 @@ export function nearestAnchors(from: DependencyGraphRect, to: DependencyGraphRec
   return { start, end, normal, gap: Math.abs(dx * normal.x + dy * normal.y) }
 }
 
+function nearestAnchorsPath(from: DependencyGraphRect, to: DependencyGraphRect): string {
+  const { start, end, normal, gap } = nearestAnchors(from, to)
+  // Exactly touching rects have no exterior corridor for a smooth tangent;
+  // keep the 9c2aa65 fallback rather than emitting a zero-length arrow.
+  if (gap <= 0) return crossingFallbackPath(from, to)
+  const offset = Math.min(64, gap * 0.45)
+  const c1 = { x: start.x + normal.x * offset, y: start.y + normal.y * offset }
+  const c2 = { x: end.x - normal.x * offset, y: end.y - normal.y * offset }
+  return `M ${start.x} ${start.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`
+}
+
 /**
- * Smooth cubic between the nearest perimeter points. Both control points are
- * offset along the outward boundary normal (c1 out of the source, c2 still
- * outside the target), so the curve avoids BOTH rect interiors and the end
- * tangent points into the target. Pathological overlaps keep the 9c2aa65 fallback.
+ * Smooth cubic between nearest perimeter points. A contained child box uses the
+ * owning parent's title-band bottom as the source (or target) boundary, so the
+ * edge goes straight to the child top instead of looping through an exterior
+ * corridor and crossing sibling spans. Disjoint overlaps keep the unchanged
+ * 9c2aa65 crossing fallback.
  */
 export function edgePath(edge: DependencyGraphEdge): string {
   const from = edge.fromRect
   const to = edge.toRect
+  if (strictlyContains(from, to) && edge.fromBandRect) return nearestAnchorsPath(edge.fromBandRect, to)
+  if (strictlyContains(to, from) && edge.toBandRect) return nearestAnchorsPath(from, edge.toBandRect)
   const overlapX = Math.min(rectRight(from), rectRight(to)) - Math.max(from.x, to.x)
   const overlapY = Math.min(rectBottom(from), rectBottom(to)) - Math.max(from.y, to.y)
   // Pathological overlaps AND one-axis touching (an overlap on one axis while
@@ -244,14 +310,7 @@ export function edgePath(edge: DependencyGraphEdge): string {
   const overlappingBoth = overlapX > 0 && overlapY > 0
   const touchingWithOverlap = (overlapX === 0 && overlapY > 0) || (overlapX > 0 && overlapY === 0)
   if (overlappingBoth || touchingWithOverlap) return crossingFallbackPath(from, to)
-  const { start, end, normal, gap } = nearestAnchors(from, to)
-  // Exactly touching rects have no exterior corridor for a smooth tangent;
-  // keep the 9c2aa65 fallback rather than emitting a zero-length arrow.
-  if (gap <= 0) return crossingFallbackPath(from, to)
-  const offset = Math.min(64, gap * 0.45)
-  const c1 = { x: start.x + normal.x * offset, y: start.y + normal.y * offset }
-  const c2 = { x: end.x - normal.x * offset, y: end.y - normal.y * offset }
-  return `M ${start.x} ${start.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`
+  return nearestAnchorsPath(from, to)
 }
 
 export interface GraphViewportSize { width: number; height: number }
@@ -689,6 +748,63 @@ export function DependencyGraph({
     ]
   }, [layout.groups, layout.nodes])
 
+  /**
+   * Minimap paint order is containment order, NOT alphabetical ID order: UUID
+   * descendants often sort before their ancestor. Ancestor boxes paint first
+   * and are translucent; edges then paint above them; leaves and the selected
+   * leaf marker paint last so nested content and highlights stay readable.
+   */
+  const { minimapGroupMarkers, minimapLeafMarkers } = useMemo(() => {
+    const grouped = new Set(layout.groups.map((group) => group.taskId))
+    const containmentDepth = (taskId: string) => layout.groups.reduce(
+      (count, group) => count + (group.taskId !== taskId && group.taskIds.includes(taskId) ? 1 : 0),
+      0,
+    )
+    const groupMarkers: MinimapMarker[] = [...layout.groups]
+      .sort((left, right) => containmentDepth(left.taskId) - containmentDepth(right.taskId)
+        || right.width * right.height - left.width * left.height
+        || compareIds(left.taskId, right.taskId))
+      .map((group, index) => ({
+        taskId: group.taskId, kind: 'group', depth: containmentDepth(group.taskId), order: index,
+      }))
+    const selectedLeafId = effectiveSelected && !grouped.has(effectiveSelected) && targetRectById.has(effectiveSelected)
+      ? effectiveSelected
+      : null
+    const leaves = layout.nodes
+      .filter((node) => !grouped.has(node.taskId) && node.taskId !== selectedLeafId)
+      .sort((left, right) => containmentDepth(left.taskId) - containmentDepth(right.taskId)
+        || compareIds(left.taskId, right.taskId))
+    const leafMarkers: MinimapMarker[] = leaves.map((node, index) => ({
+      taskId: node.taskId, kind: 'leaf', depth: containmentDepth(node.taskId), order: groupMarkers.length + index,
+    }))
+    if (selectedLeafId) leafMarkers.push({
+      taskId: selectedLeafId,
+      kind: 'leaf',
+      depth: containmentDepth(selectedLeafId),
+      order: groupMarkers.length + leafMarkers.length,
+    })
+    return { minimapGroupMarkers: groupMarkers, minimapLeafMarkers: leafMarkers }
+  }, [effectiveSelected, layout.groups, layout.nodes, targetRectById])
+
+  const renderMinimapMarker = (marker: MinimapMarker) => {
+    const rect = targetRectById.get(marker.taskId)
+    if (!rect) return null
+    const className = `${marker.kind === 'group' ? 'is-group' : 'is-leaf'}${effectiveSelected === marker.taskId ? ' is-selected' : ''}`
+    return (
+      <rect
+        key={marker.taskId}
+        data-graph-minimap-target={marker.taskId}
+        data-graph-minimap-order={marker.order}
+        data-graph-minimap-depth={marker.depth}
+        className={className}
+        x={rect.x}
+        y={rect.y}
+        width={rect.width}
+        height={rect.height}
+      />
+    )
+  }
+
   // Inverse-scale the grip geometry: the hit target is ~24 SCREEN px at any zoom
   // (capped in world units so extreme zoom-out cannot blanket the canvas).
   const gripScale = Math.max(minimumScale, scale)
@@ -808,9 +924,16 @@ export function DependencyGraph({
                     const radius = group.kind === 'root' ? 12 : 10
                     const textX = group.x + (group.kind === 'root' ? 12 : 10)
                     const textY = group.y + (group.kind === 'root' ? 18 : 16)
-                    const metaX = group.x + group.width - (group.kind === 'root' ? 32 : 28)
-                    const visibleName = `${shortTitle(group.title)}${availabilityLabels[group.availability]}`
-                    const semanticName = `图节点：${group.title} ${group.stageLabel} · ${availabilityLabels[group.availability]} 点击追溯 · Enter 打开详情编辑器`
+                    const metaText = availabilityLabels[group.availability]
+                    const metaWidth = measureBandText(metaText, 10, 600)
+                    const metaX = Math.max(
+                      textX + metaWidth + 8,
+                      group.x + group.width - hitWorld - insetWorld - 6,
+                    )
+                    const titleMaxWidth = Math.max(0, metaX - textX - metaWidth - 8)
+                    const fittedTitle = fitBandTitle(group.title, titleMaxWidth)
+                    const visibleName = `${fittedTitle.text}${metaText}`
+                    const semanticName = `图节点：${group.title} ${group.stageLabel} · ${metaText} 点击追溯 · Enter 打开详情编辑器`
                     return (
                       <g
                         key={taskId}
@@ -821,18 +944,35 @@ export function DependencyGraph({
                         data-graph-band={taskId}
                         role="button"
                         tabIndex={0}
-                        aria-label={`${semanticName} ${visibleName} ${shortTitle(group.title)} ${availabilityLabels[group.availability]}`}
+                        aria-label={`${semanticName} ${visibleName} ${fittedTitle.text} ${metaText}`}
                         aria-pressed={effectiveSelected === taskId}
                         onClick={() => select(taskId)}
                         onDoubleClick={(event) => { event.stopPropagation(); resetOffset(taskId) }}
                         onKeyDown={handleBandKeyDown(taskId)}
                         {...hoverHandlers(taskId)}
                       >
+                        <title>{group.title}</title>
                         {/* Full-box geometry proxy: first rect for DOM geometry, never a node. */}
                         <rect className="dependency-graph-band-box" x={group.x} y={group.y} width={group.width} height={group.height} rx={radius} />
                         <rect className="dependency-graph-band-fill" x={group.x} y={group.y} width={group.width} height={group.bandHeight} rx={radius} />
-                        <text aria-hidden="true" className="dependency-graph-band-title" x={textX} y={textY}>{shortTitle(group.title)}</text>
-                        <text aria-hidden="true" className="dependency-graph-band-meta" x={metaX} y={textY} textAnchor="end">{availabilityLabels[group.availability]}</text>
+                        <text
+                          aria-hidden="true"
+                          className="dependency-graph-band-title"
+                          x={textX}
+                          y={textY}
+                          data-graph-band-title-x={textX}
+                          data-graph-band-title-width={fittedTitle.width}
+                          data-graph-band-title-max-width={titleMaxWidth}
+                        >{fittedTitle.text}</text>
+                        <text
+                          aria-hidden="true"
+                          className="dependency-graph-band-meta"
+                          x={metaX}
+                          y={textY}
+                          textAnchor="end"
+                          data-graph-band-meta-x={metaX}
+                          data-graph-band-meta-width={metaWidth}
+                        >{metaText}</text>
                       </g>
                     )
                   }
@@ -925,17 +1065,14 @@ export function DependencyGraph({
           >
             <svg viewBox={`0 0 ${layout.width} ${layout.height}`} aria-hidden="true">
               <rect className="dependency-minimap-background" x="0" y="0" width={layout.width} height={layout.height} />
+              {minimapGroupMarkers.map(renderMinimapMarker)}
               {layout.edges.map((edge) => {
                 const source = targetRectById.get(edge.fromTaskId)
                 const target = targetRectById.get(edge.toTaskId)
                 if (!source || !target) return null
                 return <line key={edge.id} data-minimap-edge-id={edge.id} className={edge.kind === 'related' ? 'is-related' : undefined} x1={source.x + source.width / 2} y1={source.y + source.height / 2} x2={target.x + target.width / 2} y2={target.y + target.height / 2} />
               })}
-              {layout.taskIds.map((taskId) => {
-                const rect = targetRectById.get(taskId)
-                if (!rect) return null
-                return <rect key={taskId} data-graph-minimap-target={taskId} className={effectiveSelected === taskId ? 'is-selected' : undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} />
-              })}
+              {minimapLeafMarkers.map(renderMinimapMarker)}
               <rect className="dependency-minimap-viewport" x={-pan.x / scale} y={-pan.y / scale} width={viewportSize.width / scale} height={viewportSize.height / scale} />
             </svg>
           </button>

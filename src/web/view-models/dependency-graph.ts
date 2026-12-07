@@ -37,6 +37,9 @@ export interface DependencyGraphEdge {
   toTaskId: string
   kind: 'finish-to-start' | 'related'
   source: Dependency['source']
+  /** Optional title-band rects for containment routing; boxes remain the anchors. */
+  fromBandRect?: DependencyGraphRect
+  toBandRect?: DependencyGraphRect
   /** Whole-step box for a band-represented parent, else its leaf node rect. */
   fromRect: DependencyGraphRect
   toRect: DependencyGraphRect
@@ -501,6 +504,9 @@ export function buildDependencyGraph(
     .sort((left, right) => compareIds(left.taskId, right.taskId))
   const groups = graphGroups(clusters, trees, nodes, factsById, bandTaskIds, positions)
   const groupByTaskId = new Map(groups.map((group) => [group.taskId, group]))
+  const bandRectByTaskId = new Map(groups.map((group) => [group.taskId, {
+    x: group.x, y: group.y, width: group.width, height: group.bandHeight,
+  }]))
   /** Every visible task has exactly one target rect: leaf node or whole group box. */
   const targetById = new Map<string, DependencyGraphRect>([
     ...nodes.map((node) => [node.taskId, { x: node.x, y: node.y, width: node.width, height: node.height }] as const),
@@ -511,15 +517,25 @@ export function buildDependencyGraph(
     const rect = groupByTaskId.get(endpointId) ?? targetById.get(endpointId)!
     return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
   }
-  const edges = visibleDependencies.map((dependency) => ({
-    id: dependency.id,
-    fromTaskId: dependency.predecessorId,
-    toTaskId: dependency.successorId,
-    kind: dependency.kind,
-    source: dependency.source,
-    fromRect: anchorRect(dependency.predecessorId),
-    toRect: anchorRect(dependency.successorId),
-  }))
+  const bandRect = (endpointId: string): DependencyGraphRect | undefined => {
+    const rect = bandRectByTaskId.get(endpointId)
+    return rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : undefined
+  }
+  const edges = visibleDependencies.map((dependency) => {
+    const fromBandRect = bandRect(dependency.predecessorId)
+    const toBandRect = bandRect(dependency.successorId)
+    return {
+      id: dependency.id,
+      fromTaskId: dependency.predecessorId,
+      toTaskId: dependency.successorId,
+      kind: dependency.kind,
+      source: dependency.source,
+      ...(fromBandRect ? { fromBandRect } : {}),
+      ...(toBandRect ? { toBandRect } : {}),
+      fromRect: anchorRect(dependency.predecessorId),
+      toRect: anchorRect(dependency.successorId),
+    }
+  })
   const nodeRight = Math.max(0, ...nodes.map((node) => node.x + node.width))
   const nodeBottom = Math.max(0, ...nodes.map((node) => node.y + node.height))
   const groupRight = Math.max(0, ...groups.map((group) => group.x + group.width))

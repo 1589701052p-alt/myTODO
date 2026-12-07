@@ -15,6 +15,7 @@ import {
   type DependencyGraphEdge,
   type DependencyGraphModel,
   type DependencyGraphNode,
+  type DependencyGraphRect,
 } from '../../view-models/dependency-graph'
 import { loadDependencyGraphScene, saveDependencyGraphScene } from './dependency-graph-storage'
 
@@ -53,28 +54,81 @@ function shortTitle(title: string): string {
   return title.length > 24 ? `${title.slice(0, 23)}…` : title
 }
 
-/** Pure projection from the edge's anchor rects to facing boundary midpoints. */
+const corridorGap = 24
+
+function rectRight(rect: DependencyGraphRect): number {
+  return rect.x + rect.width
+}
+
+function rectBottom(rect: DependencyGraphRect): number {
+  return rect.y + rect.height
+}
+
+function rectCenterX(rect: DependencyGraphRect): number {
+  return rect.x + rect.width / 2
+}
+
+function rectCenterY(rect: DependencyGraphRect): number {
+  return rect.y + rect.height / 2
+}
+
+/**
+ * Pure projection from the edge's anchor rects to facing boundary midpoints.
+ * A back-stretched group box can make the facing boundaries CROSS (e.g. the
+ * target's left edge sits left of the source's right edge). Center comparison
+ * alone would then send the curve back through the source and leave the
+ * arrowhead pointing away from the target. Try the other axis first; when both
+ * axes cross, keep both control points outside BOTH rects and enter the target
+ * from its outer boundary so the tangent points into the target.
+ */
 function edgePath(edge: DependencyGraphEdge): string {
   const from = edge.fromRect
   const to = edge.toRect
-  const fromCenterX = from.x + from.width / 2
-  const toCenterX = to.x + to.width / 2
-  if (Math.abs(fromCenterX - toCenterX) > 1) {
-    const forward = toCenterX > fromCenterX
-    const startX = from.x + (forward ? from.width : 0)
-    const endX = to.x + (forward ? 0 : to.width)
-    const startY = from.y + from.height / 2
-    const endY = to.y + to.height / 2
+  const fromX = rectCenterX(from)
+  const toX = rectCenterX(to)
+  const fromY = rectCenterY(from)
+  const toY = rectCenterY(to)
+  const forwardX = toX > fromX
+  const forwardY = toY > fromY
+
+  const startX = forwardX ? rectRight(from) : from.x
+  const endX = forwardX ? to.x : rectRight(to)
+  const horizontalCrossing = forwardX ? startX > endX : startX < endX
+  if (Math.abs(fromX - toX) > 1 && !horizontalCrossing) {
     const middleX = (startX + endX) / 2
-    return `M ${startX} ${startY} C ${middleX} ${startY}, ${middleX} ${endY}, ${endX} ${endY}`
+    return `M ${startX} ${fromY} C ${middleX} ${fromY}, ${middleX} ${toY}, ${endX} ${toY}`
   }
-  const fromCenterY = from.y + from.height / 2
-  const toCenterY = to.y + to.height / 2
-  const forward = toCenterY > fromCenterY
-  const startY = from.y + (forward ? from.height : 0)
-  const endY = to.y + (forward ? 0 : to.height)
-  const middleY = (startY + endY) / 2
-  return `M ${fromCenterX} ${startY} C ${fromCenterX} ${middleY}, ${toCenterX} ${middleY}, ${toCenterX} ${endY}`
+
+  const startY = forwardY ? rectBottom(from) : from.y
+  const endY = forwardY ? to.y : rectBottom(to)
+  const verticalCrossing = forwardY ? startY > endY : startY < endY
+  if (!verticalCrossing) {
+    const middleY = (startY + endY) / 2
+    return `M ${fromX} ${startY} C ${fromX} ${middleY}, ${toX} ${middleY}, ${toX} ${endY}`
+  }
+
+  // Every control coordinate below stays on the far side of the source's outer
+  // boundary, so the cubic cannot re-enter the source interior. The end sits on
+  // the target's outer boundary with a tangent aimed into the target box.
+  if (forwardX && rectRight(to) >= rectRight(from)) {
+    const corridorX = Math.max(rectRight(from), rectRight(to)) + corridorGap
+    return `M ${rectRight(from)} ${fromY} C ${corridorX} ${fromY}, ${corridorX} ${toY}, ${rectRight(to)} ${toY}`
+  }
+  if (!forwardX && to.x <= from.x) {
+    const corridorX = Math.min(from.x, to.x) - corridorGap
+    return `M ${from.x} ${fromY} C ${corridorX} ${fromY}, ${corridorX} ${toY}, ${to.x} ${toY}`
+  }
+  if (forwardY && rectBottom(to) >= rectBottom(from)) {
+    const corridorY = Math.max(rectBottom(from), rectBottom(to)) + corridorGap
+    return `M ${fromX} ${rectBottom(from)} C ${fromX} ${corridorY}, ${toX} ${corridorY}, ${toX} ${rectBottom(to)}`
+  }
+  if (!forwardY && to.y <= from.y) {
+    const corridorY = Math.min(from.y, to.y) - corridorGap
+    return `M ${fromX} ${from.y} C ${fromX} ${corridorY}, ${toX} ${corridorY}, ${toX} ${to.y}`
+  }
+  // Degenerate full containment: still keep the controls outside both rects.
+  const corridorX = Math.max(rectRight(from), rectRight(to)) + corridorGap
+  return `M ${rectRight(from)} ${fromY} C ${corridorX} ${fromY}, ${corridorX} ${toY}, ${rectRight(to)} ${toY}`
 }
 
 export function DependencyGraph({

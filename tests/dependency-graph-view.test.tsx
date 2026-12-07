@@ -105,6 +105,51 @@ function onBoundary(rect: Rect, point: Point, tolerance = 0.51): boolean {
     || Math.abs(point.y - rect.y - rect.height) <= tolerance
 }
 
+interface Cubic { start: Point; c1: Point; c2: Point; end: Point }
+
+function cubicOf(edgeId: string): Cubic {
+  const path = document.querySelector(`[data-edge-id="${edgeId}"]`)!.getAttribute('d')!
+  const match = path.match(/^M\s+([-\d.]+)\s+([-\d.]+)\s+C\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+)$/)
+  if (!match) throw new Error(`Unexpected edge path for ${edgeId}: ${path}`)
+  return {
+    start: { x: Number(match[1]), y: Number(match[2]) },
+    c1: { x: Number(match[3]), y: Number(match[4]) },
+    c2: { x: Number(match[5]), y: Number(match[6]) },
+    end: { x: Number(match[7]), y: Number(match[8]) },
+  }
+}
+
+function bezierPoint(cubic: Cubic, t: number): Point {
+  const u = 1 - t
+  const a = u * u * u
+  const b = 3 * u * u * t
+  const c = 3 * u * t * t
+  const d = t * t * t
+  return {
+    x: a * cubic.start.x + b * cubic.c1.x + c * cubic.c2.x + d * cubic.end.x,
+    y: a * cubic.start.y + b * cubic.c1.y + c * cubic.c2.y + d * cubic.end.y,
+  }
+}
+
+/** The arrowhead follows the end tangent; that tangent must point into the target box. */
+function tangentIntoTarget(cubic: Cubic, target: Rect): boolean {
+  const tangent = { x: cubic.end.x - cubic.c2.x, y: cubic.end.y - cubic.c2.y }
+  const inward = {
+    x: target.x + target.width / 2 - cubic.end.x,
+    y: target.y + target.height / 2 - cubic.end.y,
+  }
+  return tangent.x * inward.x + tangent.y * inward.y > 0
+}
+
+function curveEntersInterior(cubic: Cubic, rect: Rect): boolean {
+  for (let step = 1; step < 40; step += 1) {
+    const point = bezierPoint(cubic, step / 40)
+    if (point.x > rect.x + 0.5 && point.x < rect.x + rect.width - 0.5
+      && point.y > rect.y + 0.5 && point.y < rect.y + rect.height - 0.5) return true
+  }
+  return false
+}
+
 beforeEach(() => {
   window.sessionStorage.clear()
   window.localStorage.clear()
@@ -524,5 +569,48 @@ describe('box-anchored edge rendering', () => {
     expect(onBoundary(boxOf('first'), start)).toBe(true)
     expect(onBoundary(nodeBox('first'), start)).toBe(false)
     expect(onBoundary(nodeBox('second'), end)).toBe(true)
+  })
+
+  // I1: an unwired sub-step stays in layer 0, so both parent boxes back-stretch
+  // into column 0 and overlap in x. Center-based facing sides then cross: the
+  // curve used to turn back through the source and the arrowhead pointed away.
+  it('routes overlapping back-stretched boxes forward without re-entering the source', () => {
+    const goal = makeTask({ id: 'goal', title: '验收示例目标', order: 0 })
+    const a = makeTask({ id: 'a', parentId: 'goal', title: '准备组 A', order: 1 })
+    const grandA = makeTask({ id: 'grand-a', parentId: 'a', title: '准备子步骤', order: 2 })
+    const b = makeTask({ id: 'b', parentId: 'goal', title: '执行组 B', order: 3 })
+    const grandB = makeTask({ id: 'grand-b', parentId: 'b', title: '执行子步骤', order: 4 })
+    renderWorkspace({
+      snapshot: {
+        revision: 1, tasks: [goal, a, grandA, b, grandB],
+        dependencies: [relation('goal-a', 'goal', 'a'), relation('a-b', 'a', 'b')], progressEntries: [],
+      },
+    })
+
+    const goalNode = nodeBox('goal')
+    const aBox = boxOf('a')
+    const bBox = boxOf('b')
+    // Both boxes stretch back to column 0 because their sub-steps are unwired.
+    expect(aBox.x).toBeLessThanOrEqual(nodeBox('a').x)
+    expect(bBox.x).toBeLessThanOrEqual(nodeBox('b').x)
+    expect(bBox.width).toBeGreaterThan(aBox.width)
+
+    // Root→child keeps the node anchor (the child node lies inside the root box).
+    const goalToA = cubicOf('goal-a')
+    expect(onBoundary(goalNode, goalToA.start)).toBe(true)
+    expect(onBoundary(boxOf('goal'), goalToA.start)).toBe(false)
+
+    for (const [edgeId, source, target] of [
+      ['goal-a', goalNode, aBox],
+      ['a-b', aBox, bBox],
+    ] as const) {
+      const cubic = cubicOf(edgeId)
+      expect(onBoundary(source, cubic.start), `${edgeId} starts on the source boundary`).toBe(true)
+      expect(onBoundary(target, cubic.end), `${edgeId} ends on the target boundary`).toBe(true)
+      expect(tangentIntoTarget(cubic, target), `${edgeId} arrowhead tangent points into the target`).toBe(true)
+      expect(curveEntersInterior(cubic, source), `${edgeId} curve re-enters the source interior`).toBe(false)
+      expect(document.querySelector(`[data-edge-id="${edgeId}"]`)!.getAttribute('marker-end'))
+        .toMatch(/^url\(#dependency-arrow-/)
+    }
   })
 })

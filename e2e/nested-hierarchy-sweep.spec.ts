@@ -441,4 +441,155 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     })
     expect(errors).toEqual([])
   })
+
+  // I1 real-app self-verify: no alignment dependency, so both unwired sub-steps
+  // stay in layer 0 and the sibling box back-stretches into the source column.
+  test('unaligned back-stretched sub-boxes keep a forward arrow on real DOM rects', async ({ page, request }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+
+    const goalTitle = '未对齐框锚点目标'
+    const aTitle = '准备组'
+    const bTitle = '执行组'
+    const grandATitle = '准备子步骤'
+    const grandBTitle = '执行子步骤'
+    await createGoalWithChildren(page, goalTitle, [aTitle, bTitle])
+    let current = await snapshot(request)
+    const goal = taskByTitle(current, goalTitle)
+    const a = taskByTitle(current, aTitle)
+    const b = taskByTitle(current, bTitle)
+    const sequence = current.dependencies.find((candidate) =>
+      candidate.predecessorId === a.id && candidate.successorId === b.id)
+    expect(sequence, 'guided 按顺序执行 must create the real A→B dependency').toBeTruthy()
+
+    await addStep(page, a.id, aTitle, grandATitle)
+    await addStep(page, b.id, bTitle, grandBTitle)
+    current = await snapshot(request)
+    const grandA = taskByTitle(current, grandATitle)
+    const grandB = taskByTitle(current, grandBTitle)
+    // Deliberately NO dependency.add here: the sub-steps remain unwired.
+    expect(current.dependencies).toHaveLength(1)
+    const model = buildDependencyGraph(current)
+    const aBox = groupById(model, a.id)
+    const bBox = groupById(model, b.id)
+    expect(aBox.taskIds).toEqual([a.id, grandA.id])
+    expect(bBox.taskIds).toEqual([b.id, grandB.id])
+
+    await page.goto('/?completed=1')
+    await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
+    await expect(page.locator('[data-graph-node]')).toHaveCount(5)
+    await page.getByRole('button', { name: '适应画布', exact: true }).click()
+    await page.getByRole('button', { name: '重置视图', exact: true }).click()
+    await page.evaluate(() => new Promise<void>((done) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => done()))
+    }))
+    const shotDir = resolve('.superpowers/sdd/2026-12-07-box-anchored-edges')
+    await page.screenshot({ path: resolve(shotDir, 'box-anchor-unaligned-1440x900.png'), fullPage: true })
+    await page.locator('.dependency-graph-viewport').screenshot({ path: resolve(shotDir, 'box-anchor-unaligned-graph.png') })
+    // A fit-scale capture frames the whole outer corridor above the minimap so
+    // the arrowhead entering the target box is visible, not just measurable.
+    await page.getByRole('button', { name: '适应画布', exact: true }).click()
+    await page.evaluate(() => new Promise<void>((done) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => done()))
+    }))
+    await page.screenshot({ path: resolve(shotDir, 'box-anchor-unaligned-fit-1440x900.png'), fullPage: true })
+    await page.locator('.dependency-graph-viewport').screenshot({ path: resolve(shotDir, 'box-anchor-unaligned-fit-graph.png') })
+
+    const geometry = await page.evaluate(({ ids }) => {
+      interface Rect { x: number; y: number; width: number; height: number }
+      interface Point { x: number; y: number }
+      const rectOf = (element: Element): Rect => {
+        const rect = element.querySelector('rect')!
+        const transform = element.getAttribute('transform')?.match(/translate\(([-\d.]+) ([-\d.]+)\)/)
+        return {
+          x: transform ? Number(transform[1]) : Number(rect.getAttribute('x') ?? 0),
+          y: transform ? Number(transform[2]) : Number(rect.getAttribute('y') ?? 0),
+          width: Number(rect.getAttribute('width')),
+          height: Number(rect.getAttribute('height')),
+        }
+      }
+      const groupRect = (id: string) => rectOf(document.querySelector(`.dependency-graph-group[data-group-id="${id}"]`)!)
+      const nodeRect = (id: string) => rectOf(document.querySelector(`[data-graph-node="${id}"]`)!)
+      const path = document.querySelector(`[data-edge-id="${ids.sequenceEdge}"]`)!.getAttribute('d')!
+      const match = path.match(/^M\s+([-\d.]+)\s+([-\d.]+)\s+C\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+)$/)
+      if (!match) throw new Error(`Unexpected edge path: ${path}`)
+      const cubic = {
+        start: { x: Number(match[1]), y: Number(match[2]) } as Point,
+        c1: { x: Number(match[3]), y: Number(match[4]) } as Point,
+        c2: { x: Number(match[5]), y: Number(match[6]) } as Point,
+        end: { x: Number(match[7]), y: Number(match[8]) } as Point,
+      }
+      const pointAt = (t: number): Point => {
+        const u = 1 - t
+        const a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+        return {
+          x: a * cubic.start.x + b * cubic.c1.x + c * cubic.c2.x + d * cubic.end.x,
+          y: a * cubic.start.y + b * cubic.c1.y + c * cubic.c2.y + d * cubic.end.y,
+        }
+      }
+      const onBoundary = (rect: Rect, point: Point, tolerance = 0.51) => {
+        const withinX = point.x >= rect.x - tolerance && point.x <= rect.x + rect.width + tolerance
+        const withinY = point.y >= rect.y - tolerance && point.y <= rect.y + rect.height + tolerance
+        return withinX && withinY && (
+          Math.abs(point.x - rect.x) <= tolerance
+          || Math.abs(point.x - rect.x - rect.width) <= tolerance
+          || Math.abs(point.y - rect.y) <= tolerance
+          || Math.abs(point.y - rect.y - rect.height) <= tolerance
+        )
+      }
+      const aBox = groupRect(ids.a)
+      const bBox = groupRect(ids.b)
+      const grandBNode = nodeRect(ids.grandB)
+      const tangent = { x: cubic.end.x - cubic.c2.x, y: cubic.end.y - cubic.c2.y }
+      const inward = {
+        x: bBox.x + bBox.width / 2 - cubic.end.x,
+        y: bBox.y + bBox.height / 2 - cubic.end.y,
+      }
+      let interiorHits = 0
+      for (let step = 1; step < 40; step += 1) {
+        const point = pointAt(step / 40)
+        if (point.x > aBox.x + 0.5 && point.x < aBox.x + aBox.width - 0.5
+          && point.y > aBox.y + 0.5 && point.y < aBox.y + aBox.height - 0.5) interiorHits += 1
+      }
+      return {
+        path, cubic,
+        aBox, bBox, grandBNode,
+        startOnABox: onBoundary(aBox, cubic.start),
+        endOnBBox: onBoundary(bBox, cubic.end),
+        tangentIntoB: tangent.x * inward.x + tangent.y * inward.y > 0,
+        interiorHits,
+        bBoxBackStretched: bBox.x <= grandBNode.x,
+        bBoxWiderThanA: bBox.width > aBox.width,
+        markerEnd: document.querySelector(`[data-edge-id="${ids.sequenceEdge}"]`)!.getAttribute('marker-end'),
+        domGroupIds: [...document.querySelectorAll('.dependency-graph-group[data-group-id]')]
+          .map((group) => group.getAttribute('data-group-id')!),
+      }
+    }, {
+      ids: { a: a.id, b: b.id, grandB: grandB.id, sequenceEdge: sequence!.id },
+    })
+
+    expect(geometry.domGroupIds).toEqual(model.groups.map((group) => group.taskId))
+    expect(geometry.bBoxBackStretched, 'sibling box must back-stretch into column 0').toBe(true)
+    expect(geometry.bBoxWiderThanA).toBe(true)
+    expect(geometry.startOnABox, `start must be on the source sub-box: ${geometry.path}`).toBe(true)
+    expect(geometry.endOnBBox, `end must be on the target sub-box: ${geometry.path}`).toBe(true)
+    expect(geometry.tangentIntoB, `arrowhead must point into the target: ${geometry.path}`).toBe(true)
+    expect(geometry.interiorHits, `curve must not re-enter the source interior: ${geometry.path}`).toBe(0)
+    expect(geometry.markerEnd).toMatch(/^url\(#dependency-arrow-/)
+    expect(model.edges.find((edge) => edge.id === sequence!.id)).toMatchObject({
+      fromRect: geometry.aBox, toRect: geometry.bBox,
+    })
+    await capture(page, testInfo, 'box-anchor-unaligned-1440x900.png')
+    await testInfo.attach('box-anchor-unaligned-dom', {
+      body: JSON.stringify({
+        taskIds: { goal: goal.id, a: a.id, grandA: grandA.id, b: b.id, grandB: grandB.id },
+        sequenceEdgeId: sequence!.id, groups: model.groups, geometry,
+      }, null, 2),
+      contentType: 'application/json',
+    })
+    expect(errors).toEqual([])
+  })
 })

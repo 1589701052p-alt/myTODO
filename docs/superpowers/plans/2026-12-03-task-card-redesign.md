@@ -54,11 +54,11 @@
 **Interfaces:**
 - Produces: `deriveNextAction(snapshot, task): { label: string; auto: boolean; stepId: string | null }`——有子步骤→按序第一个 `lifecycle!=='done'` 子任务标题（auto=true, stepId=该子 id）；叶子→`task.nextAction.trim()`（auto=false, stepId=null；空→label=''）。
 - Produces: `ExecutionRowData` 去掉 `needsClarification`，增 `missingNextAction: boolean`（仅叶子且 nextAction 空）、`nextActionLabel: string`、`nextIsAuto: boolean`；`statusLabel` 仅 4 状态（ready→可推进/waiting→等待中/blocked→阻塞/inactive→已结束），未来作日期提示不进 statusLabel。
-- Consumes: `getAvailability`、`isClosedLifecycle`、现有 `classifyExecutionRow`/`sortExecutionRowsByAttention`/`matchesChip`。
+- Consumes: `getAvailability`、`isClosedLifecycle`、`classifyExecutionRow`（attention band/chip 分类）及 `ConciseList` 内的 `matchesChip`；清单顺序由 `nestExecutionRows` 按 `task.order` + id 的手动顺序决定（`compareTasksByOrder`），attention 只作 band/chip 筛选，不再排序。
 
 - [ ] **Step 1: 写失败测试** — deriveNextAction：目标返回第一个未完成子步骤(auto=true)；全完成→label=''；叶子返回手动 nextAction(auto=false)；叶子空→label=''。buildExecutionRow：done+空 nextAction→statusLabel 已结束、missingNextAction=false；叶子空→missingNextAction=true 但 statusLabel 仍按 availability（非需要澄清）；chips「需要处理」不含仅缺下一步的任务。
 - [ ] **Step 2: 运行验证失败** — `npm test -- tests/next-action.test.ts tests/concise-list.test.tsx` Expected: FAIL。
-- [ ] **Step 3: 实现** — next-action.ts；execution-row 去 needsClarification/需要澄清、改字段；classify/sort/matchesChip 去 clarification（需要处理=intervention/blocked/waiting-overdue）；ConciseRow 用 nextActionLabel＋missingNextAction 灰提示（不橙、不警告）。
+- [ ] **Step 3: 实现** — next-action.ts；execution-row 去 needsClarification/需要澄清、改字段；`classifyExecutionRow`/`matchesChip` 去 clarification（需要处理=intervention/blocked/waiting-overdue），顺序改为 `task.order` 手动排序、不再有 attention sort；ConciseRow 用 nextActionLabel＋missingNextAction 灰提示（不橙、不警告）。
 - [ ] **Step 4: 运行验证通过＋全量** — `npm run check` Expected: 绿。
 - [ ] **Step 5: Commit** — `feat: derive next action from steps and reduce status to four real states`。
 

@@ -151,6 +151,7 @@ export function buildExecutionRow(
   }
 }
 
+/** Attention band keys; ExecutionSectionKey and rank order derive from this shape. */
 export interface ExecutionSections {
   focus: ExecutionRowData[]
   intervention: ExecutionRowData[]
@@ -165,23 +166,13 @@ export const SECTION_ORDER: readonly ExecutionSectionKey[] = [
   'focus', 'intervention', 'ready', 'waitingBlocked', 'future',
 ]
 
-/** The single priority decision shared by section grouping, chip filters and band badges. */
+/** The single priority decision shared by band ranks, chip filters and badges. */
 export function classifyExecutionRow(row: ExecutionRowData, focusTaskIds: readonly string[]): ExecutionSectionKey {
   if (focusTaskIds.includes(row.item.task.id)) return 'focus'
   if (row.intervention) return 'intervention'
   if (row.future) return 'future'
   if (row.availability.status === 'waiting' || row.availability.status === 'blocked') return 'waitingBlocked'
   return 'ready'
-}
-
-export function groupExecutionRows(rows: ExecutionRowData[], focusTaskIds: readonly string[]): ExecutionSections {
-  const sections: ExecutionSections = {
-    focus: [], intervention: [], ready: [], waitingBlocked: [], future: [],
-  }
-  for (const row of rows) {
-    sections[classifyExecutionRow(row, focusTaskIds)].push(row)
-  }
-  return sections
 }
 
 /**

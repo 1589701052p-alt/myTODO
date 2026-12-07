@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Dependency, WorkspaceSnapshot } from '../src/shared/model'
+import { closestPerimeterPoint } from '../src/web/components/board/DependencyGraph'
 import { saveDependencyGraphScene } from '../src/web/components/board/dependency-graph-storage'
 import { buildDependencyGraph } from '../src/web/view-models/dependency-graph'
 import { WorkspaceView } from '../src/web/views/WorkspaceView'
@@ -466,13 +467,24 @@ describe('box-anchored edge rendering', () => {
     const secondNode = nodeBox('second')
     expect(onBoundary(firstBox, start), 'edge must leave the whole sub-box').toBe(true)
     expect(start.x).toBeCloseTo(firstBox.x + firstBox.width, 1)
-    expect(start.y).toBeCloseTo(firstBox.y + firstBox.height / 2, 1)
+    // MIGRATED ANCHOR PIN: nearest-point anchors share one level and are mutual
+    // closest perimeter points (stronger than the old fixed source center-y).
+    expect(start.y).toBeCloseTo(end.y, 1)
+    const closestStart = closestPerimeterPoint(firstBox, end)
+    const closestEnd = closestPerimeterPoint(secondNode, start)
+    expect(start.x).toBeCloseTo(closestStart.x, 1)
+    expect(start.y).toBeCloseTo(closestStart.y, 1)
+    expect(end.x).toBeCloseTo(closestEnd.x, 1)
+    expect(end.y).toBeCloseTo(closestEnd.y, 1)
     expect(onBoundary(nodeBox('first'), start), 'edge must not start on its own node').toBe(false)
     expect(onBoundary(nodeBox('grand'), start), 'edge must not start on an inner child node').toBe(false)
 
     expect(onBoundary(secondNode, end), 'leaf endpoint stays on the node rect').toBe(true)
     expect(end.x).toBeCloseTo(secondNode.x, 1)
-    expect(end.y).toBeCloseTo(secondNode.y + secondNode.height / 2, 1)
+    const cubic = cubicOf('first-second')
+    expect(curveEntersInterior(cubic, firstBox), 'curve re-enters the source interior').toBe(false)
+    expect(curveEntersInterior(cubic, secondNode), 'curve enters the target interior').toBe(false)
+    expect(tangentIntoTarget(cubic, secondNode), 'arrowhead tangent into the target').toBe(true)
     expect(document.querySelector('[data-edge-id="first-second"]')!.getAttribute('marker-end')).toMatch(/^url\(#dependency-arrow-/)
   })
 
@@ -590,10 +602,13 @@ describe('box-anchored edge rendering', () => {
     const goalNode = nodeBox('goal')
     const aBox = boxOf('a')
     const bBox = boxOf('b')
-    // Both boxes stretch back to column 0 because their sub-steps are unwired.
+    // MIGRATED TIDY-TREE PIN: sibling sub-boxes no longer back-stretch into the
+    // source column; each owns a disjoint contiguous span at the same level.
+    // The forward arrow, boundary anchors and interior exclusion below stay pinned.
     expect(aBox.x).toBeLessThanOrEqual(nodeBox('a').x)
     expect(bBox.x).toBeLessThanOrEqual(nodeBox('b').x)
-    expect(bBox.width).toBeGreaterThan(aBox.width)
+    expect(aBox.x + aBox.width).toBeLessThan(bBox.x)
+    expect(aBox.y).toBe(bBox.y)
 
     // Root→child keeps the node anchor (the child node lies inside the root box).
     const goalToA = cubicOf('goal-a')

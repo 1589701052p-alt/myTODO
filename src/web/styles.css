@@ -2045,6 +2045,8 @@ details.gantt-critical-summary {
   border-radius: 10px;
   cursor: grab;
   touch-action: none;
+  /* A pointer drag must move boxes, not start a text selection. */
+  user-select: none;
 }
 
 .dependency-graph-viewport:active {
@@ -2077,6 +2079,7 @@ details.gantt-critical-summary {
   fill: #52637e;
   font-weight: 700;
   pointer-events: none;
+  user-select: none;
 }
 
 .dependency-graph-group[data-group-kind="nested"] rect {
@@ -2089,6 +2092,7 @@ details.gantt-critical-summary {
   fill: #3f577f;
   font-weight: 700;
   pointer-events: none;
+  user-select: none;
 }
 
 .dependency-graph-edge {
@@ -2189,6 +2193,7 @@ details.gantt-critical-summary {
   font-size: 13px;
   font-weight: 700;
   pointer-events: none;
+  user-select: none;
 }
 
 .dependency-node-meta,
@@ -2196,10 +2201,39 @@ details.gantt-critical-summary {
   fill: #52637e;
   font-size: 11px;
   pointer-events: none;
+  user-select: none;
 }
 
 .dependency-node-action {
   font-size: 9px;
+}
+
+.dependency-graph-grip {
+  cursor: grab;
+  outline: none;
+}
+
+.dependency-graph-grip:active {
+  cursor: grabbing;
+}
+
+.dependency-graph-grip > rect {
+  fill: #ffffff;
+  stroke: #9eacc2;
+  stroke-width: 1;
+}
+
+.dependency-graph-grip:hover > rect,
+.dependency-graph-grip:focus-visible > rect {
+  stroke: #183d78;
+  stroke-width: 2;
+}
+
+.dependency-graph-grip > text {
+  fill: #52637e;
+  font-weight: 700;
+  pointer-events: none;
+  user-select: none;
 }
 
 .dependency-minimap {

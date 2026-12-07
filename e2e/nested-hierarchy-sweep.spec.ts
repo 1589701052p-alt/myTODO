@@ -562,7 +562,9 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
         tangentIntoB: tangent.x * inward.x + tangent.y * inward.y > 0,
         interiorHits,
         bBoxBackStretched: bBox.x <= grandBNode.x,
-        bBoxWiderThanA: bBox.width > aBox.width,
+        // MIGRATED TIDY-TREE PIN: sibling sub-boxes no longer back-stretch into
+        // a shared column; each owns a disjoint contiguous span of equal width.
+        siblingBoxesDisjoint: aBox.x + aBox.width < bBox.x,
         markerEnd: document.querySelector(`[data-edge-id="${ids.sequenceEdge}"]`)!.getAttribute('marker-end'),
         domGroupIds: [...document.querySelectorAll('.dependency-graph-group[data-group-id]')]
           .map((group) => group.getAttribute('data-group-id')!),
@@ -572,8 +574,8 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     })
 
     expect(geometry.domGroupIds).toEqual(model.groups.map((group) => group.taskId))
-    expect(geometry.bBoxBackStretched, 'sibling box must back-stretch into column 0').toBe(true)
-    expect(geometry.bBoxWiderThanA).toBe(true)
+    expect(geometry.bBoxBackStretched, 'sibling box keeps its child inside').toBe(true)
+    expect(geometry.siblingBoxesDisjoint, 'sibling sub-boxes own disjoint spans').toBe(true)
     expect(geometry.startOnABox, `start must be on the source sub-box: ${geometry.path}`).toBe(true)
     expect(geometry.endOnBBox, `end must be on the target sub-box: ${geometry.path}`).toBe(true)
     expect(geometry.tangentIntoB, `arrowhead must point into the target: ${geometry.path}`).toBe(true)
@@ -588,6 +590,145 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
         taskIds: { goal: goal.id, a: a.id, grandA: grandA.id, b: b.id, grandB: grandB.id },
         sequenceEdgeId: sequence!.id, groups: model.groups, geometry,
       }, null, 2),
+      contentType: 'application/json',
+    })
+    expect(errors).toEqual([])
+  })
+
+  // Standing sweep extension for the tidy-layout wave: sibling-same-level +
+  // nearest-anchor DOM assertions measured on REAL SQLite / real app geometry.
+  test('siblings share one level in canonical order and sequence edges use nearest perimeter anchors', async ({ page, request }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+
+    const goalTitle = '兄弟同层目标'
+    const stepTitles = ['第一步：准备', '第二步：执行', '第三步：核对']
+    await createGoalWithChildren(page, goalTitle, stepTitles)
+    const current = await snapshot(request)
+    const goal = taskByTitle(current, goalTitle)
+    const steps = stepTitles.map((title) => taskByTitle(current, title))
+    const sequence = current.dependencies.find((candidate) =>
+      candidate.predecessorId === steps[0].id && candidate.successorId === steps[1].id)
+    expect(sequence, 'guided 按顺序执行 must join the first two siblings').toBeTruthy()
+    const model = buildDependencyGraph(current)
+    expect(groupById(model, goal.id).taskIds).toEqual([goal.id, ...steps.map((step) => step.id)])
+
+    await page.goto('/?completed=1')
+    await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
+    await expect(page.locator('[data-graph-node]')).toHaveCount(4)
+    await page.getByRole('button', { name: '适应画布', exact: true }).click()
+    await page.evaluate(() => new Promise<void>((done) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => done()))
+    }))
+    const shotDir = resolve('.superpowers/sdd/2026-12-07-graph-tidy-layout/shots')
+    await page.screenshot({ path: resolve(shotDir, 'sweep-siblings-side-by-side-1440x900.png'), fullPage: true })
+    await page.locator('.dependency-graph-viewport').screenshot({ path: resolve(shotDir, 'sweep-nearest-anchors-graph.png') })
+
+    const geometry = await page.evaluate(({ ids, edgeId }) => {
+      interface Rect { x: number; y: number; width: number; height: number }
+      interface Point { x: number; y: number }
+      const rectOf = (element: Element): Rect => {
+        const rect = element.querySelector('rect')!
+        const transform = element.getAttribute('transform')?.match(/translate\(([-\d.]+) ([-\d.]+)\)/)
+        return {
+          x: transform ? Number(transform[1]) : Number(rect.getAttribute('x') ?? 0),
+          y: transform ? Number(transform[2]) : Number(rect.getAttribute('y') ?? 0),
+          width: Number(rect.getAttribute('width')),
+          height: Number(rect.getAttribute('height')),
+        }
+      }
+      const nodeRect = (id: string) => rectOf(document.querySelector(`[data-graph-node="${id}"]`)!)
+      const groupRect = (id: string) => rectOf(document.querySelector(`.dependency-graph-group[data-group-id="${id}"]`)!)
+      const intersects = (a: Rect, b: Rect) =>
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+      const closestPerimeter = (r: Rect, p: Point): Point => {
+        const right = r.x + r.width, bottom = r.y + r.height
+        const cx = Math.min(right, Math.max(r.x, p.x)), cy = Math.min(bottom, Math.max(r.y, p.y))
+        if (p.x < r.x || p.x > right || p.y < r.y || p.y > bottom) return { x: cx, y: cy }
+        const d = [p.x - r.x, right - p.x, p.y - r.y, bottom - p.y]
+        const nearest = Math.min(...d)
+        if (nearest === d[0]) return { x: r.x, y: p.y }
+        if (nearest === d[1]) return { x: right, y: p.y }
+        if (nearest === d[2]) return { x: p.x, y: r.y }
+        return { x: p.x, y: bottom }
+      }
+      const d = document.querySelector(`[data-edge-id="${edgeId}"]`)!.getAttribute('d')!
+      const match = d.match(/^M\s+([-\d.]+)\s+([-\d.]+)\s+C\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+)$/)
+      if (!match) throw new Error(`Unexpected edge path: ${d}`)
+      const cubic = {
+        start: { x: Number(match[1]), y: Number(match[2]) } as Point,
+        c1: { x: Number(match[3]), y: Number(match[4]) } as Point,
+        c2: { x: Number(match[5]), y: Number(match[6]) } as Point,
+        end: { x: Number(match[7]), y: Number(match[8]) } as Point,
+      }
+      const pointAt = (t: number): Point => {
+        const u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, e = t * t * t
+        return {
+          x: a * cubic.start.x + b * cubic.c1.x + c * cubic.c2.x + e * cubic.end.x,
+          y: a * cubic.start.y + b * cubic.c1.y + c * cubic.c2.y + e * cubic.end.y,
+        }
+      }
+      const interiorHits = (r: Rect) => {
+        let hits = 0
+        for (let step = 1; step < 80; step += 1) {
+          const p = pointAt(step / 80)
+          if (p.x > r.x + 0.5 && p.x < r.x + r.width - 0.5
+            && p.y > r.y + 0.5 && p.y < r.y + r.height - 0.5) hits += 1
+        }
+        return hits
+      }
+      const from = nodeRect(ids.steps[0]), to = nodeRect(ids.steps[1])
+      const closestStart = closestPerimeter(from, cubic.end)
+      const closestEnd = closestPerimeter(to, cubic.start)
+      const tangent = { x: cubic.end.x - cubic.c2.x, y: cubic.end.y - cubic.c2.y }
+      const inward = { x: to.x + to.width / 2 - cubic.end.x, y: to.y + to.height / 2 - cubic.end.y }
+      const nodes = [...document.querySelectorAll('[data-graph-node]')].map((element) => ({
+        id: element.getAttribute('data-graph-node')!, rect: rectOf(element),
+      }))
+      const group = document.querySelector(`.dependency-graph-group[data-group-id="${ids.goal}"]`)!
+      const members = (group.getAttribute('data-group-task-ids') ?? '').split(',').filter(Boolean)
+      const siblingRects = ids.steps.map(nodeRect)
+      const spanLeft = Math.min(...siblingRects.map((r) => r.x))
+      const spanRight = Math.max(...siblingRects.map((r) => r.x + r.width))
+      return {
+        siblingYs: siblingRects.map((r) => r.y),
+        siblingXs: siblingRects.map((r) => r.x),
+        rootY: nodeRect(ids.goal).y,
+        parentBoxCenterX: groupRect(ids.goal).x + groupRect(ids.goal).width / 2,
+        childrenSpanCenterX: (spanLeft + spanRight) / 2,
+        foreignIntersections: nodes
+          .filter((node) => !members.includes(node.id))
+          .filter((node) => intersects(groupRect(ids.goal), node.rect))
+          .map((node) => node.id),
+        startIsClosest: Math.abs(cubic.start.x - closestStart.x) < 0.01 && Math.abs(cubic.start.y - closestStart.y) < 0.01,
+        endIsClosest: Math.abs(cubic.end.x - closestEnd.x) < 0.01 && Math.abs(cubic.end.y - closestEnd.y) < 0.01,
+        sharedAnchorY: Math.abs(cubic.start.y - cubic.end.y) < 0.01,
+        fromInteriorHits: interiorHits(from),
+        toInteriorHits: interiorHits(to),
+        tangentIntoTarget: tangent.x * inward.x + tangent.y * inward.y > 0,
+        markerEnd: document.querySelector(`[data-edge-id="${edgeId}"]`)!.getAttribute('marker-end'),
+        path: d,
+      }
+    }, { ids: { goal: goal.id, steps: steps.map((step) => step.id) }, edgeId: sequence!.id })
+
+    expect(new Set(geometry.siblingYs).size, 'siblings share one level').toBe(1)
+    expect(geometry.siblingXs).toEqual([...geometry.siblingXs].sort((a, b) => a - b))
+    expect(geometry.rootY).toBeLessThan(geometry.siblingYs[0])
+    expect(geometry.parentBoxCenterX).toBeCloseTo(geometry.childrenSpanCenterX, 1)
+    expect(geometry.foreignIntersections).toEqual([])
+    expect(geometry.startIsClosest, `start is nearest perimeter point: ${geometry.path}`).toBe(true)
+    expect(geometry.endIsClosest, `end is nearest perimeter point: ${geometry.path}`).toBe(true)
+    expect(geometry.sharedAnchorY).toBe(true)
+    expect(geometry.fromInteriorHits).toBe(0)
+    expect(geometry.toInteriorHits).toBe(0)
+    expect(geometry.tangentIntoTarget).toBe(true)
+    expect(geometry.markerEnd).toMatch(/^url\(#dependency-arrow-/)
+    await capture(page, testInfo, 'sweep-siblings-nearest-1440x900.png')
+    await testInfo.attach('tidy-layout-sweep-dom', {
+      body: JSON.stringify({ taskIds: { goal: goal.id, steps: steps.map((step) => step.id) }, geometry }, null, 2),
       contentType: 'application/json',
     })
     expect(errors).toEqual([])

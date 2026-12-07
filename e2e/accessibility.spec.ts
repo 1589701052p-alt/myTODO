@@ -70,8 +70,12 @@ async function openFirstConciseEditor(page: Page) {
 async function layoutAndTouch(page: Page, width: number) {
   return page.evaluate((viewportWidth) => {
     const targets = [...document.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, summary, [tabindex="0"]')]
-      // Zoomable SVG graph nodes are reached through the 44px relation-list controls; exclude them from fixed-layout target measurement.
-      .filter((element) => element.getClientRects().length > 0 && !element.matches('[data-graph-node]') && !element.closest('[inert], [hidden], details:not([open])'))
+      // Zoomable SVG graph controls (nodes + ⋮ grips) are reached through the
+      // 44px relation-list/toolbar controls; grips also support keyboard nudge.
+      // Exclude both from fixed-layout target measurement, as before.
+      .filter((element) => element.getClientRects().length > 0
+        && !element.matches('[data-graph-node], [data-graph-grip]')
+        && !element.closest('[inert], [hidden], details:not([open])'))
       .map((element) => {
         const labeled = element.matches('input[type="checkbox"], input[type="radio"]') ? element.closest('label') ?? element : element
         const bounds = labeled.getBoundingClientRect()

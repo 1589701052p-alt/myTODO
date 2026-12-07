@@ -17,7 +17,15 @@ import {
   type DependencyGraphNode,
   type DependencyGraphRect,
 } from '../../view-models/dependency-graph'
-import { loadDependencyGraphScene, saveDependencyGraphScene } from './dependency-graph-storage'
+import {
+  loadDependencyGraphScene,
+  saveDependencyGraphScene,
+  applyGraphOffsets,
+  loadGraphPositions,
+  saveGraphPositions,
+  type GraphOffset,
+  type GraphOffsets,
+} from './dependency-graph-storage'
 
 export type DependencyGraphTraceMode = 'direct' | 'all'
 
@@ -45,6 +53,9 @@ interface Point { x: number; y: number }
 const minimumScale = 0.02
 const maximumScale = 2.5
 const availabilityLabels = { ready: '可推进', waiting: '等待', blocked: '阻塞', inactive: '已结束' } as const
+const nudgeStep = 16
+const nudgeShiftStep = 48
+const gripSize = 20
 
 function clampScale(value: number): number {
   return Math.min(maximumScale, Math.max(minimumScale, value))
@@ -73,7 +84,7 @@ function rectCenterY(rect: DependencyGraphRect): number {
 }
 
 /**
- * Pure projection from the edge's anchor rects to facing boundary midpoints.
+ * 9c2aa65 crossing-boundary fallback, kept verbatim for pathological overlaps.
  * A back-stretched group box can make the facing boundaries CROSS (e.g. the
  * target's left edge sits left of the source's right edge). Center comparison
  * alone would then send the curve back through the source and leave the
@@ -81,9 +92,7 @@ function rectCenterY(rect: DependencyGraphRect): number {
  * axes cross, keep both control points outside BOTH rects and enter the target
  * from its outer boundary so the tangent points into the target.
  */
-function edgePath(edge: DependencyGraphEdge): string {
-  const from = edge.fromRect
-  const to = edge.toRect
+export function crossingFallbackPath(from: DependencyGraphRect, to: DependencyGraphRect): string {
   const fromX = rectCenterX(from)
   const toX = rectCenterX(to)
   const fromY = rectCenterY(from)
@@ -131,6 +140,94 @@ function edgePath(edge: DependencyGraphEdge): string {
   return `M ${rectRight(from)} ${fromY} C ${corridorX} ${fromY}, ${corridorX} ${toY}, ${rectRight(to)} ${toY}`
 }
 
+/** The closest point on a rect's perimeter to an arbitrary target point. */
+export function closestPerimeterPoint(rect: DependencyGraphRect, target: Point): Point {
+  const right = rectRight(rect)
+  const bottom = rectBottom(rect)
+  const cx = Math.min(right, Math.max(rect.x, target.x))
+  const cy = Math.min(bottom, Math.max(rect.y, target.y))
+  if (target.x < rect.x || target.x > right || target.y < rect.y || target.y > bottom) return { x: cx, y: cy }
+  const distances = [target.x - rect.x, right - target.x, target.y - rect.y, bottom - target.y]
+  const nearest = Math.min(...distances)
+  if (nearest === distances[0]) return { x: rect.x, y: target.y }
+  if (nearest === distances[1]) return { x: right, y: target.y }
+  if (nearest === distances[2]) return { x: target.x, y: rect.y }
+  return { x: target.x, y: bottom }
+}
+
+export interface NearestAnchors {
+  start: Point
+  end: Point
+  /** Unit outward normal of the source boundary toward the target. */
+  normal: Point
+  /** Separation along that normal, used to size the cubic control offsets. */
+  gap: number
+}
+
+/**
+ * Mutual closest perimeter points for two disjoint rects. Vertically overlapping
+ * rects connect horizontally at the midpoint of their shared y-range; horizontally
+ * overlapping ones connect vertically; diagonal rects connect their facing
+ * corners. Each returned anchor equals closestPerimeterPoint(rect, otherAnchor).
+ */
+export function nearestAnchors(from: DependencyGraphRect, to: DependencyGraphRect): NearestAnchors {
+  const y0 = Math.max(from.y, to.y)
+  const y1 = Math.min(rectBottom(from), rectBottom(to))
+  const x0 = Math.max(from.x, to.x)
+  const x1 = Math.min(rectRight(from), rectRight(to))
+  const fromX = rectCenterX(from)
+  const toX = rectCenterX(to)
+  const fromY = rectCenterY(from)
+  const toY = rectCenterY(to)
+
+  let start: Point
+  let end: Point
+  if (y1 >= y0) {
+    const y = (y0 + y1) / 2
+    const forward = toX >= fromX
+    start = { x: forward ? rectRight(from) : from.x, y }
+    end = { x: forward ? to.x : rectRight(to), y }
+  } else if (x1 >= x0) {
+    const x = (x0 + x1) / 2
+    const down = toY >= fromY
+    start = { x, y: down ? rectBottom(from) : from.y }
+    end = { x, y: down ? to.y : rectBottom(to) }
+  } else {
+    const forward = toX >= fromX
+    const down = toY >= fromY
+    start = { x: forward ? rectRight(from) : from.x, y: down ? rectBottom(from) : from.y }
+    end = { x: forward ? to.x : rectRight(to), y: down ? to.y : rectBottom(to) }
+  }
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  const normal: Point = Math.abs(dx) >= Math.abs(dy)
+    ? { x: Math.sign(dx), y: 0 }
+    : { x: 0, y: Math.sign(dy) }
+  return { start, end, normal, gap: Math.abs(dx * normal.x + dy * normal.y) }
+}
+
+/**
+ * Smooth cubic between the nearest perimeter points. Both control points are
+ * offset along the outward boundary normal (c1 out of the source, c2 still
+ * outside the target), so the curve avoids BOTH rect interiors and the end
+ * tangent points into the target. Pathological overlaps keep the 9c2aa65 fallback.
+ */
+export function edgePath(edge: DependencyGraphEdge): string {
+  const from = edge.fromRect
+  const to = edge.toRect
+  const overlapX = Math.min(rectRight(from), rectRight(to)) - Math.max(from.x, to.x)
+  const overlapY = Math.min(rectBottom(from), rectBottom(to)) - Math.max(from.y, to.y)
+  if (overlapX > 0 && overlapY > 0) return crossingFallbackPath(from, to)
+  const { start, end, normal, gap } = nearestAnchors(from, to)
+  // Exactly touching rects have no exterior corridor for a smooth tangent;
+  // keep the 9c2aa65 fallback rather than emitting a zero-length arrow.
+  if (gap <= 0) return crossingFallbackPath(from, to)
+  const offset = Math.min(64, gap * 0.45)
+  const c1 = { x: start.x + normal.x * offset, y: start.y + normal.y * offset }
+  const c2 = { x: end.x - normal.x * offset, y: end.y - normal.y * offset }
+  return `M ${start.x} ${start.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`
+}
+
 export function DependencyGraph({
   model,
   selectedTaskId,
@@ -147,7 +244,11 @@ export function DependencyGraph({
   const markerId = `dependency-arrow-${useId().replace(/:/g, '')}`
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const [initialScene] = useState(() => loadDependencyGraphScene())
+  const [initialOffsets] = useState<GraphOffsets>(() => loadGraphPositions())
+  const [offsets, setOffsets] = useState<GraphOffsets>(initialOffsets)
   const [scale, setScale] = useState(initialScene?.scale ?? 1)
+  const scaleRef = useRef(scale)
+  scaleRef.current = scale
   const [pan, setPan] = useState<Point>(initialScene?.pan ?? { x: 0, y: 0 })
   const [localSelected, setLocalSelected] = useState<string | null>(null)
   const [internalTraceMode, setInternalTraceMode] = useState<DependencyGraphTraceMode>('all')
@@ -156,19 +257,22 @@ export function DependencyGraph({
   const [revealedTaskId, setRevealedTaskId] = useState<string | null>(null)
   const lastRevealNonce = useRef<number | null>(null)
   const panning = useRef<{ pointerId: number; start: Point; origin: Point } | null>(null)
+  const dragging = useRef<{ taskId: string; pointerId: number; start: Point; origin: GraphOffset } | null>(null)
   const effectiveSelected = selectedTaskId === null ? null : selectedTaskId ?? localSelected
-  const nodeById = useMemo(() => new Map(model.nodes.map((node) => [node.taskId, node])), [model.nodes])
+  /** AUTO layout runs on the model only; manual subtree offsets overlay it. */
+  const layout = useMemo(() => applyGraphOffsets(model, offsets), [model, offsets])
+  const nodeById = useMemo(() => new Map(layout.nodes.map((node) => [node.taskId, node])), [layout.nodes])
 
   const fitTo = useCallback((size: ViewportSize) => {
     const availableWidth = Math.max(100, size.width - 32)
     const availableHeight = Math.max(100, size.height - 32)
-    const nextScale = clampScale(Math.min(availableWidth / model.width, availableHeight / model.height, 1))
+    const nextScale = clampScale(Math.min(availableWidth / layout.width, availableHeight / layout.height, 1))
     setScale(nextScale)
     setPan({
-      x: (size.width - model.width * nextScale) / 2,
-      y: (size.height - model.height * nextScale) / 2,
+      x: (size.width - layout.width * nextScale) / 2,
+      y: (size.height - layout.height * nextScale) / 2,
     })
-  }, [model.height, model.width])
+  }, [layout.height, layout.width])
   const fit = useCallback(() => fitTo(viewportSize), [fitTo, viewportSize])
 
   useLayoutEffect(() => {
@@ -199,11 +303,11 @@ export function DependencyGraph({
     const bounds = viewportRef.current?.getBoundingClientRect()
     if (!selected || !bounds || bounds.width <= 0 || bounds.height <= 0) return false
     const neighborhood = new Set([taskId])
-    for (const edge of model.edges) {
+    for (const edge of layout.edges) {
       if (edge.fromTaskId === taskId) neighborhood.add(edge.toTaskId)
       if (edge.toTaskId === taskId) neighborhood.add(edge.fromTaskId)
     }
-    for (const group of model.groups) {
+    for (const group of layout.groups) {
       if (group.taskIds.includes(taskId)) for (const id of group.taskIds) neighborhood.add(id)
     }
     const nodes = [...neighborhood].map((id) => nodeById.get(id)).filter((node): node is DependencyGraphNode => Boolean(node))
@@ -224,7 +328,7 @@ export function DependencyGraph({
     })
     setRevealedTaskId(taskId)
     return true
-  }, [model.edges, model.groups, nodeById])
+  }, [layout.edges, layout.groups, nodeById])
 
   useLayoutEffect(() => {
     if (!revealRequest || lastRevealNonce.current === revealRequest.nonce) return
@@ -237,6 +341,74 @@ export function DependencyGraph({
   useEffect(() => {
     saveDependencyGraphScene({ scale, pan })
   }, [pan, scale])
+
+  // Manual offsets are user-owned view state: persisted (try/catch inside the
+  // storage module), applied on top of AUTO layout, and never mutate the model.
+  useEffect(() => {
+    saveGraphPositions(offsets)
+  }, [offsets])
+
+  const setOffset = useCallback((taskId: string, next: GraphOffset | null) => {
+    setOffsets((current) => {
+      const copy = { ...current }
+      if (next === null) delete copy[taskId]
+      else copy[taskId] = next
+      return copy
+    })
+  }, [])
+  const resetOffset = useCallback((taskId: string) => setOffset(taskId, null), [setOffset])
+  const resetLayout = () => setOffsets({})
+  const nudge = (taskId: string, dx: number, dy: number) => {
+    setOffsets((current) => {
+      const base = current[taskId] ?? { x: 0, y: 0 }
+      return { ...current, [taskId]: { x: base.x + dx, y: base.y + dy } }
+    })
+  }
+  /** Focusable grip: Arrow nudge 16px, Shift 48px; stop canvas pan from firing. */
+  const handleGripKeyDown = (taskId: string) => (event: KeyboardEvent<SVGGElement>) => {
+    const steps: Record<string, Point> = {
+      ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
+      ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
+    }
+    const step = steps[event.key]
+    if (!step) return
+    event.preventDefault()
+    event.stopPropagation()
+    const amount = event.shiftKey ? nudgeShiftStep : nudgeStep
+    nudge(taskId, step.x * amount, step.y * amount)
+  }
+
+  const beginDrag = (taskId: string) => (event: PointerEvent<SVGGElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    // Pointer capture is optional: jsdom and locked-down browsers degrade to
+    // plain pointermove/up on the grip without breaking the drag.
+    try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* optional */ }
+    dragging.current = {
+      taskId,
+      pointerId: event.pointerId,
+      start: { x: event.clientX, y: event.clientY },
+      origin: offsets[taskId] ?? { x: 0, y: 0 },
+    }
+  }
+  const moveDrag = (event: PointerEvent<SVGGElement>) => {
+    const active = dragging.current
+    if (!active || active.pointerId !== event.pointerId) return
+    event.preventDefault()
+    const scaleNow = scaleRef.current || 1
+    setOffset(active.taskId, {
+      x: active.origin.x + (event.clientX - active.start.x) / scaleNow,
+      y: active.origin.y + (event.clientY - active.start.y) / scaleNow,
+    })
+  }
+  const endDrag = (event: PointerEvent<SVGGElement>) => {
+    if (dragging.current?.pointerId !== event.pointerId) return
+    dragging.current = null
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch { /* optional */ }
+  }
 
   const select = useCallback((taskId: string, allowDeselect = true) => {
     setRevealedTaskId(null)
@@ -314,28 +486,28 @@ export function DependencyGraph({
   }
 
   const allTrace = useMemo(() => effectiveSelected
-    ? traceDependencyGraph(model, effectiveSelected)
+    ? traceDependencyGraph(layout, effectiveSelected)
     : { upstream: new Set<string>(), downstream: new Set<string>(), related: new Set<string>() },
-  [effectiveSelected, model])
+  [effectiveSelected, layout])
   const trace = useMemo(() => {
     if (traceMode === 'all' || !effectiveSelected) return allTrace
     const upstream = new Set<string>()
     const downstream = new Set<string>()
-    for (const edge of model.edges) {
+    for (const edge of layout.edges) {
       if (edge.kind !== 'finish-to-start' || edge.source !== 'human-report') continue
       if (edge.toTaskId === effectiveSelected) upstream.add(edge.fromTaskId)
       if (edge.fromTaskId === effectiveSelected) downstream.add(edge.toTaskId)
     }
     return { upstream, downstream, related: allTrace.related }
-  }, [allTrace, effectiveSelected, model.edges, traceMode])
+  }, [allTrace, effectiveSelected, layout.edges, traceMode])
   const revealedHighlight = new Set<string>()
   if (revealedTaskId) {
     revealedHighlight.add(revealedTaskId)
-    for (const edge of model.edges) {
+    for (const edge of layout.edges) {
       if (edge.fromTaskId === revealedTaskId) revealedHighlight.add(edge.toTaskId)
       if (edge.toTaskId === revealedTaskId) revealedHighlight.add(edge.fromTaskId)
     }
-    for (const group of model.groups) {
+    for (const group of layout.groups) {
       if (group.taskIds.includes(revealedTaskId)) for (const id of group.taskIds) revealedHighlight.add(id)
     }
   }
@@ -344,7 +516,7 @@ export function DependencyGraph({
     ...revealedHighlight,
   ])
   const isDimmed = (taskId: string) => Boolean(effectiveSelected) && !highlighted.has(taskId)
-  const directRelations = effectiveSelected ? model.edges.filter((edge) =>
+  const directRelations = effectiveSelected ? layout.edges.filter((edge) =>
     edge.fromTaskId === effectiveSelected || edge.toTaskId === effectiveSelected) : []
   const selectedNode = effectiveSelected ? nodeById.get(effectiveSelected) : undefined
 
@@ -353,13 +525,31 @@ export function DependencyGraph({
     event.preventDefault()
     const bounds = event.currentTarget.getBoundingClientRect()
     if (bounds.width <= 0 || bounds.height <= 0) return
-    const worldX = (event.clientX - bounds.left) / bounds.width * model.width
-    const worldY = (event.clientY - bounds.top) / bounds.height * model.height
+    const worldX = (event.clientX - bounds.left) / bounds.width * layout.width
+    const worldY = (event.clientY - bounds.top) / bounds.height * layout.height
     setPan({
       x: viewportSize.width / 2 - worldX * scale,
       y: viewportSize.height / 2 - worldY * scale,
     })
   }
+
+  /** One ⋮ grip per task: on its group box when it owns a subtree, else on its node. */
+  const gripTargets = useMemo(() => {
+    const grouped = new Set(layout.groups.map((group) => group.taskId))
+    const titleById = new Map(layout.nodes.map((node) => [node.taskId, node.title]))
+    return [
+      ...layout.groups.map((group) => ({
+        taskId: group.taskId,
+        title: titleById.get(group.taskId) ?? '',
+        rect: { x: group.x, y: group.y, width: group.width, height: group.height },
+      })),
+      ...layout.nodes.filter((node) => !grouped.has(node.taskId)).map((node) => ({
+        taskId: node.taskId,
+        title: node.title,
+        rect: { x: node.x, y: node.y, width: node.width, height: node.height },
+      })),
+    ]
+  }, [layout.groups, layout.nodes])
 
   return (
     <section className="dependency-graph" aria-label="任务依赖总览">
@@ -370,6 +560,7 @@ export function DependencyGraph({
           <button type="button" className="secondary-button" onClick={() => zoom(1.2)} disabled={scale >= maximumScale}>放大</button>
           <button type="button" className="secondary-button" onClick={fit}>适应画布</button>
           <button type="button" className="secondary-button" onClick={reset}>重置视图</button>
+          <button type="button" className="secondary-button" onClick={resetLayout}>重置布局</button>
         </div>
         <label>追溯范围
           <select aria-label="追溯范围" value={traceMode} onChange={(event) => {
@@ -384,18 +575,18 @@ export function DependencyGraph({
         <label>选择追溯任务
           <select aria-label="选择追溯任务" value={effectiveSelected ?? ''} onChange={(event) => event.target.value && select(event.target.value)}>
             <option value="">未选择</option>
-            {model.nodes.map((node) => <option key={node.taskId} value={node.taskId}>{node.title}</option>)}
+            {layout.nodes.map((node) => <option key={node.taskId} value={node.taskId}>{node.title}</option>)}
           </select>
         </label>
       </div>
-      <p className="dependency-graph-help">点击节点追溯关系，Enter 打开详情编辑器。画布支持方向键平移、滚轮/触控板或 +/- 缩放、0 适应；关联使用虚线且不表示阻塞，点线表示 AI 建议依赖（不阻塞）。</p>
-      {model.hiddenRelationTaskCount > 0 && (
+      <p className="dependency-graph-help">点击节点追溯关系，Enter 打开详情编辑器。画布支持方向键平移、滚轮/触控板或 +/- 缩放、0 适应；关联使用虚线且不表示阻塞，点线表示 AI 建议依赖（不阻塞）。拖动框/节点右上角 ⋮ 微调位置并自动记住（方向键 16px、Shift 48px），双击复位，「重置布局」清空全部微调。</p>
+      {layout.hiddenRelationTaskCount > 0 && (
         <div className="dependency-graph-hidden" role="status">
-          <span>{model.hiddenRelationTaskCount} 个关联端点被当前筛选隐藏</span>
+          <span>{layout.hiddenRelationTaskCount} 个关联端点被当前筛选隐藏</span>
           {onClearFilters && <button type="button" className="secondary-button" onClick={onClearFilters}>清除筛选以显示隐藏端点</button>}
         </div>
       )}
-      {model.nodes.length === 0 ? (
+      {layout.nodes.length === 0 ? (
         <p className="dependency-graph-empty">当前筛选下没有可显示的任务。</p>
       ) : (
         <div
@@ -428,7 +619,7 @@ export function DependencyGraph({
             </defs>
             <rect className="dependency-pan-surface" x="0" y="0" width={viewportSize.width} height={viewportSize.height} />
             <g transform={`translate(${pan.x} ${pan.y}) scale(${scale})`}>
-              {model.groups.map((group) => (
+              {layout.groups.map((group) => (
                 <g
                   key={group.taskId}
                   className="dependency-graph-group"
@@ -436,6 +627,7 @@ export function DependencyGraph({
                   data-group-kind={group.kind}
                   data-group-depth={group.depth}
                   data-group-task-ids={group.taskIds.join(',')}
+                  onDoubleClick={(event) => { event.stopPropagation(); resetOffset(group.taskId) }}
                 >
                   <rect x={group.x} y={group.y} width={group.width} height={group.height} rx={(group.kind === 'root' ? 12 : 10) / scale} />
                   <text
@@ -445,7 +637,7 @@ export function DependencyGraph({
                   >{group.title}</text>
                 </g>
               ))}
-              {model.edges.map((edge) => {
+              {layout.edges.map((edge) => {
                 const path = edgePath(edge)
                 const suggested = edge.source === 'ai-suggested'
                 const traced = !(suggested && edge.kind === 'finish-to-start')
@@ -462,7 +654,7 @@ export function DependencyGraph({
                   />
                 )
               })}
-              {model.nodes.map((node) => (
+              {layout.nodes.map((node) => (
                 <g
                   key={node.taskId}
                   className={`dependency-graph-node ${node.availability}${effectiveSelected === node.taskId ? ' is-selected' : ''}${trace.upstream.has(node.taskId) ? ' is-upstream' : ''}${trace.downstream.has(node.taskId) ? ' is-downstream' : ''}${trace.related.has(node.taskId) ? ' is-related' : ''}${isDimmed(node.taskId) ? ' is-dimmed' : ''}`}
@@ -473,6 +665,7 @@ export function DependencyGraph({
                   aria-label={`图节点：${shortTitle(node.title)} ${node.stageLabel} · ${availabilityLabels[node.availability]} 点击追溯 · Enter 打开详情编辑器`}
                   aria-pressed={effectiveSelected === node.taskId}
                   onClick={() => select(node.taskId)}
+                  onDoubleClick={(event) => { event.stopPropagation(); resetOffset(node.taskId) }}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') {
                       event.preventDefault()
@@ -493,6 +686,40 @@ export function DependencyGraph({
                   <text aria-hidden="true" className="dependency-node-action" x="12" y="66">点击追溯 · Enter 打开详情编辑器</text>
                 </g>
               ))}
+              <g className="dependency-graph-grips">
+                {gripTargets.map(({ taskId, title, rect }) => (
+                  <g
+                    key={taskId}
+                    className="dependency-graph-grip"
+                    data-graph-grip={taskId}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`调整图节点位置：${shortTitle(title)}，方向键微调，双击复位`}
+                    onPointerDown={beginDrag(taskId)}
+                    onPointerMove={moveDrag}
+                    onPointerUp={endDrag}
+                    onPointerCancel={endDrag}
+                    onKeyDown={handleGripKeyDown(taskId)}
+                    onDoubleClick={(event) => { event.stopPropagation(); resetOffset(taskId) }}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <rect
+                      x={rect.x + rect.width - gripSize - 4}
+                      y={rect.y + 3}
+                      width={gripSize}
+                      height={gripSize}
+                      rx={4 / scale}
+                    />
+                    <text
+                      x={rect.x + rect.width - gripSize / 2 - 4}
+                      y={rect.y + 3 + gripSize * 0.72}
+                      textAnchor="middle"
+                      fontSize={14}
+                      aria-hidden="true"
+                    >⋮</text>
+                  </g>
+                ))}
+              </g>
             </g>
           </svg>
           <button
@@ -502,15 +729,15 @@ export function DependencyGraph({
             onPointerDown={minimapPosition}
             onClick={(event) => { if (event.detail === 0) fit() }}
           >
-            <svg viewBox={`0 0 ${model.width} ${model.height}`} aria-hidden="true">
-              <rect className="dependency-minimap-background" x="0" y="0" width={model.width} height={model.height} />
-              {model.edges.map((edge) => {
+            <svg viewBox={`0 0 ${layout.width} ${layout.height}`} aria-hidden="true">
+              <rect className="dependency-minimap-background" x="0" y="0" width={layout.width} height={layout.height} />
+              {layout.edges.map((edge) => {
                 const source = nodeById.get(edge.fromTaskId)
                 const target = nodeById.get(edge.toTaskId)
                 if (!source || !target) return null
                 return <line key={edge.id} className={edge.kind === 'related' ? 'is-related' : undefined} x1={source.x + source.width / 2} y1={source.y + source.height / 2} x2={target.x + target.width / 2} y2={target.y + target.height / 2} />
               })}
-              {model.nodes.map((node) => <rect key={node.taskId} className={effectiveSelected === node.taskId ? 'is-selected' : undefined} x={node.x} y={node.y} width={node.width} height={node.height} />)}
+              {layout.nodes.map((node) => <rect key={node.taskId} className={effectiveSelected === node.taskId ? 'is-selected' : undefined} x={node.x} y={node.y} width={node.width} height={node.height} />)}
               <rect className="dependency-minimap-viewport" x={-pan.x / scale} y={-pan.y / scale} width={viewportSize.width / scale} height={viewportSize.height / scale} />
             </svg>
           </button>

@@ -70,8 +70,15 @@ export interface DependencyGraphTrace {
 
 const NODE_WIDTH = 220
 const NODE_HEIGHT = 76
-const LAYER_GAP = 88
-const ROW_GAP = 28
+/** Content-tight horizontal gaps: the old LAYER_GAP 88 left dead-grid whitespace. */
+const SIBLING_GAP = 36
+const CLUSTER_GAP = 44
+/**
+ * Depth rows stay 28px apart: a 22px nested title band must clear the previous
+ * row's node bottom (76 + 22 < 104), otherwise AUTO-layout confinement breaks.
+ */
+const DEPTH_GAP = 28
+const ROW_HEIGHT = NODE_HEIGHT + DEPTH_GAP
 const CANVAS_PADDING = 32
 
 function compareIds(left: string, right: string): number {
@@ -95,48 +102,99 @@ function rectContains(outer: DependencyGraphRect, inner: DependencyGraphRect): b
     && inner.y + inner.height <= outer.y + outer.height
 }
 
-function taskLayers(tasks: Task[], dependencies: Dependency[]): Map<string, number> {
-  const ids = new Set(tasks.map((task) => task.id))
-  const taskById = new Map(tasks.map((task) => [task.id, task]))
-  const successors = new Map<string, string[]>()
-  const indegree = new Map<string, number>([...ids].map((id) => [id, 0]))
-  for (const dependency of [...dependencies].sort(compareEdges)) {
-    if (dependency.kind !== 'finish-to-start' || dependency.source !== 'human-report'
-      || !ids.has(dependency.predecessorId) || !ids.has(dependency.successorId)) continue
-    successors.set(dependency.predecessorId, [...(successors.get(dependency.predecessorId) ?? []), dependency.successorId])
-    indegree.set(dependency.successorId, (indegree.get(dependency.successorId) ?? 0) + 1)
-  }
+/**
+ * A top-down tidy tree per cluster: children keep canonical (order,id) order,
+ * every subtree owns a contiguous horizontal span, parents are centered over
+ * their children, and tree depth owns the vertical row. This replaces the old
+ * DFS-row stacking + dependency-layer columns.
+ */
+interface ClusterTree {
+  rootId: string
+  /** Spanning-tree children in canonical order; a malformed parent cycle is pruned. */
+  children: Map<string, Task[]>
+  depth: Map<string, number>
+}
 
-  const remaining = new Set(ids)
-  const layers = new Map<string, number>()
-  let layer = 0
-  while (remaining.size > 0) {
-    const ready = [...remaining]
-      .filter((id) => indegree.get(id) === 0)
-      .map((id) => taskById.get(id)!)
-      .sort(compareTasks)
-      .map((task) => task.id)
-    if (ready.length === 0) break
-    for (const id of ready) {
-      layers.set(id, layer)
-      remaining.delete(id)
+function clusterTree(cluster: GraphCluster): ClusterTree {
+  const raw = clusterChildren(cluster.tasks, cluster.ids)
+  const children = new Map<string, Task[]>()
+  const depth = new Map<string, number>()
+  const seen = new Set<string>()
+  const visit = (id: string, level: number) => {
+    if (seen.has(id)) return
+    seen.add(id)
+    depth.set(id, level)
+    const kids: Task[] = []
+    children.set(id, kids)
+    for (const child of raw.get(id) ?? []) {
+      if (seen.has(child.id)) continue
+      kids.push(child)
+      visit(child.id, level + 1)
     }
-    for (const id of ready) {
-      for (const successorId of successors.get(id) ?? []) {
-        if (remaining.has(successorId)) indegree.set(successorId, indegree.get(successorId)! - 1)
+  }
+  visit(cluster.root.id, 0)
+  // Cycle fallback: any task unreachable from the root (e.g. a malformed
+  // parent cycle) becomes a finite root-level sibling instead of being dropped.
+  const orphans = [...cluster.tasks].filter((task) => !seen.has(task.id)).sort(compareTasks)
+  if (orphans.length > 0) {
+    const rootKids = children.get(cluster.root.id) ?? []
+    for (const orphan of orphans) {
+      seen.add(orphan.id)
+      depth.set(orphan.id, 1)
+      children.set(orphan.id, [])
+      rootKids.push(orphan)
+    }
+    children.set(cluster.root.id, rootKids)
+  }
+  return { rootId: cluster.root.id, children, depth }
+}
+
+/** DFS preorder of a parent's spanning-tree subtree (exact group membership). */
+function subtreeMembers(tree: ClusterTree, rootId: string): string[] {
+  const ids: string[] = []
+  const seen = new Set<string>()
+  const visit = (id: string) => {
+    if (seen.has(id)) return
+    seen.add(id)
+    ids.push(id)
+    for (const child of tree.children.get(id) ?? []) visit(child.id)
+  }
+  visit(rootId)
+  return ids
+}
+
+/**
+ * AUTO layout (initial only): peel clusters left→right in `orderClusters` order
+ * and give each a tidy-tree horizontal span. Manual subtree offsets are applied
+ * later by the component, never here, so this confinement baseline stays pure.
+ */
+function layoutClusters(clusters: GraphCluster[], trees: Map<string, ClusterTree>): Map<string, { x: number; y: number }> {
+  const positions = new Map<string, { x: number; y: number }>()
+  let cursor = CANVAS_PADDING
+  for (const cluster of clusters) {
+    const tree = trees.get(cluster.root.id)!
+    const place = (id: string): { left: number; right: number } => {
+      const y = CANVAS_PADDING + (tree.depth.get(id) ?? 0) * ROW_HEIGHT
+      const kids = tree.children.get(id) ?? []
+      if (kids.length === 0) {
+        const left = cursor
+        cursor = left + NODE_WIDTH + SIBLING_GAP
+        positions.set(id, { x: left, y })
+        return { left, right: left + NODE_WIDTH }
       }
+      const spans = kids.map((child) => place(child.id))
+      const left = Math.min(...spans.map((span) => span.left))
+      const right = Math.max(...spans.map((span) => span.right))
+      const parentX = (left + right) / 2 - NODE_WIDTH / 2
+      positions.set(id, { x: parentX, y })
+      // The parent node is centered inside the children span, so the subtree
+      // span stays contiguous; the union is only a guard for degenerate widths.
+      return { left: Math.min(left, parentX), right: Math.max(right, parentX + NODE_WIDTH) }
     }
-    layer += 1
+    place(cluster.root.id)
+    cursor += CLUSTER_GAP
   }
-
-  // Legacy cycles are displayed as-is. A stable fallback keeps every node finite
-  // without inventing a dependency or recursively traversing the cycle.
-  const unresolved = [...remaining].map((id) => taskById.get(id)!).sort(compareTasks)
-  for (const task of unresolved) {
-    layers.set(task.id, layer)
-    layer += 1
-  }
-  return layers
+  return positions
 }
 
 /**
@@ -146,9 +204,8 @@ function taskLayers(tasks: Task[], dependencies: Dependency[]): Map<string, numb
  */
 interface GraphCluster {
   root: Task
+  /** Canonical DFS preorder (root first), kept as a deterministic member list. */
   tasks: Task[]
-  /** DFS subtree order: every parent's descendants own one contiguous row range. */
-  rows: Task[]
   ids: ReadonlySet<string>
 }
 
@@ -227,7 +284,7 @@ function graphClusters(tasks: Task[]): GraphCluster[] {
     const root = sorted.find((task) => !task.parentId || !visible.has(task.parentId)) ?? sorted[0]
     const ids = new Set(list.map((task) => task.id))
     const rows = subtreeTasks(root, list, clusterChildren(list, ids))
-    return { root, tasks: rows, rows, ids }
+    return { root, tasks: rows, ids }
   }).sort((left, right) => compareTasks(left.root, right.root) || compareIds(left.root.id, right.root.id))
 }
 
@@ -270,45 +327,27 @@ function orderClusters(clusters: GraphCluster[], dependencies: Dependency[]): Gr
   return ordered
 }
 
-function graphGroups(clusters: GraphCluster[], nodes: DependencyGraphNode[]): DependencyGraphGroup[] {
+function graphGroups(
+  clusters: GraphCluster[],
+  nodes: DependencyGraphNode[],
+  trees: Map<string, ClusterTree>,
+): DependencyGraphGroup[] {
   const nodeById = new Map(nodes.map((node) => [node.taskId, node]))
   const candidates: Array<DependencyGraphGroup & { clusterIndex: number }> = []
   clusters.forEach((cluster, clusterIndex) => {
     // A singleton lane has no parent-child box to draw.
     if (cluster.tasks.length < 2) return
-    const byId = new Map(cluster.rows.map((task) => [task.id, task]))
-    const children = clusterChildren(cluster.rows, cluster.ids)
-    const depthOf = (task: Task): number => {
-      const seen = new Set([task.id])
-      let current = task
-      let depth = 0
-      while (current.parentId && cluster.ids.has(current.parentId) && !seen.has(current.parentId)) {
-        seen.add(current.parentId)
-        current = byId.get(current.parentId)!
-        depth += 1
-      }
-      return depth
-    }
-    const subtreeIds = (parentId: string): string[] => {
-      const ids: string[] = []
-      const seen = new Set<string>()
-      const visit = (id: string) => {
-        if (seen.has(id) || !byId.has(id)) return
-        seen.add(id)
-        ids.push(id)
-        for (const child of children.get(id) ?? []) visit(child.id)
-      }
-      visit(parentId)
-      return ids
-    }
+    const tree = trees.get(cluster.root.id)!
+    const byId = new Map(cluster.tasks.map((task) => [task.id, task]))
     const addGroup = (parent: Task, kind: DependencyGraphGroup['kind'], depth: number, taskIds: string[]) => {
       const memberNodes = taskIds.map((id) => nodeById.get(id)!)
       const minX = Math.min(...memberNodes.map((node) => node.x))
       const minY = Math.min(...memberNodes.map((node) => node.y))
       const maxX = Math.max(...memberNodes.map((node) => node.x + node.width))
       const maxY = Math.max(...memberNodes.map((node) => node.y + node.height))
-      // Nested boxes stay inside the root box and above foreign rows: DFS rows
-      // leave a 28px lane gap, so a 22px title band cannot claim the prior row.
+      // A parent node is centered over its children's span, so the bounding box
+      // of all members is itself centered over that span. The 22px nested title
+      // band stays clear of the previous depth row (DEPTH_GAP 28 > 22).
       const insetX = kind === 'root' ? 14 : 10
       const top = kind === 'root' ? 38 : 22
       const bottom = kind === 'root' ? 14 : 8
@@ -328,12 +367,12 @@ function graphGroups(clusters: GraphCluster[], nodes: DependencyGraphNode[]): De
       })
     }
 
-    addGroup(cluster.root, 'root', 0, cluster.rows.map((task) => task.id))
-    for (const [parentId] of children) {
-      if (parentId === cluster.root.id) continue
+    addGroup(cluster.root, 'root', 0, subtreeMembers(tree, cluster.root.id))
+    for (const [parentId, kids] of tree.children) {
+      if (parentId === cluster.root.id || kids.length === 0) continue
       const parent = byId.get(parentId)
       if (!parent) continue
-      addGroup(parent, 'nested', depthOf(parent), subtreeIds(parentId))
+      addGroup(parent, 'nested', tree.depth.get(parentId) ?? 0, subtreeMembers(tree, parentId))
     }
   })
   return candidates
@@ -364,29 +403,11 @@ export function buildDependencyGraph(
   }
 
   const clusters = graphClusters(visibleTasks)
-  const positions = new Map<string, { x: number; y: number }>()
-  let nextBase = 0
-  for (const cluster of orderClusters(clusters, visibleDependencies)) {
-    // Inner dependency layers keep the cluster's own finish-to-start order;
-    // cross-lane edges are already ordered by orderClusters. Cycle fallback is
-    // still handled by taskLayers.
-    const layers = taskLayers(
-      cluster.tasks,
-      visibleDependencies.filter((dependency) =>
-        cluster.ids.has(dependency.predecessorId) && cluster.ids.has(dependency.successorId)),
-    )
-    let width = 1
-    for (const task of cluster.rows) width = Math.max(width, (layers.get(task.id) ?? 0) + 1)
-    cluster.rows.forEach((task, row) => {
-      // The lane root owns row 0: every root stays at peer height. DFS rows
-      // keep each subtree contiguous while dependency layers still own x.
-      positions.set(task.id, {
-        x: CANVAS_PADDING + (nextBase + (layers.get(task.id) ?? 0)) * (NODE_WIDTH + LAYER_GAP),
-        y: CANVAS_PADDING + row * (NODE_HEIGHT + ROW_GAP),
-      })
-    })
-    nextBase += width
-  }
+  const trees = new Map(clusters.map((cluster) => [cluster.root.id, clusterTree(cluster)]))
+  // AUTO layout is the initial baseline only: cross-lane order still comes from
+  // finish-to-start edges, while sibling order/depth/span come from the tidy tree.
+  // Manual subtree offsets are overlaid by the component and never re-run this.
+  const positions = layoutClusters(orderClusters(clusters, visibleDependencies), trees)
 
   const nodes: DependencyGraphNode[] = visibleTasks.map((task) => {
     const availability = getAvailability(snapshot, task.id)
@@ -417,7 +438,7 @@ export function buildDependencyGraph(
       blockers,
     }
   }).sort((left, right) => compareIds(left.taskId, right.taskId))
-  const groups = graphGroups(clusters, nodes)
+  const groups = graphGroups(clusters, nodes, trees)
   const nodeById = new Map(nodes.map((node) => [node.taskId, node]))
   const groupByTaskId = new Map(groups.map((group) => [group.taskId, group]))
   /**

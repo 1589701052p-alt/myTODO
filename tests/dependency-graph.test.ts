@@ -358,7 +358,13 @@ describe('cluster peer lanes', () => {
     })
     expectNoForeignNodeInGroups(model)
     expect(nodeOf(model, 'goal').y).toBe(nodeOf(model, 'other').y)
-    expect(nodeOf(model, 'grandchild').x).toBeGreaterThan(nodeOf(model, 'child').x)
+    // MIGRATED GEOMETRY PIN: depth is now vertical (tidy tree), so a single-child
+    // chain nests BELOW its parent and keeps one centered column, while the two
+    // cluster roots still share a level. Stronger than the old x-layer check.
+    expect(nodeOf(model, 'child').y).toBeGreaterThan(nodeOf(model, 'goal').y)
+    expect(nodeOf(model, 'grandchild').y).toBeGreaterThan(nodeOf(model, 'child').y)
+    expect(nodeOf(model, 'grandchild').x).toBe(nodeOf(model, 'child').x)
+    expect(nodeOf(model, 'grandchild').x).toBe(nodeOf(model, 'goal').x)
     expect(intersects(groupOf(model, 'child'), nodeOf(model, 'other-child'))).toBe(false)
   })
 
@@ -391,12 +397,18 @@ describe('cluster peer lanes', () => {
     }
     expectNoForeignNodeInGroups(model)
 
-    // DFS rows keep both sibling subtrees contiguous; dependency layers still
-    // order each chain left→right within the cluster.
-    const rows = ['goal', 'child-a', 'grand-a', 'child-b', 'grand-b'].map((id) => nodeOf(model, id).y)
-    expect(rows).toEqual([...rows].sort((left, right) => left - right))
-    expect(nodeOf(model, 'child-a').x).toBeLessThan(nodeOf(model, 'grand-a').x)
-    expect(nodeOf(model, 'child-b').x).toBeLessThan(nodeOf(model, 'grand-b').x)
+    // MIGRATED TIDY-TREE PIN: siblings share one level in canonical x order,
+    // deeper levels sit below, and each sibling subtree owns a disjoint span.
+    const y = (id: string) => nodeOf(model, id).y
+    expect(y('child-a')).toBe(y('child-b'))
+    expect(y('grand-a')).toBe(y('grand-b'))
+    expect(y('goal')).toBeLessThan(y('child-a'))
+    expect(y('child-a')).toBeLessThan(y('grand-a'))
+    expect(nodeOf(model, 'child-a').x).toBeLessThan(nodeOf(model, 'child-b').x)
+    expect(nodeOf(model, 'grand-a').x).toBe(nodeOf(model, 'child-a').x)
+    expect(nodeOf(model, 'grand-b').x).toBe(nodeOf(model, 'child-b').x)
+    expect(nodeOf(model, 'grand-a').x + nodeOf(model, 'grand-a').width)
+      .toBeLessThan(nodeOf(model, 'child-b').x)
 
     // Related-only roots remain peer lanes outside every root and nested box.
     expect(nodeOf(model, 'related').y).toBe(nodeOf(model, 'goal').y)

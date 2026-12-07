@@ -180,14 +180,26 @@ function WorkspaceApp() {
     taskNavigation.current = navigation
   }, [])
   const getNavigationSequence = useCallback(() => navigationSequence.current, [])
-  const focusRegisteredTask = useCallback(async (taskId: string, immediate = false, preserveScroll = false): Promise<HTMLElement | null> => {
+  const focusRegisteredTask = useCallback(async (
+    taskId: string,
+    immediate = false,
+    preserveScroll = false,
+    revealUnmounted = false,
+  ): Promise<HTMLElement | null> => {
     const navigation = taskNavigation.current
     if (!navigation || !navigation.taskIds.includes(taskId)) return null
     const sequence = ++navigationSequence.current
     keyboardTaskByView.current[stateViewRef.current] = taskId
     if (preserveScroll) {
       await afterVirtualMount()
-      if (sequence !== navigationSequence.current || inspectorOpenRef.current) return null
+      if (sequence !== navigationSequence.current || (inspectorOpenRef.current && !revealUnmounted)) return null
+      // Creation remediation must scroll a logical row that lies beyond the
+      // virtual overscan. This path reveals without stealing focus from the card.
+      if (revealUnmounted) {
+        const revealed = await navigation.revealTask(taskId)
+        if (sequence !== navigationSequence.current || !revealed?.isConnected) return null
+        return revealed
+      }
       const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
       if (active && active !== document.body && active.isConnected) return null
       const targets = getPrimaryTaskTargets()
@@ -392,20 +404,41 @@ function WorkspaceApp() {
     creationRevealTaskId.current = null
     if (createRequest) return
     if (state.view !== 'workspace' || state.selectedTask !== rootTaskId) return
-    const createdTarget = getPrimaryTaskTargets()
-      .find((candidate) => candidate.dataset.primaryTask === rootTaskId)
+    const createdRow = getPrimaryTaskTargets()
+      .find((candidate) => candidate.dataset.primaryTask === rootTaskId) ?? null
+    const createdTarget = createdRow
       ?? Array.from(document.querySelectorAll<HTMLElement>('[data-graph-node]'))
         .find((candidate) => candidate.dataset.graphNode === rootTaskId)
       ?? null
-    // 创建并查看 opens the CLEAN card: keep the creation reveal scroll so the
-    // new row is fully visible, without stealing focus from the card.
-    if (inspectorOpen) {
-      createdTarget?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-      return
+    if (createdRow) {
+      // Already mounted: the nearest-edge scroll is enough and keeps the exact
+      // window offset the creation journey pinned. Do not replay the virtualizer.
+      createdRow.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     }
-    const focused = focusWorkspaceDestination([createdTarget])
-    focused?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  }, [createRequest, inspectorOpen, state.selectedTask, state.view])
+    const revealUnmountedRow = async (): Promise<HTMLElement | null> => {
+      if (createdRow) return createdRow
+      // A mounted-DOM lookup cannot see a created row beyond the virtual
+      // overscan. Route the explicit reveal through navigation.revealTask; the
+      // preserveScroll focus path now supports that without stealing card focus.
+      let row = await focusRegisteredTask(rootTaskId, false, true, true)
+      if (!row) {
+        // Child layout effects register navigation in the same commit; allow
+        // one virtual-mount frame before giving up on a just-mounted list.
+        await afterVirtualMount()
+        row = await focusRegisteredTask(rootTaskId, false, true, true)
+      }
+      return row
+    }
+    void revealUnmountedRow().then((row) => {
+      const target = row ?? createdTarget
+      if (row && !createdRow) row.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      if (inspectorOpen || !target) return
+      const active = document.activeElement
+      if (!(active instanceof HTMLElement) || !active.isConnected || active === document.body) {
+        focusWorkspaceDestination([target])
+      }
+    })
+  }, [createRequest, inspectorOpen, state.selectedTask, state.view, focusRegisteredTask])
 
   const visibleTasks = useMemo(() => {
     if (!workbench.snapshot) return []

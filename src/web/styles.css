@@ -16,6 +16,9 @@
   --warn: #f59e0b;
   --info: #3b82f6;
   --alert: #ef4444;
+  /* 7.6:1 on --alert-surface; error text stays WCAG AA while the border uses --alert. */
+  --alert-text: #991b1b;
+  --alert-surface: #fef2f2;
   --muted: #d1d5db;
   --radius: 12px;
   --app-header-height: 112px;
@@ -4389,13 +4392,13 @@ details.gantt-critical-summary {
 
 .concise-row-grip:hover,
 .concise-row-grip:focus-visible { color: var(--text-2); background: var(--bg); }
-.concise-row-grip:disabled { opacity: 0.5; cursor: not-allowed; }
+.concise-row-grip[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 
 .concise-reorder-error {
   margin: 0 0 8px;
   padding: 5px 9px;
-  color: #991b1b;
-  background: #fef2f2;
+  color: var(--alert-text);
+  background: var(--alert-surface);
   border: 1px solid var(--alert);
   border-radius: 8px;
   font-size: 12px;

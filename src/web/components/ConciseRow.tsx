@@ -117,13 +117,17 @@ export function ConciseRow({
       </span>
       <button
         type="button"
-        draggable
+        draggable={!submitting}
         className="concise-row-grip"
         aria-label={`调整清单顺序：${data.title}`}
         aria-keyshortcuts="ArrowUp ArrowDown"
         title="按住拖动排序，聚焦后可用 ↑↓ 微调"
-        disabled={submitting}
+        // aria-disabled (not disabled) keeps the focusable grip focused while a
+        // save is in flight; Chrome blurs a disabled button. The command guards
+        // in ConciseList still reject moves while submitting.
+        aria-disabled={submitting}
         onDragStart={(event: DragEvent<HTMLButtonElement>) => {
+          if (submitting) { event.preventDefault(); return }
           event.stopPropagation()
           if (event.dataTransfer) {
             event.dataTransfer.effectAllowed = 'move'
@@ -136,7 +140,7 @@ export function ConciseRow({
           if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
             event.preventDefault()
             event.stopPropagation()
-            onNudgeTask?.(task.id, event.key === 'ArrowUp' ? -1 : 1)
+            if (!submitting) onNudgeTask?.(task.id, event.key === 'ArrowUp' ? -1 : 1)
           }
         }}
       >⋮⋮</button>

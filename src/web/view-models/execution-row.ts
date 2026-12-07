@@ -165,7 +165,7 @@ export const SECTION_ORDER: readonly ExecutionSectionKey[] = [
   'focus', 'intervention', 'ready', 'waitingBlocked', 'future',
 ]
 
-/** The single priority decision shared by section grouping and the concise list sort. */
+/** The single priority decision shared by section grouping, chip filters and band badges. */
 export function classifyExecutionRow(row: ExecutionRowData, focusTaskIds: readonly string[]): ExecutionSectionKey {
   if (focusTaskIds.includes(row.item.task.id)) return 'focus'
   if (row.intervention) return 'intervention'
@@ -182,17 +182,6 @@ export function groupExecutionRows(rows: ExecutionRowData[], focusTaskIds: reado
     sections[classifyExecutionRow(row, focusTaskIds)].push(row)
   }
   return sections
-}
-
-/**
- * Attention-first ordering: reuse the section priority as a sort instead of rendering headings.
- * Closed work has no attention claim and stays below the actionable rows.
- */
-export function sortExecutionRowsByAttention(rows: ExecutionRowData[], focusTaskIds: readonly string[]): ExecutionRowData[] {
-  const open = rows.filter((row) => row.availability.status !== 'inactive')
-  const closed = rows.filter((row) => row.availability.status === 'inactive')
-  const sections = groupExecutionRows(open, focusTaskIds)
-  return [...SECTION_ORDER.flatMap((key) => sections[key]), ...closed]
 }
 
 /**

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation } from '../src/shared/commands'
@@ -30,6 +31,19 @@ function snapshotOf(): WorkspaceSnapshot {
       makeTask({ id: 'third', parentId: 'goal', title: '第三步', order: 2, nextAction: '收尾' }),
       makeTask({ id: 'root-a', title: '根任务甲', order: 1, nextAction: '推进甲' }),
       makeTask({ id: 'root-b', title: '根任务乙', order: 2, nextAction: '推进乙' }),
+    ],
+    dependencies: [],
+    progressEntries: [],
+  }
+}
+
+function threeRootSnapshot(): WorkspaceSnapshot {
+  return {
+    revision: 3,
+    tasks: [
+      makeTask({ id: 'a', title: '根甲', order: 0, nextAction: '推进甲' }),
+      makeTask({ id: 'b', title: '根乙', order: 1, nextAction: '推进乙' }),
+      makeTask({ id: 'c', title: '根丙', order: 2, nextAction: '推进丙' }),
     ],
     dependencies: [],
     progressEntries: [],
@@ -102,6 +116,20 @@ function drag(container: HTMLElement, fromTaskId: string, toTaskId: string): voi
   fireEvent.dragStart(grip(container, fromTaskId))
   fireEvent.dragOver(row(container, toTaskId))
   fireEvent.drop(row(container, toTaskId))
+}
+
+function luminance(hex: string): number {
+  const channels = hex.replace('#', '').match(/../g)!.map((part) => {
+    const value = Number.parseInt(part, 16) / 255
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+}
+
+function contrastRatio(foreground: string, background: string): number {
+  const lighter = Math.max(luminance(foreground), luminance(background))
+  const darker = Math.min(luminance(foreground), luminance(background))
+  return (lighter + 0.05) / (darker + 0.05)
 }
 
 beforeEach(() => {
@@ -214,9 +242,67 @@ describe('canonical sibling order + drag reorder (RED on e874ad8)', () => {
     expect(submitCommand).not.toHaveBeenCalled()
 
     const busy = renderList({ submitCommand, submitting: true })
-    expect(grip(busy.container, 'root-a')).toBeDisabled()
+    // aria-disabled keeps focus in Chrome; the real guards live in moveRow/nudgeRow.
+    expect(grip(busy.container, 'root-a')).toHaveAttribute('aria-disabled', 'true')
+    expect(grip(busy.container, 'root-a')).not.toHaveAttribute('disabled')
     drag(busy.container, 'root-a', 'root-b')
     fireEvent.keyDown(grip(busy.container, 'root-a'), { key: 'ArrowDown' })
     expect(submitCommand).not.toHaveBeenCalled()
+  })
+})
+
+describe('final review leftovers (RED on 1260565)', () => {
+  it('keeps grip focus through TWO consecutive keyboard nudges and uses aria-disabled while submitting', () => {
+    const submitCommand = vi.fn<SubmitCommand>().mockResolvedValue(true)
+    const view = renderList({ snapshot: threeRootSnapshot(), submitCommand })
+    const firstHandle = grip(view.container, 'a')
+    firstHandle.focus()
+    expect(firstHandle).toHaveFocus()
+
+    fireEvent.keyDown(firstHandle, { key: 'ArrowDown' })
+    expect(submitCommand).toHaveBeenCalledWith([
+      { type: 'task.move', taskId: 'b', parentId: null, order: 0 },
+      { type: 'task.move', taskId: 'a', parentId: null, order: 1 },
+    ], '调整清单顺序')
+
+    // Simulate the in-flight submitting render: a disabled button blurs in Chrome.
+    view.rerenderWith(view.snapshot, submitCommand, true)
+    const submittingHandle = grip(view.container, 'a')
+    expect(submittingHandle).toHaveAttribute('aria-disabled', 'true')
+    expect(submittingHandle).not.toHaveAttribute('disabled')
+    expect(submittingHandle).toHaveFocus()
+
+    const afterFirst = withOrders(view.snapshot, { a: 1, b: 0 })
+    view.rerenderWith(afterFirst, submitCommand)
+    expect(rowIds(view.container)).toEqual(['b', 'a', 'c'])
+    expect(grip(view.container, 'a')).toHaveFocus()
+
+    submitCommand.mockClear()
+    fireEvent.keyDown(grip(view.container, 'a'), { key: 'ArrowDown' })
+    expect(submitCommand).toHaveBeenCalledWith([
+      { type: 'task.move', taskId: 'c', parentId: null, order: 1 },
+      { type: 'task.move', taskId: 'a', parentId: null, order: 2 },
+    ], '调整清单顺序')
+    view.rerenderWith(withOrders(afterFirst, { a: 2, c: 1 }), submitCommand)
+    expect(rowIds(view.container)).toEqual(['b', 'c', 'a'])
+    expect(grip(view.container, 'a')).toHaveFocus()
+  })
+
+  it('removes the dead attention-sort export', () => {
+    const source = readFileSync('src/web/view-models/execution-row.ts', 'utf8')
+    expect(source).not.toContain('sortExecutionRowsByAttention')
+  })
+
+  it('uses contrast-safe alert tokens for the reorder error banner', () => {
+    const css = readFileSync('src/web/styles.css', 'utf8')
+    const token = (name: string): string => {
+      const match = css.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6});`))
+      if (!match) throw new Error(`Missing token --${name}`)
+      return match[1]
+    }
+    const foreground = token('alert-text')
+    const background = token('alert-surface')
+    expect(css).toMatch(/\.concise-reorder-error\s*\{[^}]*color:\s*var\(--alert-text\)[^}]*background:\s*var\(--alert-surface\)/s)
+    expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(4.5)
   })
 })

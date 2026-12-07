@@ -291,12 +291,14 @@ describe('ConciseRow', () => {
 })
 
 function attentionSnapshot(): WorkspaceSnapshot {
+  // Divergent manual orders: an attention-first sort would put intervention
+  // first and waiting last, so this fixture discriminates the two semantics.
   return snapshotOf([
-    makeTask({ id: 'ready-a', title: '可推进任务', nextAction: '推进可推进任务' }),
-    makeTask({ id: 'intervention', title: '干预任务', nextAction: '处理干预', blockedPeople: ['阻塞者'] }),
-    makeTask({ id: 'missing-next', title: '缺下一步任务', nextAction: '' }),
+    makeTask({ id: 'ready-a', title: '可推进任务', order: 1, nextAction: '推进可推进任务' }),
+    makeTask({ id: 'intervention', title: '干预任务', order: 2, nextAction: '处理干预', blockedPeople: ['阻塞者'] }),
+    makeTask({ id: 'missing-next', title: '缺下一步任务', order: 3, nextAction: '' }),
     makeTask({
-      id: 'waiting', title: '等待任务', nextAction: '等待反馈',
+      id: 'waiting', title: '等待任务', order: 0, nextAction: '等待反馈',
       waitingFor: { person: '检视者', since: '2026-11-01', nextFollowUp: null, note: '' },
     }),
   ])
@@ -375,9 +377,10 @@ describe('ConciseList', () => {
         <ConciseList snapshot={attentionSnapshot()} visibleTaskIds={attentionIds()} />
       </WorkspaceProvider>,
     )
-    // All four roots share order 0: canonical manual order falls back to id.
-    // Attention is expressed as a band badge + the 需要处理 chip, not row order.
-    expect(rowIds(container)).toEqual(['intervention', 'missing-next', 'ready-a', 'waiting'])
+    // Divergent task.order values make manual order disagree with the old
+    // attention-first order (which would lead with the intervention row).
+    expect(rowIds(container)).toEqual(['waiting', 'ready-a', 'intervention', 'missing-next'])
+    expect(rowIds(container)[0]).toBe('waiting')
     expect(container.querySelector('.concise-row[data-task-id="intervention"]'))
       .toHaveAttribute('data-attention-band', 'intervention')
     expect(container.querySelector('.concise-row[data-task-id="ready-a"]'))
@@ -411,13 +414,13 @@ describe('ConciseList', () => {
     expect(all).toHaveAttribute('aria-pressed', 'false')
 
     fireEvent.click(within(chips).getByRole('button', { name: '可推进' }))
-    expect(rowIds(container)).toEqual(['missing-next', 'ready-a'])
+    expect(rowIds(container)).toEqual(['ready-a', 'missing-next'])
 
     fireEvent.click(within(chips).getByRole('button', { name: '等待' }))
     expect(rowIds(container)).toEqual(['waiting'])
 
     fireEvent.click(all)
-    expect(rowIds(container)).toEqual(['intervention', 'missing-next', 'ready-a', 'waiting'])
+    expect(rowIds(container)).toEqual(['waiting', 'ready-a', 'intervention', 'missing-next'])
   })
 
   it('keeps blocked and overdue waiting in 需要处理 but not a task that only lacks a next action', () => {
@@ -531,7 +534,7 @@ describe('ConciseList', () => {
     )
     expect(container.querySelector('.concise-row[data-task-id="ready-a"]')).toHaveClass('is-selected')
     const navigation = onRegisterTaskNavigation.mock.calls.at(-1)?.[0]
-    expect(navigation.taskIds).toEqual(['intervention', 'missing-next', 'ready-a', 'waiting'])
+    expect(navigation.taskIds).toEqual(['waiting', 'ready-a', 'intervention', 'missing-next'])
     const firstRow = container.querySelector<HTMLElement>('.concise-row[data-task-id="intervention"]')!
     fireEvent.keyDown(firstRow, { key: 'x' })
     expect(screen.getByRole('complementary', { name: '比较选择' })).toHaveTextContent('已选 1 项')
@@ -627,7 +630,7 @@ describe('ConciseList', () => {
       </WorkspaceProvider>,
     )
     const navigation = onRegisterTaskNavigation.mock.calls.at(-1)?.[0]
-    expect(navigation.taskIds).toEqual(['intervention', 'missing-next', 'ready-a', 'waiting'])
+    expect(navigation.taskIds).toEqual(['waiting', 'ready-a', 'intervention', 'missing-next'])
     const revealed = await navigation.revealTask('waiting')
     expect(revealed).toHaveAttribute('data-task-id', 'waiting')
     expect(await navigation.revealTask('not-in-list')).toBeNull()

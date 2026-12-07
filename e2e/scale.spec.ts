@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { openCardMenu, openCardSection, openDynamicsPanel, revealWorkspaceList } from './fixtures'
 import { applyTaskFilter } from '../src/web/workspace/filter-tasks'
 import { buildAgenda } from '../src/shared/agenda'
+import { compareTasksByOrder } from '../src/web/view-models/list-order'
 import { DEFAULT_WORKSPACE_VIEW_STATE } from '../src/web/workspace/types'
 import { assertScaleFixture, SCALE_CLOCK, scaleSnapshot } from './seed-scale'
 
@@ -49,7 +50,10 @@ async function settleVirtualMount(page: Page) {
  * the virtualized row by its manual task.order index before asserting on it.
  */
 async function revealConciseTask(page: Page, taskId: string) {
-  const index = scaleSnapshot.tasks.findIndex((task) => task.id === taskId)
+  // Derive the display index from canonical task.order + id, not the snapshot
+  // array position: drag reorders change snapshot order, not DOM order.
+  const index = [...scaleSnapshot.tasks].sort(compareTasksByOrder)
+    .findIndex((task) => task.id === taskId)
   if (index < 0) throw new Error(`Missing scale task ${taskId}`)
   await page.evaluate((rowIndex) => {
     const list = document.querySelector<HTMLElement>('.virtual-task-list')!

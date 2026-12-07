@@ -136,12 +136,6 @@ function intersects(left: DependencyGraphRect, right: DependencyGraphRect): bool
     && left.y < right.y + right.height && right.y < left.y + left.height
 }
 
-function contains(outer: DependencyGraphRect, inner: DependencyGraphRect): boolean {
-  return inner.x >= outer.x && inner.y >= outer.y
-    && inner.x + inner.width <= outer.x + outer.width
-    && inner.y + inner.height <= outer.y + outer.height
-}
-
 function boundingRect(rects: DependencyGraphRect[]): DependencyGraphRect | null {
   if (rects.length === 0) return null
   const x = Math.min(...rects.map((rect) => rect.x))
@@ -303,9 +297,11 @@ interface PushMove { id: string; delta: GraphOffset; user?: boolean }
  * subtree disjoint from those dragged subtrees that intersects a protected rect
  * (dragged bounds or a re-framed ancestor box) is pushed by the minimal
  * axis-aligned step. Iterations are bounded and recompute the geometry after
- * every single push, so cascading pushes also settle at zero overlap. The
- * `pinnedIds` are tasks the user just reset with dblclick: they stay at AUTO,
- * so an overlapping active subtree is nudged away instead of re-pushing them.
+ * every single push, so cascading pushes also settle at zero overlap, including
+ * containment-direction landings (a dragged subtree fully inside a foreign box).
+ * `pinnedIds` are tasks the user just reset with dblclick: they and their whole
+ * ancestor chains stay at AUTO, so an overlapping active subtree is nudged away
+ * instead of a parent box being re-pushed through the pinned child. The
  * returned `pushed` deltas let the component strip stale pushes before the next
  * interaction; the flat `offsets` map is what gets persisted.
  */
@@ -322,19 +318,31 @@ export function displaceGraphOffsets(
     .sort(compareIds)
   if (active.length === 0) return { offsets, pushed }
   const pinned = new Set(pinnedIds)
-  const pinnedGroups = model.groups.filter((group) => pinned.has(group.taskId))
   const groupById = new Map(model.groups.map((group) => [group.taskId, group]))
   const membersOf = (id: string): string[] => groupById.get(id)?.taskIds ?? [id]
+  // A pinned LEAF also pins its whole ancestor chain: pushing that parent box
+  // would move the pinned child through applyGraphOffsets. Sibling leaves remain
+  // pushable candidates, so the active subtree is nudged instead.
+  const pinnedMembers = new Set([...pinned].flatMap(membersOf))
+  const pinnedAncestorGroupIds = new Set(model.groups
+    .filter((group) => group.taskIds.some((member) => pinnedMembers.has(member)))
+    .map((group) => group.taskId))
   const activeMembers = new Set(active.flatMap(membersOf))
   const ancestorGroups = model.groups.filter((group) => active.some((id) => group.taskIds.includes(id)))
+  // Ancestor boxes legitimately CONTAIN the active subtree. With containment
+  // skips removed they must be excluded from candidacy, or pass 1 would push a
+  // parent box away from its own dragged child forever.
+  const activeAncestorGroupIds = new Set(ancestorGroups.map((group) => group.taskId))
   const allTargetIds = [...model.nodes.map((node) => node.taskId), ...model.groups.map((group) => group.taskId)]
   const shallowGroups = [...model.groups].sort((left, right) => left.depth - right.depth || compareIds(left.taskId, right.taskId))
   const candidateIds = new Set<string>()
   for (const id of allTargetIds) {
-    if (activeMembers.has(id) || pinned.has(id) || pinnedGroups.some((group) => group.taskIds.includes(id))) continue
+    if (activeMembers.has(id) || activeAncestorGroupIds.has(id)
+      || pinnedMembers.has(id) || pinnedAncestorGroupIds.has(id)) continue
     let outermost: string | undefined
     for (const group of shallowGroups) {
-      if (group.taskId === id || pinned.has(group.taskId) || activeMembers.has(group.taskId)
+      if (group.taskId === id || activeMembers.has(group.taskId) || activeAncestorGroupIds.has(group.taskId)
+        || pinnedAncestorGroupIds.has(group.taskId)
         || group.taskIds.some((member) => activeMembers.has(member))) continue
       if (group.taskIds.includes(id)) { outermost = group.taskId; break }
     }
@@ -361,11 +369,25 @@ export function displaceGraphOffsets(
     const pinnedRects = pinnedList
       .map((id) => ({ id, rect: rects.get(id) }))
       .filter((entry): entry is { id: string; rect: DependencyGraphRect } => Boolean(entry.rect))
+    // Pass 2 must clear the WHOLE pinned family, not just the pinned leaf: a
+    // foreign subtree nudged past the leaf could still rest inside its ancestor
+    // box. Pass 3 keeps the leaf-sized rect so siblings stay pushable candidates.
+    const pinnedObstacles = pinnedList
+      .map((id) => {
+        const own = rects.get(id)
+        if (!own) return null
+        const ancestorRects = model.groups
+          .filter((group) => pinnedAncestorGroupIds.has(group.taskId) && group.taskIds.includes(id))
+          .map((group) => rects.get(group.taskId))
+          .filter((shape): shape is DependencyGraphRect => Boolean(shape))
+        return { id, rect: boundingRect([own, ...ancestorRects]) ?? own }
+      })
+      .filter((entry): entry is { id: string; rect: DependencyGraphRect } => Boolean(entry))
     let moved: PushMove | null = null
     for (const protectedRect of protectedRects) {
       for (const candidate of candidateRects) {
         if (protectedRect.members.has(candidate.id)) continue
-        if (contains(candidate.rect, protectedRect.rect) || !intersects(candidate.rect, protectedRect.rect)) continue
+        if (!intersects(candidate.rect, protectedRect.rect)) continue
         moved = { id: candidate.id, delta: minimalDisplacement(candidate.rect, protectedRect.rect) }
         break
       }
@@ -374,10 +396,9 @@ export function displaceGraphOffsets(
     // An explicitly reset (pinned) task never moves: push the active subtree or
     // another candidate away instead, still with the minimal axis-aligned step.
     if (!moved) {
-      for (const pinnedRect of pinnedRects) {
+      for (const pinnedRect of pinnedObstacles) {
         for (const protectedRect of protectedRects) {
           if (!protectedRect.ownerId || protectedRect.members.has(pinnedRect.id)) continue
-          if (contains(protectedRect.rect, pinnedRect.rect) || contains(pinnedRect.rect, protectedRect.rect)) continue
           if (!intersects(pinnedRect.rect, protectedRect.rect)) continue
           moved = {
             id: protectedRect.ownerId,
@@ -392,7 +413,6 @@ export function displaceGraphOffsets(
     if (!moved) {
       for (const pinnedRect of pinnedRects) {
         for (const candidate of candidateRects) {
-          if (contains(candidate.rect, pinnedRect.rect) || contains(pinnedRect.rect, candidate.rect)) continue
           if (!intersects(pinnedRect.rect, candidate.rect)) continue
           moved = { id: candidate.id, delta: minimalDisplacement(candidate.rect, pinnedRect.rect) }
           break
@@ -405,7 +425,7 @@ export function displaceGraphOffsets(
         for (let right = left + 1; right < candidateRects.length; right += 1) {
           const a = candidateRects[left]
           const b = candidateRects[right]
-          if (contains(a.rect, b.rect) || contains(b.rect, a.rect) || !intersects(a.rect, b.rect)) continue
+          if (!intersects(a.rect, b.rect)) continue
           moved = { id: b.id, delta: minimalDisplacement(b.rect, a.rect) }
           break
         }

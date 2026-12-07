@@ -593,11 +593,21 @@ export function DependencyGraph({
     // Pointer capture is optional: jsdom and locked-down browsers degrade to
     // plain pointermove/up on the grip without breaking the drag.
     try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* optional */ }
+    // Grabbing a pushed task ADOPTS its current full offset as user-owned: the
+    // first pointermove must be a smooth 1px/scale step, not a teleport back to
+    // AUTO. Clear only that task's push contribution so subsequent settles do
+    // not strip it again (other pushes are still recomputed from scratch).
+    const adopted = offsetsRef.current[taskId] ?? { x: 0, y: 0 }
+    if (pushedRef.current[taskId]) {
+      const nextPushed = { ...pushedRef.current }
+      delete nextPushed[taskId]
+      pushedRef.current = nextPushed
+    }
     dragging.current = {
       taskId,
       pointerId: event.pointerId,
       start: { x: event.clientX, y: event.clientY },
-      origin: withoutGraphPushes(offsetsRef.current, pushedRef.current)[taskId] ?? { x: 0, y: 0 },
+      origin: adopted,
     }
   }
   const moveDrag = (event: PointerEvent<SVGGElement>) => {

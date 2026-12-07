@@ -373,9 +373,20 @@ export function DependencyGraph({
             <rect className="dependency-pan-surface" x="0" y="0" width={viewportSize.width} height={viewportSize.height} />
             <g transform={`translate(${pan.x} ${pan.y}) scale(${scale})`}>
               {model.groups.map((group) => (
-                <g key={group.taskId} className="dependency-graph-group" data-group-id={group.taskId}>
-                  <rect x={group.x} y={group.y} width={group.width} height={group.height} rx={12 / scale} />
-                  <text x={group.x + 12 / scale} y={group.y + 22 / scale} fontSize={12 / scale}>{group.title}</text>
+                <g
+                  key={group.taskId}
+                  className="dependency-graph-group"
+                  data-group-id={group.taskId}
+                  data-group-kind={group.kind}
+                  data-group-depth={group.depth}
+                  data-group-task-ids={group.taskIds.join(',')}
+                >
+                  <rect x={group.x} y={group.y} width={group.width} height={group.height} rx={(group.kind === 'root' ? 12 : 10) / scale} />
+                  <text
+                    x={group.x + (group.kind === 'root' ? 12 : 10) / scale}
+                    y={group.y + (group.kind === 'root' ? 22 : 14) / scale}
+                    fontSize={12 / scale}
+                  >{group.title}</text>
                 </g>
               ))}
               {model.edges.map((edge) => {

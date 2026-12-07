@@ -2064,14 +2064,26 @@ details.gantt-critical-summary {
   pointer-events: all;
 }
 
-.dependency-graph-group rect {
+.dependency-graph-group[data-group-kind="root"] rect {
   fill: #edf3fb;
   stroke: #c3d4ee;
   stroke-width: 1;
 }
 
-.dependency-graph-group text {
+.dependency-graph-group[data-group-kind="root"] text {
   fill: #52637e;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.dependency-graph-group[data-group-kind="nested"] rect {
+  fill: #f8fbff;
+  stroke: #9fbbe6;
+  stroke-width: 1.2;
+}
+
+.dependency-graph-group[data-group-kind="nested"] text {
+  fill: #3f577f;
   font-weight: 700;
   pointer-events: none;
 }
@@ -3574,9 +3586,32 @@ details.gantt-critical-summary {
 
 .card-step-mark {
   flex: none;
-  width: 16px;
-  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 28px;
+  padding: 0;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-weight: 600;
   text-align: center;
+  text-decoration: none;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.card-step-mark:hover,
+.card-step-mark:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.card-step-open {
+  font-size: 10px;
+  line-height: 1;
 }
 
 .card-step-row .card-inline-text,

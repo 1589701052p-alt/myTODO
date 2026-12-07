@@ -250,10 +250,14 @@ function StepsBody({ task, snapshot, status, submitCommand, submitting, onSelect
                 <button
                   type="button"
                   className="card-step-mark"
-                  aria-label={`打开步骤：${formatTaskTitle(step)}`}
-                  title={`打开步骤：${formatTaskTitle(step)}`}
+                  data-affordance="link"
+                  aria-label={`打开步骤以推进或完成：${formatTaskTitle(step)}`}
+                  title={`打开步骤以推进或完成：${formatTaskTitle(step)}`}
                   onClick={() => onSelectTask(step.id)}
-                >{step.lifecycle === 'done' ? '✓' : '○'}</button>
+                >
+                  <span className="card-step-status" aria-hidden="true">{step.lifecycle === 'done' ? '✓' : '○'}</span>
+                  <span className="card-step-open" aria-hidden="true">↗</span>
+                </button>
                 <InlineTextEditor
                   id={`step-name-${step.id}`}
                   value={formatTaskTitle(step)}

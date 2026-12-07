@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Dependency, WorkspaceSnapshot } from '../src/shared/model'
+import { crossingFallbackPath } from '../src/web/components/board/DependencyGraph'
 import { buildDependencyGraph } from '../src/web/view-models/dependency-graph'
 import { WorkspaceView } from '../src/web/views/WorkspaceView'
 import { WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
@@ -74,7 +75,12 @@ function domRect(element: Element): Rect {
 }
 
 function nodeBox(id: string): Rect {
-  return domRect(document.querySelector(`[data-graph-node="${id}"]`)!)
+  return domRect(document.querySelector(`[data-graph-target="${id}"]`)!)
+}
+
+function bandHeight(id: string): number {
+  const fill = document.querySelector(`[data-graph-band="${id}"] .dependency-graph-band-fill`)!
+  return Number(fill.getAttribute('height'))
 }
 
 function groupBox(id: string): Rect {
@@ -162,14 +168,17 @@ function contains(outer: Rect, inner: Rect): boolean {
 }
 
 function expectNoForeignNodeInGroups(): void {
-  const nodes = [...document.querySelectorAll('[data-graph-node]')].map((element) => ({
-    id: element.getAttribute('data-graph-node')!, rect: domRect(element),
+  const targets = [...document.querySelectorAll('[data-graph-target]')].map((element) => ({
+    id: element.getAttribute('data-graph-target')!, rect: domRect(element),
   }))
   for (const id of groupIds()) {
     const box = groupBox(id)
     const members = groupMembers(id)
-    for (const node of nodes.filter((candidate) => !members.includes(candidate.id))) {
-      expect(intersects(box, node.rect), `foreign node ${node.id} inside group ${id}`).toBe(false)
+    for (const target of targets.filter((candidate) => !members.includes(candidate.id))) {
+      // Ancestor group boxes legitimately contain nested boxes; no other
+      // foreign band or leaf rect may intersect the AUTO-confined box.
+      if (contains(target.rect, box)) continue
+      expect(intersects(box, target.rect), `foreign target ${target.id} inside group ${id}`).toBe(false)
     }
   }
 }
@@ -208,7 +217,7 @@ describe('L1 tidy sibling layout (RED on 9c2aa65)', () => {
     expect(nodeBox('related').x).toBeGreaterThan(nodeBox('step-3').x)
   })
 
-  it('centers the parent box (and parent node) over the children span', () => {
+  it('centers the parent box (and parent band) over the children span', () => {
     renderGraph(tidySnapshot())
     const children = ['step-1', 'step-2', 'step-3'].map(nodeBox)
     const spanLeft = Math.min(...children.map((rect) => rect.x))
@@ -225,9 +234,11 @@ describe('L1 tidy sibling layout (RED on 9c2aa65)', () => {
     renderGraph(tidySnapshot())
     expectNoForeignNodeInGroups()
     const model = buildDependencyGraph(tidySnapshot())
+    const targets = [...model.nodes, ...model.groups]
     for (const group of model.groups) {
-      for (const node of model.nodes.filter((candidate) => !group.taskIds.includes(candidate.taskId))) {
-        expect(intersects(group, node), `auto-layout foreign node ${node.taskId} in ${group.taskId}`).toBe(false)
+      for (const target of targets.filter((candidate) => !group.taskIds.includes(candidate.taskId))) {
+        if (contains(target, group)) continue
+        expect(intersects(group, target), `auto-layout foreign target ${target.taskId} in ${group.taskId}`).toBe(false)
       }
     }
   })
@@ -237,7 +248,8 @@ describe('L1 tidy sibling layout (RED on 9c2aa65)', () => {
     renderGraph({ revision: 0, tasks, dependencies: [
       relation('a-b', 'a', 'b'), relation('b-c', 'b', 'c'), relation('c-a', 'c', 'a'),
     ], progressEntries: [] })
-    expect(document.querySelectorAll('[data-graph-node]')).toHaveLength(3)
+    expect(document.querySelectorAll('[data-graph-target]')).toHaveLength(3)
+    expect(document.querySelectorAll('[data-graph-band]')).toHaveLength(0)
     for (const id of ['a', 'b', 'c']) {
       expect(Number.isFinite(nodeBox(id).x)).toBe(true)
       expect(Number.isFinite(nodeBox(id).y)).toBe(true)
@@ -251,7 +263,7 @@ describe('L2 content-tight spacing (RED on 9c2aa65)', () => {
     const gap = nodeBox('step-2').x - (nodeBox('step-1').x + nodeBox('step-1').width)
     expect(gap).toBeGreaterThan(0)
     expect(gap).toBeLessThan(88)
-    const depthGap = nodeBox('sub-1').y - (nodeBox('step-1').y + nodeBox('step-1').height)
+    const depthGap = nodeBox('sub-1').y - (nodeBox('step-1').y + bandHeight('step-1'))
     expect(depthGap).toBeGreaterThan(0)
     expect(depthGap).toBeLessThanOrEqual(28)
     expectNoForeignNodeInGroups()
@@ -280,21 +292,22 @@ describe('L3 nearest-point perimeter anchors (RED on 9c2aa65)', () => {
     expect(document.querySelector('[data-edge-id="first-second"]')!.getAttribute('marker-end')).toMatch(/^url\(#dependency-arrow-/)
   })
 
-  it('anchors the vertical parent→box edge on mutual closest perimeter points', () => {
+  it('routes the nested parent→box edge through the unchanged crossing fallback', () => {
     renderGraph(boxSnapshot())
     const from = nodeBox('goal')
     const to = groupBox('first')
+    const edge = document.querySelector('[data-edge-id="goal-first"]')!
+    const path = edge.getAttribute('d')!
     const cubic = cubicOf('goal-first')
+    expect(contains(from, to), 'nested child box lives inside its parent box').toBe(true)
+    expect(path).toBe(crossingFallbackPath(from, to))
     expect(onBoundary(from, cubic.start)).toBe(true)
     expect(onBoundary(to, cubic.end)).toBe(true)
-    const closestStart = closestPerimeterPoint(from, cubic.end)
-    const closestEnd = closestPerimeterPoint(to, cubic.start)
-    expect(cubic.start.x).toBeCloseTo(closestStart.x, 1)
-    expect(cubic.start.y).toBeCloseTo(closestStart.y, 1)
-    expect(cubic.end.x).toBeCloseTo(closestEnd.x, 1)
-    expect(cubic.end.y).toBeCloseTo(closestEnd.y, 1)
-    expect(curveEntersInterior(cubic, from)).toBe(false)
-    expect(curveEntersInterior(cubic, to)).toBe(false)
+    const tangent = { x: cubic.end.x - cubic.c2.x, y: cubic.end.y - cubic.c2.y }
+    const inward = { x: to.x + to.width / 2 - cubic.end.x, y: to.y + to.height / 2 - cubic.end.y }
+    expect(tangent.x * inward.x + tangent.y * inward.y, 'arrowhead tangent into nested box').toBeGreaterThan(0)
+    expect(curveEntersInterior(cubic, to), 'curve does not enter the target interior').toBe(false)
+    expect(edge.getAttribute('marker-end')).toMatch(/^url\(#dependency-arrow-/)
   })
 
   it('keeps related dashed, suggested dotted, labels and marker untouched', () => {
@@ -340,7 +353,7 @@ describe('L4 draggable boxes with persisted whole-subtree offsets (RED on 9c2aa6
     const transformed = document.querySelector('.dependency-graph-canvas > g[transform]')!
     const layers = [...transformed.children]
     expect(layers.indexOf(grips)).toBe(layers.length - 1)
-    expect(layers.findIndex((layer) => layer.querySelector('[data-graph-node]'))).toBeLessThan(layers.indexOf(grips))
+    expect(layers.findIndex((layer) => layer.querySelector('[data-graph-target]'))).toBeLessThan(layers.indexOf(grips))
     for (const handle of document.querySelectorAll('[data-graph-grip]')) {
       const hit = handle.querySelector('rect.dependency-graph-grip-hit')!
       const visual = handle.querySelector('rect.dependency-graph-grip-visual')!
@@ -415,7 +428,7 @@ describe('L4 draggable boxes with persisted whole-subtree offsets (RED on 9c2aa6
     expect(nodeBox('step-1').x).toBe(autoX + 48)
     expect(nodeBox('step-2').x).toBe(autoPeer + 48)
 
-    fireEvent.doubleClick(document.querySelector('[data-graph-node="step-1"]')!)
+    fireEvent.doubleClick(document.querySelector('[data-graph-band="step-1"]')!)
     expect(nodeBox('step-1').x).toBe(autoX)
     expect(nodeBox('step-2').x).toBe(autoPeer + 48)
 

@@ -10,6 +10,7 @@ export interface DependencyGraphBlocker {
   inheritedFromTitle: string | null
 }
 
+/** A leaf task's node rect. Parents with visible children are title bands only. */
 export interface DependencyGraphNode {
   taskId: string
   title: string
@@ -36,11 +37,12 @@ export interface DependencyGraphEdge {
   toTaskId: string
   kind: 'finish-to-start' | 'related'
   source: Dependency['source']
-  /** Whole-step box when that endpoint has visible children, else its node rect. */
+  /** Whole-step box for a band-represented parent, else its leaf node rect. */
   fromRect: DependencyGraphRect
   toRect: DependencyGraphRect
 }
 
+/** A parent step: the whole box is the anchor, the title band is the control. */
 export interface DependencyGraphGroup {
   taskId: string
   title: string
@@ -51,12 +53,20 @@ export interface DependencyGraphGroup {
   y: number
   width: number
   height: number
+  bandHeight: number
+  stageLabel: string
+  availability: Availability
+  completed: boolean
+  blockers: DependencyGraphBlocker[]
 }
 
 export interface DependencyGraphModel {
+  /** Only leaf node rects; parent node rects are intentionally absent. */
   nodes: DependencyGraphNode[]
   edges: DependencyGraphEdge[]
   groups: DependencyGraphGroup[]
+  /** Canonical keyboard/minimap/reveal order: one ID per visible task. */
+  taskIds: string[]
   hiddenRelationTaskCount: number
   width: number
   height: number
@@ -68,18 +78,28 @@ export interface DependencyGraphTrace {
   related: Set<string>
 }
 
+interface TaskFacts {
+  title: string
+  stageLabel: string
+  availability: Availability
+  completed: boolean
+  blockers: DependencyGraphBlocker[]
+}
+
 const NODE_WIDTH = 220
 const NODE_HEIGHT = 76
 /** Content-tight horizontal gaps: the old LAYER_GAP 88 left dead-grid whitespace. */
 const SIBLING_GAP = 36
 const CLUSTER_GAP = 44
-/**
- * Depth rows stay 28px apart: a 22px nested title band must clear the previous
- * row's node bottom (76 + 22 < 104), otherwise AUTO-layout confinement breaks.
- */
+/** Clearance between a title band / leaf bottom and the next depth row. */
 const DEPTH_GAP = 28
-const ROW_HEIGHT = NODE_HEIGHT + DEPTH_GAP
 const CANVAS_PADDING = 32
+const ROOT_BAND_HEIGHT = 26
+const NESTED_BAND_HEIGHT = 22
+const ROOT_INSET_X = 14
+const NESTED_INSET_X = 10
+const ROOT_BOTTOM_INSET = 14
+const NESTED_BOTTOM_INSET = 8
 
 function compareIds(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
@@ -95,18 +115,23 @@ function compareEdges(left: Dependency, right: Dependency): number {
   return compareIds(left.id, right.id)
 }
 
-/** Geometric containment of the other endpoint's node in a candidate group box. */
-function rectContains(outer: DependencyGraphRect, inner: DependencyGraphRect): boolean {
-  return inner.x >= outer.x && inner.y >= outer.y
-    && inner.x + inner.width <= outer.x + outer.width
-    && inner.y + inner.height <= outer.y + outer.height
+function bandHeight(kind: DependencyGraphGroup['kind']): number {
+  return kind === 'root' ? ROOT_BAND_HEIGHT : NESTED_BAND_HEIGHT
+}
+
+function insetX(kind: DependencyGraphGroup['kind']): number {
+  return kind === 'root' ? ROOT_INSET_X : NESTED_INSET_X
+}
+
+function bottomInset(kind: DependencyGraphGroup['kind']): number {
+  return kind === 'root' ? ROOT_BOTTOM_INSET : NESTED_BOTTOM_INSET
 }
 
 /**
  * A top-down tidy tree per cluster: children keep canonical (order,id) order,
  * every subtree owns a contiguous horizontal span, parents are centered over
- * their children, and tree depth owns the vertical row. This replaces the old
- * DFS-row stacking + dependency-layer columns.
+ * their children, and each depth row clears the previous row's band/leaf by
+ * DEPTH_GAP. This replaces the old DFS-row stacking + dependency-layer columns.
  */
 interface ClusterTree {
   rootId: string
@@ -165,33 +190,40 @@ function subtreeMembers(tree: ClusterTree, rootId: string): string[] {
 
 /**
  * AUTO layout (initial only): peel clusters left→right in `orderClusters` order
- * and give each a tidy-tree horizontal span. Manual subtree offsets are applied
- * later by the component, never here, so this confinement baseline stays pure.
+ * and give each a tidy-tree horizontal span. A parent's band occupies the top
+ * of its box; all children start one DEPTH_GAP below that band. Manual subtree
+ * offsets are applied later by the component, never here.
  */
 function layoutClusters(clusters: GraphCluster[], trees: Map<string, ClusterTree>): Map<string, { x: number; y: number }> {
   const positions = new Map<string, { x: number; y: number }>()
   let cursor = CANVAS_PADDING
   for (const cluster of clusters) {
     const tree = trees.get(cluster.root.id)!
-    const place = (id: string): { left: number; right: number } => {
-      const y = CANVAS_PADDING + (tree.depth.get(id) ?? 0) * ROW_HEIGHT
+    const kindOf = (id: string): DependencyGraphGroup['kind'] => id === cluster.root.id ? 'root' : 'nested'
+    const place = (id: string, y: number): { left: number; right: number; bottom: number } => {
       const kids = tree.children.get(id) ?? []
       if (kids.length === 0) {
         const left = cursor
         cursor = left + NODE_WIDTH + SIBLING_GAP
         positions.set(id, { x: left, y })
-        return { left, right: left + NODE_WIDTH }
+        return { left, right: left + NODE_WIDTH, bottom: y + NODE_HEIGHT }
       }
-      const spans = kids.map((child) => place(child.id))
+      const kind = kindOf(id)
+      const childY = y + bandHeight(kind) + DEPTH_GAP
+      const spans = kids.map((child) => place(child.id, childY))
       const left = Math.min(...spans.map((span) => span.left))
       const right = Math.max(...spans.map((span) => span.right))
       const parentX = (left + right) / 2 - NODE_WIDTH / 2
       positions.set(id, { x: parentX, y })
-      // The parent node is centered inside the children span, so the subtree
-      // span stays contiguous; the union is only a guard for degenerate widths.
-      return { left: Math.min(left, parentX), right: Math.max(right, parentX + NODE_WIDTH) }
+      // Parent centering is preserved; no parent node rect is rendered. The
+      // parent x is only a centering guard for a degenerate narrow span.
+      return {
+        left: Math.min(left, parentX),
+        right: Math.max(right, parentX + NODE_WIDTH),
+        bottom: Math.max(...spans.map((span) => span.bottom)) + bottomInset(kind),
+      }
     }
-    place(cluster.root.id)
+    place(cluster.root.id, CANVAS_PADDING)
     cursor += CLUSTER_GAP
   }
   return positions
@@ -327,52 +359,87 @@ function orderClusters(clusters: GraphCluster[], dependencies: Dependency[]): Gr
   return ordered
 }
 
+function taskFacts(snapshot: WorkspaceSnapshot, task: Task): TaskFacts {
+  const availability = getAvailability(snapshot, task.id)
+  const blockers = availability.blockingDependencyIds.flatMap((dependencyId) => {
+    const dependency = snapshot.dependencies.find((candidate) => candidate.id === dependencyId)
+    if (!dependency) return []
+    const predecessor = snapshot.tasks.find((candidate) => candidate.id === dependency.predecessorId)
+    const inheritedFrom = dependency.successorId === task.id
+      ? null
+      : snapshot.tasks.find((candidate) => candidate.id === dependency.successorId)
+    return [{
+      dependencyId,
+      predecessorTaskId: dependency.predecessorId,
+      predecessorTitle: predecessor ? formatTaskTitle(predecessor) : `缺失任务（${dependency.predecessorId}）`,
+      inheritedFromTaskId: inheritedFrom?.id ?? null,
+      inheritedFromTitle: inheritedFrom ? formatTaskTitle(inheritedFrom) : null,
+    }]
+  })
+  return {
+    title: formatTaskTitle(task),
+    stageLabel: formatTaskStage(task),
+    availability: availability.status,
+    completed: task.lifecycle === 'done',
+    blockers,
+  }
+}
+
+/**
+ * Group boxes are computed bottom-up from descendant shapes ONLY: a nested
+ * parent contributes its whole box, a leaf contributes its node rect, and the
+ * owning parent contributes just its top title band (never a same-name node).
+ */
 function graphGroups(
   clusters: GraphCluster[],
-  nodes: DependencyGraphNode[],
   trees: Map<string, ClusterTree>,
+  nodes: DependencyGraphNode[],
+  factsById: ReadonlyMap<string, TaskFacts>,
+  bandTaskIds: ReadonlySet<string>,
+  positions: ReadonlyMap<string, { x: number; y: number }>,
 ): DependencyGraphGroup[] {
-  const nodeById = new Map(nodes.map((node) => [node.taskId, node]))
+  const leafNodeById = new Map(nodes.map((node) => [node.taskId, node]))
+  const groupRectByTaskId = new Map<string, DependencyGraphRect>()
   const candidates: Array<DependencyGraphGroup & { clusterIndex: number }> = []
   clusters.forEach((cluster, clusterIndex) => {
-    // A singleton lane has no parent-child box to draw.
-    if (cluster.tasks.length < 2) return
     const tree = trees.get(cluster.root.id)!
-    const byId = new Map(cluster.tasks.map((task) => [task.id, task]))
-    const addGroup = (parent: Task, kind: DependencyGraphGroup['kind'], depth: number, taskIds: string[]) => {
-      const memberNodes = taskIds.map((id) => nodeById.get(id)!)
-      const minX = Math.min(...memberNodes.map((node) => node.x))
-      const minY = Math.min(...memberNodes.map((node) => node.y))
-      const maxX = Math.max(...memberNodes.map((node) => node.x + node.width))
-      const maxY = Math.max(...memberNodes.map((node) => node.y + node.height))
-      // A parent node is centered over its children's span, so the bounding box
-      // of all members is itself centered over that span. The 22px nested title
-      // band stays clear of the previous depth row (DEPTH_GAP 28 > 22).
-      const insetX = kind === 'root' ? 14 : 10
-      const top = kind === 'root' ? 38 : 22
-      const bottom = kind === 'root' ? 14 : 8
-      const x = Math.max(0, minX - insetX)
-      const y = Math.max(0, minY - top)
+    const parents = [...tree.children.entries()]
+      .filter(([parentId, kids]) => kids.length > 0 && bandTaskIds.has(parentId))
+      .sort(([left], [right]) => (tree.depth.get(right) ?? 0) - (tree.depth.get(left) ?? 0)
+        || compareIds(left, right))
+    for (const [parentId, kids] of parents) {
+      const childShapes: DependencyGraphRect[] = []
+      for (const child of kids) {
+        const shape = groupRectByTaskId.get(child.id) ?? leafNodeById.get(child.id)
+        if (shape) childShapes.push(shape)
+      }
+      if (childShapes.length === 0) continue
+      const kind: DependencyGraphGroup['kind'] = parentId === cluster.root.id ? 'root' : 'nested'
+      const parentPosition = positions.get(parentId)!
+      const minX = Math.min(...childShapes.map((shape) => shape.x), parentPosition.x)
+      const maxX = Math.max(...childShapes.map((shape) => shape.x + shape.width), parentPosition.x + NODE_WIDTH)
+      const maxY = Math.max(...childShapes.map((shape) => shape.y + shape.height))
+      const x = Math.max(0, minX - insetX(kind))
+      const y = parentPosition.y
+      const width = maxX + insetX(kind) - x
+      const height = maxY + bottomInset(kind) - y
+      const rect = { x, y, width, height }
+      groupRectByTaskId.set(parentId, rect)
+      const facts = factsById.get(parentId)!
       candidates.push({
-        taskId: parent.id,
-        title: formatTaskTitle(parent),
-        taskIds,
+        taskId: parentId,
+        title: facts.title,
+        taskIds: subtreeMembers(tree, parentId),
         kind,
-        depth,
-        x,
-        y,
-        width: maxX + insetX - x,
-        height: maxY + bottom - y,
+        depth: tree.depth.get(parentId) ?? 0,
+        ...rect,
+        bandHeight: bandHeight(kind),
+        stageLabel: facts.stageLabel,
+        availability: facts.availability,
+        completed: facts.completed,
+        blockers: facts.blockers,
         clusterIndex,
       })
-    }
-
-    addGroup(cluster.root, 'root', 0, subtreeMembers(tree, cluster.root.id))
-    for (const [parentId, kids] of tree.children) {
-      if (parentId === cluster.root.id || kids.length === 0) continue
-      const parent = byId.get(parentId)
-      if (!parent) continue
-      addGroup(parent, 'nested', tree.depth.get(parentId) ?? 0, subtreeMembers(tree, parentId))
     }
   })
   return candidates
@@ -390,67 +457,58 @@ export function buildDependencyGraph(
     .filter((task) => !visibleTaskIds || visibleTaskIds.has(task.id))
     .sort(compareTasks)
   const visibleIds = new Set(visibleTasks.map((task) => task.id))
-  const taskIds = new Set(snapshot.tasks.map((task) => task.id))
+  const taskIds = visibleTasks.map((task) => task.id).sort(compareIds)
+  const allTaskIds = new Set(snapshot.tasks.map((task) => task.id))
   const visibleDependencies = snapshot.dependencies
     .filter((dependency) => visibleIds.has(dependency.predecessorId) && visibleIds.has(dependency.successorId))
     .sort(compareEdges)
   const hiddenNeighbors = new Set<string>()
   for (const dependency of snapshot.dependencies) {
     if (visibleIds.has(dependency.predecessorId) && !visibleIds.has(dependency.successorId)
-      && taskIds.has(dependency.successorId)) hiddenNeighbors.add(dependency.successorId)
+      && allTaskIds.has(dependency.successorId)) hiddenNeighbors.add(dependency.successorId)
     if (visibleIds.has(dependency.successorId) && !visibleIds.has(dependency.predecessorId)
-      && taskIds.has(dependency.predecessorId)) hiddenNeighbors.add(dependency.predecessorId)
+      && allTaskIds.has(dependency.predecessorId)) hiddenNeighbors.add(dependency.predecessorId)
   }
 
   const clusters = graphClusters(visibleTasks)
   const trees = new Map(clusters.map((cluster) => [cluster.root.id, clusterTree(cluster)]))
+  const bandTaskIds = new Set<string>()
+  for (const tree of trees.values()) {
+    for (const [parentId, kids] of tree.children) if (kids.length > 0) bandTaskIds.add(parentId)
+  }
   // AUTO layout is the initial baseline only: cross-lane order still comes from
   // finish-to-start edges, while sibling order/depth/span come from the tidy tree.
   // Manual subtree offsets are overlaid by the component and never re-run this.
   const positions = layoutClusters(orderClusters(clusters, visibleDependencies), trees)
+  const factsById = new Map(visibleTasks.map((task) => [task.id, taskFacts(snapshot, task)]))
 
-  const nodes: DependencyGraphNode[] = visibleTasks.map((task) => {
-    const availability = getAvailability(snapshot, task.id)
-    const blockers = availability.blockingDependencyIds.flatMap((dependencyId) => {
-      const dependency = snapshot.dependencies.find((candidate) => candidate.id === dependencyId)
-      if (!dependency) return []
-      const predecessor = snapshot.tasks.find((candidate) => candidate.id === dependency.predecessorId)
-      const inheritedFrom = dependency.successorId === task.id
-        ? null
-        : snapshot.tasks.find((candidate) => candidate.id === dependency.successorId)
-      return [{
-        dependencyId,
-        predecessorTaskId: dependency.predecessorId,
-        predecessorTitle: predecessor ? formatTaskTitle(predecessor) : `缺失任务（${dependency.predecessorId}）`,
-        inheritedFromTaskId: inheritedFrom?.id ?? null,
-        inheritedFromTitle: inheritedFrom ? formatTaskTitle(inheritedFrom) : null,
-      }]
+  const nodes: DependencyGraphNode[] = visibleTasks
+    .filter((task) => !bandTaskIds.has(task.id))
+    .map((task) => {
+      const facts = factsById.get(task.id)!
+      return {
+        taskId: task.id,
+        title: facts.title,
+        ...positions.get(task.id)!,
+        width: NODE_WIDTH,
+        height: NODE_HEIGHT,
+        stageLabel: facts.stageLabel,
+        availability: facts.availability,
+        completed: facts.completed,
+        blockers: facts.blockers,
+      }
     })
-    return {
-      taskId: task.id,
-      title: formatTaskTitle(task),
-      ...positions.get(task.id)!,
-      width: NODE_WIDTH,
-      height: NODE_HEIGHT,
-      stageLabel: formatTaskStage(task),
-      availability: availability.status,
-      completed: task.lifecycle === 'done',
-      blockers,
-    }
-  }).sort((left, right) => compareIds(left.taskId, right.taskId))
-  const groups = graphGroups(clusters, nodes, trees)
-  const nodeById = new Map(nodes.map((node) => [node.taskId, node]))
+    .sort((left, right) => compareIds(left.taskId, right.taskId))
+  const groups = graphGroups(clusters, trees, nodes, factsById, bandTaskIds, positions)
   const groupByTaskId = new Map(groups.map((group) => [group.taskId, group]))
-  /**
-   * A box with visible children means the WHOLE step completes: anchor on that
-   * box unless the other endpoint's node lies inside it. Then the edge is
-   * internal to the box and must stay on the individual node instead.
-   */
-  const anchorRect = (endpointId: string, otherEndpointId: string): DependencyGraphRect => {
-    const endpoint = nodeById.get(endpointId)!
-    const other = nodeById.get(otherEndpointId)!
-    const box = groupByTaskId.get(endpointId)
-    const rect = box && !rectContains(box, other) ? box : endpoint
+  /** Every visible task has exactly one target rect: leaf node or whole group box. */
+  const targetById = new Map<string, DependencyGraphRect>([
+    ...nodes.map((node) => [node.taskId, { x: node.x, y: node.y, width: node.width, height: node.height }] as const),
+    ...groups.map((group) => [group.taskId, { x: group.x, y: group.y, width: group.width, height: group.height }] as const),
+  ])
+  /** Parent endpoints always anchor to the whole box; leaves use the node rect. */
+  const anchorRect = (endpointId: string): DependencyGraphRect => {
+    const rect = groupByTaskId.get(endpointId) ?? targetById.get(endpointId)!
     return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
   }
   const edges = visibleDependencies.map((dependency) => ({
@@ -459,8 +517,8 @@ export function buildDependencyGraph(
     toTaskId: dependency.successorId,
     kind: dependency.kind,
     source: dependency.source,
-    fromRect: anchorRect(dependency.predecessorId, dependency.successorId),
-    toRect: anchorRect(dependency.successorId, dependency.predecessorId),
+    fromRect: anchorRect(dependency.predecessorId),
+    toRect: anchorRect(dependency.successorId),
   }))
   const nodeRight = Math.max(0, ...nodes.map((node) => node.x + node.width))
   const nodeBottom = Math.max(0, ...nodes.map((node) => node.y + node.height))
@@ -471,6 +529,7 @@ export function buildDependencyGraph(
     nodes,
     edges,
     groups,
+    taskIds,
     hiddenRelationTaskCount: hiddenNeighbors.size,
     width: Math.max(640, nodeRight, groupRight) + CANVAS_PADDING,
     height: Math.max(360, nodeBottom, groupBottom) + CANVAS_PADDING,
@@ -499,7 +558,7 @@ function traceDirection(edges: DependencyGraphEdge[], selectedTaskId: string, fo
 }
 
 export function traceDependencyGraph(model: DependencyGraphModel, selectedTaskId: string): DependencyGraphTrace {
-  if (!model.nodes.some((node) => node.taskId === selectedTaskId)) {
+  if (!model.taskIds.includes(selectedTaskId)) {
     return { upstream: new Set(), downstream: new Set(), related: new Set() }
   }
   const related = new Set<string>()

@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { expect, test, type APIRequestContext, type Page, type Response, type TestInfo } from '@playwright/test'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { buildDependencyGraph } from '../src/web/view-models/dependency-graph'
-import { dismissFloatingCard, e2eDatabasePath, openCardSection } from './fixtures'
+import { e2eDatabasePath, openCardSection } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 // Mandatory real-app self-verify for the parent-title-band wave. All data lives
@@ -26,6 +26,14 @@ function taskByTitle(current: WorkspaceSnapshot, title: string): Task {
 function commandResponse(page: Page): Promise<Response> {
   return page.waitForResponse((response) =>
     response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+}
+
+/** Enter may open the details editor, so use the explicit close control. */
+async function closeInspector(page: Page): Promise<void> {
+  const close = page.getByRole('button', { name: '关闭任务检查器' })
+  if (await close.count() === 0) return
+  await close.click()
+  await expect(close).toHaveCount(0)
 }
 
 async function createGoalWithChildren(page: Page, goalTitle: string, childTitles: string[]): Promise<void> {
@@ -182,31 +190,35 @@ test.describe('parent title band real-app self-verify', () => {
     expect(bandOnly.targetOrders).toEqual(bandOnly.targetOrders.map((_, index) => String(index)))
 
     const goalBand = page.locator(`[data-graph-band="${goal.id}"]`)
+    const goalBandFill = goalBand.locator('.dependency-graph-band-fill')
     await expect(goalBand).toHaveAttribute('role', 'button')
     await expect(goalBand).toHaveAttribute('tabindex', '0')
     await expect(goalBand).toHaveAttribute('aria-label', /图节点：标题带层级目标/)
 
     // Band click must use the same cold, clean parent-open path as the old node.
-    await goalBand.click()
+    await goalBandFill.click()
     const card = page.getByRole('complementary', { name: `任务检查器：${goalTitle}` })
     await expect(card).toBeVisible()
     await expect(page.locator('.section-editor')).toHaveCount(0)
     await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
     expect(new URL(page.url()).searchParams.get('action')).not.toBe('details')
     await capture(page, '02-band-click-clean-card')
-    await dismissFloatingCard(page)
+    await closeInspector(page)
 
     // Enter retains the explicit details semantics; Arrow nudges the whole band subtree.
     await goalBand.focus()
     await page.keyboard.press('Enter')
     await expect(page.getByRole('complementary', { name: `任务检查器：${goalTitle}` })).toBeVisible()
-    await dismissFloatingCard(page)
+    await closeInspector(page)
+    const keyboardAuto = await worldGeometry(page)
     await goalBand.focus()
     await page.keyboard.press('ArrowRight')
     await settle(page)
     const nudged = await worldGeometry(page)
-    expect(nudged.groups[goal.id].x).toBeGreaterThan(model.groups.find((group) => group.taskId === goal.id)!.x + 15)
-    for (const id of allIds) expect(nudged.targets[id].x).toBeTruthy()
+    expect(nudged.groups[goal.id].x - keyboardAuto.groups[goal.id].x).toBeCloseTo(16, 0)
+    for (const id of allIds) {
+      expect(nudged.targets[id].x - keyboardAuto.targets[id].x, `${id} band arrow nudge`).toBeCloseTo(16, 0)
+    }
     await page.getByRole('button', { name: '重置布局', exact: true }).click()
     await settle(page)
     const auto = await worldGeometry(page)
@@ -249,8 +261,8 @@ test.describe('parent title band real-app self-verify', () => {
     await capture(page, '04-band-drag-reload')
 
     // Double-click the band itself resets its own offset; the toolbar clears all.
-    await goalBand.dblclick()
-    await dismissFloatingCard(page)
+    await goalBandFill.dblclick()
+    await closeInspector(page)
     await settle(page)
     const bandReset = await worldGeometry(page)
     expect(bandReset.stored).toBeNull()

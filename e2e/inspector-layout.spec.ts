@@ -876,7 +876,7 @@ test('toggles a graph node off, closes on Escape and click-away, and clears the 
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1440, 900)
 
-  const node = page.locator('[data-graph-node="layout-task-1"]')
+  const node = page.locator('[data-graph-target="layout-task-1"]')
   await node.click()
   await expect(node).toHaveClass(/is-selected/)
   expect(new URL(page.url()).searchParams.get('selected')).toBe('layout-task-1')
@@ -887,7 +887,7 @@ test('toggles a graph node off, closes on Escape and click-away, and clears the 
   expect(new URL(page.url()).searchParams.get('selected')).toBeNull()
   await expect(page.locator('.task-card')).toHaveCount(0)
 
-  const otherNode = page.locator('[data-graph-node="layout-task-2"]')
+  const otherNode = page.locator('[data-graph-target="layout-task-2"]')
   await otherNode.click()
   await expect(page.locator('.task-card')).toBeVisible()
   await expect(page.locator('.task-card-hero')).toContainText('接口 02：实现批量查询')
@@ -934,7 +934,7 @@ test('confirms exactly once before a dirty selection toggle-off discards a fresh
   await page.getByRole('button', { name: '关闭任务检查器' }).click()
   await expect(page.locator('.task-card')).toHaveCount(0)
 
-  const node = page.locator('[data-graph-node="layout-task-1"]')
+  const node = page.locator('[data-graph-target="layout-task-1"]')
   await node.click()
   await expect(page.locator('.task-card')).toBeVisible()
   await openCardAction(page, '打开完整编辑器')

@@ -124,7 +124,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
 
     await page.goto('/?completed=1')
     await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
-    await expect(page.locator('[data-graph-node]')).toHaveCount(4)
+    await expect(page.locator('[data-graph-target]')).toHaveCount(4)
     await page.getByRole('button', { name: '适应画布', exact: true }).click()
     await page.evaluate(() => new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
@@ -148,15 +148,18 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
         inner.x >= outer.x && inner.y >= outer.y
         && inner.x + inner.width <= outer.x + outer.width
         && inner.y + inner.height <= outer.y + outer.height
-      const groups = [...document.querySelectorAll('.dependency-graph-group[data-group-id]')].map((element) => ({
-        id: element.getAttribute('data-group-id')!,
-        kind: element.getAttribute('data-group-kind'),
-        title: element.querySelector('text')?.textContent?.trim() ?? '',
-        members: (element.getAttribute('data-group-task-ids') ?? '').split(',').filter(Boolean),
-        rect: rectOf(element),
-      }))
-      const nodes = [...document.querySelectorAll('[data-graph-node]')].map((element) => ({
-        id: element.getAttribute('data-graph-node')!, rect: rectOf(element),
+      const groups = [...document.querySelectorAll('.dependency-graph-group[data-group-id]')].map((element) => {
+        const id = element.getAttribute('data-group-id')!
+        return {
+          id,
+          kind: element.getAttribute('data-group-kind'),
+          title: document.querySelector(`[data-graph-band="${id}"] .dependency-graph-band-title`)?.textContent?.trim() ?? '',
+          members: (element.getAttribute('data-group-task-ids') ?? '').split(',').filter(Boolean),
+          rect: rectOf(element),
+        }
+      })
+      const nodes = [...document.querySelectorAll('[data-graph-target]')].map((element) => ({
+        id: element.getAttribute('data-graph-target')!, rect: rectOf(element),
       }))
       const nodeRect = (id: string) => nodes.find((node) => node.id === id)!.rect
       const childGroup = groups.find((group) => group.id === taskIds.child)!
@@ -174,6 +177,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
         siblingIntersectsChild: intersects(childGroup.rect, nodeRect(taskIds.sibling)),
         foreignIntersections: groups.flatMap((group) => nodes
           .filter((node) => !group.members.includes(node.id))
+          .filter((node) => !contains(node.rect, group.rect))
           .filter((node) => intersects(group.rect, node.rect))
           .map((node) => `${node.id} in ${group.id}`)),
       }
@@ -192,11 +196,50 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     expect(geometry.siblingIntersectsChild).toBe(false)
     expect(geometry.foreignIntersections).toEqual([])
     await capture(page, testInfo, 'nested-hierarchy-graph-1440x900.png')
+
+    // Standing sweep extension: every parent title appears exactly once in a
+    // band, no leaf node rect duplicates it, and a band click opens a clean card.
+    const bandReport = await page.evaluate(() => {
+      const groupTitles = [...document.querySelectorAll('[data-graph-band] .dependency-graph-band-title')]
+        .map((element) => element.textContent?.trim() ?? '')
+      const nodeTitles = [...document.querySelectorAll('[data-graph-target] > title')]
+        .map((element) => element.textContent?.trim() ?? '')
+      const parentIds = [...document.querySelectorAll('[data-graph-band]')]
+        .map((element) => element.getAttribute('data-graph-band')!)
+      return {
+        groupTitles,
+        duplicateNodeTitles: nodeTitles.filter((title) => groupTitles.includes(title)),
+        parentNodeRects: parentIds.filter((id) => Boolean(document.querySelector(`[data-graph-node="${id}"]`))),
+        exactTitleCounts: groupTitles.map((title) => ({
+          title,
+          count: [...document.querySelectorAll('.dependency-graph-canvas text')]
+            .filter((element) => element.textContent?.trim() === title).length,
+        })),
+      }
+    })
+    expect(new Set(bandReport.groupTitles)).toEqual(new Set([goalTitle, childTitle]))
+    expect(bandReport.duplicateNodeTitles).toEqual([])
+    expect(bandReport.parentNodeRects).toEqual([])
+    expect(bandReport.exactTitleCounts.every((entry) => entry.count === 1)).toBe(true)
+    await page.locator(`[data-graph-band="${goal.id}"] .dependency-graph-band-fill`).click()
+    await expect(page.getByRole('complementary', { name: `任务检查器：${goalTitle}` })).toBeVisible()
+    await expect(page.locator('.section-editor')).toHaveCount(0)
+    await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
+    expect(new URL(page.url()).searchParams.get('action')).not.toBe('details')
+    await capture(page, testInfo, 'nested-hierarchy-band-click-clean-card.png')
+    await page.getByRole('button', { name: '关闭任务检查器' }).click()
+    await expect(page.locator('.task-card')).toHaveCount(0)
+    await testInfo.attach('nested-hierarchy-band-pins', {
+      body: JSON.stringify(bandReport, null, 2),
+      contentType: 'application/json',
+    })
+
     await testInfo.attach('nested-hierarchy-sweep', {
       body: JSON.stringify({
         taskIds: { goal: goal.id, child: child.id, grandchild: grandchild.id, sibling: sibling.id },
         groups: model.groups,
         geometry,
+        bandReport,
       }, null, 2),
       contentType: 'application/json',
     })
@@ -342,7 +385,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
 
     await page.goto('/?completed=1')
     await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
-    await expect(page.locator('[data-graph-node]')).toHaveCount(5)
+    await expect(page.locator('[data-graph-target]')).toHaveCount(5)
     await page.getByRole('button', { name: '适应画布', exact: true }).click()
     // A 1:1 view makes the box boundary (not just the 10px inset) visible.
     await page.getByRole('button', { name: '重置视图', exact: true }).click()
@@ -367,7 +410,11 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
         }
       }
       const groupRect = (id: string) => rectOf(document.querySelector(`.dependency-graph-group[data-group-id="${id}"]`)!)
-      const nodeRect = (id: string) => rectOf(document.querySelector(`[data-graph-node="${id}"]`)!)
+      const nodeRect = (id: string) => rectOf(document.querySelector(`[data-graph-target="${id}"]`)!)
+      const leafNodeRect = (id: string) => {
+        const element = document.querySelector(`[data-graph-node="${id}"]`)
+        return element ? rectOf(element) : null
+      }
       const points = (id: string): { start: Point; end: Point } => {
         const d = document.querySelector(`[data-edge-id="${id}"]`)!.getAttribute('d')!
         const match = d.match(/^M\s+([-\d.]+)\s+([-\d.]+)\s+C\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+)$/)
@@ -395,8 +442,14 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
         leafStart: leaf.start, leafEnd: leaf.end,
         sequenceStartOnFromBox: onBoundary(fromBox, sequence.start),
         sequenceEndOnToBox: onBoundary(toBox, sequence.end),
-        sequenceStartOnFromInner: fromMembers.map((id) => onBoundary(nodeRect(id), sequence.start)),
-        sequenceEndOnToInner: toMembers.map((id) => onBoundary(nodeRect(id), sequence.end)),
+        sequenceStartOnFromInner: fromMembers.map((id) => {
+          const rect = leafNodeRect(id)
+          return rect ? onBoundary(rect, sequence.start) : false
+        }),
+        sequenceEndOnToInner: toMembers.map((id) => {
+          const rect = leafNodeRect(id)
+          return rect ? onBoundary(rect, sequence.end) : false
+        }),
         leafStartOnGrandNode: onBoundary(nodeRect(ids.grand), leaf.start),
         leafEndOnGrandSiblingNode: onBoundary(nodeRect(ids.grandSibling), leaf.end),
         sequenceMarkerEnd: document.querySelector(`[data-edge-id="${ids.sequenceEdge}"]`)!.getAttribute('marker-end'),
@@ -480,7 +533,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
 
     await page.goto('/?completed=1')
     await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
-    await expect(page.locator('[data-graph-node]')).toHaveCount(5)
+    await expect(page.locator('[data-graph-target]')).toHaveCount(5)
     await page.getByRole('button', { name: '适应画布', exact: true }).click()
     await page.getByRole('button', { name: '重置视图', exact: true }).click()
     await page.evaluate(() => new Promise<void>((done) => {
@@ -512,7 +565,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
         }
       }
       const groupRect = (id: string) => rectOf(document.querySelector(`.dependency-graph-group[data-group-id="${id}"]`)!)
-      const nodeRect = (id: string) => rectOf(document.querySelector(`[data-graph-node="${id}"]`)!)
+      const nodeRect = (id: string) => rectOf(document.querySelector(`[data-graph-target="${id}"]`)!)
       const path = document.querySelector(`[data-edge-id="${ids.sequenceEdge}"]`)!.getAttribute('d')!
       const match = path.match(/^M\s+([-\d.]+)\s+([-\d.]+)\s+C\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+),\s+([-\d.]+)\s+([-\d.]+)$/)
       if (!match) throw new Error(`Unexpected edge path: ${path}`)
@@ -618,7 +671,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
 
     await page.goto('/?completed=1')
     await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
-    await expect(page.locator('[data-graph-node]')).toHaveCount(4)
+    await expect(page.locator('[data-graph-target]')).toHaveCount(4)
     await page.getByRole('button', { name: '适应画布', exact: true }).click()
     await page.evaluate(() => new Promise<void>((done) => {
       requestAnimationFrame(() => requestAnimationFrame(() => done()))
@@ -640,7 +693,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
           height: Number(rect.getAttribute('height')),
         }
       }
-      const nodeRect = (id: string) => rectOf(document.querySelector(`[data-graph-node="${id}"]`)!)
+      const nodeRect = (id: string) => rectOf(document.querySelector(`[data-graph-target="${id}"]`)!)
       const groupRect = (id: string) => rectOf(document.querySelector(`.dependency-graph-group[data-group-id="${id}"]`)!)
       const intersects = (a: Rect, b: Rect) =>
         a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
@@ -685,8 +738,8 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
       const closestEnd = closestPerimeter(to, cubic.start)
       const tangent = { x: cubic.end.x - cubic.c2.x, y: cubic.end.y - cubic.c2.y }
       const inward = { x: to.x + to.width / 2 - cubic.end.x, y: to.y + to.height / 2 - cubic.end.y }
-      const nodes = [...document.querySelectorAll('[data-graph-node]')].map((element) => ({
-        id: element.getAttribute('data-graph-node')!, rect: rectOf(element),
+      const nodes = [...document.querySelectorAll('[data-graph-target]')].map((element) => ({
+        id: element.getAttribute('data-graph-target')!, rect: rectOf(element),
       }))
       const group = document.querySelector(`.dependency-graph-group[data-group-id="${ids.goal}"]`)!
       const members = (group.getAttribute('data-group-task-ids') ?? '').split(',').filter(Boolean)
@@ -772,7 +825,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     await expect(page.locator('.task-card')).toHaveCount(0)
     current = await snapshot(request)
     const steps = ['抓握第一步', '抓握第二步'].map((title) => taskByTitle(current, title))
-    await expect(page.locator('[data-graph-node]')).toHaveCount(3)
+    await expect(page.locator('[data-graph-target]')).toHaveCount(3)
     await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
 
     const hitReport = await page.evaluate(() => {
@@ -789,7 +842,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
         }
       })
       const within = (b: DOMRect) => b.left >= svg.left - 1 && b.right <= svg.right + 1 && b.top >= svg.top - 1 && b.bottom <= svg.bottom + 1
-      const nodes = [...document.querySelectorAll('[data-graph-node]')].map((node) => within(node.getBoundingClientRect()))
+      const nodes = [...document.querySelectorAll('[data-graph-target]')].map((node) => within(node.getBoundingClientRect()))
       // M4: grown GROUP boxes (with +14/+38 insets) and their grips must also be
       // framed, not just the member nodes, or a box's grip stays clipped.
       const boxes = [...document.querySelectorAll('.dependency-graph-group[data-group-id]')].map((group) => within(group.getBoundingClientRect()))
@@ -816,9 +869,13 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
 
     const world = () => page.evaluate(() => {
       const out: Record<string, { x: number; y: number }> = {}
-      for (const node of document.querySelectorAll('[data-graph-node]')) {
+      for (const node of document.querySelectorAll('[data-graph-target]')) {
+        const rect = node.querySelector('rect')!
         const m = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(node.getAttribute('transform') ?? '')
-        out[node.getAttribute('data-graph-node')!] = { x: Number(m?.[1] ?? 0), y: Number(m?.[2] ?? 0) }
+        out[node.getAttribute('data-graph-target')!] = {
+          x: m ? Number(m[1]) : Number(rect.getAttribute('x') ?? 0),
+          y: m ? Number(m[2]) : Number(rect.getAttribute('y') ?? 0),
+        }
       }
       return out
     })

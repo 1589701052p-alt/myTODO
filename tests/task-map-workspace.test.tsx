@@ -66,7 +66,7 @@ function searchFixture() {
 }
 
 function graphNode(taskId: string): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`[data-graph-node="${taskId}"]`)
+  return document.querySelector<HTMLElement>(`[data-graph-target="${taskId}"]`)
 }
 
 function conciseRow(taskId: string): HTMLElement | null {

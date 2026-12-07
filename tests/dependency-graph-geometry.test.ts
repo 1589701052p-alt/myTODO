@@ -205,7 +205,8 @@ describe('L4 offset persistence and rigid subtree composition', () => {
     }
     const auto = buildDependencyGraph(snapshot)
     const shifted = applyGraphOffsets(auto, { goal: { x: 10, y: 20 }, 'child-a': { x: 5, y: -3 } })
-    const at = (model: typeof auto, id: string) => model.nodes.find((node) => node.taskId === id)!
+    const at = (model: typeof auto, id: string) => model.nodes.find((node) => node.taskId === id)
+      ?? model.groups.find((group) => group.taskId === id)!
     const delta = (id: string) => ({
       x: at(shifted, id).x - at(auto, id).x,
       y: at(shifted, id).y - at(auto, id).y,
@@ -255,19 +256,19 @@ function nestedSnapshot(): WorkspaceSnapshot {
 }
 
 describe('M1 one-axis touching must use the crossing fallback', () => {
-  it('a manual-offset child box touching its parent node bottom keeps an inward arrowhead', () => {
+  it('a manual-offset child box touching its parent box bottom keeps an inward arrowhead', () => {
     const auto = buildDependencyGraph(nestedSnapshot())
-    const goalNode = auto.nodes.find((node) => node.taskId === 'goal')!
+    const goalBox = auto.groups.find((group) => group.taskId === 'goal')!
     const childBox = auto.groups.find((group) => group.taskId === 'child')!
-    // Drag the child subtree up so its box TOP exactly touches the goal node
+    // Drag the child subtree up so its box TOP exactly touches the parent box
     // BOTTOM while their x-ranges still overlap (overlapX>0, overlapY===0).
-    const shifted = applyGraphOffsets(auto, { child: { x: 0, y: goalNode.y + goalNode.height - childBox.y } })
+    const shifted = applyGraphOffsets(auto, { child: { x: 0, y: goalBox.y + goalBox.height - childBox.y } })
     const edge = shifted.edges.find((candidate) => candidate.id === 'goal-child')!
     const { fromRect, toRect } = edge
     const overlapX = Math.min(fromRect.x + fromRect.width, toRect.x + toRect.width) - Math.max(fromRect.x, toRect.x)
     const overlapY = Math.min(fromRect.y + fromRect.height, toRect.y + toRect.height) - Math.max(fromRect.y, toRect.y)
-    expect(overlapX, 'child box and goal node overlap in x').toBeGreaterThan(0)
-    expect(overlapY, 'child box touches the goal node bottom').toBe(0)
+    expect(overlapX, 'child box and parent box overlap in x').toBeGreaterThan(0)
+    expect(overlapY, 'child box touches the parent box bottom').toBe(0)
 
     const d = path({ fromRect, toRect })
     expect(d, 'one-axis touching routes to the 9c2aa65 fallback').toBe(crossingFallbackPath(fromRect, toRect))

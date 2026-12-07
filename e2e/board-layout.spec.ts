@@ -23,8 +23,8 @@ async function measureWorkspace(page: Page) {
   return page.evaluate(() => {
     const rows = [...document.querySelectorAll<HTMLElement>('.concise-row[data-task-id]')]
     const rowIds = rows.map((row) => row.dataset.taskId ?? '')
-    const graphNodes = [...document.querySelectorAll<HTMLElement>('[data-graph-node]')]
-    const graphIds = graphNodes.map((node) => node.dataset.graphNode ?? '')
+    const graphNodes = [...document.querySelectorAll<HTMLElement>('[data-graph-target]')]
+    const graphIds = graphNodes.map((node) => node.dataset.graphTarget ?? '')
     const child = document.querySelector<HTMLElement>('.concise-row[data-task-id="layout-task-1"]')
     const intersectsViewport = (element: HTMLElement | null | undefined) => {
       if (!element) return false
@@ -149,7 +149,7 @@ test('graph relation links select traced tasks without writing', async ({ page }
   const links = relationList.getByRole('button')
   expect(await links.count()).toBeGreaterThan(0)
   await links.first().click()
-  await expect(page.locator('.dependency-graph-node.is-selected')).toHaveCount(1)
+  await expect(page.locator('.dependency-graph-target.is-selected')).toHaveCount(1)
   expect(commandCount).toBe(0)
   expect(pageErrors).toEqual([])
 })

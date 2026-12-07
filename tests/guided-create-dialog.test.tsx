@@ -236,8 +236,8 @@ describe('guided creation in App', () => {
     expect(created).toMatchObject({ title: '买牛奶', templateId: 'simple', nextAction: '买牛奶' })
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ view: 'workspace', selectedTask: created.id })
     expect(new URL(window.location.href).searchParams.get('view')).toBeNull()
-    await waitFor(() => expect(document.querySelector('.dependency-graph-node.is-selected'))
-      .toHaveAttribute('data-graph-node', created.id))
+    await waitFor(() => expect(document.querySelector('.dependency-graph-target.is-selected'))
+      .toHaveAttribute('data-graph-target', created.id))
     expect(screen.getByRole('article', { name: `简洁项：${created.title}` })).toBeInTheDocument()
     expect(loadDependencyGraphScene()?.mode).toBe('dependencies')
     expect(screen.getByText('已创建“买牛奶”，已在任务工作台中定位')).toBeInTheDocument()
@@ -263,7 +263,7 @@ describe('guided creation in App', () => {
       view: 'workspace', selectedTask: created.id, inspector: true, activeAction: null,
     })
     const node = await waitFor(() => {
-      const element = document.querySelector<HTMLElement>(`.dependency-graph-node[data-graph-node="${created.id}"]`)
+      const element = document.querySelector<HTMLElement>(`.dependency-graph-target[data-graph-target="${created.id}"]`)
       expect(element).toBeInTheDocument()
       return element!
     })
@@ -307,7 +307,7 @@ describe('guided creation in App', () => {
 
     // No selection-only trap: the selected node click toggles off normally.
     const node = await waitFor(() => {
-      const element = document.querySelector<HTMLElement>(`.dependency-graph-node[data-graph-node="${created.id}"]`)
+      const element = document.querySelector<HTMLElement>(`.dependency-graph-target[data-graph-target="${created.id}"]`)
       expect(element).toBeInTheDocument()
       return element!
     })

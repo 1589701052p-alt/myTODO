@@ -25,8 +25,8 @@ async function measureWorkspace(page: Page) {
   return page.evaluate(() => {
     const rows = [...document.querySelectorAll<HTMLElement>('.concise-row[data-task-id]')]
     const rowIds = rows.map((row) => row.dataset.taskId ?? '')
-    const graphNodes = [...document.querySelectorAll<HTMLElement>('[data-graph-node]')]
-    const graphIds = graphNodes.map((node) => node.dataset.graphNode ?? '')
+    const graphNodes = [...document.querySelectorAll<HTMLElement>('[data-graph-target]')]
+    const graphIds = graphNodes.map((node) => node.dataset.graphTarget ?? '')
     const controls = [...document.querySelectorAll<HTMLElement>('.concise-row button, .concise-chip')]
       .filter((control) => control.getClientRects().length > 0)
       .map((control) => {
@@ -45,7 +45,7 @@ async function measureWorkspace(page: Page) {
       graphIds,
       duplicateRowIds: [...new Set(rowIds.filter((id, index) => rowIds.indexOf(id) !== index))],
       duplicateGraphIds: [...new Set(graphIds.filter((id, index) => graphIds.indexOf(id) !== index))],
-      selectedGraphId: document.querySelector<HTMLElement>('.dependency-graph-node.is-selected')?.dataset.graphNode ?? null,
+      selectedGraphId: document.querySelector<HTMLElement>('.dependency-graph-target.is-selected')?.dataset.graphTarget ?? null,
       selectedRowId: document.querySelector<HTMLElement>('.concise-row.is-selected')?.dataset.taskId ?? null,
       controls,
       undersizedControls: controls.filter((control) => control.width < 44 || control.height < 44),
@@ -107,7 +107,7 @@ test('opens the selected path and performs real dependency navigation without du
   await page.keyboard.press('2')
   await page.keyboard.press('1')
   await expect.poll(() => new URL(page.url()).searchParams.get('selected')).toBe('map-predecessor')
-  await expect(page.locator('.dependency-graph-node.is-selected')).toHaveAttribute('data-graph-node', 'map-predecessor')
+  await expect(page.locator('.dependency-graph-target.is-selected')).toHaveAttribute('data-graph-target', 'map-predecessor')
   expect(new URL(page.url()).searchParams.get('view')).toBeNull()
   expect(pageErrors).toEqual([])
 })
@@ -170,7 +170,7 @@ test('reveals MR and external-reference searches on a 390px mobile workspace wit
 
   await page.getByLabel('搜索任务').fill('MR-581')
   await expect(page.getByRole('article', { name: '简洁项：支付接口 MR' })).toBeVisible()
-  await expect(page.locator('[data-graph-node="map-ready"]')).toHaveCount(1)
+  await expect(page.locator('[data-graph-target="map-ready"]')).toHaveCount(1)
   await expect(page.getByRole('article', { name: '简洁项：订单接口 MR' })).toHaveCount(0)
   const mrSearch = await measureWorkspace(page)
   await attach(testInfo, 'mobile-mr-search-workspace-measurements', mrSearch)
@@ -180,7 +180,7 @@ test('reveals MR and external-reference searches on a 390px mobile workspace wit
 
   await page.getByLabel('搜索任务').fill('REPO-ORDER-77')
   await expect(page.getByRole('article', { name: '简洁项：订单接口 MR' })).toBeVisible()
-  await expect(page.locator('[data-graph-node="map-waiting"]')).toHaveCount(1)
+  await expect(page.locator('[data-graph-target="map-waiting"]')).toHaveCount(1)
   await expect(page.getByRole('article', { name: '简洁项：支付接口 MR' })).toHaveCount(0)
   const externalSearch = await measureWorkspace(page)
   await attach(testInfo, 'mobile-external-search-workspace-measurements', externalSearch)

@@ -35,9 +35,13 @@ async function openGraph(page: Page) {
 async function worldNodes(page: Page) {
   return page.evaluate(() => {
     const out: Record<string, { x: number; y: number }> = {}
-    for (const element of document.querySelectorAll('[data-graph-node]')) {
-      const match = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(element.getAttribute('transform') ?? '')
-      out[element.getAttribute('data-graph-node')!] = { x: Number(match?.[1] ?? 0), y: Number(match?.[2] ?? 0) }
+    for (const element of document.querySelectorAll('[data-graph-target]')) {
+      const rect = element.querySelector('rect')!
+      const transform = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(element.getAttribute('transform') ?? '')
+      out[element.getAttribute('data-graph-target')!] = {
+        x: transform ? Number(transform[1]) : Number(rect.getAttribute('x') ?? 0),
+        y: transform ? Number(transform[2]) : Number(rect.getAttribute('y') ?? 0),
+      }
     }
     return out
   })

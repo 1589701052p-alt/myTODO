@@ -13,6 +13,7 @@ import { formatAvailabilityStatus } from '../../view-models/task-display'
 import {
   traceDependencyGraph,
   type DependencyGraphEdge,
+  type DependencyGraphGroup,
   type DependencyGraphModel,
   type DependencyGraphNode,
   type DependencyGraphRect,
@@ -46,6 +47,8 @@ export interface DependencyGraphProps {
   traceMode?: DependencyGraphTraceMode
   onTraceModeChange?: (traceMode: DependencyGraphTraceMode) => void
 }
+
+type DependencyGraphTarget = DependencyGraphNode | DependencyGraphGroup
 
 interface ViewportSize { width: number; height: number }
 interface Point { x: number; y: number }
@@ -254,9 +257,9 @@ export function edgePath(edge: DependencyGraphEdge): string {
 export interface GraphViewportSize { width: number; height: number }
 
 /**
- * AUTO re-frame guard for grown content. Group boxes carry insets beyond their
- * member nodes (+14/+38 root, +10/+22 nested) and grips sit at their top-right
- * corner, so a nodes-only check can leave a grown box's grip clipped at the
+ * AUTO re-frame guard for grown content. Group boxes carry horizontal/bottom
+ * insets beyond their descendant shapes and grips sit at their top-right
+ * corner, so a leaf-only check can leave a grown box's grip clipped at the
  * canvas edge. The margin covers the grip chip and those insets.
  */
 export function graphLayoutFits(
@@ -299,6 +302,8 @@ export function DependencyGraph({
   scaleRef.current = scale
   const [pan, setPan] = useState<Point>(initialScene?.pan ?? { x: 0, y: 0 })
   const [localSelected, setLocalSelected] = useState<string | null>(null)
+  const [hoveredTaskId, setHoveredTaskId] = useState<string | null>(null)
+  const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null)
   const [internalTraceMode, setInternalTraceMode] = useState<DependencyGraphTraceMode>('all')
   const traceMode = controlledTraceMode ?? internalTraceMode
   const [viewportSize, setViewportSize] = useState<ViewportSize>({ width: 900, height: 560 })
@@ -310,6 +315,20 @@ export function DependencyGraph({
   /** AUTO layout runs on the model only; manual subtree offsets overlay it. */
   const layout = useMemo(() => applyGraphOffsets(model, offsets), [model, offsets])
   const nodeById = useMemo(() => new Map(layout.nodes.map((node) => [node.taskId, node])), [layout.nodes])
+  const groupById = useMemo(() => new Map(layout.groups.map((group) => [group.taskId, group])), [layout.groups])
+  const targetById = useMemo(() => {
+    const targets = new Map<string, DependencyGraphTarget>()
+    for (const node of layout.nodes) targets.set(node.taskId, node)
+    for (const group of layout.groups) targets.set(group.taskId, group)
+    return targets
+  }, [layout.groups, layout.nodes])
+  /** Parent targets use their whole box center; leaves use their node center. */
+  const targetRectById = useMemo(() => {
+    const targets = new Map<string, DependencyGraphRect>()
+    for (const node of layout.nodes) targets.set(node.taskId, { x: node.x, y: node.y, width: node.width, height: node.height })
+    for (const group of layout.groups) targets.set(group.taskId, { x: group.x, y: group.y, width: group.width, height: group.height })
+    return targets
+  }, [layout.groups, layout.nodes])
 
   const fitTo = useCallback((size: ViewportSize) => {
     const availableWidth = Math.max(100, size.width - 32)
@@ -349,25 +368,26 @@ export function DependencyGraph({
   /**
    * A creation reveal focuses ONE task; when steps are then added the cluster
    * grows and the new boxes (and their drag grips) can sit outside the clipped
-   * viewport, making them pointer-dead. Re-frame on node-set GROWTH only, and
+   * viewport, making them pointer-dead. Re-frame on target-set GROWTH only, and
    * never override a restored session transform (reveal/zoom semantics intact).
+   * Counting taskIds (not leaf node rects) catches a leaf becoming a parent band.
    */
-  const nodeCount = layout.nodes.length
-  const fittedNodeCount = useRef<number | null>(null)
+  const targetCount = layout.taskIds.length
+  const fittedTargetCount = useRef<number | null>(null)
   useEffect(() => {
-    const previous = fittedNodeCount.current
-    fittedNodeCount.current = nodeCount
-    if (previous === null || nodeCount <= previous || initialScene?.transformSaved) return
+    const previous = fittedTargetCount.current
+    fittedTargetCount.current = targetCount
+    if (previous === null || targetCount <= previous || initialScene?.transformSaved) return
     const bounds = viewportRef.current?.getBoundingClientRect()
     if (!bounds || bounds.width <= 0 || bounds.height <= 0) return
     // A reveal that already framed the new hierarchy is left untouched; only
     // re-frame when grown NODES or GROUP BOXES (with their insets/grips) fall
     // outside the clipped canvas.
     if (!graphLayoutFits(layout, pan, scale, { width: bounds.width, height: bounds.height })) fit()
-  }, [fit, initialScene, layout, nodeCount, pan.x, pan.y, scale])
+  }, [fit, initialScene, layout, pan.x, pan.y, scale, targetCount])
 
   const reveal = useCallback((taskId: string) => {
-    const selected = nodeById.get(taskId)
+    const selected = targetRectById.get(taskId)
     const bounds = viewportRef.current?.getBoundingClientRect()
     if (!selected || !bounds || bounds.width <= 0 || bounds.height <= 0) return false
     const neighborhood = new Set([taskId])
@@ -378,11 +398,14 @@ export function DependencyGraph({
     for (const group of layout.groups) {
       if (group.taskIds.includes(taskId)) for (const id of group.taskIds) neighborhood.add(id)
     }
-    const nodes = [...neighborhood].map((id) => nodeById.get(id)).filter((node): node is DependencyGraphNode => Boolean(node))
-    const minX = Math.min(...nodes.map((node) => node.x))
-    const minY = Math.min(...nodes.map((node) => node.y))
-    const maxX = Math.max(...nodes.map((node) => node.x + node.width))
-    const maxY = Math.max(...nodes.map((node) => node.y + node.height))
+    const rects = [...neighborhood]
+      .map((id) => targetRectById.get(id))
+      .filter((rect): rect is DependencyGraphRect => Boolean(rect))
+    if (rects.length === 0) return false
+    const minX = Math.min(...rects.map((rect) => rect.x))
+    const minY = Math.min(...rects.map((rect) => rect.y))
+    const maxX = Math.max(...rects.map((rect) => rect.x + rect.width))
+    const maxY = Math.max(...rects.map((rect) => rect.y + rect.height))
     const padding = 32
     const nextScale = clampScale(Math.min(
       1,
@@ -396,7 +419,7 @@ export function DependencyGraph({
     })
     setRevealedTaskId(taskId)
     return true
-  }, [layout.edges, layout.groups, nodeById])
+  }, [layout.edges, layout.groups, targetRectById])
 
   useLayoutEffect(() => {
     if (!revealRequest || lastRevealNonce.current === revealRequest.nonce) return
@@ -432,6 +455,13 @@ export function DependencyGraph({
       return { ...current, [taskId]: { x: base.x + dx, y: base.y + dy } }
     })
   }
+  const arrowStep = (event: KeyboardEvent<SVGGElement>): Point | undefined => {
+    const steps: Record<string, Point> = {
+      ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
+      ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
+    }
+    return steps[event.key]
+  }
   /** Focusable grip (role=button): Enter/Space reset, Arrow nudge 16/Shift 48. */
   const handleGripKeyDown = (taskId: string) => (event: KeyboardEvent<SVGGElement>) => {
     // A role="button" control must answer Enter and Space as well as the Arrow
@@ -442,17 +472,43 @@ export function DependencyGraph({
       resetOffset(taskId)
       return
     }
-    const steps: Record<string, Point> = {
-      ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
-      ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
-    }
-    const step = steps[event.key]
+    const step = arrowStep(event)
     if (!step) return
     event.preventDefault()
     event.stopPropagation()
     const amount = event.shiftKey ? nudgeShiftStep : nudgeStep
     nudge(taskId, step.x * amount, step.y * amount)
   }
+
+  /** The title band is a complete button: click/Enter details, Space select, Arrow nudge. */
+  const handleBandKeyDown = (taskId: string) => (event: KeyboardEvent<SVGGElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      event.stopPropagation()
+      select(taskId, false)
+      openDetails(taskId)
+      return
+    }
+    if (event.key === ' ') {
+      event.preventDefault()
+      event.stopPropagation()
+      select(taskId)
+      return
+    }
+    const step = arrowStep(event)
+    if (!step) return
+    event.preventDefault()
+    event.stopPropagation()
+    const amount = event.shiftKey ? nudgeShiftStep : nudgeStep
+    nudge(taskId, step.x * amount, step.y * amount)
+  }
+
+  const hoverHandlers = (taskId: string) => ({
+    onPointerEnter: () => setHoveredTaskId(taskId),
+    onPointerLeave: () => setHoveredTaskId((current) => current === taskId ? null : current),
+    onFocus: () => setFocusedTaskId(taskId),
+    onBlur: () => setFocusedTaskId((current) => current === taskId ? null : current),
+  })
 
   const beginDrag = (taskId: string) => (event: PointerEvent<SVGGElement>) => {
     if (event.button !== 0) return
@@ -592,9 +648,16 @@ export function DependencyGraph({
     ...revealedHighlight,
   ])
   const isDimmed = (taskId: string) => Boolean(effectiveSelected) && !highlighted.has(taskId)
+  const stateClass = (taskId: string) => `${effectiveSelected === taskId ? ' is-selected' : ''}`
+    + `${trace.upstream.has(taskId) ? ' is-upstream' : ''}`
+    + `${trace.downstream.has(taskId) ? ' is-downstream' : ''}`
+    + `${trace.related.has(taskId) ? ' is-related' : ''}`
+    + `${isDimmed(taskId) ? ' is-dimmed' : ''}`
+    + `${hoveredTaskId === taskId ? ' is-hovered' : ''}`
+    + `${focusedTaskId === taskId ? ' is-focused' : ''}`
   const directRelations = effectiveSelected ? layout.edges.filter((edge) =>
     edge.fromTaskId === effectiveSelected || edge.toTaskId === effectiveSelected) : []
-  const selectedNode = effectiveSelected ? nodeById.get(effectiveSelected) : undefined
+  const selectedTarget = effectiveSelected ? targetById.get(effectiveSelected) : undefined
 
   const minimapPosition = (event: PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return
@@ -612,11 +675,10 @@ export function DependencyGraph({
   /** One ⋮ grip per task: on its group box when it owns a subtree, else on its node. */
   const gripTargets = useMemo(() => {
     const grouped = new Set(layout.groups.map((group) => group.taskId))
-    const titleById = new Map(layout.nodes.map((node) => [node.taskId, node.title]))
     return [
       ...layout.groups.map((group) => ({
         taskId: group.taskId,
-        title: titleById.get(group.taskId) ?? '',
+        title: group.title,
         rect: { x: group.x, y: group.y, width: group.width, height: group.height },
       })),
       ...layout.nodes.filter((node) => !grouped.has(node.taskId)).map((node) => ({
@@ -659,18 +721,21 @@ export function DependencyGraph({
         <label>选择追溯任务
           <select aria-label="选择追溯任务" value={effectiveSelected ?? ''} onChange={(event) => event.target.value && select(event.target.value)}>
             <option value="">未选择</option>
-            {layout.nodes.map((node) => <option key={node.taskId} value={node.taskId}>{node.title}</option>)}
+            {layout.taskIds.map((taskId) => {
+              const target = targetById.get(taskId)
+              return target ? <option key={taskId} value={taskId}>{target.title}</option> : null
+            })}
           </select>
         </label>
       </div>
-      <p className="dependency-graph-help">点击节点追溯关系，Enter 打开详情编辑器。画布支持方向键平移、滚轮/触控板或 +/- 缩放、0 适应；关联使用虚线且不表示阻塞，点线表示 AI 建议依赖（不阻塞）。拖动框/节点右上角 ⋮ 微调位置并自动记住（方向键 16px、Shift 48px），双击复位，「重置布局」清空全部微调。</p>
+      <p className="dependency-graph-help">点击节点或父框标题带追溯关系，Enter 打开详情编辑器。画布支持方向键平移、滚轮/触控板或 +/- 缩放、0 适应；关联使用虚线且不表示阻塞，点线表示 AI 建议依赖（不阻塞）。拖动框/节点右上角 ⋮ 微调位置并自动记住（方向键 16px、Shift 48px），双击复位，「重置布局」清空全部微调。</p>
       {layout.hiddenRelationTaskCount > 0 && (
         <div className="dependency-graph-hidden" role="status">
           <span>{layout.hiddenRelationTaskCount} 个关联端点被当前筛选隐藏</span>
           {onClearFilters && <button type="button" className="secondary-button" onClick={onClearFilters}>清除筛选以显示隐藏端点</button>}
         </div>
       )}
-      {layout.nodes.length === 0 ? (
+      {layout.taskIds.length === 0 ? (
         <p className="dependency-graph-empty">当前筛选下没有可显示的任务。</p>
       ) : (
         <div
@@ -703,30 +768,27 @@ export function DependencyGraph({
             </defs>
             <rect className="dependency-pan-surface" x="0" y="0" width={viewportSize.width} height={viewportSize.height} />
             <g transform={`translate(${pan.x} ${pan.y}) scale(${scale})`}>
-              {layout.groups.map((group) => (
-                <g
-                  key={group.taskId}
-                  className="dependency-graph-group"
-                  data-group-id={group.taskId}
-                  data-group-kind={group.kind}
-                  data-group-depth={group.depth}
-                  data-group-task-ids={group.taskIds.join(',')}
-                  onDoubleClick={(event) => { event.stopPropagation(); resetOffset(group.taskId) }}
-                >
-                  <rect x={group.x} y={group.y} width={group.width} height={group.height} rx={(group.kind === 'root' ? 12 : 10) / scale} />
-                  <text
-                    x={group.x + (group.kind === 'root' ? 12 : 10) / scale}
-                    y={group.y + (group.kind === 'root' ? 22 : 14) / scale}
-                    fontSize={12 / scale}
-                  >{group.title}</text>
-                </g>
-              ))}
+              {/* Background boxes stay behind edges; state classes mirror their title bands. */}
+              <g className="dependency-graph-group-layer">
+                {layout.groups.map((group) => (
+                  <g
+                    key={group.taskId}
+                    className={`dependency-graph-group ${group.availability}${stateClass(group.taskId)}`}
+                    data-group-id={group.taskId}
+                    data-group-kind={group.kind}
+                    data-group-depth={group.depth}
+                    data-group-task-ids={group.taskIds.join(',')}
+                  >
+                    <rect x={group.x} y={group.y} width={group.width} height={group.height} rx={group.kind === 'root' ? 12 : 10} />
+                  </g>
+                ))}
+              </g>
               {layout.edges.map((edge) => {
                 const path = edgePath(edge)
                 const suggested = edge.source === 'ai-suggested'
                 const traced = !(suggested && edge.kind === 'finish-to-start')
                   && highlighted.has(edge.fromTaskId) && highlighted.has(edge.toTaskId)
-                const completed = nodeById.get(edge.fromTaskId)?.completed === true
+                const completed = targetById.get(edge.fromTaskId)?.completed === true
                 return (
                   <path
                     key={edge.id}
@@ -734,42 +796,86 @@ export function DependencyGraph({
                     className={`dependency-graph-edge ${edge.kind}${suggested ? ' ai-suggested' : ''}${completed ? ' is-completed' : ''}${effectiveSelected && traced ? ' is-traced' : ''}${effectiveSelected && !traced ? ' is-dimmed' : ''}`}
                     d={path}
                     markerEnd={edge.kind === 'finish-to-start' ? `url(#${markerId})` : undefined}
-                    stroke-dasharray={edge.kind === 'related' ? '6 4' : suggested ? '2 4' : undefined}
+                    strokeDasharray={edge.kind === 'related' ? '6 4' : suggested ? '2 4' : undefined}
                   />
                 )
               })}
-              {layout.nodes.map((node) => (
-                <g
-                  key={node.taskId}
-                  className={`dependency-graph-node ${node.availability}${effectiveSelected === node.taskId ? ' is-selected' : ''}${trace.upstream.has(node.taskId) ? ' is-upstream' : ''}${trace.downstream.has(node.taskId) ? ' is-downstream' : ''}${trace.related.has(node.taskId) ? ' is-related' : ''}${isDimmed(node.taskId) ? ' is-dimmed' : ''}`}
-                  transform={`translate(${node.x} ${node.y})`}
-                  data-graph-node={node.taskId}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`图节点：${shortTitle(node.title)} ${node.stageLabel} · ${availabilityLabels[node.availability]} 点击追溯 · Enter 打开详情编辑器`}
-                  aria-pressed={effectiveSelected === node.taskId}
-                  onClick={() => select(node.taskId)}
-                  onDoubleClick={(event) => { event.stopPropagation(); resetOffset(node.taskId) }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      select(node.taskId, false)
-                      openDetails(node.taskId)
-                    } else if (event.key === ' ') {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      select(node.taskId)
-                    }
-                  }}
-                >
-                  <title>{node.title}；{node.stageLabel}；{formatAvailabilityStatus(node.availability)}</title>
-                  <rect width={node.width} height={node.height} rx={8} />
-                  <text aria-hidden="true" className="dependency-node-title" x="12" y="25">{shortTitle(node.title)}</text>
-                  <text aria-hidden="true" className="dependency-node-meta" x="12" y="49">{node.stageLabel} · {availabilityLabels[node.availability]}</text>
-                  <text aria-hidden="true" className="dependency-node-action" x="12" y="66">点击追溯 · Enter 打开详情编辑器</text>
-                </g>
-              ))}
+              {/* One ordered interaction target per task: bands for parents, rects for leaves. */}
+              <g className="dependency-graph-target-layer">
+                {layout.taskIds.map((taskId, index) => {
+                  const group = groupById.get(taskId)
+                  if (group) {
+                    const radius = group.kind === 'root' ? 12 : 10
+                    const textX = group.x + (group.kind === 'root' ? 12 : 10)
+                    const textY = group.y + (group.kind === 'root' ? 18 : 16)
+                    const metaX = group.x + group.width - (group.kind === 'root' ? 32 : 28)
+                    const visibleName = `${shortTitle(group.title)}${availabilityLabels[group.availability]}`
+                    const semanticName = `图节点：${group.title} ${group.stageLabel} · ${availabilityLabels[group.availability]} 点击追溯 · Enter 打开详情编辑器`
+                    return (
+                      <g
+                        key={taskId}
+                        className={`dependency-graph-target dependency-graph-band ${group.availability}${stateClass(taskId)}`}
+                        data-graph-target={taskId}
+                        data-graph-target-order={index}
+                        data-graph-target-kind="band"
+                        data-graph-band={taskId}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${semanticName} ${visibleName} ${shortTitle(group.title)} ${availabilityLabels[group.availability]}`}
+                        aria-pressed={effectiveSelected === taskId}
+                        onClick={() => select(taskId)}
+                        onDoubleClick={(event) => { event.stopPropagation(); resetOffset(taskId) }}
+                        onKeyDown={handleBandKeyDown(taskId)}
+                        {...hoverHandlers(taskId)}
+                      >
+                        {/* Full-box geometry proxy: first rect for DOM geometry, never a node. */}
+                        <rect className="dependency-graph-band-box" x={group.x} y={group.y} width={group.width} height={group.height} rx={radius} />
+                        <rect className="dependency-graph-band-fill" x={group.x} y={group.y} width={group.width} height={group.bandHeight} rx={radius} />
+                        <text aria-hidden="true" className="dependency-graph-band-title" x={textX} y={textY}>{shortTitle(group.title)}</text>
+                        <text aria-hidden="true" className="dependency-graph-band-meta" x={metaX} y={textY} textAnchor="end">{availabilityLabels[group.availability]}</text>
+                      </g>
+                    )
+                  }
+                  const node = nodeById.get(taskId)
+                  if (!node) return null
+                  return (
+                    <g
+                      key={taskId}
+                      className={`dependency-graph-target dependency-graph-node ${node.availability}${stateClass(taskId)}`}
+                      transform={`translate(${node.x} ${node.y})`}
+                      data-graph-target={taskId}
+                      data-graph-target-order={index}
+                      data-graph-target-kind="node"
+                      data-graph-node={taskId}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`图节点：${shortTitle(node.title)} ${node.stageLabel} · ${availabilityLabels[node.availability]} 点击追溯 · Enter 打开详情编辑器`}
+                      aria-pressed={effectiveSelected === taskId}
+                      onClick={() => select(taskId)}
+                      onDoubleClick={(event) => { event.stopPropagation(); resetOffset(taskId) }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          select(taskId, false)
+                          openDetails(taskId)
+                        } else if (event.key === ' ') {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          select(taskId)
+                        }
+                      }}
+                      {...hoverHandlers(taskId)}
+                    >
+                      <title>{node.title}；{node.stageLabel}；{formatAvailabilityStatus(node.availability)}</title>
+                      <rect width={node.width} height={node.height} rx={8} />
+                      <text aria-hidden="true" className="dependency-node-title" x="12" y="25">{shortTitle(node.title)}</text>
+                      <text aria-hidden="true" className="dependency-node-meta" x="12" y="49">{node.stageLabel} · {availabilityLabels[node.availability]}</text>
+                      <text aria-hidden="true" className="dependency-node-action" x="12" y="66">点击追溯 · Enter 打开详情编辑器</text>
+                    </g>
+                  )
+                })}
+              </g>
               {/* LAST layer in the SVG: grips always paint above nodes and boxes. */}
               <g className="dependency-graph-grips">
                 {gripTargets.map(({ taskId, title, rect }) => {
@@ -820,12 +926,16 @@ export function DependencyGraph({
             <svg viewBox={`0 0 ${layout.width} ${layout.height}`} aria-hidden="true">
               <rect className="dependency-minimap-background" x="0" y="0" width={layout.width} height={layout.height} />
               {layout.edges.map((edge) => {
-                const source = nodeById.get(edge.fromTaskId)
-                const target = nodeById.get(edge.toTaskId)
+                const source = targetRectById.get(edge.fromTaskId)
+                const target = targetRectById.get(edge.toTaskId)
                 if (!source || !target) return null
-                return <line key={edge.id} className={edge.kind === 'related' ? 'is-related' : undefined} x1={source.x + source.width / 2} y1={source.y + source.height / 2} x2={target.x + target.width / 2} y2={target.y + target.height / 2} />
+                return <line key={edge.id} data-minimap-edge-id={edge.id} className={edge.kind === 'related' ? 'is-related' : undefined} x1={source.x + source.width / 2} y1={source.y + source.height / 2} x2={target.x + target.width / 2} y2={target.y + target.height / 2} />
               })}
-              {layout.nodes.map((node) => <rect key={node.taskId} className={effectiveSelected === node.taskId ? 'is-selected' : undefined} x={node.x} y={node.y} width={node.width} height={node.height} />)}
+              {layout.taskIds.map((taskId) => {
+                const rect = targetRectById.get(taskId)
+                if (!rect) return null
+                return <rect key={taskId} data-graph-minimap-target={taskId} className={effectiveSelected === taskId ? 'is-selected' : undefined} x={rect.x} y={rect.y} width={rect.width} height={rect.height} />
+              })}
               <rect className="dependency-minimap-viewport" x={-pan.x / scale} y={-pan.y / scale} width={viewportSize.width / scale} height={viewportSize.height / scale} />
             </svg>
           </button>
@@ -838,12 +948,12 @@ export function DependencyGraph({
         </div>
         {!effectiveSelected ? <p>选择任务后，可用此列表完成同样的上下游追溯。</p> : (
           <>
-            <p>当前任务：{nodeById.get(effectiveSelected)?.title ?? effectiveSelected}</p>
-            {selectedNode && selectedNode.blockers.length > 0 && (
+            <p>当前任务：{targetById.get(effectiveSelected)?.title ?? effectiveSelected}</p>
+            {selectedTarget && selectedTarget.blockers.length > 0 && (
               <section className="dependency-graph-blockers" aria-label="阻塞原因">
                 <h4>阻塞原因</h4>
                 <ul>
-                  {selectedNode.blockers.map((blocker) => (
+                  {selectedTarget.blockers.map((blocker) => (
                     <li key={blocker.dependencyId}>
                       <button
                         type="button"
@@ -863,14 +973,14 @@ export function DependencyGraph({
                 const downstream = edge.kind === 'finish-to-start' && edge.fromTaskId === effectiveSelected
                 const relatedId = upstream ? edge.fromTaskId : downstream ? edge.toTaskId
                   : edge.fromTaskId === effectiveSelected ? edge.toTaskId : edge.fromTaskId
-                const relatedNode = nodeById.get(relatedId)
-                if (!relatedNode) return null
+                const relatedTarget = targetById.get(relatedId)
+                if (!relatedTarget) return null
                 const suggested = edge.source === 'ai-suggested'
                 const label = edge.kind === 'related'
-                  ? suggested ? `AI 建议关联任务：${relatedNode.title}（不阻塞）` : `关联任务：${relatedNode.title}`
+                  ? suggested ? `AI 建议关联任务：${relatedTarget.title}（不阻塞）` : `关联任务：${relatedTarget.title}`
                   : suggested
-                    ? upstream ? `AI 建议前置任务：${relatedNode.title}（不阻塞）` : `AI 建议后续任务：${relatedNode.title}（不阻塞）`
-                    : upstream ? `该任务依赖于：${relatedNode.title}` : `${relatedNode.title} 依赖于该任务`
+                    ? upstream ? `AI 建议前置任务：${relatedTarget.title}（不阻塞）` : `AI 建议后续任务：${relatedTarget.title}（不阻塞）`
+                    : upstream ? `该任务依赖于：${relatedTarget.title}` : `${relatedTarget.title} 依赖于该任务`
                 return <li key={edge.id}><button type="button" className="dependency-list-link" onClick={() => select(relatedId)}>{label}</button></li>
               })}
             </ul>
@@ -885,12 +995,12 @@ export function DependencyGraph({
                     {taskIds.size === 0 ? <p>暂无</p> : (
                       <ul>
                         {[...taskIds].sort().map((taskId) => {
-                          const node = nodeById.get(taskId)
-                          if (!node) return null
+                          const target = targetById.get(taskId)
+                          if (!target) return null
                           return (
                             <li key={taskId}>
-                              <button type="button" className="dependency-list-link" aria-label={`${heading}：${node.title}`} onClick={() => select(taskId)}>
-                                {node.title}
+                              <button type="button" className="dependency-list-link" aria-label={`${heading}：${target.title}`} onClick={() => select(taskId)}>
+                                {target.title}
                               </button>
                             </li>
                           )
@@ -901,7 +1011,7 @@ export function DependencyGraph({
                 ))}
               </div>
             )}
-            {(onOpenDetails || onEditTask) && effectiveSelected && nodeById.has(effectiveSelected) && (
+            {(onOpenDetails || onEditTask) && effectiveSelected && targetById.has(effectiveSelected) && (
               <button
                 type="button"
                 className="secondary-button"

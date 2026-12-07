@@ -633,7 +633,7 @@ export function TaskInspector({
       if (!(event.target instanceof Element)) return
       const target = event.target
       // Only selection-switching and overlay-launching surfaces are exempt: ordinary outside controls dismiss.
-      if (target.closest('.task-inspector, [data-primary-task], [data-graph-node], .dependency-graph-list, .gantt-relationship-navigator, .compare-tray')) return
+      if (target.closest('.task-inspector, [data-primary-task], [data-graph-target], .dependency-graph-list, .gantt-relationship-navigator, .compare-tray')) return
       if (target.closest('[role="dialog"], .comparison-view, .guided-create-backdrop, .delete-task-backdrop')) return
       if (!target.closest('.workspace-background')) return
       close('click-away')

@@ -62,8 +62,8 @@ async function worldGeometry(page: Page) {
       }
     }
     const nodes: Record<string, ReturnType<typeof rectOf>> = {}
-    for (const element of document.querySelectorAll('[data-graph-node]')) {
-      nodes[element.getAttribute('data-graph-node')!] = rectOf(element)
+    for (const element of document.querySelectorAll('[data-graph-target]')) {
+      nodes[element.getAttribute('data-graph-target')!] = rectOf(element)
     }
     const groups: Record<string, ReturnType<typeof rectOf>> = {}
     for (const element of document.querySelectorAll('.dependency-graph-group[data-group-id]')) {
@@ -107,7 +107,7 @@ test.describe('graph tidy layout real-app self-verify', () => {
 
     await page.goto('/?completed=1')
     await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
-    await expect(page.locator('[data-graph-node]')).toHaveCount(4)
+    await expect(page.locator('[data-graph-target]')).toHaveCount(4)
     await page.getByRole('button', { name: '适应画布', exact: true }).click()
     await settle(page)
     await page.screenshot({ path: resolve(shotDir, 'siblings-side-by-side-1440x900.png'), fullPage: true })
@@ -158,7 +158,7 @@ test.describe('graph tidy layout real-app self-verify', () => {
           height: Number(rect.getAttribute('height')),
         }
       }
-      const nodeRect = (id: string) => rectOf(document.querySelector(`[data-graph-node="${id}"]`)!)
+      const nodeRect = (id: string) => rectOf(document.querySelector(`[data-graph-target="${id}"]`)!)
       const closestPerimeter = (r: ReturnType<typeof rectOf>, p: Point): Point => {
         const right = r.x + r.width, bottom = r.y + r.height
         const cx = Math.min(right, Math.max(r.x, p.x)), cy = Math.min(bottom, Math.max(r.y, p.y))
@@ -264,7 +264,7 @@ test.describe('graph tidy layout real-app self-verify', () => {
     expect(nudged64.nodes[ids.steps[0]].x - auto.nodes[ids.steps[0]].x).toBeCloseTo(64, 0)
 
     // Double-click a NODE resets just its own offset (original L4 behavior).
-    await page.locator(`[data-graph-node="${ids.steps[0]}"]`).dblclick()
+    await page.locator(`[data-graph-target="${ids.steps[0]}"]`).dblclick()
     await settle(page)
     const dblReset = await worldGeometry(page)
     expect(dblReset.nodes[ids.steps[0]].x).toBeCloseTo(auto.nodes[ids.steps[0]].x, 0)

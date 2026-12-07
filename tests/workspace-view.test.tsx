@@ -84,7 +84,7 @@ function rowIds(container: HTMLElement): string[] {
 }
 
 function graphNode(taskId: string): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`[data-graph-node="${taskId}"]`)
+  return document.querySelector<HTMLElement>(`[data-graph-target="${taskId}"]`)
 }
 
 interface ConnectedWorkspaceViewProps {
@@ -182,7 +182,10 @@ describe('WorkspaceView graph-list linkage', () => {
     const scrollIntoView = vi.fn()
     Element.prototype.scrollIntoView = scrollIntoView
     const { container, onSelectTask } = renderWorkspaceView()
-    expect(document.querySelectorAll('[data-graph-node]')).toHaveLength(7)
+    // MIGRATED COUNT PIN: six leaf node rects + one parent title band.
+    expect(document.querySelectorAll('[data-graph-node]')).toHaveLength(6)
+    expect(document.querySelectorAll('[data-graph-band]')).toHaveLength(1)
+    expect(document.querySelectorAll('[data-graph-target]')).toHaveLength(7)
     expect(rowIds(container)).toHaveLength(7)
     // The parent goal stays in the list and its children are nested beneath it.
     expect(container.querySelector('.concise-row[data-task-id="goal"]')).not.toHaveClass('is-nested')

@@ -81,7 +81,7 @@ function closedChildSnapshot(): WorkspaceSnapshot {
 
 test('I1 explicit 打开所选任务详情 opens the full editor; cold node click stays clean', async ({ page }) => {
   await openMockWorkspace(page, structuredClone(populatedExecutionSnapshot))
-  await page.locator('[data-graph-node="layout-goal"]').click()
+  await page.locator('[data-graph-band="layout-goal"] .dependency-graph-band-fill, [data-graph-node="layout-goal"]').first().click()
   await expect(page.locator('.task-card')).toBeVisible()
   await expect(page.locator('.section-editor')).toHaveCount(0)
   expect(new URL(page.url()).searchParams.get('action')).toBeNull()
@@ -94,7 +94,7 @@ test('I1 explicit 打开所选任务详情 opens the full editor; cold node clic
 
 test('I1 graph node Enter/详情 opens the full editor', async ({ page }) => {
   await openMockWorkspace(page, structuredClone(populatedExecutionSnapshot))
-  const node = page.locator('[data-graph-node="layout-goal"]')
+  const node = page.locator('[data-graph-target="layout-goal"]')
   await node.focus()
   await page.keyboard.press('Enter')
   await expect(page.locator('.section-editor')).toBeVisible()

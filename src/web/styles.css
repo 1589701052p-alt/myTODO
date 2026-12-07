@@ -2069,17 +2069,14 @@ details.gantt-critical-summary {
   pointer-events: all;
 }
 
+.dependency-graph-group > rect {
+  pointer-events: none;
+}
+
 .dependency-graph-group[data-group-kind="root"] rect {
   fill: #edf3fb;
   stroke: #c3d4ee;
   stroke-width: 1;
-}
-
-.dependency-graph-group[data-group-kind="root"] text {
-  fill: #52637e;
-  font-weight: 700;
-  pointer-events: none;
-  user-select: none;
 }
 
 .dependency-graph-group[data-group-kind="nested"] rect {
@@ -2088,11 +2085,101 @@ details.gantt-critical-summary {
   stroke-width: 1.2;
 }
 
-.dependency-graph-group[data-group-kind="nested"] text {
-  fill: #3f577f;
+/* Parent title bands are the only same-name parent controls. The full-box
+   proxy is a transparent geometry marker; only the tinted band accepts input. */
+.dependency-graph-band {
+  cursor: pointer;
+  outline: none;
+}
+
+.dependency-graph-band-box {
+  fill: transparent;
+  stroke: none;
+  pointer-events: none;
+}
+
+.dependency-graph-band-fill {
+  pointer-events: all;
+  stroke-width: 1.2;
+}
+
+.dependency-graph-band-title {
+  fill: #172033;
+  font-size: 12px;
   font-weight: 700;
   pointer-events: none;
   user-select: none;
+}
+
+.dependency-graph-band-meta {
+  fill: #52637e;
+  font-size: 10px;
+  font-weight: 600;
+  pointer-events: none;
+  user-select: none;
+}
+
+.dependency-graph-band.ready > .dependency-graph-band-fill {
+  fill: #f2faf5;
+  stroke: #78a788;
+}
+
+.dependency-graph-band.waiting > .dependency-graph-band-fill {
+  fill: #fff8e7;
+  stroke: #c39a45;
+}
+
+.dependency-graph-band.blocked > .dependency-graph-band-fill {
+  fill: #fff0ed;
+  stroke: #c87c70;
+}
+
+.dependency-graph-band.inactive > .dependency-graph-band-fill {
+  fill: #f0f2f6;
+  stroke: #aab4c3;
+}
+
+.dependency-graph-group.is-hovered > rect,
+.dependency-graph-band.is-hovered > .dependency-graph-band-fill {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.dependency-graph-group.is-selected > rect,
+.dependency-graph-band.is-selected > .dependency-graph-band-fill,
+.dependency-graph-band.is-focused > .dependency-graph-band-fill,
+.dependency-graph-band:focus-visible > .dependency-graph-band-fill {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+
+.dependency-graph-group.is-focused > rect {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.dependency-graph-group.is-upstream > rect,
+.dependency-graph-band.is-upstream > .dependency-graph-band-fill {
+  fill: #f0fdf4;
+  stroke: #15803d;
+}
+
+.dependency-graph-group.is-downstream > rect,
+.dependency-graph-band.is-downstream > .dependency-graph-band-fill {
+  fill: #fffbeb;
+  stroke: #b45309;
+}
+
+.dependency-graph-group.is-related > rect,
+.dependency-graph-band.is-related > .dependency-graph-band-fill {
+  fill: #f7f2fa;
+  stroke: #876a9e;
+}
+
+.dependency-graph-group.is-dimmed,
+.dependency-graph-band.is-dimmed,
+.dependency-graph-node.is-dimmed {
+  opacity: 0.18;
 }
 
 .dependency-graph-edge {

@@ -133,11 +133,11 @@ test.describe('generic guided tasks on real SQLite', () => {
     await page.getByRole('button', { name: '在依赖总览中查看', exact: true }).click()
     await expect(page.getByRole('region', { name: '工作台依赖图' })).toBeVisible()
     await expect(page.getByLabel('选择追溯任务')).toHaveValue(parent.id)
-    await expect(page.locator('[data-graph-node]')).toHaveCount(4)
+    await expect(page.locator('[data-graph-target]')).toHaveCount(4)
     await expect(page.locator('svg.dependency-graph-canvas')).toHaveAttribute('data-revealed-task', parent.id)
     const revealedGeometry = await page.evaluate(() => {
       const viewport = document.querySelector('.dependency-graph-viewport')!.getBoundingClientRect()
-      return [...document.querySelectorAll('[data-graph-node]')].every((node) => {
+      return [...document.querySelectorAll('[data-graph-target]')].every((node) => {
         const bounds = node.getBoundingClientRect()
         return bounds.left >= viewport.left - 1 && bounds.right <= viewport.right + 1
           && bounds.top >= viewport.top - 1 && bounds.bottom <= viewport.bottom + 1
@@ -344,7 +344,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(new URL(page.url()).searchParams.get('q')).toBeNull()
 
     const createdRow = page.getByRole('article', { name: '简洁项：筛选后新建任务' })
-    const createdNode = page.locator(`[data-graph-node="${createdId}"]`)
+    const createdNode = page.locator(`[data-graph-target="${createdId}"]`)
     await expect(createdRow).toBeVisible()
     await expect(createdNode).toHaveCount(1)
     // Let the reveal/layout settle before measuring geometry.
@@ -353,7 +353,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     }))
     const geometry = await page.evaluate((taskId) => {
       const viewport = document.querySelector('.dependency-graph-viewport')!.getBoundingClientRect()
-      const node = document.querySelector(`[data-graph-node="${taskId}"]`)!.getBoundingClientRect()
+      const node = document.querySelector(`[data-graph-target="${taskId}"]`)!.getBoundingClientRect()
       const row = document.querySelector(`.concise-row[data-primary-task="${taskId}"]`)!.getBoundingClientRect()
       return {
         graphIntersects: node.left < viewport.right && node.right > viewport.left

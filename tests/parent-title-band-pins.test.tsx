@@ -408,7 +408,11 @@ describe('P3 anchors and AUTO confinement (RED on 4af8c93)', () => {
         expect(contains(group, targetOf(model, member)), `${group.taskId} box misses ${member}`).toBe(true)
       }
       for (const id of targetIds(model).filter((candidate) => !group.taskIds.includes(candidate))) {
-        expect(intersects(group, targetOf(model, id)), `foreign target ${id} inside ${group.taskId}`).toBe(false)
+        const foreign = targetOf(model, id)
+        // An ancestor group box legitimately contains this nested box; every
+        // other foreign leaf/node box must stay outside the AUTO confinement.
+        if (contains(foreign, group)) continue
+        expect(intersects(group, foreign), `foreign target ${id} inside ${group.taskId}`).toBe(false)
       }
     }
 

@@ -122,6 +122,11 @@ async function expectCleanCard(page: Page): Promise<void> {
   expect(new URL(page.url()).searchParams.get('action')).not.toBe('details')
 }
 
+/** Parents are title bands; a goal with no visible children remains a leaf node. */
+async function clickGraphTarget(page: Page, id: string): Promise<void> {
+  await page.locator(`[data-graph-band="${id}"] .dependency-graph-band-fill, [data-graph-node="${id}"]`).first().click()
+}
+
 function commandResponse(page: Page): Promise<import('@playwright/test').Response> {
   return page.waitForResponse((response) =>
     response.url().endsWith('/api/commands') && response.request().method() === 'POST')
@@ -139,7 +144,7 @@ async function addStep(page: Page, title: string): Promise<void> {
 
 test('R1 cold graph-node open shows the clean card, not the legacy details wall', async ({ page }) => {
   await openMockWorkspace(page, structuredClone(populatedExecutionSnapshot))
-  await page.locator('[data-graph-node="layout-goal"]').click()
+  await clickGraphTarget(page, 'layout-goal')
   await expect(page.locator('.task-card')).toBeVisible()
   expect(new URL(page.url()).searchParams.get('action')).toBeNull()
   await expectCleanCard(page)
@@ -182,7 +187,7 @@ test('R2 all-done ordinary stage chip advances instantly without a form or ⋯ c
 
 test('R3 adding a step keeps the parent goal and nests the step in the concise list', async ({ page }) => {
   await openMockWorkspace(page, smallSnapshot())
-  await page.locator('[data-graph-node="layout-goal"]').click()
+  await clickGraphTarget(page, 'layout-goal')
   await expectCleanCard(page)
   await addStep(page, '验收清单步骤')
 
@@ -190,8 +195,8 @@ test('R3 adding a step keeps the parent goal and nests the step in the concise l
   const nested = page.locator('.concise-row.is-nested[data-parent-task-id="layout-goal"]')
   await expect(nested).toHaveCount(1)
   await expect(nested).toContainText('验收清单步骤')
-  await expect(page.locator('[data-graph-node]')).toHaveCount(3)
-  await expect(page.locator('[data-graph-node="layout-goal"]')).toBeVisible()
+  await expect(page.locator('[data-graph-target]')).toHaveCount(3)
+  await expect(page.locator('[data-graph-target="layout-goal"]')).toBeVisible()
 })
 
 test('R4 relations are first-class: summary at rest, inline manage on expand, absent from ⋯', async ({ page }) => {
@@ -216,12 +221,12 @@ test('R4 relations are first-class: summary at rest, inline manage on expand, ab
 
 test('R5 close and reopen shows persisted steps on a clean card with nested list rows', async ({ page }) => {
   await openMockWorkspace(page, smallSnapshot())
-  await page.locator('[data-graph-node="layout-goal"]').click()
+  await clickGraphTarget(page, 'layout-goal')
   await addStep(page, '持久化步骤')
 
   await page.getByRole('button', { name: '关闭任务检查器' }).click()
   await expect(page.locator('.task-card')).toHaveCount(0)
-  await page.locator('[data-graph-node="layout-goal"]').click()
+  await clickGraphTarget(page, 'layout-goal')
   await expectCleanCard(page)
   await openCardSection(page, 'steps')
   await expect(page.locator('.card-step-row').filter({ hasText: '持久化步骤' })).toBeVisible()
@@ -233,7 +238,7 @@ test('R6 operation journey never cross-wires the legacy wall or ⋯ menu', async
   await openMockWorkspace(page, smallSnapshot())
 
   // node-open → clean card
-  await page.locator('[data-graph-node="layout-goal"]').click()
+  await clickGraphTarget(page, 'layout-goal')
   await expectCleanCard(page)
 
   // add step → card + list agree
@@ -254,7 +259,7 @@ test('R6 operation journey never cross-wires the legacy wall or ⋯ menu', async
   // close → reopen → steps persist, no legacy wall
   await page.getByRole('button', { name: '关闭任务检查器' }).click()
   await expect(page.locator('.task-card')).toHaveCount(0)
-  await page.locator('[data-graph-node="layout-goal"]').click()
+  await clickGraphTarget(page, 'layout-goal')
   await expectCleanCard(page)
   await expect(page.locator('.task-card-title')).toContainText('旅程目标（已改）')
   await openCardSection(page, 'steps')

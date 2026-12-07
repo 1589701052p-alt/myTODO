@@ -19,10 +19,20 @@ function dependency(
 
 interface Rect { x: number; y: number; width: number; height: number }
 
+/** Leaf node rect OR whole group box for a band-represented parent. */
 function nodeOf(model: DependencyGraphModel, taskId: string) {
   const node = model.nodes.find((candidate) => candidate.taskId === taskId)
-  if (!node) throw new Error(`Missing graph node: ${taskId}`)
-  return node
+  if (node) return node
+  const group = model.groups.find((candidate) => candidate.taskId === taskId)
+  if (!group) throw new Error(`Missing graph target: ${taskId}`)
+  return group
+}
+
+function targetIds(model: DependencyGraphModel): string[] {
+  return [
+    ...model.nodes.map((node) => node.taskId),
+    ...model.groups.map((group) => group.taskId),
+  ].sort()
 }
 
 function intersects(left: Rect, right: Rect): boolean {
@@ -53,12 +63,14 @@ function edgeOf(model: DependencyGraphModel, id: string) {
   return edge
 }
 
-/** No group rectangle may claim a task that is not one of its members. */
+/** No group rectangle may claim a non-member target; ancestor boxes may contain nested boxes. */
 function expectNoForeignNodeInGroups(model: DependencyGraphModel): void {
+  const targets = [...model.nodes, ...model.groups]
   for (const group of model.groups) {
-    for (const node of model.nodes) {
-      if (group.taskIds.includes(node.taskId)) continue
-      expect(intersects(group, node), `foreign node ${node.taskId} inside group ${group.taskId}`).toBe(false)
+    for (const target of targets) {
+      if (group.taskIds.includes(target.taskId)) continue
+      if (contains(target, group)) continue
+      expect(intersects(group, target), `foreign target ${target.taskId} inside group ${group.taskId}`).toBe(false)
     }
   }
 }
@@ -363,8 +375,12 @@ describe('cluster peer lanes', () => {
     // cluster roots still share a level. Stronger than the old x-layer check.
     expect(nodeOf(model, 'child').y).toBeGreaterThan(nodeOf(model, 'goal').y)
     expect(nodeOf(model, 'grandchild').y).toBeGreaterThan(nodeOf(model, 'child').y)
-    expect(nodeOf(model, 'grandchild').x).toBe(nodeOf(model, 'child').x)
-    expect(nodeOf(model, 'grandchild').x).toBe(nodeOf(model, 'goal').x)
+    // MIGRATED BAND PIN: parent bands are whole boxes, so their centers align
+    // with a single-child column rather than sharing a node rect's left edge.
+    expect(nodeOf(model, 'grandchild').x + nodeOf(model, 'grandchild').width / 2)
+      .toBeCloseTo(nodeOf(model, 'child').x + nodeOf(model, 'child').width / 2, 1)
+    expect(nodeOf(model, 'grandchild').x + nodeOf(model, 'grandchild').width / 2)
+      .toBeCloseTo(nodeOf(model, 'goal').x + nodeOf(model, 'goal').width / 2, 1)
     expect(intersects(groupOf(model, 'child'), nodeOf(model, 'other-child'))).toBe(false)
   })
 
@@ -405,8 +421,10 @@ describe('cluster peer lanes', () => {
     expect(y('goal')).toBeLessThan(y('child-a'))
     expect(y('child-a')).toBeLessThan(y('grand-a'))
     expect(nodeOf(model, 'child-a').x).toBeLessThan(nodeOf(model, 'child-b').x)
-    expect(nodeOf(model, 'grand-a').x).toBe(nodeOf(model, 'child-a').x)
-    expect(nodeOf(model, 'grand-b').x).toBe(nodeOf(model, 'child-b').x)
+    expect(nodeOf(model, 'grand-a').x + nodeOf(model, 'grand-a').width / 2)
+      .toBeCloseTo(nodeOf(model, 'child-a').x + nodeOf(model, 'child-a').width / 2, 1)
+    expect(nodeOf(model, 'grand-b').x + nodeOf(model, 'grand-b').width / 2)
+      .toBeCloseTo(nodeOf(model, 'child-b').x + nodeOf(model, 'child-b').width / 2, 1)
     expect(nodeOf(model, 'grand-a').x + nodeOf(model, 'grand-a').width)
       .toBeLessThan(nodeOf(model, 'child-b').x)
 
@@ -429,7 +447,9 @@ describe('cluster peer lanes', () => {
   it('keeps filtering and hidden-neighbor semantics in the lane layout', () => {
     const model = buildDependencyGraph(peerLaneSnapshot(), new Set(['goal', 'step-1', 'related']))
 
-    expect(model.nodes.map((node) => node.taskId)).toEqual(['goal', 'related', 'step-1'])
+    // MIGRATED COUNT PIN: `goal` is a band, while `related`/`step-1` are leaf
+    // node rects. One canonical target per visible task remains.
+    expect(targetIds(model)).toEqual(['goal', 'related', 'step-1'])
     expect(model.edges.map((edge) => edge.id)).toEqual(['step-1-related'])
     // The hidden successor of step-1 is still a real hidden neighbor (unchanged semantics).
     expect(model.hiddenRelationTaskCount).toBe(1)
@@ -488,13 +508,13 @@ describe('box-anchored edge rects', () => {
 
     const parentToLeaf = edgeOf(model, 'first-after')
     expect(parentToLeaf.fromRect).toEqual(firstBox)
-    expect(parentToLeaf.fromRect).not.toEqual(rectOf(nodeOf(model, 'first')))
+    expect(model.nodes.some((node) => node.taskId === 'first'), 'parent has no node rect').toBe(false)
     expect(parentToLeaf.toRect).toEqual(rectOf(nodeOf(model, 'after')))
 
     const leafToParent = edgeOf(model, 'before-second')
     expect(leafToParent.fromRect).toEqual(rectOf(nodeOf(model, 'before')))
     expect(leafToParent.toRect).toEqual(secondBox)
-    expect(leafToParent.toRect).not.toEqual(rectOf(nodeOf(model, 'second')))
+    expect(model.nodes.some((node) => node.taskId === 'second'), 'parent has no node rect').toBe(false)
   })
 
   it('anchors both parent endpoints to their own group boxes', () => {
@@ -503,24 +523,24 @@ describe('box-anchored edge rects', () => {
 
     expect(edge.fromRect).toEqual(rectOf(groupOf(model, 'first')))
     expect(edge.toRect).toEqual(rectOf(groupOf(model, 'second')))
-    expect(edge.fromRect).not.toEqual(rectOf(nodeOf(model, 'first')))
-    expect(edge.toRect).not.toEqual(rectOf(nodeOf(model, 'second')))
+    expect(model.nodes.some((node) => node.taskId === 'first' || node.taskId === 'second')).toBe(false)
   })
 
-  it('falls back to node rects when the other endpoint lies inside the endpoint box', () => {
+  it('keeps box anchors for parent endpoints even when the other endpoint lies inside the box', () => {
     const model = buildDependencyGraph(boxAnchorSnapshot())
 
-    // The parent→child edge stays inside the parent's own sub-box.
+    // The parent→child edge is internal to first's sub-box, but the parent is
+    // still represented by its whole box (no same-name inner node fallback).
     const inside = edgeOf(model, 'first-grand')
-    expect(inside.fromRect).toEqual(rectOf(nodeOf(model, 'first')))
-    expect(inside.fromRect).not.toEqual(rectOf(groupOf(model, 'first')))
+    expect(inside.fromRect).toEqual(rectOf(groupOf(model, 'first')))
     expect(inside.toRect).toEqual(rectOf(nodeOf(model, 'grand')))
+    expect(model.nodes.some((node) => node.taskId === 'first')).toBe(false)
 
-    // A root box contains its child node, but the child box never contains its root.
+    // A root box contains its child box; both parent endpoints stay box-anchored.
     const rootToChild = edgeOf(model, 'goal-first')
-    expect(rootToChild.fromRect).toEqual(rectOf(nodeOf(model, 'goal')))
-    expect(rootToChild.fromRect).not.toEqual(rectOf(groupOf(model, 'goal')))
+    expect(rootToChild.fromRect).toEqual(rectOf(groupOf(model, 'goal')))
     expect(rootToChild.toRect).toEqual(rectOf(groupOf(model, 'first')))
+    expect(model.nodes.some((node) => node.taskId === 'goal' || node.taskId === 'first')).toBe(false)
   })
 
   it('keeps a related link non-directional while anchoring its parent endpoint to the box', () => {

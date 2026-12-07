@@ -83,7 +83,17 @@ function boxOf(taskId: string): Rect {
 }
 
 function nodeBox(taskId: string): Rect {
+  return domRect(document.querySelector(`[data-graph-target="${taskId}"]`)!)
+}
+
+function leafBox(taskId: string): Rect {
   return domRect(document.querySelector(`[data-graph-node="${taskId}"]`)!)
+}
+
+function contains(outer: Rect, inner: Rect): boolean {
+  return inner.x >= outer.x && inner.y >= outer.y
+    && inner.x + inner.width <= outer.x + outer.width
+    && inner.y + inner.height <= outer.y + outer.height
 }
 
 function edgeEndpoints(edgeId: string): { start: Point; end: Point } {
@@ -207,13 +217,13 @@ describe('workspace dependency graph', () => {
     const edge = document.querySelector('[data-edge-id="step-1-related"]')!
     const source = document.querySelector('[data-graph-node="step-1"]')!
     const target = document.querySelector('[data-graph-node="related"]')!
-    const columnX = (element: Element) => Number(element.getAttribute('transform')!.match(/translate\(([-\d.]+)/)![1])
-    const rowY = (element: Element) => Number(element.getAttribute('transform')!.match(/translate\([^ ]+ ([-\d.]+)/)![1])
-    const goalNode = document.querySelector('[data-graph-node="goal"]')!
+    const columnX = (element: Element) => domRect(element).x
+    const rowY = (element: Element) => domRect(element).y
+    const goalBand = document.querySelector('[data-graph-target="goal"]')!
 
     expect(edge).toHaveAttribute('stroke-dasharray', '6 4')
     expect(columnX(source)).not.toBe(columnX(target))
-    expect(rowY(target)).toBe(rowY(goalNode))
+    expect(rowY(target)).toBe(rowY(goalBand))
     const group = document.querySelector('.dependency-graph-group[data-group-id="goal"] rect')!
     const groupRight = Number(group.getAttribute('x')!) + Number(group.getAttribute('width')!)
     expect(columnX(target)).toBeGreaterThanOrEqual(groupRight)
@@ -237,13 +247,13 @@ describe('workspace dependency graph', () => {
     const childBox = document.querySelector('.dependency-graph-group[data-group-id="child"]')!
     expect(childBox).toHaveAttribute('data-group-kind', 'nested')
     expect(childBox).toHaveAttribute('data-group-task-ids', 'child,grandchild')
-    expect(childBox.querySelector('text')).toHaveTextContent('子目标')
+    expect(document.querySelector('[data-graph-band="child"] .dependency-graph-band-title')).toHaveTextContent('子目标')
     expect(document.querySelector('.dependency-graph-group[data-group-id="goal"]'))
       .toHaveAttribute('data-group-kind', 'root')
 
     const css = readFileSync('src/web/styles.css', 'utf8')
     expect(css).toMatch(/\.dependency-graph-group\[data-group-kind="nested"\] rect\s*\{[^}]*stroke:/)
-    expect(css).toMatch(/\.dependency-graph-group\[data-group-kind="nested"\] text\s*\{[^}]*fill:/)
+    expect(css).toMatch(/\.dependency-graph-band-title\s*\{[^}]*fill:/)
 
     const rectOf = (element: Element) => {
       const rect = element.querySelector('rect')!
@@ -258,11 +268,12 @@ describe('workspace dependency graph', () => {
     const intersects = (left: ReturnType<typeof rectOf>, right: ReturnType<typeof rectOf>) =>
       left.x < right.x + right.width && right.x < left.x + left.width
       && left.y < right.y + right.height && right.y < left.y + left.height
-    const nodes = new Map([...document.querySelectorAll('[data-graph-node]')]
-      .map((element) => [element.getAttribute('data-graph-node')!, rectOf(element)]))
+    const nodes = new Map([...document.querySelectorAll('[data-graph-target]')]
+      .map((element) => [element.getAttribute('data-graph-target')!, rectOf(element)]))
     const childRect = rectOf(childBox)
+    const rootRect = rectOf(document.querySelector('.dependency-graph-group[data-group-id="goal"]')!)
     expect(intersects(childRect, nodes.get('sibling')!)).toBe(false)
-    expect(intersects(childRect, nodes.get('goal')!)).toBe(false)
+    expect(contains(rootRect, childRect), 'nested parent band box is inside the root box').toBe(true)
     expect(childRect.x).toBeLessThanOrEqual(nodes.get('child')!.x)
     expect(childRect.y).toBeLessThanOrEqual(nodes.get('child')!.y)
     expect(childRect.x + childRect.width).toBeGreaterThanOrEqual(nodes.get('grandchild')!.x + nodes.get('grandchild')!.width)
@@ -476,8 +487,8 @@ describe('box-anchored edge rendering', () => {
     expect(start.y).toBeCloseTo(closestStart.y, 1)
     expect(end.x).toBeCloseTo(closestEnd.x, 1)
     expect(end.y).toBeCloseTo(closestEnd.y, 1)
-    expect(onBoundary(nodeBox('first'), start), 'edge must not start on its own node').toBe(false)
-    expect(onBoundary(nodeBox('grand'), start), 'edge must not start on an inner child node').toBe(false)
+    expect(document.querySelector('[data-graph-node="first"]'), 'parent has no same-name node rect').toBeNull()
+    expect(onBoundary(leafBox('grand'), start), 'edge must not start on an inner child node').toBe(false)
 
     expect(onBoundary(secondNode, end), 'leaf endpoint stays on the node rect').toBe(true)
     expect(end.x).toBeCloseTo(secondNode.x, 1)
@@ -506,7 +517,7 @@ describe('box-anchored edge rendering', () => {
     expect(start.x).toBeCloseTo(beforeNode.x + beforeNode.width, 1)
     expect(onBoundary(goalBox, end), 'incoming edge must enter the whole group box').toBe(true)
     expect(end.x).toBeCloseTo(goalBox.x, 1)
-    expect(onBoundary(nodeBox('goal'), end)).toBe(false)
+    expect(document.querySelector('[data-graph-node="goal"]'), 'parent has no same-name node rect').toBeNull()
     expect(onBoundary(nodeBox('child'), end)).toBe(false)
   })
 
@@ -531,8 +542,10 @@ describe('box-anchored edge rendering', () => {
     expect(start.x).toBeCloseTo(firstBox.x + firstBox.width, 1)
     expect(onBoundary(secondBox, end)).toBe(true)
     expect(end.x).toBeCloseTo(secondBox.x, 1)
-    for (const id of ['first', 'grand']) expect(onBoundary(nodeBox(id), start), `${id} node boundary`).toBe(false)
-    for (const id of ['second', 'grand-2']) expect(onBoundary(nodeBox(id), end), `${id} node boundary`).toBe(false)
+    expect(document.querySelector('[data-graph-node="first"]'), 'first parent has no node rect').toBeNull()
+    expect(onBoundary(leafBox('grand'), start), 'grand node boundary').toBe(false)
+    expect(document.querySelector('[data-graph-node="second"]'), 'second parent has no node rect').toBeNull()
+    expect(onBoundary(leafBox('grand-2'), end), 'grand-2 node boundary').toBe(false)
     expect(document.querySelector('[data-edge-id="first-second"]')!.getAttribute('marker-end')).toMatch(/^url\(#dependency-arrow-/)
   })
 
@@ -555,7 +568,7 @@ describe('box-anchored edge rendering', () => {
     expect(edge).toHaveClass('related')
     expect(edge).not.toHaveAttribute('marker-end')
     expect(onBoundary(boxOf('first'), start)).toBe(true)
-    expect(onBoundary(nodeBox('first'), start)).toBe(false)
+    expect(document.querySelector('[data-graph-node="first"]'), 'parent has no same-name node rect').toBeNull()
     expect(onBoundary(nodeBox('related'), end)).toBe(true)
     expect(nodeBox('related').y).toBe(nodeBox('goal').y)
     expect(nodeBox('related').x).toBeGreaterThanOrEqual(boxOf('goal').x + boxOf('goal').width)
@@ -579,7 +592,7 @@ describe('box-anchored edge rendering', () => {
     expect(edge).toHaveAttribute('stroke-dasharray', '2 4')
     expect(edge).toHaveClass('ai-suggested')
     expect(onBoundary(boxOf('first'), start)).toBe(true)
-    expect(onBoundary(nodeBox('first'), start)).toBe(false)
+    expect(document.querySelector('[data-graph-node="first"]'), 'parent has no same-name node rect').toBeNull()
     expect(onBoundary(nodeBox('second'), end)).toBe(true)
   })
 
@@ -599,31 +612,36 @@ describe('box-anchored edge rendering', () => {
       },
     })
 
-    const goalNode = nodeBox('goal')
+    const goalBox = nodeBox('goal')
     const aBox = boxOf('a')
     const bBox = boxOf('b')
     // MIGRATED TIDY-TREE PIN: sibling sub-boxes no longer back-stretch into the
     // source column; each owns a disjoint contiguous span at the same level.
-    // The forward arrow, boundary anchors and interior exclusion below stay pinned.
+    // The forward arrow, boundary anchors and sibling interior exclusion stay pinned.
     expect(aBox.x).toBeLessThanOrEqual(nodeBox('a').x)
     expect(bBox.x).toBeLessThanOrEqual(nodeBox('b').x)
     expect(aBox.x + aBox.width).toBeLessThan(bBox.x)
     expect(aBox.y).toBe(bBox.y)
 
-    // Root→child keeps the node anchor (the child node lies inside the root box).
+    // Root→child uses the parent box anchor (no same-name root node rect).
     const goalToA = cubicOf('goal-a')
-    expect(onBoundary(goalNode, goalToA.start)).toBe(true)
-    expect(onBoundary(boxOf('goal'), goalToA.start)).toBe(false)
+    expect(onBoundary(goalBox, goalToA.start)).toBe(true)
+    expect(contains(goalBox, aBox), 'nested child box is inside its parent box').toBe(true)
+    expect(document.querySelector('[data-graph-node="goal"]'), 'root parent has no node rect').toBeNull()
 
     for (const [edgeId, source, target] of [
-      ['goal-a', goalNode, aBox],
+      ['goal-a', goalBox, aBox],
       ['a-b', aBox, bBox],
     ] as const) {
       const cubic = cubicOf(edgeId)
       expect(onBoundary(source, cubic.start), `${edgeId} starts on the source boundary`).toBe(true)
       expect(onBoundary(target, cubic.end), `${edgeId} ends on the target boundary`).toBe(true)
       expect(tangentIntoTarget(cubic, target), `${edgeId} arrowhead tangent points into the target`).toBe(true)
-      expect(curveEntersInterior(cubic, source), `${edgeId} curve re-enters the source interior`).toBe(false)
+      // A nested child box is INSIDE its parent box, so that internal edge must
+      // traverse the parent interior. Disjoint sibling boxes still never do.
+      if (!contains(source, target)) {
+        expect(curveEntersInterior(cubic, source), `${edgeId} curve re-enters the source interior`).toBe(false)
+      }
       expect(document.querySelector(`[data-edge-id="${edgeId}"]`)!.getAttribute('marker-end'))
         .toMatch(/^url\(#dependency-arrow-/)
     }

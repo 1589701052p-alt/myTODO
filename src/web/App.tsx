@@ -407,8 +407,8 @@ function WorkspaceApp() {
     const createdRow = getPrimaryTaskTargets()
       .find((candidate) => candidate.dataset.primaryTask === rootTaskId) ?? null
     const createdTarget = createdRow
-      ?? Array.from(document.querySelectorAll<HTMLElement>('[data-graph-node]'))
-        .find((candidate) => candidate.dataset.graphNode === rootTaskId)
+      ?? Array.from(document.querySelectorAll<HTMLElement>('[data-graph-target]'))
+        .find((candidate) => candidate.getAttribute('data-graph-target') === rootTaskId)
       ?? null
     if (createdRow) {
       // Already mounted: the nearest-edge scroll is enough and keeps the exact

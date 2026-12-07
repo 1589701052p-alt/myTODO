@@ -65,11 +65,11 @@ test('dependency overview supports real zoom, pan, minimap, tracing, keyboard an
   await openGraph(page)
 
   const canvas = page.locator('svg.dependency-graph-canvas')
-  await expect(canvas.locator('[data-graph-node]')).toHaveCount(6)
+  await expect(canvas.locator('[data-graph-target]')).toHaveCount(6)
   await expect(canvas.locator('[data-edge-id]')).toHaveCount(4)
   const initialGeometry = await page.evaluate(() => {
     const viewport = document.querySelector('.dependency-graph-viewport')!.getBoundingClientRect()
-    return [...document.querySelectorAll('[data-graph-node]')].every((node) => {
+    return [...document.querySelectorAll('[data-graph-target]')].every((node) => {
       const bounds = node.getBoundingClientRect()
       return bounds.left >= viewport.left - 1 && bounds.right <= viewport.right + 1
         && bounds.top >= viewport.top - 1 && bounds.bottom <= viewport.bottom + 1
@@ -167,8 +167,8 @@ test('a related-only root is a peer lane outside every parent-group rectangle', 
         height: Number(rect.getAttribute('height')),
       }
     }
-    const nodes = [...document.querySelectorAll('[data-graph-node]')].map((element) => ({
-      id: element.getAttribute('data-graph-node')!, rect: rectOf(element),
+    const nodes = [...document.querySelectorAll('[data-graph-target]')].map((element) => ({
+      id: element.getAttribute('data-graph-target')!, rect: rectOf(element),
     }))
     const groups = [...document.querySelectorAll('.dependency-graph-group[data-group-id]')].map((element) => ({
       id: element.getAttribute('data-group-id')!, rect: rectOf(element),
@@ -207,7 +207,7 @@ test('initially fits every node in a narrower desktop viewport without manual fi
 
   const initialGeometry = await page.evaluate(() => {
     const viewport = document.querySelector('.dependency-graph-viewport')!.getBoundingClientRect()
-    return [...document.querySelectorAll('[data-graph-node]')].every((node) => {
+    return [...document.querySelectorAll('[data-graph-target]')].every((node) => {
       const bounds = node.getBoundingClientRect()
       return bounds.left >= viewport.left - 1 && bounds.right <= viewport.right + 1
         && bounds.top >= viewport.top - 1 && bounds.bottom <= viewport.bottom + 1
@@ -223,7 +223,7 @@ test('120 tasks and 200 dependencies remain inside the PC viewport', async ({ pa
   await openGraph(page, scaleSnapshot)
   await page.getByRole('button', { name: '适应画布', exact: true }).click()
 
-  await expect(page.locator('[data-graph-node]')).toHaveCount(120)
+  await expect(page.locator('[data-graph-target]')).toHaveCount(120)
   await expect(page.locator('[data-edge-id]')).toHaveCount(200)
   expect((await transform(page)).scale).toBeGreaterThan(0)
   const geometry = await page.evaluate(() => ({

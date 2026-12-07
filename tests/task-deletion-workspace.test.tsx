@@ -23,8 +23,8 @@ vi.mock('../src/web/api', async (importOriginal) => {
 vi.mock('../src/web/components/board/DependencyGraph', () => ({
   DependencyGraph: ({ model, revealRequest, onEditTask }: DependencyGraphProps) => (
     <div data-testid="dependency-graph" data-reveal-task={revealRequest?.taskId ?? ''}>
-      {model.nodes.map((node) => (
-        <button key={node.taskId} type="button" onClick={() => onEditTask?.(node.taskId)}>打开任务图节点：{node.taskId}</button>
+      {[...model.nodes.map((node) => node.taskId), ...model.groups.map((group) => group.taskId)].map((taskId) => (
+        <button key={taskId} type="button" onClick={() => onEditTask?.(taskId)}>打开任务图节点：{taskId}</button>
       ))}
     </div>
   ),

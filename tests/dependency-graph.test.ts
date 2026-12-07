@@ -180,17 +180,21 @@ describe('dependency graph projection', () => {
     const y = (id: string) => nodeOf(first, id).y
 
     expect(first).toEqual(second)
-    // MIGRATED GEOMETRY PIN: every standalone root owns a lane at peer height,
-    // so same-layer roots no longer share a column. The chain order is unchanged.
+    // MIGRATED O1 PIN: sequence links build horizontal chain columns; the two
+    // branches a/b share ONE column x and stack into separate vertical rows.
+    // Unrelated `isolated` also shares the first column x, below the chain row.
     expect(x('root')).toBeLessThan(x('a'))
-    expect(x('a')).toBeLessThan(x('b'))
+    expect(x('a')).toBe(x('b'))
+    expect(y('a')).toBeLessThan(y('b'))
     expect(x('a')).toBeLessThan(x('c'))
     expect(x('b')).toBeLessThan(x('c'))
     expect(x('c')).toBeLessThan(x('done'))
-    expect(y('a')).toBe(y('b'))
     expect(y('root')).toBe(y('a'))
-    expect(y('isolated')).toBe(y('a'))
-    expect(new Set(first.nodes.map((node) => node.x)).size).toBe(first.nodes.length)
+    expect(y('root')).toBe(y('c'))
+    expect(y('root')).toBe(y('done'))
+    expect(x('isolated')).toBe(x('root'))
+    expect(y('isolated')).toBeGreaterThan(y('root'))
+    expect(new Set(first.nodes.map((node) => node.x)).size, 'four sequence columns').toBeGreaterThanOrEqual(4)
     expect(first.nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y))).toBe(true)
     expect(first.width).toBeGreaterThanOrEqual(Math.max(...first.nodes.map((node) => node.x + node.width)))
     expect(first.height).toBeGreaterThanOrEqual(Math.max(...first.nodes.map((node) => node.y + node.height)))
@@ -212,12 +216,10 @@ describe('dependency graph projection', () => {
       id: 'suggested', fromTaskId: 'before', toTaskId: 'after', kind: 'finish-to-start', source: 'ai-suggested',
       fromRect: rectOf(nodeOf(model, 'before')), toRect: rectOf(nodeOf(model, 'after')),
     }])
-    // MIGRATED GEOMETRY PIN: AI suggestions do not create execution layers; both
-    // roots stay peer-height in their own lanes instead of sharing a column.
-    expect(model.nodes.find((node) => node.taskId === 'before')!.y)
-      .toBe(model.nodes.find((node) => node.taskId === 'after')!.y)
-    expect(model.nodes.find((node) => node.taskId === 'before')!.x)
-      .not.toBe(model.nodes.find((node) => node.taskId === 'after')!.x)
+    // MIGRATED O1 PIN: AI suggestions are NOT sequence links, so both roots
+    // stack vertically at one x in canonical (order,id) order (after < before).
+    expect(nodeOf(model, 'before').x).toBe(nodeOf(model, 'after').x)
+    expect(nodeOf(model, 'after').y).toBeLessThan(nodeOf(model, 'before').y)
     expect(traceDependencyGraph(model, 'after')).toEqual({ upstream: new Set(), downstream: new Set(), related: new Set() })
     expect(getAvailability(input, 'after').status).toBe('ready')
   })
@@ -240,9 +242,11 @@ describe('dependency graph projection', () => {
       id: 'suggested', fromTaskId: 'before', toTaskId: 'after', kind: 'finish-to-start', source: 'ai-suggested',
       fromRect: rectOf(nodeOf(model, 'before')), toRect: rectOf(nodeOf(model, 'after')),
     }])
-    expect(nodeOf(model, 'after').x).toBeLessThan(nodeOf(model, 'before').x)
-    expect(nodeOf(model, 'after').y).toBe(nodeOf(model, 'before').y)
-    expect(new Set(model.nodes.map((node) => node.x)).size).toBe(model.nodes.length)
+    // MIGRATED O1 PIN: an AI suggestion is not a sequence link; canonical
+    // (order 0) `after` still owns the first vertical row, both share one x.
+    expect(nodeOf(model, 'after').x).toBe(nodeOf(model, 'before').x)
+    expect(nodeOf(model, 'after').y).toBeLessThan(nodeOf(model, 'before').y)
+    expect(model.nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y))).toBe(true)
     expect(model.groups).toEqual([])
     expect(traceDependencyGraph(model, 'after')).toEqual({ upstream: new Set(), downstream: new Set(), related: new Set() })
     expect(getAvailability(input, 'after').status).toBe('ready')
@@ -302,18 +306,21 @@ describe('dependency graph projection', () => {
 })
 
 describe('cluster peer lanes', () => {
-  it('puts a related-only root at the same row as the goal root, outside its group box', () => {
+  it('stacks a related-only root below the goal root in the same column', () => {
     const model = buildDependencyGraph(peerLaneSnapshot())
     const goal = nodeOf(model, 'goal')
     const related = nodeOf(model, 'related')
+    const goalBox = groupOf(model, 'goal')
 
-    expect(related.y).toBe(goal.y)
-    expect(related.x).toBeGreaterThan(goal.x)
+    // MIGRATED O1 PIN: unrelated roots share ONE x and stack top→bottom.
+    expect(related.x).toBe(goal.x)
+    expect(related.x).toBe(goalBox.x)
+    expect(related.y).toBeGreaterThanOrEqual(goalBox.y + goalBox.height)
     expect(model.groups).toHaveLength(1)
     expect(model.groups[0]).toMatchObject({ taskId: 'goal', title: '验收示例目标', taskIds: ['goal', 'step-1', 'step-2'] })
-    expect(related.x).toBeGreaterThanOrEqual(model.groups[0].x + model.groups[0].width)
     expectNoForeignNodeInGroups(model)
     expect(nodeOf(model, 'step-1').x).toBeLessThan(nodeOf(model, 'step-2').x)
+    expect(nodeOf(model, 'step-1').y).toBe(nodeOf(model, 'step-2').y)
   })
 
   it('draws the related edge between lanes without claiming hierarchy', () => {
@@ -324,13 +331,15 @@ describe('cluster peer lanes', () => {
 
     expect(edge.kind).toBe('related')
     expect(source.x).not.toBe(target.x)
-    expect(target.y).toBe(nodeOf(model, 'goal').y)
+    // MIGRATED O1 PIN: the related-only root stacks below the goal cluster.
+    expect(target.x).toBe(nodeOf(model, 'goal').x)
+    expect(target.y).toBeGreaterThanOrEqual(model.groups[0].y + model.groups[0].height)
     expect(model.groups[0].taskIds).not.toContain(edge.toTaskId)
     expect(model.edges.filter((candidate) => candidate.kind === 'finish-to-start').map((candidate) => candidate.id))
       .toEqual(['step-1-step-2'])
   })
 
-  it('keeps a cross-lane dependency chain left→right while roots stay peers', () => {
+  it('keeps a cross-lane dependency chain left→right while unrelated roots stack below', () => {
     const before = makeTask({ id: 'before', title: '外部前置', order: 0 })
     const goal = makeTask({ id: 'goal', title: '验收示例目标', order: 1 })
     const first = makeTask({ id: 'step-1', parentId: 'goal', title: '第一步：准备', order: 2 })
@@ -347,7 +356,9 @@ describe('cluster peer lanes', () => {
     expect(nodeOf(model, 'before').x).toBeLessThan(nodeOf(model, 'step-1').x)
     expect(nodeOf(model, 'step-1').x).toBeLessThan(nodeOf(model, 'step-2').x)
     expect(nodeOf(model, 'step-2').x).toBeLessThan(nodeOf(model, 'after').x)
-    expect(nodeOf(model, 'goal').y).toBe(nodeOf(model, 'related').y)
+    expect(nodeOf(model, 'goal').y).toBeLessThan(nodeOf(model, 'related').y)
+    expect(nodeOf(model, 'related').x).toBe(nodeOf(model, 'before').x)
+    expect(nodeOf(model, 'related').y).toBeGreaterThanOrEqual(model.groups[0].y + model.groups[0].height)
     expect(nodeOf(model, 'goal').y).toBe(nodeOf(model, 'before').y)
     expect(model.groups).toHaveLength(1)
     expect(model.groups[0].taskIds).toEqual(['goal', 'step-1', 'step-2'])
@@ -377,10 +388,11 @@ describe('cluster peer lanes', () => {
       title: '另一棵树', kind: 'root', depth: 0, taskIds: ['other', 'other-child'],
     })
     expectNoForeignNodeInGroups(model)
-    expect(nodeOf(model, 'goal').y).toBe(nodeOf(model, 'other').y)
-    // MIGRATED GEOMETRY PIN: depth is now vertical (tidy tree), so a single-child
-    // chain nests BELOW its parent and keeps one centered column, while the two
-    // cluster roots still share a level. Stronger than the old x-layer check.
+    // MIGRATED O1 PIN: the two unrelated root clusters share one x and stack.
+    expect(nodeOf(model, 'other').x).toBe(nodeOf(model, 'goal').x)
+    expect(nodeOf(model, 'other').y).toBeGreaterThanOrEqual(groupOf(model, 'goal').y + groupOf(model, 'goal').height)
+    // MIGRATED GEOMETRY PIN: a single-child chain nests BELOW its parent and
+    // keeps one centered column, while unrelated root clusters stack vertically.
     expect(nodeOf(model, 'child').y).toBeGreaterThan(nodeOf(model, 'goal').y)
     expect(nodeOf(model, 'grandchild').y).toBeGreaterThan(nodeOf(model, 'child').y)
     // MIGRATED BAND PIN: parent bands are whole boxes, so their centers align
@@ -421,25 +433,26 @@ describe('cluster peer lanes', () => {
     }
     expectNoForeignNodeInGroups(model)
 
-    // MIGRATED TIDY-TREE PIN: siblings share one level in canonical x order,
-    // deeper levels sit below, and each sibling subtree owns a disjoint span.
+    // MIGRATED O1 PIN: child-a / child-b have NO sequence link between them,
+    // so they stack vertically at one x; each nested chain keeps one column.
     const y = (id: string) => nodeOf(model, id).y
-    expect(y('child-a')).toBe(y('child-b'))
-    expect(y('grand-a')).toBe(y('grand-b'))
+    expect(nodeOf(model, 'child-a').x).toBe(nodeOf(model, 'child-b').x)
+    expect(y('child-a')).toBeLessThan(y('child-b'))
+    expect(y('grand-a')).toBeLessThan(y('grand-b'))
     expect(y('goal')).toBeLessThan(y('child-a'))
     expect(y('child-a')).toBeLessThan(y('grand-a'))
-    expect(nodeOf(model, 'child-a').x).toBeLessThan(nodeOf(model, 'child-b').x)
     expect(nodeOf(model, 'grand-a').x + nodeOf(model, 'grand-a').width / 2)
       .toBeCloseTo(nodeOf(model, 'child-a').x + nodeOf(model, 'child-a').width / 2, 1)
     expect(nodeOf(model, 'grand-b').x + nodeOf(model, 'grand-b').width / 2)
       .toBeCloseTo(nodeOf(model, 'child-b').x + nodeOf(model, 'child-b').width / 2, 1)
-    expect(nodeOf(model, 'grand-a').x + nodeOf(model, 'grand-a').width)
-      .toBeLessThan(nodeOf(model, 'child-b').x)
+    expect(nodeOf(model, 'grand-a').y + nodeOf(model, 'grand-a').height)
+      .toBeLessThan(nodeOf(model, 'child-b').y)
+    expect(intersects(childABox, childBBox), 'parallel sibling boxes stay disjoint').toBe(false)
 
-    // Related-only roots remain peer lanes outside every root and nested box.
-    expect(nodeOf(model, 'related').y).toBe(nodeOf(model, 'goal').y)
-    const groupRight = Math.max(...model.groups.map((group) => group.x + group.width))
-    expect(nodeOf(model, 'related').x).toBeGreaterThanOrEqual(groupRight)
+    // MIGRATED O1 PIN: the related-only root is an unrelated root cluster, so
+    // it stacks below the goal box at the same x instead of forming a peer lane.
+    expect(nodeOf(model, 'related').x).toBe(nodeOf(model, 'goal').x)
+    expect(nodeOf(model, 'related').y).toBeGreaterThanOrEqual(rootBox.y + rootBox.height)
     expect(model.groups.every((group) => !group.taskIds.includes('related'))).toBe(true)
     expect(model.hiddenRelationTaskCount).toBe(0)
     expect(model.width).toBeGreaterThanOrEqual(Math.max(
@@ -463,7 +476,10 @@ describe('cluster peer lanes', () => {
     expect(model.hiddenRelationTaskCount).toBe(1)
     expect(model.groups).toHaveLength(1)
     expectNoForeignNodeInGroups(model)
-    expect(nodeOf(model, 'goal').y).toBe(nodeOf(model, 'related').y)
+    // MIGRATED O1 PIN: the related-only root stacks below the goal box at one x.
+    const goalBox = model.groups[0]
+    expect(nodeOf(model, 'related').x).toBe(goalBox.x)
+    expect(nodeOf(model, 'related').y).toBeGreaterThanOrEqual(goalBox.y + goalBox.height)
   })
 
   // P1: every earlier fixture stopped at a leaf grandchild, leaving box-in-box

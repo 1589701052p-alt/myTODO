@@ -216,9 +216,11 @@ describe('L1 tidy sibling layout (RED on 9c2aa65)', () => {
     // Depth is vertical: parent above siblings, grandchild below its level.
     expect(nodeBox('goal').y).toBeLessThan(y1)
     expect(nodeBox('sub-1').y).toBeGreaterThan(y1)
-    // Peer/related-only roots stay a separate cluster at the same root level.
-    expect(nodeBox('related').y).toBe(nodeBox('goal').y)
-    expect(nodeBox('related').x).toBeGreaterThan(nodeBox('step-3').x)
+    // MIGRATED O1 PIN: unrelated root clusters stack vertically at ONE x, so a
+    // related-only root sits below the goal box rather than beside its children.
+    const goalBox = groupBox('goal')
+    expect(nodeBox('related').x).toBe(goalBox.x)
+    expect(nodeBox('related').y).toBeGreaterThanOrEqual(goalBox.y + goalBox.height)
   })
 
   it('centers the parent box (and parent band) over the children span', () => {

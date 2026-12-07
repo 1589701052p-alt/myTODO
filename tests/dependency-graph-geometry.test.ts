@@ -11,8 +11,10 @@ import {
 import {
   GRAPH_POSITION_STORAGE_KEY,
   applyGraphOffsets,
+  displaceGraphOffsets,
   loadGraphPositions,
   saveGraphPositions,
+  withoutGraphPushes,
 } from '../src/web/components/board/dependency-graph-storage'
 import { makeTask } from './factories'
 
@@ -211,11 +213,24 @@ describe('L4 offset persistence and rigid subtree composition', () => {
       x: at(shifted, id).x - at(auto, id).x,
       y: at(shifted, id).y - at(auto, id).y,
     })
-    expect(delta('goal')).toEqual({ x: 10, y: 20 })
+    // MIGRATED O2 PIN: child-a has its own -3px nudge, so the parent band rises
+    // 3px to keep its box wrapped around the whole subtree (20 → 17). A rigid
+    // goal-only offset still moves the parent box by exactly its own offset.
+    expect(delta('goal')).toEqual({ x: 10, y: 17 })
     expect(delta('child-a')).toEqual({ x: 15, y: 17 })
     expect(delta('grand-a')).toEqual({ x: 15, y: 17 })
     expect(delta('child-b')).toEqual({ x: 10, y: 20 })
     expect(delta('peer')).toEqual({ x: 0, y: 0 })
+    const wrapped = shifted.groups.find((group) => group.taskId === 'goal')!
+    const contains = (outer: DependencyGraphRect, inner: DependencyGraphRect) =>
+      inner.x >= outer.x && inner.y >= outer.y
+      && inner.x + inner.width <= outer.x + outer.width
+      && inner.y + inner.height <= outer.y + outer.height
+    for (const id of ['child-a', 'grand-a', 'child-b']) {
+      expect(contains(wrapped, at(shifted, id)), `goal box wraps ${id} after nested offsets`).toBe(true)
+    }
+    expect(applyGraphOffsets(auto, { goal: { x: 10, y: 20 } }).groups.find((group) => group.taskId === 'goal')!.y)
+      .toBe(auto.groups.find((group) => group.taskId === 'goal')!.y + 20)
 
     // Group boxes and edge anchor rects move with their owning subtrees.
     for (const group of auto.groups) {
@@ -256,27 +271,40 @@ function nestedSnapshot(): WorkspaceSnapshot {
 }
 
 describe('M1 one-axis touching must use the crossing fallback', () => {
-  it('a manual-offset child box touching its parent box bottom keeps an inward arrowhead', () => {
+  // MIGRATED O2 PIN: a parent box now ALWAYS wraps its children, so a dragged
+  // child can no longer touch only the parent's bottom edge from outside. The
+  // containment route and the parent-wrap invariant are pinned here instead;
+  // the one-axis touching fallback itself stays pinned on a synthetic pair.
+  it('a manual-offset child box stays wrapped and keeps a band-bottom inward arrow', () => {
     const auto = buildDependencyGraph(nestedSnapshot())
     const goalBox = auto.groups.find((group) => group.taskId === 'goal')!
     const childBox = auto.groups.find((group) => group.taskId === 'child')!
-    // Drag the child subtree up so its box TOP exactly touches the parent box
-    // BOTTOM while their x-ranges still overlap (overlapX>0, overlapY===0).
     const shifted = applyGraphOffsets(auto, { child: { x: 0, y: goalBox.y + goalBox.height - childBox.y } })
     const edge = shifted.edges.find((candidate) => candidate.id === 'goal-child')!
     const { fromRect, toRect } = edge
-    const overlapX = Math.min(fromRect.x + fromRect.width, toRect.x + toRect.width) - Math.max(fromRect.x, toRect.x)
-    const overlapY = Math.min(fromRect.y + fromRect.height, toRect.y + toRect.height) - Math.max(fromRect.y, toRect.y)
-    expect(overlapX, 'child box and parent box overlap in x').toBeGreaterThan(0)
-    expect(overlapY, 'child box touches the parent box bottom').toBe(0)
+    expect(fromRect.height, 'parent box grew to wrap the displaced child').toBeGreaterThan(goalBox.height)
+    expect(toRect.y).toBeGreaterThanOrEqual(fromRect.y + (edge.fromBandRect?.height ?? 0))
+    expect(toRect.y + toRect.height).toBeLessThanOrEqual(fromRect.y + fromRect.height)
+    expect(toRect.x).toBeGreaterThanOrEqual(fromRect.x)
+    expect(toRect.x + toRect.width).toBeLessThanOrEqual(fromRect.x + fromRect.width)
 
-    const d = path({ fromRect, toRect })
-    expect(d, 'one-axis touching routes to the 9c2aa65 fallback').toBe(crossingFallbackPath(fromRect, toRect))
+    const d = edgePath(edge)
     const cubic = cubicOf(d)
-    expect(onBoundary(fromRect, cubic.start)).toBe(true)
-    expect(onBoundary(toRect, cubic.end)).toBe(true)
-    expect(entersInterior(cubic, fromRect), 'curve must not reverse into the source').toBe(false)
+    expect(onBoundary(edge.fromBandRect!, cubic.start), 'nested edge starts on the parent band bottom').toBe(true)
+    expect(cubic.start.y).toBeCloseTo(edge.fromBandRect!.y + edge.fromBandRect!.height, 1)
+    expect(cubic.end.y).toBeCloseTo(toRect.y, 1)
+    expect(entersInterior(cubic, edge.fromBandRect!), 'curve must not reverse into the band').toBe(false)
     expect(tangentInto(cubic, toRect), 'arrowhead tangent must point into the child box').toBe(true)
+  })
+
+  it('routes a synthetic one-axis touching pair to the 9c2aa65 fallback', () => {
+    const from = rect(0, 0, 220, 76)
+    const to = rect(0, 76, 220, 76) // x-overlapping, y-touching
+    expect(path({ fromRect: from, toRect: to })).toBe(crossingFallbackPath(from, to))
+    const cubic = cubicOf(path({ fromRect: from, toRect: to }))
+    expect(onBoundary(from, cubic.start)).toBe(true)
+    expect(entersInterior(cubic, from), 'curve must not reverse into the source').toBe(false)
+    expect(tangentInto(cubic, to), 'arrowhead tangent must point into the target').toBe(true)
   })
 
   it('also routes the mirrored one-axis touching case', () => {
@@ -335,5 +363,104 @@ describe('M4 re-frame guard includes group boxes and a grip margin', () => {
     const fitted = { x: 40, y: 40 }
     expect(graphLayoutFits(model, fitted, 1, viewport, 0)).toBe(true)
     expect(graphLayoutFits(model, fitted, 1, viewport)).toBe(true)
+  })
+})
+
+/** Two unrelated root clusters, each owning two parallel children. */
+function displacementModel(): DependencyGraphModel {
+  return buildDependencyGraph({
+    revision: 1,
+    tasks: [
+      makeTask({ id: 'alpha', title: '被拖簇', order: 0 }),
+      makeTask({ id: 'a1', parentId: 'alpha', title: '子 1', order: 1 }),
+      makeTask({ id: 'a2', parentId: 'alpha', title: '子 2', order: 2 }),
+      makeTask({ id: 'beta', title: '非后代簇', order: 3 }),
+      makeTask({ id: 'b1', parentId: 'beta', title: '子 3', order: 4 }),
+      makeTask({ id: 'b2', parentId: 'beta', title: '子 4', order: 5 }),
+    ],
+    dependencies: [],
+    progressEntries: [],
+  })
+}
+
+function modelContains(outer: DependencyGraphRect, inner: DependencyGraphRect): boolean {
+  return inner.x >= outer.x && inner.y >= outer.y
+    && inner.x + inner.width <= outer.x + outer.width
+    && inner.y + inner.height <= outer.y + outer.height
+}
+
+function modelIntersects(left: DependencyGraphRect, right: DependencyGraphRect): boolean {
+  return left.x < right.x + right.width && right.x < left.x + left.width
+    && left.y < right.y + right.height && right.y < left.y + left.height
+}
+
+function modelRects(model: DependencyGraphModel): Map<string, DependencyGraphRect> {
+  return new Map([
+    ...model.nodes.map((node) => [node.taskId, rect(node.x, node.y, node.width, node.height)] as const),
+    ...model.groups.map((group) => [group.taskId, rect(group.x, group.y, group.width, group.height)] as const),
+  ])
+}
+
+/** Ancestor boxes legitimately contain the dragged subtree; all others must be disjoint. */
+function foreignOverlaps(model: DependencyGraphModel, draggedIds: string[]): string[] {
+  const rects = modelRects(model)
+  const ancestors = new Set(model.groups
+    .filter((group) => draggedIds.some((id) => group.taskIds.includes(id)))
+    .map((group) => group.taskId))
+  const collisions: string[] = []
+  for (const own of draggedIds) {
+    for (const [id, other] of rects) {
+      if (draggedIds.includes(id) || ancestors.has(id)) continue
+      if (modelIntersects(rects.get(own)!, other)) collisions.push(`${id} ↔ ${own}`)
+    }
+  }
+  return collisions
+}
+
+describe('O2 displacement settle and parent re-frame', () => {
+  it('pushes a non-descendant cluster by exactly the minimal penetration and settles at zero overlap', () => {
+    const model = displacementModel()
+    const base = { alpha: { x: 0, y: 48 } }
+    const dragged = applyGraphOffsets(model, base)
+    const alphaBox = dragged.groups.find((group) => group.taskId === 'alpha')!
+    const betaAuto = model.groups.find((group) => group.taskId === 'beta')!
+    const penetration = Math.min(alphaBox.y + alphaBox.height, betaAuto.y + betaAuto.height)
+      - Math.max(alphaBox.y, betaAuto.y)
+    expect(penetration, 'the drag really intersects the other cluster').toBeGreaterThan(0)
+
+    const settled = displaceGraphOffsets(model, base, ['alpha'])
+    expect(settled.offsets.alpha).toEqual(base.alpha)
+    expect(settled.pushed.beta).toEqual({ x: 0, y: penetration + 1 })
+    expect(settled.offsets.beta).toEqual({ x: 0, y: penetration + 1 })
+    expect(foreignOverlaps(applyGraphOffsets(model, settled.offsets), ['alpha', 'a1', 'a2'])).toEqual([])
+  })
+
+  it('is idempotent on reload and strips stale pushes before the next interaction', () => {
+    const model = displacementModel()
+    const base = { alpha: { x: 0, y: 48 } }
+    const settled = displaceGraphOffsets(model, base, ['alpha'])
+    const reloaded = displaceGraphOffsets(model, settled.offsets, Object.keys(settled.offsets))
+    expect(reloaded.pushed).toEqual({})
+    expect(reloaded.offsets).toEqual(settled.offsets)
+    expect(withoutGraphPushes(settled.offsets, settled.pushed)).toEqual(base)
+    expect(displaceGraphOffsets(model, {}, [])).toEqual({ offsets: {}, pushed: {} })
+  })
+
+  it('grows the parent box around a dragged child instead of letting it escape', () => {
+    const model = displacementModel()
+    const shifted = applyGraphOffsets(model, { a1: { x: 0, y: 240 } })
+    const alpha = shifted.groups.find((group) => group.taskId === 'alpha')!
+    const autoAlpha = model.groups.find((group) => group.taskId === 'alpha')!
+    expect(alpha.height).toBeGreaterThan(autoAlpha.height)
+    for (const id of ['a1', 'a2']) {
+      const node = shifted.nodes.find((candidate) => candidate.taskId === id)!
+      expect(modelContains(alpha, node), `alpha box wraps ${id}`).toBe(true)
+    }
+    const nested = buildDependencyGraph(nestedSnapshot())
+    const moved = applyGraphOffsets(nested, { child: { x: 0, y: 80 } })
+    const goalBox = moved.groups.find((group) => group.taskId === 'goal')!
+    const edge = moved.edges.find((candidate) => candidate.id === 'goal-child')!
+    expect(edge.fromRect).toEqual(rect(goalBox.x, goalBox.y, goalBox.width, goalBox.height))
+    expect(edge.fromBandRect).toEqual(rect(goalBox.x, goalBox.y, goalBox.width, goalBox.bandHeight))
   })
 })

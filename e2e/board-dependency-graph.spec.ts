@@ -146,7 +146,7 @@ test('dependency overview supports real zoom, pan, minimap, tracing, keyboard an
   expect(errors).toEqual([])
 })
 
-test('a related-only root is a peer lane outside every parent-group rectangle', async ({ page }, testInfo) => {
+test('a related-only root stacks below every parent-group rectangle in one column', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const input = peerLaneSnapshot()
   await openGraph(page, input)
@@ -192,10 +192,11 @@ test('a related-only root is a peer lane outside every parent-group rectangle', 
   expect(geometry.groups).toHaveLength(model.groups.length)
   expect(geometry.groupIds).toEqual(model.groups.map((group) => group.taskId))
   expect(Object.keys(groupMembers)).toEqual(model.groups.map((group) => group.taskId))
-  expect(geometry.related.y).toBe(geometry.goal.y)
-  expect(geometry.related.x).toBeGreaterThan(geometry.goal.x)
+  // MIGRATED O1 PIN: unrelated root clusters share one x and stack vertically,
+  // so the related-only root sits BELOW the goal box, not in a right-hand lane.
+  expect(geometry.related.x).toBe(geometry.goal.x)
+  expect(geometry.related.y).toBeGreaterThanOrEqual(geometry.goal.y + geometry.goal.height)
   expect(geometry.groups).toHaveLength(1)
-  expect(geometry.related.x).toBeGreaterThanOrEqual(geometry.groups[0].rect.x + geometry.groups[0].rect.width)
   expect(geometry.foreignIntersections).toEqual([])
   expect(geometry.relatedDashed).toBe('6 4')
   await capture(page, testInfo, 'dependency-peer-lanes-1440x900.png')

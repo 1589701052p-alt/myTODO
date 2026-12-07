@@ -123,6 +123,11 @@ test.describe('graph grip hit-testing (RED on 4962173)', () => {
     }
     expect(reloaded.related.x - auto.related.x, 'peer offset stays 0').toBeCloseTo(0, 0)
 
+    // MIGRATED O1 PIN: root clusters now stack vertically, so the fitted scale
+    // can be < 1 and a wide goal box's grip can leave the clipped viewport after
+    // the drag. Re-frame before the actionability-checked dblclick.
+    await page.getByRole('button', { name: '适应画布', exact: true }).click()
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
     // Playwright dblclick is actionability-checked: it fails if a node/group rect
     // intercepts the grip, which is exactly the regression being pinned here.
     await page.locator('[data-graph-grip="goal"]').dblclick()

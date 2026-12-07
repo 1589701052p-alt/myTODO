@@ -32,7 +32,7 @@ function commandResponse(page: Page): Promise<Response> {
     response.url().endsWith('/api/commands') && response.request().method() === 'POST')
 }
 
-async function createGoalWithChildren(page: Page, goalTitle: string, childTitles: string[]): Promise<void> {
+async function createGoalWithChildren(page: Page, goalTitle: string, childTitles: string[], sequential = true): Promise<void> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
@@ -43,7 +43,8 @@ async function createGoalWithChildren(page: Page, goalTitle: string, childTitles
     await dialog.getByRole('button', { name: '添加一步', exact: true }).click()
     await dialog.getByLabel(`第 ${index + 1} 步内容`).fill(childTitles[index])
   }
-  await expect(dialog.getByLabel('按顺序执行')).toBeChecked()
+  if (sequential) await expect(dialog.getByLabel('按顺序执行')).toBeChecked()
+  else await dialog.getByLabel('可以并行').check()
   const saved = commandResponse(page)
   await dialog.getByRole('button', { name: '创建并查看' }).click()
   await saved
@@ -926,6 +927,134 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
 
     await testInfo.attach('grip-hit-order-sweep', {
       body: JSON.stringify({ taskIds: { goal: goal.id, steps: steps.map((step) => step.id) }, hitReport, offset, pageErrors: errors }, null, 2),
+      contentType: 'application/json',
+    })
+    expect(errors).toEqual([])
+  })
+
+  // Standing sweep extension for O1/O2: real SQLite / real DOM geometry,
+  // sequence-horizontal + parallel/unrelated-vertical, and a post-drag
+  // zero-overlap assertion against EVERY non-descendant box/node.
+  test('orientation pins plus drag displacement zero-overlap, reload and reset', async ({ page, request }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+
+    const seqTitle = '扫描串行目标'
+    const parTitle = '扫描并行目标'
+    const seqSteps = ['扫描串行一', '扫描串行二']
+    const parSteps = ['扫描并行一', '扫描并行二']
+    await createGoalWithChildren(page, seqTitle, seqSteps, true)
+    await page.goto('/?completed=1')
+    await createGoalWithChildren(page, parTitle, parSteps, false)
+    await page.goto('/?completed=1')
+    const current = await snapshot(request)
+    const seqGoal = taskByTitle(current, seqTitle)
+    const parGoal = taskByTitle(current, parTitle)
+    const seqIds = seqSteps.map((title) => taskByTitle(current, title).id)
+    const parIds = parSteps.map((title) => taskByTitle(current, title).id)
+    expect(current.dependencies.filter((dependency) => dependency.kind === 'finish-to-start')).toHaveLength(1)
+
+    const geometry = () => page.evaluate(() => {
+      interface Rect { x: number; y: number; width: number; height: number }
+      const rectOf = (element: Element): Rect => {
+        const rect = element.querySelector('rect')!
+        const transform = element.getAttribute('transform')?.match(/translate\(([-\d.]+) ([-\d.]+)\)/)
+        return {
+          x: transform ? Number(transform[1]) : Number(rect.getAttribute('x') ?? 0),
+          y: transform ? Number(transform[2]) : Number(rect.getAttribute('y') ?? 0),
+          width: Number(rect.getAttribute('width')),
+          height: Number(rect.getAttribute('height')),
+        }
+      }
+      const targets: Record<string, Rect> = {}
+      for (const element of document.querySelectorAll('[data-graph-target]')) {
+        targets[element.getAttribute('data-graph-target')!] = rectOf(element)
+      }
+      const groups: Record<string, Rect> = {}
+      const members: Record<string, string[]> = {}
+      for (const element of document.querySelectorAll('.dependency-graph-group[data-group-id]')) {
+        const id = element.getAttribute('data-group-id')!
+        groups[id] = rectOf(element)
+        members[id] = (element.getAttribute('data-group-task-ids') ?? '').split(',').filter(Boolean)
+      }
+      const raw = window.localStorage.getItem('local-workbench.graph.pos')
+      return { targets, groups, members, stored: raw ? JSON.parse(raw) : null }
+    })
+    const intersects = (left: { x: number; y: number; width: number; height: number }, right: typeof left) =>
+      left.x < right.x + right.width && right.x < left.x + left.width
+      && left.y < right.y + right.height && right.y < left.y + left.height
+    const contains = (outer: { x: number; y: number; width: number; height: number }, inner: typeof outer) =>
+      inner.x >= outer.x && inner.y >= outer.y
+      && inner.x + inner.width <= outer.x + outer.width
+      && inner.y + inner.height <= outer.y + outer.height
+    const collisions = (state: Awaited<ReturnType<typeof geometry>>, draggedIds: string[]) => {
+      const ancestors = new Set(Object.entries(state.members)
+        .filter(([, ids]) => draggedIds.some((id) => ids.includes(id)))
+        .map(([id]) => id))
+      const own = draggedIds.flatMap((id) => [state.targets[id], state.groups[id]]).filter(Boolean)
+      return [...Object.entries(state.targets), ...Object.entries(state.groups)]
+        .filter(([id]) => !draggedIds.includes(id) && !ancestors.has(id))
+        .flatMap(([id, rect]) => own.some((shape) => intersects(shape!, rect)) ? [`${id} ↔ dragged`] : [])
+    }
+    const settleNow = () => page.evaluate(() => new Promise<void>((done) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => done()))
+    }))
+
+    await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
+    await page.getByRole('button', { name: '适应画布', exact: true }).click()
+    await settleNow()
+    const auto = await geometry()
+    expect(auto.targets[seqIds[0]].y, 'sequence chain shares one y').toBe(auto.targets[seqIds[1]].y)
+    expect(auto.targets[seqIds[0]].x, 'sequence chain reads left→right').toBeLessThan(auto.targets[seqIds[1]].x)
+    expect(auto.targets[parIds[0]].x, 'parallel siblings share one x').toBe(auto.targets[parIds[1]].x)
+    expect(auto.targets[parIds[0]].y, 'parallel siblings stack top→bottom').toBeLessThan(auto.targets[parIds[1]].y)
+    expect(auto.targets[seqGoal.id].x, 'unrelated roots share one x').toBe(auto.targets[parGoal.id].x)
+    expect(auto.targets[parGoal.id].y, 'unrelated roots stack top→bottom').toBeGreaterThan(auto.targets[seqGoal.id].y)
+    expect(collisions(auto, [seqGoal.id, ...seqIds])).toEqual([])
+    await capture(page, testInfo, 'sweep-orientation-1440x900.png')
+
+    const grip = page.locator(`[data-graph-grip="${seqGoal.id}"]`)
+    await grip.focus()
+    for (let step = 0; step < 4; step += 1) {
+      await page.keyboard.press('Shift+ArrowDown')
+      await settleNow()
+    }
+    const dragged = await geometry()
+    const draggedIds = [seqGoal.id, ...seqIds]
+    expect(dragged.stored?.[parGoal.id], 'pushed non-descendant offset persists').toBeTruthy()
+    expect(dragged.stored![parGoal.id].y).toBeGreaterThan(0)
+    expect(dragged.targets[parGoal.id].y).toBeGreaterThan(auto.targets[parGoal.id].y)
+    expect(collisions(dragged, draggedIds), 'zero DOM overlap after settle').toEqual([])
+    for (const id of draggedIds) {
+      expect(contains(dragged.groups[seqGoal.id], dragged.targets[id]), `parent wraps ${id} after drag`).toBe(true)
+    }
+    await capture(page, testInfo, 'sweep-zero-overlap-1440x900.png')
+
+    await page.reload()
+    await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
+    await page.getByRole('button', { name: '适应画布', exact: true }).click()
+    await settleNow()
+    const reloaded = await geometry()
+    expect(reloaded.stored?.[parGoal.id]).toEqual(dragged.stored![parGoal.id])
+    expect(collisions(reloaded, draggedIds), 'zero overlap persists after reload').toEqual([])
+
+    await page.getByRole('button', { name: '重置布局', exact: true }).click()
+    await settleNow()
+    const reset = await geometry()
+    expect(reset.stored, '重置布局 clears dragged + pushed offsets').toBeNull()
+    expect(reset.targets[parGoal.id].y).toBeCloseTo(auto.targets[parGoal.id].y, 0)
+    expect(collisions(reset, draggedIds)).toEqual([])
+
+    await testInfo.attach('orientation-zero-overlap-sweep', {
+      body: JSON.stringify({
+        ids: { seqGoal: seqGoal.id, seqIds, parGoal: parGoal.id, parIds },
+        autoTargets: auto.targets, draggedOffsets: dragged.stored,
+        pushedParY: dragged.targets[parGoal.id].y - auto.targets[parGoal.id].y,
+        reloadedOffsets: reloaded.stored, resetStored: reset.stored, pageErrors: errors,
+      }, null, 2),
       contentType: 'application/json',
     })
     expect(errors).toEqual([])

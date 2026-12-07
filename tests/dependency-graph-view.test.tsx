@@ -212,7 +212,7 @@ describe('workspace dependency graph', () => {
     expect(document.querySelector('.concise-row[data-task-id="b"]')).toHaveClass('is-selected')
   })
 
-  it('draws the related-only root peer edge dashed between separate lane columns', () => {
+  it('draws the related-only root dashed below the parent cluster in one column', () => {
     const goal = makeTask({ id: 'goal', title: '验收示例目标', order: 0 })
     const first = makeTask({ id: 'step-1', parentId: 'goal', title: '第一步：准备', order: 1 })
     const related = makeTask({ id: 'related', title: '树外关联任务', order: 2 })
@@ -232,11 +232,12 @@ describe('workspace dependency graph', () => {
     const goalBand = document.querySelector('[data-graph-target="goal"]')!
 
     expect(edge).toHaveAttribute('stroke-dasharray', '6 4')
-    expect(columnX(source)).not.toBe(columnX(target))
-    expect(rowY(target)).toBe(rowY(goalBand))
-    const group = document.querySelector('.dependency-graph-group[data-group-id="goal"] rect')!
-    const groupRight = Number(group.getAttribute('x')!) + Number(group.getAttribute('width')!)
-    expect(columnX(target)).toBeGreaterThanOrEqual(groupRight)
+    // MIGRATED O1 PIN: unrelated root clusters stack vertically at ONE x, so
+    // the related-only root now sits below the goal box instead of to its right.
+    expect(columnX(target)).toBe(columnX(goalBand))
+    expect(rowY(source)).toBeGreaterThan(rowY(goalBand))
+    const groupBox = boxOf('goal')
+    expect(rowY(target)).toBeGreaterThanOrEqual(groupBox.y + groupBox.height)
   })
 
   it('renders nested parent sub-boxes with exact DOM membership and confined geometry', () => {
@@ -580,8 +581,11 @@ describe('box-anchored edge rendering', () => {
     expect(onBoundary(boxOf('first'), start)).toBe(true)
     expect(document.querySelector('[data-graph-node="first"]'), 'parent has no same-name node rect').toBeNull()
     expect(onBoundary(nodeBox('related'), end)).toBe(true)
-    expect(nodeBox('related').y).toBe(nodeBox('goal').y)
-    expect(nodeBox('related').x).toBeGreaterThanOrEqual(boxOf('goal').x + boxOf('goal').width)
+    // MIGRATED O1 PIN: the related-only root is an unrelated root cluster and
+    // therefore stacks below the goal box at the same x, never beside it.
+    const goalBox = boxOf('goal')
+    expect(nodeBox('related').x).toBe(goalBox.x)
+    expect(nodeBox('related').y).toBeGreaterThanOrEqual(goalBox.y + goalBox.height)
     expect(within(screen.getByRole('region', { name: '依赖关系列表' })).getByRole('button', { name: '关联任务：树外关联任务' })).toBeInTheDocument()
   })
 

@@ -1,4 +1,4 @@
-import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react'
+import type { CSSProperties, DragEvent, KeyboardEvent, MouseEvent } from 'react'
 import { useWorkspace } from '../workspace/WorkspaceContext'
 import type { ExecutionRowData } from '../view-models/execution-row'
 import { nextActionDisplayText } from '../view-models/next-action'
@@ -25,6 +25,12 @@ export interface ConciseRowProps {
   /** Displayed ancestor count; the CSS indents by depth, not a flat offset. */
   depth?: number
   parentTaskId?: string | null
+  /** Drag grip callbacks owned by ConciseList; the dragged id lives in one ref. */
+  onDropTask?: (targetTaskId: string) => void
+  onDragStartTask?: (taskId: string) => void
+  onDragEndTask?: () => void
+  onNudgeTask?: (taskId: string, direction: -1 | 1) => void
+  submitting?: boolean
 }
 
 function isInteractiveTarget(target: EventTarget): boolean {
@@ -47,6 +53,11 @@ export function ConciseRow({
   nested = false,
   depth = 0,
   parentTaskId = null,
+  onDropTask,
+  onDragStartTask,
+  onDragEndTask,
+  onNudgeTask,
+  submitting = false,
 }: ConciseRowProps) {
   const { state, preferences, selectTask, toggleCompareTask } = useWorkspace()
   const { task } = data.item
@@ -93,14 +104,42 @@ export function ConciseRow({
       style={nested ? { '--nest-depth': depth } as CSSProperties : undefined}
       aria-label={`简洁项：${data.title}`}
       aria-keyshortcuts="x"
+      data-attention-band={data.attentionBand}
       tabIndex={0}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => { event.preventDefault(); onDropTask?.(task.id) }}
     >
       <span className="concise-status">
         <span className={`concise-status-dot ${data.availability.status}`} aria-hidden="true" />
         <span className="visually-hidden">状态：{data.statusLabel}</span>
       </span>
+      <button
+        type="button"
+        draggable
+        className="concise-row-grip"
+        aria-label={`调整清单顺序：${data.title}`}
+        aria-keyshortcuts="ArrowUp ArrowDown"
+        title="按住拖动排序，聚焦后可用 ↑↓ 微调"
+        disabled={submitting}
+        onDragStart={(event: DragEvent<HTMLButtonElement>) => {
+          event.stopPropagation()
+          if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'move'
+            event.dataTransfer.setData('text/plain', task.id)
+          }
+          onDragStartTask?.(task.id)
+        }}
+        onDragEnd={(event) => { event.stopPropagation(); onDragEndTask?.() }}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault()
+            event.stopPropagation()
+            onNudgeTask?.(task.id, event.key === 'ArrowUp' ? -1 : 1)
+          }
+        }}
+      >⋮⋮</button>
       {hiddenContext && <span className="visually-hidden">{hiddenContext}</span>}
       <span className="concise-title" title={data.title}>{data.title}</span>
       <span className={nextActionClass} title={nextAction}>{nextAction}</span>

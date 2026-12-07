@@ -44,6 +44,22 @@ async function settleVirtualMount(page: Page) {
   }))
 }
 
+/**
+ * MIGRATED: focus no longer pulls a task to the top by attention band. Reveal
+ * the virtualized row by its manual task.order index before asserting on it.
+ */
+async function revealConciseTask(page: Page, taskId: string) {
+  const index = scaleSnapshot.tasks.findIndex((task) => task.id === taskId)
+  if (index < 0) throw new Error(`Missing scale task ${taskId}`)
+  await page.evaluate((rowIndex) => {
+    const list = document.querySelector<HTMLElement>('.virtual-task-list')!
+    const listTop = list.getBoundingClientRect().top + window.scrollY
+    window.scrollTo({ top: Math.max(0, listTop + rowIndex * 44 - 160), behavior: 'auto' })
+  }, index)
+  await settleVirtualMount(page)
+  await expect(page.locator(`.concise-row[data-task-id="${taskId}"] .focus-toggle`)).toBeVisible()
+}
+
 async function attach(testInfo: TestInfo, name: string, value: unknown) {
   await testInfo.attach(name, { body: JSON.stringify(value, null, 2), contentType: 'application/json' })
 }
@@ -275,7 +291,7 @@ test('does not let canceled Inspector return or workspace reorder reveals steal 
   }, candidate.id)
   await page.reload()
   await revealWorkspaceList(page)
-  await expect(page.locator('.concise-row[data-task-id="' + candidate.id + '"] .focus-toggle')).toBeVisible()
+  await revealConciseTask(page, candidate.id)
   await page.evaluate((taskId) => {
     const toggle = document.querySelector<HTMLButtonElement>(`.concise-row[data-task-id="${taskId}"] .focus-toggle`)!
     const search = document.querySelector<HTMLInputElement>('.workspace-search input')!
@@ -331,10 +347,12 @@ test('keeps a newer BODY-active Gantt reveal when the old Inspector origin is un
   expect(pageErrors).toEqual([])
 })
 
-test('keeps a newer BODY-active offscreen j reveal when a workspace reorder completes', async ({ page }, testInfo) => {
+test('keeps a newer BODY-active offscreen j reveal when a focus preference update completes', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
-  const candidate = buildAgenda(scaleSnapshot).ready.at(-1)!.task
+  // Manual order replaces attention regrouping: use the first manual root so a
+  // top-scroll keeps its focus toggle mounted while the j destination unmounts.
+  const candidate = scaleSnapshot.tasks[0]
   await page.addInitScript((taskId) => {
     localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({ version: 1, focusTaskIds: [taskId], savedFilters: [] }))
   }, candidate.id)

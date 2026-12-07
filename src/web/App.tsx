@@ -825,6 +825,8 @@ function WorkspaceApp() {
             onRevealComplete={() => setGraphReveal(null)}
             onRegisterTaskNavigation={registerTaskNavigation}
             getNavigationSequence={getNavigationSequence}
+            submitCommand={workbench.submitCommand}
+            submitting={workbench.submitting}
           />
         )
       case 'gantt':
@@ -909,6 +911,10 @@ function WorkspaceApp() {
                             const result = creationNotice.result
                             saveDependencyGraphScene({ mode: 'dependencies' })
                             setGraphReveal((current) => ({ taskId: result.rootTaskId, nonce: (current?.nonce ?? 0) + 1 }))
+                            // Manual task.order no longer pulls a newly created
+                            // root to the top. Remediation must still reveal and
+                            // scroll to the real row when the filter is cleared.
+                            creationRevealTaskId.current = result.rootTaskId
                             updateState((current) => ({
                               ...current,
                               search: '',

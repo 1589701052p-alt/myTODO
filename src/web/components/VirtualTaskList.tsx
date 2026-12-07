@@ -18,6 +18,12 @@ export interface VirtualTaskListProps {
   onSelectTask?: (taskId: string) => void
   trace?: DependencyGraphTrace
   highlightedTaskIds?: ReadonlySet<string>
+  /** ConciseList owns the single drag source and the task.move submission. */
+  onDropTask?: (targetTaskId: string) => void
+  onDragStartTask?: (taskId: string) => void
+  onDragEndTask?: () => void
+  onNudgeTask?: (taskId: string, direction: -1 | 1) => void
+  submitting?: boolean
 }
 
 function estimateRowHeight(): number {
@@ -42,6 +48,11 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
   onSelectTask,
   trace,
   highlightedTaskIds,
+  onDropTask,
+  onDragStartTask,
+  onDragEndTask,
+  onNudgeTask,
+  submitting,
 }, forwardedRef) {
   const listRef = useRef<HTMLDivElement | null>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
@@ -123,6 +134,11 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
               parentTaskId={row.nestedUnder ?? null}
               traceRole={traceRoleFor(trace, taskId)}
               highlighted={highlightedTaskIds?.has(taskId) ?? false}
+              onDropTask={onDropTask}
+              onDragStartTask={onDragStartTask}
+              onDragEndTask={onDragEndTask}
+              onNudgeTask={onNudgeTask}
+              submitting={submitting}
             />
           </div>
         )

@@ -162,8 +162,8 @@ describe('task deletion in App', () => {
   it('submits the sole exact delete command and cleans deleted workspace state while preserving survivors', async () => {
     const root = makeTask({ id: 'root', title: '待删除根任务' })
     const child = makeTask({ id: 'child', parentId: 'root', title: '待删除子任务' })
-    const survivor = makeTask({ id: 'survivor', title: '幸存任务' })
-    const otherSurvivor = makeTask({ id: 'other-survivor', title: '另一幸存任务' })
+    const survivor = makeTask({ id: 'survivor', title: '幸存任务', order: 0 })
+    const otherSurvivor = makeTask({ id: 'other-survivor', title: '另一幸存任务', order: 1 })
     appWith([root, child, survivor, otherSurvivor])
     const storage = seededStorage()
     window.history.replaceState(null, '', '/?view=workspace&selected=root&compare=root&compare=survivor&compare=child&compare=other-survivor&inspector=1')
@@ -205,6 +205,8 @@ describe('task deletion in App', () => {
     expect(workflowFilter).toHaveValue('simple')
     expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument()
     expect(dialog).not.toBeInTheDocument()
+    // Manual order (survivor order 0) keeps the focused survivor as the first
+    // surviving row; focus no longer pulls it ahead by attention band.
     await waitFor(() => expect(screen.getByRole('article', { name: '简洁项：幸存任务' })).toHaveFocus())
     expect(document.querySelector('.workspace-background')).not.toHaveAttribute('inert')
   })

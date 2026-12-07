@@ -4369,6 +4369,39 @@ details.gantt-critical-summary {
 .concise-status-dot.blocked { background: var(--alert); }
 .concise-status-dot.inactive { background: var(--muted); }
 
+/* HTML5 drag grip mirrors the card step grip; desktop stays inside the 44px
+   row so virtualization estimates and scroll pins do not move. */
+.concise-row-grip {
+  flex: none;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 2px;
+  color: var(--text-2);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: -2px;
+  cursor: grab;
+}
+
+.concise-row-grip:hover,
+.concise-row-grip:focus-visible { color: var(--text-2); background: var(--bg); }
+.concise-row-grip:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.concise-reorder-error {
+  margin: 0 0 8px;
+  padding: 5px 9px;
+  color: #991b1b;
+  background: #fef2f2;
+  border: 1px solid var(--alert);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
 .concise-title {
   flex: 1 1 30%;
   min-width: 0;
@@ -4432,8 +4465,9 @@ details.gantt-critical-summary {
     flex-wrap: wrap;
   }
 
+  /* Status dot + grip + two gaps share the first wrapped line with the title. */
   .concise-title {
-    flex: 1 1 calc(100% - 30px);
+    flex: 1 1 calc(100% - 62px);
   }
 
   .concise-next-action {
@@ -4444,6 +4478,7 @@ details.gantt-critical-summary {
 @media (max-width: 800px) {
   .concise-chip,
   .concise-row-actions button,
+  .concise-row-grip,
   .concise-related-toggle,
   .concise-wip-limit input {
     min-width: 44px;
@@ -4461,8 +4496,9 @@ details.gantt-critical-summary {
     padding: 6px 10px;
   }
 
+  /* 9px status + 44px touch grip + two 8px gaps. */
   .concise-title {
-    flex: 1 1 calc(100% - 30px);
+    flex: 1 1 calc(100% - 78px);
   }
 
   .concise-next-action {

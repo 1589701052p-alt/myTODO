@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
+import type { Operation } from '../../shared/commands'
 import type { WorkspaceSnapshot } from '../../shared/model'
 import { ConciseList } from '../components/ConciseList'
 import { DependencyGraph, type DependencyGraphTraceMode } from '../components/board/DependencyGraph'
@@ -34,6 +35,8 @@ export interface WorkspaceViewProps {
   onRevealComplete?: () => void
   onRegisterTaskNavigation?: RegisterTaskNavigation
   getNavigationSequence?: () => number
+  submitCommand?: (operations: Operation[], reason?: string) => Promise<boolean>
+  submitting?: boolean
 }
 
 function isParentTask(snapshot: WorkspaceSnapshot, taskId: string): boolean {
@@ -108,6 +111,8 @@ export function WorkspaceView({
   onRevealComplete,
   onRegisterTaskNavigation,
   getNavigationSequence,
+  submitCommand,
+  submitting,
 }: WorkspaceViewProps) {
   const { state, selectTask } = useWorkspace()
   const selectedId = selectedTaskId !== undefined ? selectedTaskId : state.selectedTask
@@ -246,6 +251,8 @@ export function WorkspaceView({
           getNavigationSequence={getNavigationSequence}
           trace={trace}
           highlightedTaskIds={goalLeafIds ?? undefined}
+          submitCommand={submitCommand}
+          submitting={submitting}
         />
       </section>
     </section>

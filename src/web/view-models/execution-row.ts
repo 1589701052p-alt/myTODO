@@ -4,6 +4,7 @@ import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../shar
 import { parseStrictIsoTimestamp } from '../../shared/strict-timestamp'
 import type { SnapshotPerformanceSelectors } from './performance-selectors'
 import { deriveNextAction } from './next-action'
+import { compareTasksByOrder } from './list-order'
 import {
   formatAvailabilityReasons,
   formatAvailabilityStatus,
@@ -40,6 +41,8 @@ export interface ExecutionRowData {
   nestedDepth?: number
   /** The displayed parent's task id when nested; null/undefined for top-level rows. */
   nestedUnder?: string | null
+  /** Group attention band for badges/chip filters; no longer a row-position key. */
+  attentionBand?: ExecutionSectionKey | 'closed'
 }
 
 const STALE_EVIDENCE_MS = 3 * 86_400_000
@@ -222,12 +225,11 @@ export function buildExecutionRows(
  * and is flagged as nested. A row whose parent is not displayed stays a normal
  * top-level row, so chip filters and virtual navigation still see every row.
  *
- * Groups are then ordered by their attention band. The band comes from the
- * members that need attention (focus / intervention / waiting / future), not
- * from a ready parent: a focused or blocked step must not be buried under its
- * goal, and a waiting step must not be pulled into the ready band. Closed
- * members stay visible for 包含已完成 but never demote an active group; only an
- * all-closed group ranks closed. Group membership stays contiguous.
+ * Manual order is the only position key: roots and every parent's children
+ * (and deeper descendants) sort by task.order then id, independent of the
+ * input attention order. Groups stay contiguous in that manual root order.
+ * groupAttentionRank still computes the group's attention band; it is carried
+ * as metadata for badges/chip filters instead of repositioning roots.
  */
 export function nestExecutionRows(
   rows: ExecutionRowData[],
@@ -247,6 +249,10 @@ export function nestExecutionRows(
       roots.push(row)
     }
   }
+  const compareRows = (left: ExecutionRowData, right: ExecutionRowData) =>
+    compareTasksByOrder(left.item.task, right.item.task)
+  for (const siblings of childrenByParent.values()) siblings.sort(compareRows)
+  roots.sort(compareRows)
   const nested: ExecutionRowData[] = []
   const visited = new Set<string>()
   const append = (row: ExecutionRowData, nestedUnder: string | null, depth: number) => {
@@ -258,7 +264,7 @@ export function nestExecutionRows(
   }
   for (const root of roots) append(root, null, 0)
   // A malformed parent cycle has no roots; never drop such rows from the list.
-  for (const row of rows) {
+  for (const row of [...rows].sort(compareRows)) {
     if (!visited.has(row.item.task.id)) append(row, null, 0)
   }
 
@@ -268,10 +274,18 @@ export function nestExecutionRows(
     else if (groups.length > 0) groups[groups.length - 1].push(row)
     else groups.push([row])
   }
-  return groups
-    .map((group, index) => ({ group, index, rank: groupAttentionRank(group, focusTaskIds) }))
-    .sort((left, right) => left.rank - right.rank || left.index - right.index)
-    .flatMap(({ group }) => group)
+  return groups.flatMap((group) => {
+    const attentionBand = attentionBandForRank(groupAttentionRank(group, focusTaskIds))
+    return group.map((row) => ({ ...row, attentionBand }))
+  })
+}
+
+const BAND_BY_RANK: Record<number, ExecutionSectionKey | 'closed'> = {
+  0: 'focus', 1: 'intervention', 2: 'ready', 3: 'waitingBlocked', 4: 'future', 5: 'closed',
+}
+
+function attentionBandForRank(rank: number): ExecutionSectionKey | 'closed' {
+  return BAND_BY_RANK[rank] ?? 'ready'
 }
 
 const ATTENTION_RANK: Record<ExecutionSectionKey, number> = {

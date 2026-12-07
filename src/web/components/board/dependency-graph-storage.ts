@@ -3,6 +3,8 @@ import type { DependencyGraphModel, DependencyGraphRect } from '../../view-model
 export const DEPENDENCY_GRAPH_STORAGE_KEY = 'local-workbench.dependency-graph.v1'
 /** Manual box/node offsets are user-owned view state, persisted across reloads. */
 export const GRAPH_POSITION_STORAGE_KEY = 'local-workbench.graph.pos'
+/** Matches CANVAS_PADDING in the graph view-model; applied exactly once. */
+const GRAPH_CANVAS_PADDING = 32
 
 export interface DependencyGraphScene {
   version: 1
@@ -135,7 +137,14 @@ export function applyGraphOffsets(model: DependencyGraphModel, offsets: GraphOff
     fromRect: shiftRect(edge.fromRect, shift.get(edge.fromTaskId)),
     toRect: shiftRect(edge.toRect, shift.get(edge.toTaskId)),
   }))
-  const right = Math.max(model.width, ...nodes.map((node) => node.x + node.width), ...groups.map((group) => group.x + group.width))
-  const bottom = Math.max(model.height, ...nodes.map((node) => node.y + node.height), ...groups.map((group) => group.y + group.height))
-  return { ...model, nodes, groups, edges, width: right + 32, height: bottom + 32 }
+  // Raw content bounds (model.width/height ALREADY include CANVAS_PADDING).
+  // Pad those raw bounds exactly once, then keep the larger of the two padded
+  // widths; the old `right + 32` padded model.width a second time.
+  const right = Math.max(0, ...nodes.map((node) => node.x + node.width), ...groups.map((group) => group.x + group.width))
+  const bottom = Math.max(0, ...nodes.map((node) => node.y + node.height), ...groups.map((group) => group.y + group.height))
+  return {
+    ...model, nodes, groups, edges,
+    width: Math.max(model.width, right + GRAPH_CANVAS_PADDING),
+    height: Math.max(model.height, bottom + GRAPH_CANVAS_PADDING),
+  }
 }

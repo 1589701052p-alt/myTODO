@@ -788,14 +788,24 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
           topGrip: el?.closest('[data-graph-grip]')?.getAttribute('data-graph-grip') ?? null,
         }
       })
-      const nodes = [...document.querySelectorAll('[data-graph-node]')].map((node) => {
-        const b = node.getBoundingClientRect()
-        return b.left >= svg.left - 1 && b.right <= svg.right + 1 && b.top >= svg.top - 1 && b.bottom <= svg.bottom + 1
-      })
+      const within = (b: DOMRect) => b.left >= svg.left - 1 && b.right <= svg.right + 1 && b.top >= svg.top - 1 && b.bottom <= svg.bottom + 1
+      const nodes = [...document.querySelectorAll('[data-graph-node]')].map((node) => within(node.getBoundingClientRect()))
+      // M4: grown GROUP boxes (with +14/+38 insets) and their grips must also be
+      // framed, not just the member nodes, or a box's grip stays clipped.
+      const boxes = [...document.querySelectorAll('.dependency-graph-group[data-group-id]')].map((group) => within(group.getBoundingClientRect()))
+      const gripRects = [...document.querySelectorAll('[data-graph-grip]')].map((grip) => within(grip.getBoundingClientRect()))
       const scale = Number(document.querySelector('.dependency-graph-canvas')!.getAttribute('data-scale'))
-      return { grips, nodesAllInsideViewport: nodes.every(Boolean), scale }
+      return {
+        grips,
+        nodesAllInsideViewport: nodes.every(Boolean),
+        boxesAllInsideViewport: boxes.every(Boolean),
+        gripsAllInsideViewport: gripRects.every(Boolean),
+        scale,
+      }
     })
     expect(hitReport.nodesAllInsideViewport, 'grown cluster is re-framed into the canvas').toBe(true)
+    expect(hitReport.boxesAllInsideViewport, 'grown group boxes are framed with their insets').toBe(true)
+    expect(hitReport.gripsAllInsideViewport, 'grown box grips are not clipped at the canvas edge').toBe(true)
     expect(hitReport.grips).toHaveLength(3)
     for (const hit of hitReport.grips) {
       expect(hit.topGrip, `${hit.id}: elementFromPoint wins`).toBe(hit.id)

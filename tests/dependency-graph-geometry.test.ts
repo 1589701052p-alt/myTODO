@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { Dependency, WorkspaceSnapshot } from '../src/shared/model'
-import { buildDependencyGraph, type DependencyGraphEdge, type DependencyGraphRect } from '../src/web/view-models/dependency-graph'
+import { buildDependencyGraph, type DependencyGraphEdge, type DependencyGraphModel, type DependencyGraphRect } from '../src/web/view-models/dependency-graph'
 import {
   closestPerimeterPoint,
   crossingFallbackPath,
   edgePath,
+  graphLayoutFits,
   nearestAnchors,
 } from '../src/web/components/board/DependencyGraph'
 import {
@@ -120,14 +121,23 @@ describe('L3 nearest-point perimeter geometry', () => {
     expect(entersInterior(cubic, from)).toBe(false)
   })
 
-  it('is symmetric and stable for reversed endpoints', () => {
+  it('is symmetric: reversing the endpoints reverses the cubic', () => {
     const from = rect(0, 0, 220, 76)
     const to = rect(300, 30, 220, 76)
     const forward = nearestAnchors(from, to)
     const backward = nearestAnchors(to, from)
     expect(backward.start).toEqual(forward.end)
     expect(backward.end).toEqual(forward.start)
-    expect(path({ fromRect: from, toRect: to })).toBe(path({ fromRect: from, toRect: to }))
+
+    // The reversed-edge path must be the forward cubic with endpoints and both
+    // control points swapped — not a tautological self-comparison.
+    const fc = cubicOf(path({ fromRect: from, toRect: to }))
+    const rc = cubicOf(path({ fromRect: to, toRect: from }))
+    expect(rc.start).toEqual(fc.end)
+    expect(rc.end).toEqual(fc.start)
+    expect(rc.c1).toEqual(fc.c2)
+    expect(rc.c2).toEqual(fc.c1)
+    expect(rc).not.toEqual(fc)
   })
 
   // 9c2aa65 fallback is preserved verbatim for pathological overlaps: it keeps
@@ -224,5 +234,105 @@ describe('L4 offset persistence and rigid subtree composition', () => {
     expect(applyGraphOffsets(auto, {})).toBe(auto)
     expect(shifted.width).toBeGreaterThanOrEqual(auto.width)
     expect(shifted.height).toBeGreaterThanOrEqual(auto.height)
+  })
+})
+
+/** Goal → child (own box) → grandchild, plus a sibling: a real nested graph. */
+function nestedSnapshot(): WorkspaceSnapshot {
+  const relation = (id: string, from: string, to: string): Dependency =>
+    ({ id, predecessorId: from, successorId: to, kind: 'finish-to-start', source: 'human-report', revision: 0 })
+  return {
+    revision: 1,
+    tasks: [
+      makeTask({ id: 'goal', title: '目标', order: 0 }),
+      makeTask({ id: 'child', parentId: 'goal', title: '子目标', order: 1 }),
+      makeTask({ id: 'grand', parentId: 'child', title: '孙步骤', order: 2 }),
+      makeTask({ id: 'sibling', parentId: 'goal', title: '同级', order: 3 }),
+    ],
+    dependencies: [relation('goal-child', 'goal', 'child')],
+    progressEntries: [],
+  }
+}
+
+describe('M1 one-axis touching must use the crossing fallback', () => {
+  it('a manual-offset child box touching its parent node bottom keeps an inward arrowhead', () => {
+    const auto = buildDependencyGraph(nestedSnapshot())
+    const goalNode = auto.nodes.find((node) => node.taskId === 'goal')!
+    const childBox = auto.groups.find((group) => group.taskId === 'child')!
+    // Drag the child subtree up so its box TOP exactly touches the goal node
+    // BOTTOM while their x-ranges still overlap (overlapX>0, overlapY===0).
+    const shifted = applyGraphOffsets(auto, { child: { x: 0, y: goalNode.y + goalNode.height - childBox.y } })
+    const edge = shifted.edges.find((candidate) => candidate.id === 'goal-child')!
+    const { fromRect, toRect } = edge
+    const overlapX = Math.min(fromRect.x + fromRect.width, toRect.x + toRect.width) - Math.max(fromRect.x, toRect.x)
+    const overlapY = Math.min(fromRect.y + fromRect.height, toRect.y + toRect.height) - Math.max(fromRect.y, toRect.y)
+    expect(overlapX, 'child box and goal node overlap in x').toBeGreaterThan(0)
+    expect(overlapY, 'child box touches the goal node bottom').toBe(0)
+
+    const d = path({ fromRect, toRect })
+    expect(d, 'one-axis touching routes to the 9c2aa65 fallback').toBe(crossingFallbackPath(fromRect, toRect))
+    const cubic = cubicOf(d)
+    expect(onBoundary(fromRect, cubic.start)).toBe(true)
+    expect(onBoundary(toRect, cubic.end)).toBe(true)
+    expect(entersInterior(cubic, fromRect), 'curve must not reverse into the source').toBe(false)
+    expect(tangentInto(cubic, toRect), 'arrowhead tangent must point into the child box').toBe(true)
+  })
+
+  it('also routes the mirrored one-axis touching case', () => {
+    const from = rect(0, 0, 220, 76)
+    const to = rect(220, 20, 240, 210) // x-touching, y-overlapping
+    expect(path({ fromRect: from, toRect: to })).toBe(crossingFallbackPath(from, to))
+    const cubic = cubicOf(path({ fromRect: from, toRect: to }))
+    expect(tangentInto(cubic, to)).toBe(true)
+  })
+})
+
+describe('M3 shifted bounds are padded exactly once', () => {
+  it('a 1px offset does not inflate width/height by a second 32px padding', () => {
+    const auto = buildDependencyGraph(nestedSnapshot())
+    const shifted = applyGraphOffsets(auto, { goal: { x: 1, y: 1 } })
+    expect(shifted.width).toBeGreaterThanOrEqual(auto.width)
+    expect(shifted.width).toBeLessThanOrEqual(auto.width + 1)
+    expect(shifted.height).toBeGreaterThanOrEqual(auto.height)
+    expect(shifted.height).toBeLessThanOrEqual(auto.height + 1)
+    // A large offset still expands the canvas to cover the shifted content,
+    // with exactly one padding applied to the shifted raw bounds.
+    const far = applyGraphOffsets(auto, { goal: { x: 400, y: 200 } })
+    const farRight = Math.max(...far.nodes.map((node) => node.x + node.width), ...far.groups.map((group) => group.x + group.width))
+    const farBottom = Math.max(...far.nodes.map((node) => node.y + node.height), ...far.groups.map((group) => group.y + group.height))
+    expect(far.width).toBeGreaterThan(auto.width)
+    expect(far.width).toBe(farRight + 32)
+    expect(far.height).toBeGreaterThan(auto.height)
+    expect(far.height).toBe(farBottom + 32)
+  })
+})
+
+describe('M4 re-frame guard includes group boxes and a grip margin', () => {
+  function inside(shape: DependencyGraphRect, pan: Point, scale: number, viewport: { width: number; height: number }, margin: number): boolean {
+    return pan.x + (shape.x - margin) * scale >= 0
+      && pan.y + (shape.y - margin) * scale >= 0
+      && pan.x + (shape.x + shape.width + margin) * scale <= viewport.width
+      && pan.y + (shape.y + shape.height + margin) * scale <= viewport.height
+  }
+
+  it('flags a grown box clipped at the canvas edge even when its nodes fit', () => {
+    const model: DependencyGraphModel = buildDependencyGraph(nestedSnapshot())
+    const nodeRight = Math.max(...model.nodes.map((node) => node.x + node.width))
+    const groupRight = Math.max(...model.groups.map((group) => group.x + group.width))
+    expect(groupRight, 'group boxes carry a +14/+10 inset beyond nodes').toBeGreaterThan(nodeRight)
+    const viewport = { width: 600, height: 400 }
+    // Put the rightmost NODE exactly on the canvas edge. A nodes-only check
+    // says "fits", but the root box (and its top-right grip) is clipped.
+    const pan = { x: viewport.width - nodeRight, y: 0 }
+    expect(model.nodes.every((node) => inside(node, pan, 1, viewport, 0)), 'nodes alone fit').toBe(true)
+    expect(graphLayoutFits(model, pan, 1, viewport, 0), 'group rects reveal the clipping').toBe(false)
+    // The default grip margin also catches a node sitting 10px from the edge.
+    const nearEdge = { x: viewport.width - nodeRight - 10, y: 0 }
+    expect(model.nodes.every((node) => inside(node, nearEdge, 1, viewport, 0))).toBe(true)
+    expect(graphLayoutFits(model, nearEdge, 1, viewport)).toBe(false)
+    // A properly centered transform with room for the 24px margin fits.
+    const fitted = { x: 40, y: 40 }
+    expect(graphLayoutFits(model, fitted, 1, viewport, 0)).toBe(true)
+    expect(graphLayoutFits(model, fitted, 1, viewport)).toBe(true)
   })
 })

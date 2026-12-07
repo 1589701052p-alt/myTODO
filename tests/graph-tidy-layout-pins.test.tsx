@@ -356,6 +356,24 @@ describe('L4 draggable boxes with persisted whole-subtree offsets (RED on 9c2aa6
     expect(css).toMatch(/\.dependency-graph-grip-visual\s*\{[^}]*pointer-events:\s*none/)
   })
 
+  // M5 (RED on b7c6dd0): role="button" must answer Enter and Space as well as
+  // the Arrow nudges; activation resets that task's manual offset.
+  it('resets a grip offset on Enter and Space (complete button keyboard contract)', () => {
+    renderGraph(tidySnapshot())
+    const autoX = nodeBox('step-1').x
+    fireEvent.keyDown(grip('step-1'), { key: 'ArrowRight' })
+    expect(nodeBox('step-1').x).toBe(autoX + 16)
+
+    fireEvent.keyDown(grip('step-1'), { key: 'Enter' })
+    expect(nodeBox('step-1').x, 'Enter resets').toBe(autoX)
+
+    fireEvent.keyDown(grip('step-1'), { key: 'ArrowRight', shiftKey: true })
+    expect(nodeBox('step-1').x).toBe(autoX + 48)
+    fireEvent.keyDown(grip('step-1'), { key: ' ' })
+    expect(nodeBox('step-1').x, 'Space resets').toBe(autoX)
+    expect(window.localStorage.getItem('local-workbench.graph.pos')).toBeNull()
+  })
+
   it('nudges a whole subtree with Arrow (16) and Shift+Arrow (48) and persists to localStorage', () => {
     renderGraph(tidySnapshot())
     const before = { parent: nodeBox('step-1'), child: nodeBox('sub-1'), sibling: nodeBox('step-2') }

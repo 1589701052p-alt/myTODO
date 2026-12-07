@@ -131,7 +131,7 @@ test.describe('graph grip hit-testing (RED on 4962173)', () => {
     expect(await page.evaluate(() => window.localStorage.getItem('local-workbench.graph.pos'))).toBeNull()
   })
 
-  test('grip keyboard nudge stays unchanged (16 / Shift 48)', async ({ page }) => {
+  test('grip keyboard nudge stays unchanged (16 / Shift 48) and Enter/Space reset', async ({ page }) => {
     await openGraph(page)
     const before = (await worldNodes(page))['step-1'].x
     const grip = page.locator('[data-graph-grip="step-1"]')
@@ -140,5 +140,12 @@ test.describe('graph grip hit-testing (RED on 4962173)', () => {
     expect((await worldNodes(page))['step-1'].x - before).toBeCloseTo(16, 0)
     await page.keyboard.press('Shift+ArrowRight')
     expect((await worldNodes(page))['step-1'].x - before).toBeCloseTo(64, 0)
+    // role=button activation resets the offset (M5).
+    await page.keyboard.press('Enter')
+    expect((await worldNodes(page))['step-1'].x - before).toBeCloseTo(0, 0)
+    await page.keyboard.press('ArrowRight')
+    expect((await worldNodes(page))['step-1'].x - before).toBeCloseTo(16, 0)
+    await page.keyboard.press('Space')
+    expect((await worldNodes(page))['step-1'].x - before).toBeCloseTo(0, 0)
   })
 })

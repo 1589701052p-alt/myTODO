@@ -94,7 +94,10 @@ function rectCenterY(rect: DependencyGraphRect): number {
 }
 
 /**
- * 9c2aa65 crossing-boundary fallback, kept verbatim for pathological overlaps.
+ * 9c2aa65 crossing-boundary fallback for pathological overlaps. The original
+ * routing is preserved; a degenerate-touching guard (startX/startY !== endX/endY)
+ * was added so one-axis touching falls through to the corridor branches instead
+ * of collapsing to a flat, zero-tangent cubic.
  * A back-stretched group box can make the facing boundaries CROSS (e.g. the
  * target's left edge sits left of the source's right edge). Center comparison
  * alone would then send the curve back through the source and leave the
@@ -113,7 +116,10 @@ export function crossingFallbackPath(from: DependencyGraphRect, to: DependencyGr
   const startX = forwardX ? rectRight(from) : from.x
   const endX = forwardX ? to.x : rectRight(to)
   const horizontalCrossing = forwardX ? startX > endX : startX < endX
-  if (Math.abs(fromX - toX) > 1 && !horizontalCrossing) {
+  // A zero-length facing gap (one-axis touching) has no exterior corridor here;
+  // fall through to the corridor branches below so the arrow keeps a tangent
+  // into the target instead of collapsing to a flat, zero-tangent cubic.
+  if (Math.abs(fromX - toX) > 1 && !horizontalCrossing && startX !== endX) {
     const middleX = (startX + endX) / 2
     return `M ${startX} ${fromY} C ${middleX} ${fromY}, ${middleX} ${toY}, ${endX} ${toY}`
   }
@@ -121,7 +127,7 @@ export function crossingFallbackPath(from: DependencyGraphRect, to: DependencyGr
   const startY = forwardY ? rectBottom(from) : from.y
   const endY = forwardY ? to.y : rectBottom(to)
   const verticalCrossing = forwardY ? startY > endY : startY < endY
-  if (!verticalCrossing) {
+  if (!verticalCrossing && startY !== endY) {
     const middleY = (startY + endY) / 2
     return `M ${fromX} ${startY} C ${fromX} ${middleY}, ${toX} ${middleY}, ${toX} ${endY}`
   }
@@ -227,7 +233,14 @@ export function edgePath(edge: DependencyGraphEdge): string {
   const to = edge.toRect
   const overlapX = Math.min(rectRight(from), rectRight(to)) - Math.max(from.x, to.x)
   const overlapY = Math.min(rectBottom(from), rectBottom(to)) - Math.max(from.y, to.y)
-  if (overlapX > 0 && overlapY > 0) return crossingFallbackPath(from, to)
+  // Pathological overlaps AND one-axis touching (an overlap on one axis while
+  // the other only touches) leave no exterior corridor for a smooth tangent.
+  // Both route to the 9c2aa65 fallback; otherwise a horizontally-overlapping,
+  // vertically-touching pair (e.g. a manual-offset child box touching its
+  // parent node's bottom) would reverse through the source with an outward arrow.
+  const overlappingBoth = overlapX > 0 && overlapY > 0
+  const touchingWithOverlap = (overlapX === 0 && overlapY > 0) || (overlapX > 0 && overlapY === 0)
+  if (overlappingBoth || touchingWithOverlap) return crossingFallbackPath(from, to)
   const { start, end, normal, gap } = nearestAnchors(from, to)
   // Exactly touching rects have no exterior corridor for a smooth tangent;
   // keep the 9c2aa65 fallback rather than emitting a zero-length arrow.
@@ -236,6 +249,31 @@ export function edgePath(edge: DependencyGraphEdge): string {
   const c1 = { x: start.x + normal.x * offset, y: start.y + normal.y * offset }
   const c2 = { x: end.x - normal.x * offset, y: end.y - normal.y * offset }
   return `M ${start.x} ${start.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`
+}
+
+export interface GraphViewportSize { width: number; height: number }
+
+/**
+ * AUTO re-frame guard for grown content. Group boxes carry insets beyond their
+ * member nodes (+14/+38 root, +10/+22 nested) and grips sit at their top-right
+ * corner, so a nodes-only check can leave a grown box's grip clipped at the
+ * canvas edge. The margin covers the grip chip and those insets.
+ */
+export function graphLayoutFits(
+  model: DependencyGraphModel,
+  pan: Point,
+  scale: number,
+  viewport: GraphViewportSize,
+  margin = 24,
+): boolean {
+  const inside = (shape: DependencyGraphRect) => {
+    const left = pan.x + (shape.x - margin) * scale
+    const top = pan.y + (shape.y - margin) * scale
+    const right = pan.x + (shape.x + shape.width + margin) * scale
+    const bottom = pan.y + (shape.y + shape.height + margin) * scale
+    return left >= 0 && top >= 0 && right <= viewport.width && bottom <= viewport.height
+  }
+  return model.nodes.every(inside) && model.groups.every(inside)
 }
 
 export function DependencyGraph({
@@ -323,16 +361,10 @@ export function DependencyGraph({
     const bounds = viewportRef.current?.getBoundingClientRect()
     if (!bounds || bounds.width <= 0 || bounds.height <= 0) return
     // A reveal that already framed the new hierarchy is left untouched; only
-    // re-frame when grown nodes actually fall outside the clipped canvas.
-    const allVisible = layout.nodes.every((node) => {
-      const left = pan.x + node.x * scale
-      const top = pan.y + node.y * scale
-      const right = pan.x + (node.x + node.width) * scale
-      const bottom = pan.y + (node.y + node.height) * scale
-      return left >= 0 && top >= 0 && right <= bounds.width && bottom <= bounds.height
-    })
-    if (!allVisible) fit()
-  }, [fit, initialScene, layout.nodes, nodeCount, pan.x, pan.y, scale])
+    // re-frame when grown NODES or GROUP BOXES (with their insets/grips) fall
+    // outside the clipped canvas.
+    if (!graphLayoutFits(layout, pan, scale, { width: bounds.width, height: bounds.height })) fit()
+  }, [fit, initialScene, layout, nodeCount, pan.x, pan.y, scale])
 
   const reveal = useCallback((taskId: string) => {
     const selected = nodeById.get(taskId)
@@ -400,8 +432,16 @@ export function DependencyGraph({
       return { ...current, [taskId]: { x: base.x + dx, y: base.y + dy } }
     })
   }
-  /** Focusable grip: Arrow nudge 16px, Shift 48px; stop canvas pan from firing. */
+  /** Focusable grip (role=button): Enter/Space reset, Arrow nudge 16/Shift 48. */
   const handleGripKeyDown = (taskId: string) => (event: KeyboardEvent<SVGGElement>) => {
+    // A role="button" control must answer Enter and Space as well as the Arrow
+    // nudges; here activation resets that task's manual offset (same as dblclick).
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      event.stopPropagation()
+      resetOffset(taskId)
+      return
+    }
     const steps: Record<string, Point> = {
       ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
       ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },

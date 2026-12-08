@@ -4,7 +4,8 @@ import {
 } from 'react'
 import type { Operation } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
-import type { ProgressEntry, Task, WorkspaceSnapshot } from '../../../shared/model'
+import { isClosedLifecycle, type ProgressEntry, type Task, type WorkspaceSnapshot } from '../../../shared/model'
+import { getSnapshotPerformanceSelectors } from '../../view-models/performance-selectors'
 import { formatAvailabilityReasons, formatEvidenceAge, formatTaskStage, formatTaskTitle } from '../../view-models/task-display'
 import { orderedSteps } from '../../view-models/next-action'
 import { buildAppendGuidedStepsOperations, buildSequenceReorderOperations } from '../create/create-operations'
@@ -679,6 +680,11 @@ export function CardSections({
     dependency.kind === 'finish-to-start' && dependency.predecessorId === task.id).length
   const relatedCount = snapshot.dependencies.filter((dependency) =>
     dependency.kind === 'related' && (dependency.successorId === task.id || dependency.predecessorId === task.id)).length
+  // Derived, read-only information: read the ONE agenda projection through the
+  // snapshot-cached selectors. Never recompute inheritance/unlock rules here.
+  const unlockCount = isClosedLifecycle(task.lifecycle)
+    ? 0
+    : getSnapshotPerformanceSelectors(snapshot).agenda.unlockCountById.get(task.id) ?? 0
 
   const sections: CardSection[] = [
     {
@@ -707,16 +713,23 @@ export function CardSections({
       badge: `上游 ${upstreamCount} · 下游 ${downstreamCount} · 关联 ${relatedCount}`,
       lazy: true,
       body: (
-        <InspectorRelations
-          snapshot={snapshot}
-          task={task}
-          onSelectTask={onSelectTask}
-          onCreateRelated={onCreateRelated}
-          submitting={submitting}
-          onRemoveRelation={(dependencyId) => {
-            void submitCommand([{ type: 'dependency.remove', dependencyId }], '移除任务关系')
-          }}
-        />
+        <>
+          {unlockCount > 0 && (
+            <p className="inspector-field-help" data-unlock-count={unlockCount}>
+              {`完成/验收后可解锁 ${unlockCount} 项下游`}
+            </p>
+          )}
+          <InspectorRelations
+            snapshot={snapshot}
+            task={task}
+            onSelectTask={onSelectTask}
+            onCreateRelated={onCreateRelated}
+            submitting={submitting}
+            onRemoveRelation={(dependencyId) => {
+              void submitCommand([{ type: 'dependency.remove', dependencyId }], '移除任务关系')
+            }}
+          />
+        </>
       ),
     },
   ]

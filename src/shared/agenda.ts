@@ -15,6 +15,13 @@ export interface Agenda {
   ready: AgendaItem[]
   waiting: AgendaItem[]
   blocked: AgendaItem[]
+  /**
+   * The SAME map buildAgenda used to rank sections and to write the unlock
+   * reason. Sections skip parent goals and AgendaItem deliberately strips the
+   * number, so this is the single exposure for consumers that need any task's
+   * transitive-influence projection (including container parents).
+   */
+  unlockCountById: ReadonlyMap<string, number>
 }
 
 interface RankedAgendaItem extends AgendaItem {
@@ -154,7 +161,7 @@ export function buildAgenda(
     if (task.parentId !== null && tasksById.has(task.parentId)) parentIds.add(task.parentId)
   }
 
-  const sections: Record<keyof Agenda, RankedAgendaItem[]> = { ready: [], waiting: [], blocked: [] }
+  const sections: Record<'ready' | 'waiting' | 'blocked', RankedAgendaItem[]> = { ready: [], waiting: [], blocked: [] }
   for (const task of tasksById.values()) {
     if (parentIds.has(task.id)) continue
     const availability = availabilityById.get(task.id)!
@@ -189,5 +196,6 @@ export function buildAgenda(
     ready: finishSection(sections.ready),
     waiting: finishSection(sections.waiting),
     blocked: finishSection(sections.blocked),
+    unlockCountById: unlockCounts,
   }
 }

@@ -104,6 +104,20 @@ async function capture(page: Page, name: string): Promise<string> {
   return path
 }
 
+/** One owner-gate chip confirm moves a task 执行 → 待验收 through the real UI. */
+async function advanceToAcceptance(page: Page, taskTitle: string): Promise<string[]> {
+  const card = page.getByRole('complementary', { name: `任务检查器：${taskTitle}` })
+  await expect(card).toBeVisible()
+  const dialogs: string[] = []
+  page.once('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept() })
+  const saved = commandResponse(page)
+  await card.locator('.task-card-stage-chip').click()
+  const response = await saved
+  expect(response.ok(), await response.text()).toBe(true)
+  await expect.poll(() => dialogs.length).toBe(1)
+  return dialogs
+}
+
 test.describe('card 关系区 unlock influence on real SQLite', () => {
   test.use({ timezoneId: 'UTC', actionTimeout: 15_000 })
   test.setTimeout(300_000)
@@ -112,7 +126,7 @@ test.describe('card 关系区 unlock influence on real SQLite', () => {
     resetE2EDatabase({ WORKBENCH_E2E: '1', WORKBENCH_DB_PATH: e2eDatabasePath })
   })
 
-  test('[unlock-influence] N>0 → N changes after downstream completion → line disappears at 待验收', async ({ page, request }, testInfo) => {
+  test('[unlock-influence] N>0 → N changes after downstream handoff/completion → line disappears at X 待验收', async ({ page, request }, testInfo) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -146,40 +160,50 @@ test.describe('card 关系区 unlock influence on real SQLite', () => {
     await dismissFloatingCard(page)
     await expect(page.locator('[data-unlock-count]')).toHaveCount(0)
 
-    // 2) Completing the downstream intermediate A through the real UI changes N:
-    //    A is done so the X->A branch is not traversed, D/DC remain blocked (5 -> 2).
+    // 2) A's owner handoff to 待验收 makes B ready, so B/C leave X's projection:
+    //    A itself is still blocked by X, and the container pair D/DC stays blocked (5 -> 3).
     await page.goto(`/?selected=${ids.a}&inspector=1`)
-    await expect(page.getByRole('complementary', { name: `任务检查器：${titles.a}` })).toBeVisible()
+    const aDialogs = await advanceToAcceptance(page, titles.a)
+    await expect.poll(async () => taskByTitle(await snapshot(request), titles.a).stageId).toBe('acceptance')
+    const afterAHandoff = await snapshot(request)
+    expect(getAvailability(afterAHandoff, ids.b).status).toBe('ready')
+    expect(getAvailability(afterAHandoff, ids.c).status).toBe('blocked')
+    expect(reasonCount(afterAHandoff, ids.x)).toBe(3)
+    await openInfluenceCard(page)
+    await expect(influence(page)).toHaveText(line(3))
+    await expect(influence(page)).toHaveAttribute('data-unlock-count', '3')
+    const handedOffPath = await capture(page, 'task-3-b-relations-unlock-3.png')
+
+    // 3) Completing A through the real UI removes the A branch from X's walk;
+    //    only the inherited container pair D/DC is still counted (3 -> 2).
+    await page.goto(`/?selected=${ids.a}&inspector=1`)
     await openCardAction(page, '完成任务')
     const confirmCompletion = page.getByRole('button', { name: '确认完成任务', exact: true })
     await expect(confirmCompletion).toBeVisible()
+    // A is still blocked by X: the completion form asks ONE blocked-exception confirm.
+    const completionDialogs: string[] = []
+    page.once('dialog', async (dialog) => { completionDialogs.push(dialog.message()); await dialog.accept() })
     const completionSaved = commandResponse(page)
     await confirmCompletion.click()
     const completionResponse = await completionSaved
     expect(completionResponse.ok(), await completionResponse.text()).toBe(true)
+    await expect.poll(() => completionDialogs.length).toBe(1)
+    expect(completionDialogs[0]).toContain('异常完成')
     await expect.poll(async () => taskByTitle(await snapshot(request), titles.a).lifecycle).toBe('done')
 
     const afterCompletion = await snapshot(request)
     expect(reasonCount(afterCompletion, ids.x)).toBe(2)
-    expect(getAvailability(afterCompletion, ids.b).status).toBe('ready')
-    expect(getAvailability(afterCompletion, ids.c).status).toBe('blocked')
+    expect(getAvailability(afterCompletion, ids.d).status).toBe('blocked')
+    expect(getAvailability(afterCompletion, ids.dc).status).toBe('blocked')
     await openInfluenceCard(page)
     await expect(influence(page)).toHaveText(line(2))
     await expect(influence(page)).toHaveAttribute('data-unlock-count', '2')
-    const changedPath = await capture(page, 'task-3-b-relations-unlock-2.png')
+    const changedPath = await capture(page, 'task-3-c-relations-unlock-2.png')
 
-    // 3) The owner's 待验收 handoff makes D/DC ready: counted⇒blocked drops N to 0,
+    // 4) X's own 待验收 handoff makes D/DC ready: counted⇒blocked drops N to 0,
     //    so the line disappears with no placeholder (空字段不占位).
     await page.goto(`/?selected=${ids.x}&inspector=1`)
-    const card = page.getByRole('complementary', { name: `任务检查器：${titles.x}` })
-    await expect(card).toBeVisible()
-    const dialogs: string[] = []
-    page.once('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept() })
-    const stageSaved = commandResponse(page)
-    await card.locator('.task-card-stage-chip').click()
-    const stageResponse = await stageSaved
-    expect(stageResponse.ok(), await stageResponse.text()).toBe(true)
-    await expect.poll(() => dialogs.length).toBe(1)
+    const xDialogs = await advanceToAcceptance(page, titles.x)
     await expect.poll(async () => taskByTitle(await snapshot(request), titles.x).stageId).toBe('acceptance')
 
     const afterHandoff = await snapshot(request)
@@ -190,20 +214,21 @@ test.describe('card 关系区 unlock influence on real SQLite', () => {
     await expect(influence(page)).toHaveCount(0)
     await expect(relations(page)).not.toContainText('完成/验收后可解锁')
     await expect(relations(page).locator('.inspector-relations')).toBeVisible()
-    const hiddenPath = await capture(page, 'task-3-c-relations-no-line.png')
+    const hiddenPath = await capture(page, 'task-3-d-relations-no-line.png')
 
     await testInfo.attach('card-unlock-influence-evidence', {
       body: JSON.stringify({
         taskIds: ids,
         counts: {
           initial: reasonCount(initial, ids.x),
+          afterDownstreamHandoff: reasonCount(afterAHandoff, ids.x),
           afterDownstreamCompletion: reasonCount(afterCompletion, ids.x),
-          afterAcceptanceHandoff: reasonCount(afterHandoff, ids.x),
+          afterOwnerHandoff: reasonCount(afterHandoff, ids.x),
         },
         cardWidth: 620,
         seriousAxeViolations: serious.length,
-        dialogs,
-        screenshots: [shownPath, changedPath, hiddenPath],
+        dialogs: { downstreamStage: aDialogs, downstreamCompletion: completionDialogs, ownerStage: xDialogs },
+        screenshots: [shownPath, handedOffPath, changedPath, hiddenPath],
         pageErrors: errors,
       }, null, 2),
       contentType: 'application/json',

@@ -52,7 +52,7 @@ describe('Chinese availability reasons', () => {
         '前置任务 archived 已归档但未完成，请解决此冲突',
         '前置任务 discarded 已废弃但未完成，请解决此冲突',
         '前置任务 absent 缺失，请解决此冲突',
-        '前置任务 unfinished 尚未完成',
+        '前置任务 unfinished 尚未完成（当前：执行）',
       ],
       blockingDependencyIds: ['archived-edge', 'discarded-edge', 'missing-edge', 'unfinished-edge'],
     })

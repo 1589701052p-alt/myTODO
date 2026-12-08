@@ -16,6 +16,15 @@ function dependency(
   return { id, predecessorId, successorId, kind: 'finish-to-start', source, revision: 0 }
 }
 
+/**
+ * MIGRATED IMPACT PIN: the renamed label contains the old phrase as a substring,
+ * so an exact-membership negative assertion alone would pass vacuously if the
+ * legacy label came back. This guard keeps the rename honest.
+ */
+function expectNoLegacyUnlockLabel(reasons: string[] | undefined): void {
+  expect(reasons?.some((reason) => reason.startsWith('完成后可解锁 ')) ?? false).toBe(false)
+}
+
 describe('buildAgenda eligibility', () => {
   it('keeps actionable leaves in exclusive sections and ignores AI-suggested dependencies', () => {
     const parent = makeTask({
@@ -50,7 +59,7 @@ describe('buildAgenda eligibility', () => {
     expect(agenda.waiting.map((item) => item.task.id)).toEqual(['waiting'])
     expect(agenda.waiting[0]?.reasons).toContain('等待 Reviewer')
     expect(agenda.blocked.map((item) => item.task.id)).toEqual(['blocked'])
-    expect(agenda.blocked[0]?.reasons).toContain('前置任务 predecessor 尚未完成')
+    expect(agenda.blocked[0]?.reasons).toContain('前置任务 predecessor 尚未完成（当前：执行）')
     const visibleIds = [...agenda.ready, ...agenda.waiting, ...agenda.blocked].map((item) => item.task.id)
     expect(visibleIds).not.toContain('parent')
     expect(visibleIds).not.toContain('done')
@@ -73,9 +82,10 @@ describe('buildAgenda ordering and explanations', () => {
     expect(agenda.ready.map((item) => item.task.id)).toEqual(['a', 'b'])
     expect(agenda.blocked.map((item) => item.task.id)).toEqual(['c'])
     expect(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
-      .not.toContain('完成后可解锁 1 项工作')
+      .not.toContain('验收或完成后可解锁 1 项工作')
     expect(agenda.ready.find((item) => item.task.id === 'b')?.reasons)
-      .not.toContain('完成后可解锁 1 项工作')
+      .not.toContain('验收或完成后可解锁 1 项工作')
+    for (const item of agenda.ready) expectNoLegacyUnlockLabel(item.reasons)
   })
 
   it('does not treat archived predecessors as satisfied converging links', () => {
@@ -92,9 +102,10 @@ describe('buildAgenda ordering and explanations', () => {
     ]))
 
     expect(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
-      .toContain('完成后可解锁 1 项工作')
+      .toContain('验收或完成后可解锁 1 项工作')
     expect(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
-      .not.toContain('完成后可解锁 2 项工作')
+      .not.toContain('验收或完成后可解锁 2 项工作')
+    expectNoLegacyUnlockLabel(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
     expect(agenda.blocked.find((item) => item.task.id === 'c')?.reasons)
       .toContain('前置任务 b 已归档但未完成，请解决此冲突')
   })
@@ -113,9 +124,10 @@ describe('buildAgenda ordering and explanations', () => {
     ]))
 
     expect(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
-      .toContain('完成后可解锁 1 项工作')
+      .toContain('验收或完成后可解锁 1 项工作')
     expect(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
-      .not.toContain('完成后可解锁 2 项工作')
+      .not.toContain('验收或完成后可解锁 2 项工作')
+    expectNoLegacyUnlockLabel(agenda.ready.find((item) => item.task.id === 'a')?.reasons)
     expect(agenda.blocked.find((item) => item.task.id === 'c')?.reasons)
       .toContain('前置任务 b 已废弃但未完成，请解决此冲突')
     expect([...agenda.ready, ...agenda.waiting, ...agenda.blocked].map((item) => item.task.id))
@@ -188,10 +200,11 @@ describe('buildAgenda ordering and explanations', () => {
     expect(agenda.ready[0]?.task.id).toBe('first')
     expect(agenda.ready[0]?.reasons).toEqual([
       '硬截止：2026-11-20',
-      '完成后可解锁 2 项工作',
+      '验收或完成后可解锁 2 项工作',
     ])
+    expectNoLegacyUnlockLabel(agenda.ready[0]?.reasons)
     expect(agenda.blocked.find((item) => item.task.id === 'middle')?.reasons)
-      .toContain('完成后可解锁 1 项工作')
+      .toContain('验收或完成后可解锁 1 项工作')
   })
 
   it('does not count work beyond an already completed dependency link', () => {
@@ -205,7 +218,8 @@ describe('buildAgenda ordering and explanations', () => {
 
     expect(agenda.ready.map((item) => item.task.id)).toEqual(['already-ready', 'first'])
     expect(agenda.ready.find((item) => item.task.id === 'first')?.reasons)
-      .not.toContain('完成后可解锁 1 项工作')
+      .not.toContain('验收或完成后可解锁 1 项工作')
+    expectNoLegacyUnlockLabel(agenda.ready.find((item) => item.task.id === 'first')?.reasons)
   })
 
   it('handles duplicate and cyclic edges without double-counting or depending on input order', () => {
@@ -225,8 +239,9 @@ describe('buildAgenda ordering and explanations', () => {
     expect(agenda.ready).toEqual([])
     expect(agenda.blocked.map((item) => item.task.id)).toEqual(['a', 'b'])
     for (const item of agenda.blocked) {
-      expect(item.reasons).toContain('完成后可解锁 1 项工作')
-      expect(item.reasons).not.toContain('完成后可解锁 2 项工作')
+      expect(item.reasons).toContain('验收或完成后可解锁 1 项工作')
+      expect(item.reasons).not.toContain('验收或完成后可解锁 2 项工作')
+      expectNoLegacyUnlockLabel(item.reasons)
     }
   })
 })

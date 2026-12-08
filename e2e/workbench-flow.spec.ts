@@ -303,6 +303,9 @@ test.describe('real SQLite browser acceptance', () => {
     const mr1Row = page.locator(`.concise-row[data-task-id="${mr1.id}"]`)
     const mr2Row = page.locator(`.concise-row[data-task-id="${mr2.id}"]`)
     const mr3Row = page.locator(`.concise-row[data-task-id="${mr3.id}"]`)
+    // MIGRATED CHECK: mr2 is still at a real work stage (not 待验收), so the
+    // confirmed dependency legitimately keeps mr3 blocked here; the handoff
+    // assertion below pins the new semantics at the actual acceptance stage.
     await expect(mr1Row).toContainText('状态：可推进')
     await expect(mr2Row).toContainText('状态：等待中')
     await expect(mr3Row).toContainText('状态：阻塞')
@@ -435,6 +438,19 @@ test.describe('real SQLite browser acceptance', () => {
     await page.getByLabel('完成条件 1', { exact: true }).fill('第二轮权限意见已确认')
     await submitActiveForm(page, '保存修改')
     await reportStage(page, mr2.id, 'acceptance', '权限检视收尾，等待记录保留并由所有者验收')
+    // MIGRATED (equal-or-stronger): 待验收 now hands off to mr3 BEFORE the owner
+    // completes mr2. Pin the handoff here; completion below must keep it ready.
+    const acceptanceHandoff = await snapshot(request)
+    expect(taskByTitle(acceptanceHandoff, mr2Title)).toMatchObject({
+      stageId: 'acceptance', lifecycle: 'active',
+    })
+    expect(getAvailability(acceptanceHandoff, mr3.id)).toMatchObject({
+      status: 'ready', blockingDependencyIds: [],
+    })
+    await page.goto(`/?selected=${mr3.id}&inspector=1`)
+    await openCardMenu(page)
+    await expect(page.locator('.inspector-status-line')).toContainText('可推进')
+    await expect(page.locator('.dependency-graph-blockers')).toHaveCount(0)
     await page.goto(`/?selected=${mr2.id}&inspector=1`)
     await toggleRealCheckbox(page, '条件 1 已满足')
     await openCardAction(page, '完成任务')
@@ -545,6 +561,11 @@ test.describe('real SQLite browser acceptance', () => {
         confirmedDependency: { id: confirmedDependency!.id, predecessorTitle: mr2Title, successorTitle: mr3Title },
         suggestedDependency: { id: suggestedDependency!.id, predecessorTitle: mr1Title, successorTitle: mr3Title },
         initiallyBlocked,
+        acceptanceHandoff: {
+          mr2Stage: taskByTitle(acceptanceHandoff, mr2Title).stageId,
+          mr2Lifecycle: taskByTitle(acceptanceHandoff, mr2Title).lifecycle,
+          mr3Availability: getAvailability(acceptanceHandoff, mr3.id),
+        },
         confirmedUnblock: {
           mr1Lifecycle: taskByTitle(unblockedSnapshot, mr1Title).lifecycle,
           mr2Lifecycle: taskByTitle(unblockedSnapshot, mr2Title).lifecycle,

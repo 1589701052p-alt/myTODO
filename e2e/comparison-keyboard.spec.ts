@@ -285,7 +285,12 @@ test('completes the keyboard-only comparison, routed save, view, reload, and bro
   await expect(comparison).toContainText('MR !103：受保护接口联调')
   await expect(comparison.locator('[data-comparison-row="availability"]')).toContainText('可推进')
   await expect(comparison.locator('[data-comparison-row="availability"]')).toContainText('等待中')
+  // MIGRATED CHECK: layout-task-4 is at development/review (not 待验收), so the
+  // confirmed blocker still legitimately yields 阻塞; Comparison's blocking row
+  // is a TITLE list by design and never carries the stage parenthetical.
   await expect(comparison.locator('[data-comparison-row="availability"] td').nth(2)).toHaveText('阻塞差异')
+  await expect(comparison.locator('[data-comparison-row="blocking"]')).toContainText('接口 04：实现批量查询')
+  await expect(comparison.locator('[data-comparison-row="blocking"]')).not.toContainText('（当前：')
   const desktopMeasurements = await attach(page, testInfo, 'desktop-comparison-measurements')
   await page.screenshot({ path: testInfo.outputPath('comparison-desktop-1440x900.png') })
   expect(desktopMeasurements.rootWidth).toBeLessThanOrEqual(1440)

@@ -157,7 +157,7 @@ describe('task availability', () => {
 
     expect(getAvailability(snapshot([predecessor, successor], [confirmed]), successor.id)).toEqual({
       status: 'blocked',
-      reasons: ['前置任务 predecessor 尚未完成'],
+      reasons: ['前置任务 predecessor 尚未完成（当前：执行）'],
       blockingDependencyIds: ['confirmed'],
     })
     expect(getAvailability(snapshot([predecessor, successor], [suggested]), successor.id)).toEqual({

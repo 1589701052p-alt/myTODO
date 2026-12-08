@@ -40,10 +40,12 @@ describe('general task relations', () => {
     expect(getAvailability(harness.store.read(), 'c').status).toBe('ready')
   })
 
-  it('inherits a parent successor dependency into its unfinished descendants', () => {
+  it('inherits a parent successor dependency into its unfinished descendants until the acceptance handoff', () => {
     const parent = makeTask({ id: 'parent', title: '准备旅行', stageId: 'acceptance' })
     const child = makeTask({ id: 'child', parentId: 'parent', title: '购买车票', stageId: 'acceptance' })
-    const predecessor = makeTask({ id: 'predecessor', title: '确认假期', stageId: 'acceptance' })
+    // MIGRATED: acceptance now unblocks by design, so this inheritance pin keeps
+    // its original blocked setup with a genuine work-stage predecessor.
+    const predecessor = makeTask({ id: 'predecessor', title: '确认假期', stageId: 'work' })
     const harness = createCommandHarness([parent, child, predecessor])
     harness.execute([{
       type: 'dependency.add', predecessorId: 'predecessor', successorId: 'parent', source: 'human-report',
@@ -51,6 +53,15 @@ describe('general task relations', () => {
 
     expect(getAvailability(harness.store.read(), 'child')).toMatchObject({
       status: 'blocked', blockingDependencyIds: ['dependency-1'],
+    })
+
+    harness.execute([{
+      type: 'task.stage.change', taskId: 'predecessor', stageId: 'acceptance',
+      source: 'human-report', summary: '推进至待验收',
+    }])
+    expect(harness.store.read().tasks.find((task) => task.id === 'predecessor')?.stageId).toBe('acceptance')
+    expect(getAvailability(harness.store.read(), 'child')).toEqual({
+      status: 'ready', reasons: [], blockingDependencyIds: [],
     })
 
     harness.execute([{ type: 'task.complete', taskId: 'predecessor' }])
@@ -73,7 +84,7 @@ describe('general task relations', () => {
     expect(harness.store.read().tasks.find((task) => task.id === 'parent')?.lifecycle).toBe('done')
   })
 
-  it('unlocks a parent successor only after explicit parent completion', () => {
+  it('unlocks a parent successor at the acceptance gate while the parent still needs explicit owner completion', () => {
     const parent = makeTask({ id: 'parent', title: '准备旅行', stageId: 'acceptance' })
     const child = makeTask({ id: 'child', parentId: 'parent', title: '购买车票', stageId: 'acceptance' })
     const successor = makeTask({ id: 'successor', title: '出发', stageId: 'acceptance' })
@@ -83,9 +94,17 @@ describe('general task relations', () => {
     }])
     harness.execute([{ type: 'task.complete', taskId: 'child' }])
 
-    expect(getAvailability(harness.store.read(), 'successor').status).toBe('blocked')
+    const afterChild = harness.store.read()
+    expect(afterChild.tasks.find((task) => task.id === 'parent')?.lifecycle).toBe('active')
+    // MIGRATED: the approved handoff semantics unlock the successor at 待验收;
+    // owner completion is still an explicit command and keeps the successor ready.
+    expect(getAvailability(afterChild, 'successor')).toEqual({
+      status: 'ready', reasons: [], blockingDependencyIds: [],
+    })
     harness.execute([{ type: 'task.complete', taskId: 'parent' }])
-    expect(getAvailability(harness.store.read(), 'successor').status).toBe('ready')
+    const afterParent = harness.store.read()
+    expect(afterParent.tasks.find((task) => task.id === 'parent')?.lifecycle).toBe('done')
+    expect(getAvailability(afterParent, 'successor').status).toBe('ready')
   })
 
   it('does not treat an empty legacy outcome as a task-map defect', () => {

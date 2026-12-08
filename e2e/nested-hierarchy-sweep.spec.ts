@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { expect, test, type APIRequestContext, type Page, type Response, type TestInfo } from '@playwright/test'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
+import { getAvailability } from '../src/shared/availability'
 import { buildDependencyGraph } from '../src/web/view-models/dependency-graph'
 import { e2eDatabasePath, openCardAction, openCardSection, revealWorkspaceList } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
@@ -1126,6 +1127,78 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
         worldDx, worldDy, draggedOffsets: dragged.stored,
         pushedBoxY: dragged.groups[goal.id].y - box.y,
         reloadedOffsets: reloaded.stored, pageErrors: errors,
+      }, null, 2),
+      contentType: 'application/json',
+    })
+    expect(errors).toEqual([])
+  })
+
+  // Standing sweep extension for the approved acceptance handoff: a guided
+  // sequence sibling becomes ready at 待验收 and stays ready after owner completion.
+  test('[acceptance-unblock] sequenced sibling unlocks at 待验收 and stays ready after owner completion', async ({ page, request }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+
+    const goalTitle = '验收交接扫描目标'
+    const firstTitle = '扫描准备一'
+    const secondTitle = '扫描准备二'
+    await createGoalWithChildren(page, goalTitle, [firstTitle, secondTitle])
+    const created = await snapshot(request)
+    const first = taskByTitle(created, firstTitle)
+    const second = taskByTitle(created, secondTitle)
+    const sequence = created.dependencies.find((dependency) =>
+      dependency.predecessorId === first.id && dependency.successorId === second.id)
+    expect(sequence?.role).toBe('sequence')
+    expect(getAvailability(created, second.id)).toMatchObject({
+      status: 'blocked', blockingDependencyIds: [sequence!.id],
+    })
+    expect(getAvailability(created, second.id).reasons[0]).toContain('（当前：执行）')
+
+    await page.goto(`/?selected=${first.id}&inspector=1`)
+    const card = page.getByRole('complementary', { name: `任务检查器：${firstTitle}` })
+    await expect(card).toBeVisible()
+    const dialogs: string[] = []
+    page.once('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept() })
+    const stageSaved = commandResponse(page)
+    await card.locator('.task-card-stage-chip').click()
+    await stageSaved
+    await expect.poll(() => dialogs.length).toBe(1)
+    expect(dialogs[0]).toContain('待验收')
+    const handoff = await snapshot(request)
+    expect(taskByTitle(handoff, firstTitle)).toMatchObject({ stageId: 'acceptance', lifecycle: 'active' })
+    const handoffAvailability = getAvailability(handoff, second.id)
+    expect(handoffAvailability).toEqual({ status: 'ready', reasons: [], blockingDependencyIds: [] })
+
+    await page.goto('/')
+    const secondRow = page.locator(`.concise-row[data-task-id="${second.id}"]`)
+    await expect(secondRow).toContainText('状态：可推进')
+    await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveAttribute('aria-label', /可推进/)
+    await page.goto(`/?selected=${second.id}`)
+    await expect(page.locator('.dependency-graph-blockers')).toHaveCount(0)
+    await capture(page, testInfo, 'sweep-acceptance-handoff-1440x900.png')
+
+    await page.goto(`/?selected=${first.id}&inspector=1`)
+    await openCardAction(page, '完成任务')
+    const confirm = page.getByRole('button', { name: '确认完成任务', exact: true })
+    await expect(confirm).toBeVisible()
+    const completionSaved = commandResponse(page)
+    await confirm.click()
+    await completionSaved
+    await expect.poll(async () => taskByTitle(await snapshot(request), firstTitle).lifecycle).toBe('done')
+    await page.goto('/')
+    await expect(secondRow).toContainText('状态：可推进')
+    await testInfo.attach('acceptance-handoff-sweep', {
+      body: JSON.stringify({
+        ids: { goal: taskByTitle(created, goalTitle).id, first: first.id, second: second.id },
+        sequenceEdgeId: sequence?.id,
+        initialAvailability: getAvailability(created, second.id),
+        handoffStage: taskByTitle(handoff, firstTitle).stageId,
+        handoffAvailability,
+        afterCompletion: getAvailability(await snapshot(request), second.id),
+        pageErrors: errors,
       }, null, 2),
       contentType: 'application/json',
     })

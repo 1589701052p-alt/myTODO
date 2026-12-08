@@ -85,6 +85,23 @@ describe('snapshot-level performance selectors', () => {
     expect(selectors.availabilityById.get('leaf')?.status).toBe('blocked')
     expect(selectors.availabilityById.get('leaf')?.blockingDependencyIds).toEqual(['block-parent', 'block-root'])
     expect(selectors.agenda).toEqual(buildAgenda(input))
+
+    // MIGRATED (1a, equal-or-stronger): with only the grandparent edge left,
+    // the agenda maps must mirror the SAME ancestor walk as getAvailability and
+    // count all three container levels, not just the direct successor. BASE
+    // counted 1 here; the parity assertion above alone cannot detect that gap.
+    const rootOnly: WorkspaceSnapshot = {
+      ...input,
+      dependencies: dependencies.filter((edge) => edge.id === 'block-root'),
+    }
+    for (const taskId of ['root', 'parent', 'leaf']) {
+      expect(getAvailability(rootOnly, taskId).status).toBe('blocked')
+    }
+    const rootOnlyAgenda = buildAgenda(rootOnly)
+    const origin = [...rootOnlyAgenda.ready, ...rootOnlyAgenda.waiting, ...rootOnlyAgenda.blocked]
+      .find((item) => item.task.id === 'before-root')!
+    expect(origin.reasons).toContain('验收或完成后可解锁 3 项工作')
+    expect(getSnapshotPerformanceSelectors(rootOnly).agenda).toEqual(rootOnlyAgenda)
   })
 
   it('matches all direct semantics for adversarial hierarchy, dependency, timestamp and cache-boundary fixtures', () => {

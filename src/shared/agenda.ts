@@ -1,4 +1,9 @@
-import { getAvailability, predecessorUnblocks, type AvailabilityInfo } from './availability'
+import {
+  getAvailability,
+  getDependencyTargetIds,
+  predecessorUnblocks,
+  type AvailabilityInfo,
+} from './availability'
 import { isClosedLifecycle, type Priority, type Task, type WorkspaceSnapshot } from './model'
 
 export interface AgendaItem {
@@ -76,18 +81,41 @@ export function buildAgenda(
     availabilityById = computed
   }
 
-  const successorIdsByPredecessor = new Map<string, Set<string>>()
-  const predecessorIdsBySuccessor = new Map<string, Set<string>>()
+  // Group confirmed finish-to-start edges by their direct successor. The two
+  // maps below are then built from ONE walk: getDependencyTargetIds is the same
+  // ancestor-chain source getAvailability uses, so an edge on a parent/goal
+  // blocks (and can later unlock) the whole container chain. Deriving
+  // successorIdsByPredecessor as the exact inverse keeps the two maps from
+  // drifting apart.
+  const predecessorIdsByTarget = new Map<string, Set<string>>()
   for (const dependency of snapshot.dependencies) {
     if (dependency.kind !== 'finish-to-start' || dependency.source !== 'human-report') continue
-    const successors = successorIdsByPredecessor.get(dependency.predecessorId) ?? new Set<string>()
-    successors.add(dependency.successorId)
-    successorIdsByPredecessor.set(dependency.predecessorId, successors)
-    const predecessors = predecessorIdsBySuccessor.get(dependency.successorId) ?? new Set<string>()
+    const predecessors = predecessorIdsByTarget.get(dependency.successorId) ?? new Set<string>()
     predecessors.add(dependency.predecessorId)
-    predecessorIdsBySuccessor.set(dependency.successorId, predecessors)
+    predecessorIdsByTarget.set(dependency.successorId, predecessors)
   }
 
+  const successorIdsByPredecessor = new Map<string, Set<string>>()
+  const predecessorIdsBySuccessor = new Map<string, Set<string>>()
+  for (const task of tasksById.values()) {
+    const predecessors = new Set<string>()
+    for (const targetId of getDependencyTargetIds(snapshot, task)) {
+      for (const predecessorId of predecessorIdsByTarget.get(targetId) ?? []) {
+        predecessors.add(predecessorId)
+      }
+    }
+    predecessorIdsBySuccessor.set(task.id, predecessors)
+    for (const predecessorId of predecessors) {
+      const successors = successorIdsByPredecessor.get(predecessorId) ?? new Set<string>()
+      successors.add(task.id)
+      successorIdsByPredecessor.set(predecessorId, successors)
+    }
+  }
+
+  // unlockCount is a TRANSITIVE-INFLUENCE PROJECTION, not a prediction that all
+  // these tasks become ready at once: it assumes each counted intermediate is
+  // subsequently completed/accepted, so work behind it can eventually move.
+  // The counted⇒currently-blocked guard below is that projection's boundary.
   const unlockCounts = new Map<string, number>()
   for (const originId of tasksById.keys()) {
     const visited = new Set<string>([originId])
@@ -104,8 +132,8 @@ export function buildAgenda(
       // INVARIANT: every counted successor is CURRENTLY blocked. Acceptance
       // handoff can already have made a successor ready/waiting; such a node is
       // not counted, not marked visited, and its downstream chain is not traversed.
-      // Ready intermediates were never traversed under the old done-only rule
-      // either, so every pre-change count is preserved exactly.
+      // Inherited predecessors are part of willBeUnblocked too, so a descendant
+      // still held by another live predecessor is never falsely counted.
       if (availabilityById.get(successorId)?.status !== 'blocked') continue
       const predecessors = predecessorIdsBySuccessor.get(successorId) ?? new Set<string>()
       const willBeUnblocked = Array.from(predecessors).every((predecessorId) => {

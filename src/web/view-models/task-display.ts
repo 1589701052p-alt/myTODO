@@ -23,7 +23,7 @@ export function formatTaskReference(snapshot: WorkspaceSnapshot, taskId: string)
 }
 
 export function formatTaskStage(task: Pick<Task, 'templateId' | 'stageId'>): string {
-  return getWorkflow(task.templateId).stages.find((stage) => stage.id === task.stageId)?.label
+  return getWorkflow(task.templateId)?.stages.find((stage) => stage.id === task.stageId)?.label
     ?? '未知阶段'
 }
 

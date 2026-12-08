@@ -20,6 +20,27 @@ function currentStage(predecessor: Task) {
 }
 
 /**
+ * The one source of truth for inherited blocking: a task's dependency targets
+ * are itself PLUS its whole ancestor chain. A confirmed finish-to-start edge on
+ * a parent/grandparent therefore blocks every descendant too. Both
+ * getAvailability and buildAgenda consume this exact walk; never duplicate it.
+ * The visited check keeps a malformed parent cycle finite.
+ */
+export function getDependencyTargetIds(
+  snapshot: WorkspaceSnapshot,
+  task: Task,
+): ReadonlySet<string> {
+  const dependencyTargets = new Set<string>()
+  let current: Task | undefined = task
+  while (current?.parentId && !dependencyTargets.has(current.id)) {
+    dependencyTargets.add(current.id)
+    current = snapshot.tasks.find((candidate) => candidate.id === current?.parentId)
+  }
+  if (current && !dependencyTargets.has(current.id)) dependencyTargets.add(current.id)
+  return dependencyTargets
+}
+
+/**
  * One source of truth for the predecessor handoff: done tasks and tasks at the
  * owner-completion (acceptance) gate no longer block downstream work. Criteria
  * satisfaction belongs to task.complete only; missing, archived and discarded
@@ -45,13 +66,7 @@ export function getAvailability(snapshot: WorkspaceSnapshot, taskId: string): Av
     }
   }
 
-  const dependencyTargets = new Set<string>()
-  let current: Task | undefined = task
-  while (current?.parentId && !dependencyTargets.has(current.id)) {
-    dependencyTargets.add(current.id)
-    current = snapshot.tasks.find((candidate) => candidate.id === current?.parentId)
-  }
-  if (current && !dependencyTargets.has(current.id)) dependencyTargets.add(current.id)
+  const dependencyTargets = getDependencyTargetIds(snapshot, task)
 
   const blockingDependencies = snapshot.dependencies
     .filter((dependency) => dependencyTargets.has(dependency.successorId)

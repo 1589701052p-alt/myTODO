@@ -775,31 +775,53 @@ test('guards a dirty Inspector across real Back cancellation and a later accepte
   const editorUrl = page.url()
   const originalHistoryLength = await page.evaluate(() => window.history.length)
   await page.getByLabel('任务标题').fill('MR !101：批量查询接口：Back 完整草稿')
-
-  await page.goBack()
-  await expect.poll(async () => (await historyDirtyState(page)).confirmCalls).toBe(1)
-  const canceled = await historyDirtyState(page)
-  console.log('dirty-back-canceled:', JSON.stringify(canceled))
-  await testInfo.attach('dirty-back-canceled', { body: JSON.stringify(canceled, null, 2), contentType: 'application/json' })
-  expect(canceled.confirmCalls).toBe(1)
-  expect(canceled).toMatchObject({
+  const canceledState = {
     url: editorUrl,
     historyLength: originalHistoryLength,
+    confirmCalls: 1,
     draft: 'MR !101：批量查询接口：Back 完整草稿',
     editorMounted: true,
     selected: comparedMrIds[0],
     action: 'details',
-  })
+  }
+
+  await page.goBack()
+  // The selection guard's confirm resolves before WorkspaceContext's popstate
+  // compensation (window.history.go) returns to the source URL. Waiting on the
+  // confirm count alone can start the accepted Back while the browser is still
+  // at the destination, queueing the two navigations out of order.
+  await expect.poll(() => historyDirtyState(page)).toMatchObject(canceledState)
+  const canceled = await historyDirtyState(page)
+  console.log('dirty-back-canceled:', JSON.stringify(canceled))
+  await testInfo.attach('dirty-back-canceled', { body: JSON.stringify(canceled, null, 2), contentType: 'application/json' })
+  expect(canceled.confirmCalls).toBe(1)
+  expect(canceled).toMatchObject(canceledState)
 
   await setHistoryConfirmDecision(page, true)
   await page.goBack()
   await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
+  await expect.poll(() => historyDirtyState(page)).toMatchObject({
+    url: originalUrl,
+    historyLength: originalHistoryLength,
+    confirmCalls: 2,
+    editorMounted: false,
+    selected: null,
+    action: null,
+  })
   expect(page.url()).toBe(originalUrl)
   expect(await page.evaluate(() => window.history.length)).toBe(originalHistoryLength)
   expect((await historyDirtyState(page)).confirmCalls).toBe(2)
 
   await page.goForward()
   await expect(page.getByLabel('任务标题')).toBeVisible()
+  await expect.poll(() => historyDirtyState(page)).toMatchObject({
+    url: editorUrl,
+    historyLength: originalHistoryLength,
+    confirmCalls: 2,
+    editorMounted: true,
+    selected: comparedMrIds[0],
+    action: 'details',
+  })
   expect(page.url()).toBe(editorUrl)
   expect((await historyDirtyState(page)).confirmCalls).toBe(2)
   expect(await page.evaluate(() => window.history.length)).toBe(originalHistoryLength)

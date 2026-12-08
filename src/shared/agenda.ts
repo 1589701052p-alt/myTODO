@@ -1,9 +1,9 @@
 import {
   getAvailability,
-  getDependencyTargetIds,
   predecessorUnblocks,
   type AvailabilityInfo,
 } from './availability'
+import { getDependencyTargetIds } from './dependency-targets'
 import { isClosedLifecycle, type Priority, type Task, type WorkspaceSnapshot } from './model'
 
 export interface AgendaItem {
@@ -20,6 +20,9 @@ export interface Agenda {
    * reason. Sections skip parent goals and AgendaItem deliberately strips the
    * number, so this is the single exposure for consumers that need any task's
    * transitive-influence projection (including container parents).
+   * INVARIANT: this is the LIVE internal map, read-only by contract — consumers
+   * must NOT mutate it (a defensive runtime copy would break the same-instance
+   * exposure described above).
    */
   unlockCountById: ReadonlyMap<string, number>
 }
@@ -104,18 +107,26 @@ export function buildAgenda(
 
   const successorIdsByPredecessor = new Map<string, Set<string>>()
   const predecessorIdsBySuccessor = new Map<string, Set<string>>()
-  for (const task of tasksById.values()) {
-    const predecessors = new Set<string>()
-    for (const targetId of getDependencyTargetIds(snapshot, task)) {
-      for (const predecessorId of predecessorIdsByTarget.get(targetId) ?? []) {
-        predecessors.add(predecessorId)
+  // With no confirmed finish-to-start edges there is nothing to inherit, so
+  // skip the SECOND ancestor walk entirely (the no-map path already walked the
+  // chain inside getAvailability). Both maps stay empty, which is exactly what
+  // the simulation's `?? new Set()` fallbacks expect.
+  if (predecessorIdsByTarget.size > 0) {
+    for (const task of tasksById.values()) {
+      const predecessors = new Set<string>()
+      // The index agenda already built turns each ancestor hop into O(1);
+      // getAvailability keeps the find walk for its byte-identical legal path.
+      for (const targetId of getDependencyTargetIds(snapshot, task, tasksById)) {
+        for (const predecessorId of predecessorIdsByTarget.get(targetId) ?? []) {
+          predecessors.add(predecessorId)
+        }
       }
-    }
-    predecessorIdsBySuccessor.set(task.id, predecessors)
-    for (const predecessorId of predecessors) {
-      const successors = successorIdsByPredecessor.get(predecessorId) ?? new Set<string>()
-      successors.add(task.id)
-      successorIdsByPredecessor.set(predecessorId, successors)
+      predecessorIdsBySuccessor.set(task.id, predecessors)
+      for (const predecessorId of predecessors) {
+        const successors = successorIdsByPredecessor.get(predecessorId) ?? new Set<string>()
+        successors.add(task.id)
+        successorIdsByPredecessor.set(predecessorId, successors)
+      }
     }
   }
 
@@ -161,7 +172,7 @@ export function buildAgenda(
     if (task.parentId !== null && tasksById.has(task.parentId)) parentIds.add(task.parentId)
   }
 
-  const sections: Record<'ready' | 'waiting' | 'blocked', RankedAgendaItem[]> = { ready: [], waiting: [], blocked: [] }
+  const sections: Record<Exclude<keyof Agenda, 'unlockCountById'>, RankedAgendaItem[]> = { ready: [], waiting: [], blocked: [] }
   for (const task of tasksById.values()) {
     if (parentIds.has(task.id)) continue
     const availability = availabilityById.get(task.id)!

@@ -1,5 +1,10 @@
+import { getDependencyTargetIds } from './dependency-targets'
 import { isClosedLifecycle, type ClosedLifecycle, type Task, type WorkspaceSnapshot } from './model'
 import { getWorkflow } from './workflows'
+
+// Re-exported so every existing import of this helper from availability.ts
+// stays valid; the single implementation lives in dependency-targets.ts.
+export { getDependencyTargetIds }
 
 export type Availability = 'ready' | 'waiting' | 'blocked' | 'inactive'
 
@@ -17,27 +22,6 @@ const closedLifecycleReason: Record<ClosedLifecycle, string> = {
 
 function currentStage(predecessor: Task) {
   return getWorkflow(predecessor.templateId)?.stages.find((stage) => stage.id === predecessor.stageId)
-}
-
-/**
- * The one source of truth for inherited blocking: a task's dependency targets
- * are itself PLUS its whole ancestor chain. A confirmed finish-to-start edge on
- * a parent/grandparent therefore blocks every descendant too. Both
- * getAvailability and buildAgenda consume this exact walk; never duplicate it.
- * The visited check keeps a malformed parent cycle finite.
- */
-export function getDependencyTargetIds(
-  snapshot: WorkspaceSnapshot,
-  task: Task,
-): ReadonlySet<string> {
-  const dependencyTargets = new Set<string>()
-  let current: Task | undefined = task
-  while (current?.parentId && !dependencyTargets.has(current.id)) {
-    dependencyTargets.add(current.id)
-    current = snapshot.tasks.find((candidate) => candidate.id === current?.parentId)
-  }
-  if (current && !dependencyTargets.has(current.id)) dependencyTargets.add(current.id)
-  return dependencyTargets
 }
 
 /**

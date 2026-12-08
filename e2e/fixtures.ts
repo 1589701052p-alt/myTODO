@@ -13,7 +13,10 @@ export async function revealWorkspaceList(page: Page): Promise<void> {
 
 export async function openCardMenu(page: Page): Promise<void> {
   const more = page.locator('.task-card-more')
-  if (await more.count() === 0) return
+  // A cold deep-link goto can race the inspector mount. Waiting here is the
+  // contract: every caller expects an open card, so a missing ⋯ is a real
+  // failure, never a silent no-op.
+  await expect(more).toHaveCount(1)
   if (await more.getAttribute('aria-expanded') !== 'true') await more.click()
   await expect(more).toHaveAttribute('aria-expanded', 'true')
 }

@@ -7,7 +7,26 @@ import { getAvailability } from '../src/shared/availability'
 import type { Operation } from '../src/shared/commands'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { CardSections } from '../src/web/components/inspector/CardSections'
+import { getSnapshotPerformanceSelectors } from '../src/web/view-models/performance-selectors'
 import { makeTask } from './factories'
+
+const harness = vi.hoisted(() => ({
+  unlockOverride: null as ReadonlyMap<string, number> | null,
+}))
+
+// Delegate to the real cached selectors by default; one pin overrides ONLY the
+// unlockCountById map so a CLOSED origin can be given a NONZERO projection.
+vi.mock('../src/web/view-models/performance-selectors', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/web/view-models/performance-selectors')>()
+  return {
+    ...actual,
+    getSnapshotPerformanceSelectors: (input: WorkspaceSnapshot) => {
+      const real = actual.getSnapshotPerformanceSelectors(input)
+      if (!harness.unlockOverride) return real
+      return { ...real, agenda: { ...real.agenda, unlockCountById: harness.unlockOverride } }
+    },
+  }
+})
 
 /**
  * Task 3 RED pins: the card's 关系 body shows ONE restrained line driven by the
@@ -74,6 +93,7 @@ function influenceLine(): HTMLElement | null {
 
 afterEach(() => {
   cleanup()
+  harness.unlockOverride = null
   vi.restoreAllMocks()
 })
 
@@ -135,6 +155,26 @@ describe('card 关系区 unlock influence line', () => {
     // simulation itself is 0; the card must still never show a stale line.
     expect(getAvailability(closed, 'g').status).toBe('ready')
     expect(simulationCount(buildAgenda(closed), 'x')).toBe(0)
+    renderCard(task, closed)
+    openRelations()
+    expect(influenceLine()).toBeNull()
+    expect(relations().textContent).not.toContain('完成/验收后可解锁')
+  })
+
+  it('never renders a stale line for a CLOSED task even when the projection is nonzero', () => {
+    const { snapshot } = chainFixture()
+    const closed: WorkspaceSnapshot = {
+      ...snapshot,
+      tasks: snapshot.tasks.map((task) => task.id === 'x' ? { ...task, lifecycle: 'done' as const } : task),
+    }
+    const task = closed.tasks.find((candidate) => candidate.id === 'x')!
+    // Force a NONZERO projection for the closed origin. Without the
+    // isClosedLifecycle guard CardSections would render 「完成/验收后可解锁 7 项下游」,
+    // so this pin (unlike the real-simulation pin above) actually BITES.
+    harness.unlockOverride = new Map<string, number>([['x', 7]])
+    expect(getSnapshotPerformanceSelectors(closed).agenda.unlockCountById.get('x')).toBe(7)
+    expect(simulationCount(buildAgenda(closed), 'x')).toBe(0)
+
     renderCard(task, closed)
     openRelations()
     expect(influenceLine()).toBeNull()

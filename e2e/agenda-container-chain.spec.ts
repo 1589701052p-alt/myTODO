@@ -25,8 +25,12 @@ function taskByTitle(current: WorkspaceSnapshot, title: string): Task {
 }
 
 function commandResponse(page: Page): Promise<Response> {
+  // Only a SUCCESSFUL command POST settles this waiter: a failing save must
+  // never look like the operation completed.
   return page.waitForResponse((response) =>
-    response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+    response.url().endsWith('/api/commands')
+    && response.request().method() === 'POST'
+    && response.ok())
 }
 
 /** One goal G with exactly one child C and no intra-goal sequence edge. */

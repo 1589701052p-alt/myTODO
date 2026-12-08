@@ -804,6 +804,7 @@ test('guards a dirty Inspector across real Back cancellation and a later accepte
     url: originalUrl,
     historyLength: originalHistoryLength,
     confirmCalls: 2,
+    draft: null,
     editorMounted: false,
     selected: null,
     action: null,
@@ -818,6 +819,9 @@ test('guards a dirty Inspector across real Back cancellation and a later accepte
     url: editorUrl,
     historyLength: originalHistoryLength,
     confirmCalls: 2,
+    // Forward re-mounts SectionEditor from the TASK, not from the discarded
+    // Back draft (SectionEditor.tsx:34); commands stay at 0.
+    draft: 'MR !101：批量查询接口',
     editorMounted: true,
     selected: comparedMrIds[0],
     action: 'details',

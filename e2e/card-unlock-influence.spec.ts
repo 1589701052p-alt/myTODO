@@ -47,8 +47,12 @@ async function apiCommand(request: APIRequestContext, operations: Operation[], r
 }
 
 function commandResponse(page: Page): Promise<Response> {
+  // Only a SUCCESSFUL command POST settles this waiter (call sites still
+  // assert ok() with the response body for diagnostics).
   return page.waitForResponse((response) =>
-    response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+    response.url().endsWith('/api/commands')
+    && response.request().method() === 'POST'
+    && response.ok())
 }
 
 /** X -> A -> B -> C and X -> D (parent of DC); D/DC are inherited successors. */

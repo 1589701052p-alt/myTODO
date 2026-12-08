@@ -1,4 +1,5 @@
 import { isClosedLifecycle, type ClosedLifecycle, type Task, type WorkspaceSnapshot } from './model'
+import { getWorkflow } from './workflows'
 
 export type Availability = 'ready' | 'waiting' | 'blocked' | 'inactive'
 
@@ -12,6 +13,23 @@ const closedLifecycleReason: Record<ClosedLifecycle, string> = {
   done: '任务已完成',
   archived: '任务已归档',
   discarded: '任务已废弃',
+}
+
+function currentStage(predecessor: Task) {
+  return getWorkflow(predecessor.templateId)?.stages.find((stage) => stage.id === predecessor.stageId)
+}
+
+/**
+ * One source of truth for the predecessor handoff: done tasks and tasks at the
+ * owner-completion (acceptance) gate no longer block downstream work. Criteria
+ * satisfaction belongs to task.complete only; missing, archived and discarded
+ * predecessors stay explicit conflicts.
+ */
+export function predecessorUnblocks(predecessor: Task | undefined): boolean {
+  if (!predecessor) return false
+  if (predecessor.lifecycle === 'done') return true
+  if (isClosedLifecycle(predecessor.lifecycle)) return false
+  return currentStage(predecessor)?.requiresOwnerCompletion === true
 }
 
 export function getAvailability(snapshot: WorkspaceSnapshot, taskId: string): AvailabilityInfo {
@@ -43,7 +61,7 @@ export function getAvailability(snapshot: WorkspaceSnapshot, taskId: string): Av
       dependency,
       predecessor: snapshot.tasks.find((candidate) => candidate.id === dependency.predecessorId),
     }))
-    .filter(({ predecessor }) => predecessor?.lifecycle !== 'done')
+    .filter(({ predecessor }) => !predecessorUnblocks(predecessor))
     .sort((left, right) => compareIds(left.dependency.id, right.dependency.id))
 
   const reasons = blockingDependencies.map(({ dependency, predecessor }) => {
@@ -54,7 +72,10 @@ export function getAvailability(snapshot: WorkspaceSnapshot, taskId: string): Av
     if (predecessor.lifecycle === 'discarded') {
       return `前置任务 ${predecessor.id} 已废弃但未完成，请解决此冲突`
     }
-    return `前置任务 ${predecessor.id} 尚未完成`
+    const stageLabel = currentStage(predecessor)?.label
+    return stageLabel
+      ? `前置任务 ${predecessor.id} 尚未完成（当前：${stageLabel}）`
+      : `前置任务 ${predecessor.id} 尚未完成`
   })
   const blockingDependencyIds = blockingDependencies.map(({ dependency }) => dependency.id)
   const waitingReason = task.waitingFor ? `等待 ${task.waitingFor.person}` : null

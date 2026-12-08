@@ -1,4 +1,4 @@
-import { getAvailability } from './availability'
+import { getAvailability, predecessorUnblocks } from './availability'
 import { isClosedLifecycle, type Priority, type Task, type WorkspaceSnapshot } from './model'
 
 export interface AgendaItem {
@@ -88,7 +88,7 @@ export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {
       const predecessors = predecessorIdsBySuccessor.get(successorId) ?? new Set<string>()
       const willBeUnblocked = Array.from(predecessors).every((predecessorId) => {
         const predecessor = tasksById.get(predecessorId)
-        return predecessor?.lifecycle === 'done'
+        return predecessorUnblocks(predecessor)
           || (visited.has(predecessorId) && unfinished(predecessor))
       })
       if (!willBeUnblocked) continue
@@ -116,7 +116,7 @@ export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {
     if (priorityLabel) reasons.push(`优先级：${priorityLabel}`)
     const hardDue = task.hardDue?.trim()
     if (hardDue) reasons.push(`硬截止：${hardDue}`)
-    if (unlockCount > 0) reasons.push(`完成后可解锁 ${unlockCount} 项工作`)
+    if (unlockCount > 0) reasons.push(`验收或完成后可解锁 ${unlockCount} 项工作`)
     if (task.blockedPeople.length > 0) reasons.push(`阻塞人员：${task.blockedPeople.join('、')}`)
     reasons.push(...availability.reasons)
     const missingNextAction = !task.nextAction.trim()

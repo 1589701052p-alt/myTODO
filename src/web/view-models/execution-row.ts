@@ -138,7 +138,7 @@ export function buildExecutionRow(
     nextIsAuto: derivedNextAction.auto,
     missingNextAction,
     criteriaLabel: summary.criteriaRequired > 0 ? formatCriteriaProgress(summary) : null,
-    impactLabel: item.reasons.find((reason) => reason.startsWith('完成后可解锁 ')) ?? null,
+    impactLabel: item.reasons.find((reason) => reason.startsWith('验收或完成后可解锁 ')) ?? null,
     evidenceLabel,
     evidenceDescription: formatLatestEvidence(latestEvidence, now),
     dueLabel: dueLabel(task, future),

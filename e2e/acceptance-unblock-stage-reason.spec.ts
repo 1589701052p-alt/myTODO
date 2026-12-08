@@ -61,7 +61,7 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     resetE2EDatabase({ WORKBENCH_E2E: '1', WORKBENCH_DB_PATH: e2eDatabasePath })
   })
 
-  test('[acceptance-unblock] step 2 becomes 可推进 while step 1 is 待验收 and stays ready after owner completion', async ({ page, request }) => {
+  test('[acceptance-unblock] step 2 becomes 可推进 while step 1 is 待验收 and stays ready after owner completion', async ({ page, request }, testInfo) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -109,8 +109,8 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     await expect(secondRow).toContainText('状态：可推进')
     await capture(page, 'a-step2-ready-while-step1-acceptance.png')
 
-    // Agenda impact label is view-model-only, so a test-injected badge shows the
-    // exact value computed from the live SQLite snapshot (no production UI change).
+    // INVARIANT PIN: an acceptance origin whose successor is ALREADY ready has
+    // no newly unlocked work, so unlockCount and impactLabel must be empty.
     const live = await snapshot(request)
     const agenda = buildAgenda(live)
     const firstItem = [...agenda.ready, ...agenda.waiting, ...agenda.blocked]
@@ -118,17 +118,18 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     const row = buildExecutionRow(
       live, getSnapshotPerformanceSelectors(live), firstItem, new Date('2026-11-19T12:00:00.000Z'),
     )
-    expect(row.impactLabel).toBe('验收或完成后可解锁 1 项工作')
-    expect(firstItem.reasons.some((reason) => reason.startsWith('完成后可解锁 '))).toBe(false)
-    await page.evaluate((label) => {
-      const badge = document.createElement('div')
-      badge.id = 'acceptance-impact-verification'
-      badge.textContent = `清单视图模型影响标签：${label}`
-      badge.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#0f766e;color:#fff;padding:10px 16px;border-radius:8px;font:14px/1.4 sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.25)'
-      document.body.appendChild(badge)
-    }, row.impactLabel)
-    await capture(page, 'c-agenda-impact-label.png')
-    await page.evaluate(() => document.getElementById('acceptance-impact-verification')?.remove())
+    expect(getAvailability(live, second.id).status).toBe('ready')
+    expect(row.impactLabel).toBeNull()
+    expect(firstItem.reasons.some((reason) => reason.includes('可解锁'))).toBe(false)
+    await testInfo.attach('acceptance-origin-unlock-invariant', {
+      body: JSON.stringify({
+        originStage: taskByTitle(live, firstTitle).stageId,
+        successorStatus: getAvailability(live, second.id).status,
+        impactLabel: row.impactLabel,
+        reasons: firstItem.reasons,
+      }, null, 2),
+      contentType: 'application/json',
+    })
 
     // Completion is still an explicit owner confirmation, not a side effect of the handoff.
     await page.goto(`/?selected=${first.id}&inspector=1`)
@@ -174,6 +175,29 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     await expect(page.locator('.dependency-graph-blockers')).not.toContainText('（当前：执行）')
     await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveAttribute('aria-label', /阻塞/)
     await capture(page, 'b-work-stage-blocker-reason.png')
+
+    // Re-shot screenshot (c): a WORK-stage origin still has a genuinely blocked
+    // successor, so the renamed impact label and the blocked graph agree in ONE frame.
+    const workStageSnapshot = await snapshot(request)
+    const agenda = buildAgenda(workStageSnapshot)
+    const firstItem = [...agenda.ready, ...agenda.waiting, ...agenda.blocked]
+      .find((item) => item.task.id === first.id)!
+    const row = buildExecutionRow(
+      workStageSnapshot, getSnapshotPerformanceSelectors(workStageSnapshot), firstItem,
+      new Date('2026-11-19T12:00:00.000Z'),
+    )
+    expect(getAvailability(workStageSnapshot, second.id).status).toBe('blocked')
+    expect(row.impactLabel).toBe('验收或完成后可解锁 1 项工作')
+    expect(firstItem.reasons.some((reason) => reason.startsWith('完成后可解锁 '))).toBe(false)
+    await page.evaluate((label) => {
+      const badge = document.createElement('div')
+      badge.id = 'acceptance-impact-verification'
+      badge.textContent = `清单视图模型影响标签：${label}`
+      badge.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#0f766e;color:#fff;padding:10px 16px;border-radius:8px;font:14px/1.4 sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.25)'
+      document.body.appendChild(badge)
+    }, row.impactLabel)
+    await capture(page, 'c-agenda-impact-label.png')
+    await page.evaluate(() => document.getElementById('acceptance-impact-verification')?.remove())
 
     await page.goto('/?view=gantt')
     await expect(page.locator('.gantt-view')).toBeVisible()

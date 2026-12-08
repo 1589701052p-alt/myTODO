@@ -303,9 +303,9 @@ test.describe('real SQLite browser acceptance', () => {
     const mr1Row = page.locator(`.concise-row[data-task-id="${mr1.id}"]`)
     const mr2Row = page.locator(`.concise-row[data-task-id="${mr2.id}"]`)
     const mr3Row = page.locator(`.concise-row[data-task-id="${mr3.id}"]`)
-    // MIGRATED CHECK: mr2 is still at a real work stage (not 待验收), so the
-    // confirmed dependency legitimately keeps mr3 blocked here; the handoff
-    // assertion below pins the new semantics at the actual acceptance stage.
+    // MIGRATED CHECK: mr2 is at a non-acceptance stage (development/clarify),
+    // so the confirmed dependency legitimately keeps mr3 blocked here; the
+    // handoff assertion below pins the new semantics at the actual acceptance stage.
     await expect(mr1Row).toContainText('状态：可推进')
     await expect(mr2Row).toContainText('状态：等待中')
     await expect(mr3Row).toContainText('状态：阻塞')

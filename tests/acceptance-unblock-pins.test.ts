@@ -150,6 +150,9 @@ describe('agenda unlock simulation follows the shared handoff decision', () => {
     const agenda = buildAgenda(input)
     const originItem = [...agenda.ready, ...agenda.waiting, ...agenda.blocked]
       .find((item) => item.task.id === origin.id)!
+    // Converging-chain guard: BOTH counted successors really are currently blocked.
+    expect(getAvailability(input, middle.id).status).toBe('blocked')
+    expect(getAvailability(input, last.id).status).toBe('blocked')
     expect(originItem.reasons).toContain('验收或完成后可解锁 2 项工作')
     expect(originItem.reasons.some((reason) => reason.startsWith('完成后可解锁 '))).toBe(false)
 
@@ -158,6 +161,63 @@ describe('agenda unlock simulation follows the shared handoff decision', () => {
     )
     expect(row.impactLabel).toBe('验收或完成后可解锁 2 项工作')
     expect(row.availability.status).toBe('ready')
+  })
+
+  it('does not count an already-ready successor of an acceptance-stage origin', () => {
+    const accepting = makeTask({ id: 'accepting', stageId: 'acceptance', nextAction: '等待所有者验收' })
+    const successor = makeTask({ id: 'successor', nextAction: '开始后续' })
+    const input = snapshot([accepting, successor], [
+      dependency('sequence', accepting.id, successor.id),
+    ])
+
+    expect(getAvailability(input, successor.id).status).toBe('ready')
+    const agenda = buildAgenda(input)
+    const item = [...agenda.ready, ...agenda.waiting, ...agenda.blocked]
+      .find((candidate) => candidate.task.id === accepting.id)!
+    expect(item.reasons.some((reason) => reason.includes('可解锁'))).toBe(false)
+    const row = buildExecutionRow(
+      input, getSnapshotPerformanceSelectors(input), item, new Date('2026-11-19T12:00:00.000Z'),
+    )
+    expect(row.impactLabel).toBeNull()
+  })
+
+  it('stops propagation through a ready acceptance-handoff successor', () => {
+    const origin = makeTask({ id: 'origin', nextAction: '完成起点' })
+    const handingOff = makeTask({ id: 'handing-off', stageId: 'acceptance' })
+    const ready = makeTask({ id: 'ready', nextAction: '开始后续' })
+    const input = snapshot([origin, handingOff, ready], [
+      dependency('origin-p', origin.id, handingOff.id),
+      dependency('p-s', handingOff.id, ready.id),
+    ])
+
+    expect(getAvailability(input, handingOff.id).status).toBe('blocked')
+    expect(getAvailability(input, ready.id).status).toBe('ready')
+    const agenda = buildAgenda(input)
+    const originItem = [...agenda.ready, ...agenda.waiting, ...agenda.blocked]
+      .find((candidate) => candidate.task.id === origin.id)!
+    expect(originItem.reasons).toContain('验收或完成后可解锁 1 项工作')
+    expect(originItem.reasons).not.toContain('验收或完成后可解锁 2 项工作')
+    const row = buildExecutionRow(
+      input, getSnapshotPerformanceSelectors(input), originItem, new Date('2026-11-19T12:00:00.000Z'),
+    )
+    expect(row.impactLabel).toBe('验收或完成后可解锁 1 项工作')
+  })
+
+  it('does not let a stale acceptance unlock count outrank a real blocked unlock', () => {
+    const accepting = makeTask({ id: 'accepting', stageId: 'acceptance', order: 0, nextAction: '等待验收' })
+    const readySuccessor = makeTask({ id: 'ready-successor', order: 1, nextAction: '开始后续' })
+    const working = makeTask({ id: 'working', order: 2, nextAction: '推进工作' })
+    const blockedSuccessor = makeTask({ id: 'blocked-successor', order: 3, nextAction: '等待解锁' })
+    const input = snapshot([accepting, readySuccessor, working, blockedSuccessor], [
+      dependency('accepting-ready', accepting.id, readySuccessor.id),
+      dependency('working-blocked', working.id, blockedSuccessor.id),
+    ])
+
+    const agenda = buildAgenda(input)
+    expect(agenda.ready.map((item) => item.task.id)).toEqual([
+      'working', 'accepting', 'ready-successor',
+    ])
+    expect(agenda.blocked.map((item) => item.task.id)).toEqual(['blocked-successor'])
   })
 
   it('keeps agenda sections aligned with getAvailability for an acceptance predecessor', () => {

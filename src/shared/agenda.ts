@@ -54,17 +54,26 @@ function unfinished(task: Task | undefined): task is Task {
   return task !== undefined && !isClosedLifecycle(task.lifecycle)
 }
 
-export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {
+export function buildAgenda(
+  snapshot: WorkspaceSnapshot,
+  providedAvailabilityById?: ReadonlyMap<string, AvailabilityInfo>,
+): Agenda {
   const tasksById = new Map<string, Task>()
   for (const task of snapshot.tasks) {
     if (!tasksById.has(task.id)) tasksById.set(task.id, task)
   }
 
-  // Availability is computed ONCE per snapshot: the unlock simulation and the
-  // section pass share the same truth, avoiding per-origin recomputation.
-  const availabilityById = new Map<string, AvailabilityInfo>()
-  for (const taskId of tasksById.keys()) {
-    availabilityById.set(taskId, getAvailability(snapshot, taskId))
+  // Availability is computed ONCE per snapshot (or reused when the caller already
+  // has it); the unlock simulation and the section pass share the same truth.
+  let availabilityById: ReadonlyMap<string, AvailabilityInfo>
+  if (providedAvailabilityById) {
+    availabilityById = providedAvailabilityById
+  } else {
+    const computed = new Map<string, AvailabilityInfo>()
+    for (const taskId of tasksById.keys()) {
+      computed.set(taskId, getAvailability(snapshot, taskId))
+    }
+    availabilityById = computed
   }
 
   const successorIdsByPredecessor = new Map<string, Set<string>>()

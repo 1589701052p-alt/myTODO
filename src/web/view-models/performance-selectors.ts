@@ -38,7 +38,7 @@ function createSelectors(snapshot: WorkspaceSnapshot): SnapshotPerformanceSelect
     availabilityById.set(task.id, getAvailability(snapshot, task.id))
   }
 
-  const agenda = buildAgenda(snapshot)
+  const agenda = buildAgenda(snapshot, availabilityById)
   const childrenByParent = new Map<string, Task[]>()
   for (const task of snapshot.tasks) {
     if (task.parentId === null) continue

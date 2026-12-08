@@ -1,4 +1,4 @@
-import { getAvailability, predecessorUnblocks } from './availability'
+import { getAvailability, predecessorUnblocks, type AvailabilityInfo } from './availability'
 import { isClosedLifecycle, type Priority, type Task, type WorkspaceSnapshot } from './model'
 
 export interface AgendaItem {
@@ -60,6 +60,13 @@ export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {
     if (!tasksById.has(task.id)) tasksById.set(task.id, task)
   }
 
+  // Availability is computed ONCE per snapshot: the unlock simulation and the
+  // section pass share the same truth, avoiding per-origin recomputation.
+  const availabilityById = new Map<string, AvailabilityInfo>()
+  for (const taskId of tasksById.keys()) {
+    availabilityById.set(taskId, getAvailability(snapshot, taskId))
+  }
+
   const successorIdsByPredecessor = new Map<string, Set<string>>()
   const predecessorIdsBySuccessor = new Map<string, Set<string>>()
   for (const dependency of snapshot.dependencies) {
@@ -85,6 +92,12 @@ export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {
         visited.add(successorId)
         continue
       }
+      // INVARIANT: every counted successor is CURRENTLY blocked. Acceptance
+      // handoff can already have made a successor ready/waiting; such a node is
+      // not counted, not marked visited, and its downstream chain is not traversed.
+      // Ready intermediates were never traversed under the old done-only rule
+      // either, so every pre-change count is preserved exactly.
+      if (availabilityById.get(successorId)?.status !== 'blocked') continue
       const predecessors = predecessorIdsBySuccessor.get(successorId) ?? new Set<string>()
       const willBeUnblocked = Array.from(predecessors).every((predecessorId) => {
         const predecessor = tasksById.get(predecessorId)
@@ -107,7 +120,7 @@ export function buildAgenda(snapshot: WorkspaceSnapshot): Agenda {
   const sections: Record<keyof Agenda, RankedAgendaItem[]> = { ready: [], waiting: [], blocked: [] }
   for (const task of tasksById.values()) {
     if (parentIds.has(task.id)) continue
-    const availability = getAvailability(snapshot, task.id)
+    const availability = availabilityById.get(task.id)!
     if (availability.status === 'inactive') continue
 
     const unlockCount = unlockCounts.get(task.id) ?? 0

@@ -7,7 +7,7 @@ export function isClosedLifecycle(lifecycle: Lifecycle): lifecycle is ClosedLife
 }
 export type ProgressMode = 'human-report' | 'ai-verify' | 'hybrid'
 export type Priority = 'low' | 'normal' | 'high' | 'urgent'
-export type ProgressKind = 'human-report' | 'ai-note' | 'external-evidence'
+export type ProgressKind = 'human-report' | 'ai-note' | 'external-evidence' | 'system'
 export type Actor = { type: 'human' | 'ai'; id: string; sessionId?: string }
 export const HUMAN_ACTOR: Actor = { type: 'human', id: 'local-owner' }
 

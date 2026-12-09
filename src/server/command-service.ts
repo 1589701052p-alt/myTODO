@@ -9,6 +9,7 @@ import {
   type Operation,
   type TaskPatch,
 } from '../shared/commands'
+import { getAvailability } from '../shared/availability'
 import {
   HUMAN_ACTOR,
   isClosedLifecycle,
@@ -314,6 +315,39 @@ export class CommandService {
       }
     }
 
+    /**
+     * After a successful completion, walk the parent chain: a parent whose
+     * DIRECT children are all truly done is ready for owner acceptance. The
+     * final completion stays an explicit owner action; the stage advance and
+     * its honest 'system' provenance entry join the SAME changeset as the
+     * completion, so undo reverts both.
+     */
+    const autoAdvanceAncestors = (completed: Task): void => {
+      const visited = new Set<string>()
+      let ancestorId = completed.parentId
+      while (ancestorId !== null && !visited.has(ancestorId)) {
+        visited.add(ancestorId)
+        const ancestor = draft.tasks.find((task) => task.id === ancestorId)
+        if (!ancestor) break
+        ancestorId = ancestor.parentId
+
+        const children = draft.tasks.filter((task) => task.parentId === ancestor.id)
+        if (children.length === 0 || !children.every((child) => child.lifecycle === 'done')) continue
+        if (isClosedLifecycle(ancestor.lifecycle)) continue
+        const stages = getWorkflow(ancestor.templateId).stages
+        const acceptanceRank = stages.findIndex((stage) => stage.requiresOwnerCompletion)
+        const currentRank = getStageRank(ancestor.templateId, ancestor.stageId)
+        if (acceptanceRank < 0 || currentRank < 0 || currentRank >= acceptanceRank) continue
+        // Single source for blocking, including inherited ancestor edges.
+        if (getAvailability(draft, ancestor.id).status === 'blocked') continue
+
+        changeStage(ancestor, stages[acceptanceRank].id, {
+          kind: 'system',
+          summary: '子任务全部完成，自动推进至待验收',
+        })
+      }
+    }
+
     const createTask = (input: Extract<Operation, { type: 'task.create' }>['input']): void => {
       assertProgressPolicyAllowed(actor, input)
       const id = input.id ?? this.createId('task')
@@ -533,6 +567,7 @@ export class CommandService {
               : 'Owner confirmed completion',
             observedStageId: task.stageId,
           })
+          autoAdvanceAncestors(task)
           break
         }
         case 'criterion.mark': {

@@ -65,7 +65,7 @@ export interface ChangeSet {
 }
 
 const entityIdSchema = z.string().min(1)
-const progressKindSchema = z.enum(['human-report', 'ai-note', 'external-evidence'])
+const progressKindSchema = z.enum(['human-report', 'ai-note', 'external-evidence', 'system'])
 const externalRefSchema = z.object({
   kind: z.enum(['repository', 'merge-request', 'ci', 'other']),
   label: z.string(),

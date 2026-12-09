@@ -5,6 +5,7 @@ const kindLabels: Record<ProgressEntry['kind'], string> = {
   'human-report': '人工汇报',
   'ai-note': 'AI 记录',
   'external-evidence': '外部进展',
+  system: '系统自动',
 }
 
 export interface InspectorActivityProps {

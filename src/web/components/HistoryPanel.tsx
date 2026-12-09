@@ -65,6 +65,7 @@ const valueLabels: Record<string, string> = {
   hybrid: '人工与 AI 混合',
   'ai-note': 'AI 记录',
   'external-evidence': '外部进展',
+  system: '系统自动',
   'ai-suggested': 'AI 建议',
   'finish-to-start': '完成后开始',
 }

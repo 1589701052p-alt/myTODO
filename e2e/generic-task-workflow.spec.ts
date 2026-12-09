@@ -260,9 +260,18 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(getAvailability(current, taskByTitle(current, '采购食物').id).status).toBe('ready')
     await completeLeaf(page, '采购食物', request)
 
-    // Parent remains active until the owner reports acceptance and confirms it explicitly.
-    expect(taskByTitle(await snapshot(request), parent.title).lifecycle).toBe('active')
-    expect(getAvailability(await snapshot(request), successor.id).status).toBe('blocked')
+    // MIGRATED (equal-or-stronger): the last direct child completing auto-advances
+    // the parent to 待验收, and the acceptance handoff unlocks the successor
+    // BEFORE the owner's explicit completion. Owner completion keeps it ready.
+    const handedOff = await snapshot(request)
+    expect(taskByTitle(handedOff, parent.title)).toMatchObject({ stageId: 'acceptance', lifecycle: 'active' })
+    expect(handedOff.progressEntries.filter((entry) => entry.kind === 'system')).toEqual([
+      expect.objectContaining({
+        taskId: parent.id, kind: 'system', summary: '子任务全部完成，自动推进至待验收',
+        observedStageId: 'acceptance',
+      }),
+    ])
+    expect(getAvailability(handedOff, successor.id).status).toBe('ready')
     await openParent(page, parent.title)
     await openCardAction(page, '记录进展')
     await page.getByLabel('汇报所达阶段').selectOption('acceptance')

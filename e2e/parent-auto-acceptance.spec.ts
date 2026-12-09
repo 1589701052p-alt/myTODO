@@ -58,6 +58,13 @@ async function capture(page: Page, name: string): Promise<string> {
   return path
 }
 
+async function captureViewport(page: Page, name: string): Promise<string> {
+  mkdirSync(shotDir, { recursive: true })
+  const path = resolve(shotDir, name)
+  await page.screenshot({ path })
+  return path
+}
+
 async function seedJourney(request: APIRequestContext): Promise<void> {
   await apiCommand(request, [
     ...Object.entries(titles).map(([key, title]) => ({
@@ -167,16 +174,25 @@ test.describe('parent auto-advance to acceptance on real SQLite', () => {
     const card = page.getByRole('complementary', { name: `任务检查器：${titles.first}` })
     await expect(card).toBeVisible()
     await expect(card.locator('.task-card-stage-chip')).toContainText('阶段：待验收')
+    const chipOnlyShot = await captureViewport(page, 'a1-parent-chip-acceptance.png')
     await openDynamicsPanel(page)
     const dynamics = page.locator('.task-card-dynamics-panel')
-    await expect(dynamics.locator('.card-dyn-summary')).toHaveText(systemSummary)
-    const chipShot = await capture(page, 'a-parent-acceptance-with-system-entry.png')
+    const systemLine = dynamics.locator('.card-dyn-summary')
+    await expect(systemLine).toHaveText(systemSummary)
+    await systemLine.scrollIntoViewIfNeeded()
+    await expect(systemLine).toBeVisible()
+    const chipShot = await captureViewport(page, 'a-parent-acceptance-with-system-entry.png')
 
     // 「系统自动」 is the honest provenance label in the change history.
     await page.goto('/?view=history')
-    await expect(page.getByRole('region', { name: '修改历史内容' }).getByText('修改后：系统自动')).toBeVisible()
+    const historyRegion = page.getByRole('region', { name: '修改历史内容' })
+    await expect(historyRegion.getByText('修改后：系统自动')).toBeVisible()
     await expect(page.getByText(systemSummary)).toBeVisible()
-    const historyShot = await capture(page, 'a2-history-system-label.png')
+    const systemChange = page.locator('.history-entry').filter({ hasText: '修改后：系统自动' })
+    await systemChange.scrollIntoViewIfNeeded()
+    mkdirSync(shotDir, { recursive: true })
+    const historyShot = resolve(shotDir, 'a2-history-system-label.png')
+    await systemChange.screenshot({ path: historyShot })
 
     // (b) Acceptance handoff unlocks 第二步 and its inherited child.
     await page.goto('/')
@@ -199,6 +215,13 @@ test.describe('parent auto-advance to acceptance on real SQLite', () => {
     expect(getAvailability(completed, ids.second).status).toBe('ready')
     expect(getAvailability(completed, ids.exec1).status).toBe('ready')
     const completedShot = await capture(page, 'c-parent-completed-downstream-ready.png')
+    // The done card is only reachable with the completed filter enabled.
+    await page.goto(`/?completed=1&selected=${ids.first}&inspector=1`)
+    const doneCard = page.getByRole('complementary', { name: `任务检查器：${titles.first}` })
+    await expect(doneCard).toBeVisible()
+    await expect(doneCard.locator('.task-card-status-pill')).toHaveAttribute('data-status', 'inactive')
+    await expect(doneCard.locator('.task-card-stage-chip')).toContainText('阶段：待验收')
+    const doneCardShot = await captureViewport(page, 'c2-parent-done-card.png')
 
     await testInfo.attach('parent-auto-acceptance-evidence', {
       body: JSON.stringify({
@@ -207,7 +230,7 @@ test.describe('parent auto-advance to acceptance on real SQLite', () => {
         parentLifecycle: taskById(completed, ids.first).lifecycle,
         systemEntries: completed.progressEntries.filter((entry) => entry.kind === 'system'),
         downstream: [getAvailability(completed, ids.second), getAvailability(completed, ids.exec1)],
-        screenshots: [blockedShot, chipShot, historyShot, readyShot, completedShot],
+        screenshots: [blockedShot, chipOnlyShot, chipShot, historyShot, readyShot, completedShot, doneCardShot],
         pageErrors: errors,
       }, null, 2),
       contentType: 'application/json',

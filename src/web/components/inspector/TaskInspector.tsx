@@ -14,6 +14,7 @@ import type { WorkspaceSelectionGuard } from '../../workspace/WorkspaceContext'
 import { acquireScrollLock } from '../../workspace/scroll-lock'
 import { useMediaQuery } from '../../workspace/use-media-query'
 import type { CreateRelatedTask } from './types'
+import type { UndoStatus, UndoTarget } from '../../useWorkbench'
 import { CardSections } from './CardSections'
 import { CardMenu } from './CardMenu'
 import { LifecycleActions } from './LifecycleActions'
@@ -28,6 +29,10 @@ export interface TaskInspectorProps {
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
   submitting?: boolean
   commandError?: string | null
+  /** Quiet inline undo strip; absent on BASE-like embeddings and test fixtures. */
+  lastUndoable?: UndoTarget | null
+  undoStatus?: UndoStatus | null
+  onUndo?: () => void
   onActionChange: (action: WorkspaceAction | null) => void
   onClose: (reason?: 'click-away') => void
   obscured?: boolean
@@ -181,6 +186,9 @@ export function TaskInspector({
   submitCommand,
   submitting = false,
   commandError = null,
+  lastUndoable = null,
+  undoStatus = null,
+  onUndo,
   onActionChange,
   onClose,
   obscured = false,
@@ -213,6 +221,18 @@ export function TaskInspector({
   const [heroDraft, setHeroDraft] = useState<HeroDraft | null>(null)
   const [heroDirty, setHeroDirty] = useState(false)
   const [heroPending, setHeroPending] = useState(false)
+  // The strip dismisses itself after ~10s; the session's undo target stays
+  // available to Ctrl+Z until a successful undo or the next user command.
+  const [stripVisible, setStripVisible] = useState(false)
+  useEffect(() => {
+    if (!lastUndoable) {
+      setStripVisible(false)
+      return
+    }
+    setStripVisible(true)
+    const timer = window.setTimeout(() => setStripVisible(false), 10_000)
+    return () => window.clearTimeout(timer)
+  }, [lastUndoable?.changeSetId])
   const mobile = useMediaQuery('(max-width: 800px)')
   const [cardPosition, setCardPosition] = useState<CardPosition | null>(
     () => readCardPosition(!mobile && window.innerWidth > 800),
@@ -991,6 +1011,20 @@ export function TaskInspector({
           </div>
         )}
       </header>
+      {lastUndoable && (stripVisible || undoStatus?.kind === 'error') && (
+        <div className="task-card-undo-strip" aria-live="polite">
+          <span className="task-card-undo-label">{lastUndoable.label} ·</span>
+          <button type="button" className="task-card-undo-button" onClick={() => onUndo?.()}>
+            撤销 (Ctrl+Z)
+          </button>
+        </div>
+      )}
+      {undoStatus && (
+        <div
+          className={`task-card-undo-notice${undoStatus.kind === 'error' ? ' is-error' : ''}`}
+          role={undoStatus.kind === 'error' ? 'alert' : 'status'}
+        >{undoStatus.message}</div>
+      )}
       {commandError && (
         <div className="inspector-command-error" role="alert">
           <strong>保存失败</strong><p>{commandError}</p><p>草稿和当前数据已保留，请根据提示重试。</p>

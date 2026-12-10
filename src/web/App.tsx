@@ -31,6 +31,7 @@ import {
   activePrimaryTaskTarget,
   focusPrimaryTask,
   getPrimaryTaskTargets,
+  isEditedTarget,
   isNativeInteractiveTarget,
   resolveWorkspaceShortcut,
 } from './workspace/keyboard'
@@ -619,6 +620,22 @@ function WorkspaceApp() {
 
   const closeComparison = useCallback(() => setComparisonOpen(false), [])
 
+  // Ctrl/Cmd+Z (no shift) undoes the most recent session changeset. Native text
+  // undo always wins inside editable controls; no dirty-draft guard is needed.
+  useEffect(() => {
+    const handleUndoShortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey
+        || event.key.toLowerCase() !== 'z' || event.repeat || event.isComposing) return
+      if (createRequest || deleteDialogOpen || comparisonOpen) return
+      if (!workbench.lastUndoable || isEditedTarget(event.target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      void workbench.undoLast()
+    }
+    document.addEventListener('keydown', handleUndoShortcut, true)
+    return () => document.removeEventListener('keydown', handleUndoShortcut, true)
+  }, [comparisonOpen, createRequest, deleteDialogOpen, workbench.lastUndoable, workbench.undoLast])
+
   useEffect(() => {
     const trackPrimaryFocus = (event: FocusEvent) => {
       if (!(event.target instanceof HTMLElement)) return
@@ -937,6 +954,12 @@ function WorkspaceApp() {
                     <button type="button" className="secondary-button" aria-label="关闭删除提示" onClick={() => setDeletionNotice(null)}>关闭</button>
                   </div>
                 )}
+                {workbench.undoStatus && !inspectorOpen && (
+                  <div className={`undo-feedback${workbench.undoStatus.kind === 'error' ? ' is-error' : ''}`} role="status">
+                    <p>{workbench.undoStatus.message}</p>
+                    <button type="button" className="secondary-button" aria-label="关闭撤销提示" onClick={workbench.clearUndoStatus}>关闭</button>
+                  </div>
+                )}
                 {creationNotice && (
                   <div className="creation-feedback" role="status">
                     <p>{creationNotice.hidden
@@ -1026,6 +1049,9 @@ function WorkspaceApp() {
                 submitCommand={workbench.submitCommand}
                 submitting={workbench.submitting}
                 commandError={workbench.errorKind === 'command' ? workbench.error : null}
+                lastUndoable={workbench.lastUndoable}
+                undoStatus={workbench.undoStatus}
+                onUndo={() => { void workbench.undoLast() }}
                 registerSelectionGuard={registerSelectionGuard}
                 consumeConfirmedActionChange={consumeConfirmedActionChange}
                 markConfirmedActionChange={markConfirmedActionChange}

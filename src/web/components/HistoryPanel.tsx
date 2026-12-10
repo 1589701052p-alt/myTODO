@@ -268,6 +268,7 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
       <p className="visually-hidden">
         每次原子提交显示为一条变更记录；历史仅供查看和撤销，不可删除。
       </p>
+      <p className="history-shortcut-hint">Ctrl+Z 撤销上一步</p>
       {loading && <p role="status">正在加载修改历史…</p>}
       {error && (
         <div className="error-banner" role="alert">

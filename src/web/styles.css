@@ -1127,6 +1127,12 @@ details.gantt-critical-summary {
   box-shadow: 0 8px 24px rgb(23 32 51 / 5%);
 }
 
+.history-shortcut-hint {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
 .history-list,
 .history-changes {
   display: grid;
@@ -1628,6 +1634,28 @@ details.gantt-critical-summary {
 
 .deletion-feedback p {
   margin: 0;
+}
+
+.undo-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  color: #245b36;
+  background: #edf8f0;
+  border: 1px solid #b7dbc1;
+  border-radius: 8px;
+}
+
+.undo-feedback p {
+  margin: 0;
+}
+
+.undo-feedback.is-error {
+  color: var(--alert-text);
+  background: var(--alert-surface);
+  border-color: #f1c1ba;
 }
 
 @media (max-width: 640px) {
@@ -4104,6 +4132,59 @@ details.gantt-critical-summary {
   font-size: 12px;
 }
 
+/* Quiet one-line undo affordance: hero 下方、sections 之上, inside the
+   existing grow-height/reclamp mechanism. Never a primary button. */
+.task-card-undo-strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 16px;
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.task-card-undo-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-card-undo-button {
+  flex: none;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.task-card-undo-button:hover,
+.task-card-undo-button:focus-visible {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.task-card-undo-notice {
+  flex: none;
+  padding: 6px 16px;
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.task-card-undo-notice.is-error {
+  color: var(--alert-text);
+  background: var(--alert-surface);
+}
+
 .inspector-action-form {
   display: grid;
   gap: 12px;
@@ -4246,6 +4327,7 @@ details.gantt-critical-summary {
   .task-card-desc-trigger,
   .task-card-desc-add,
   .task-card-due-add,
+  .task-card-undo-button,
   .task-card-hero-form input,
   .task-card-desc-form-actions button,
   .card-inline-text,

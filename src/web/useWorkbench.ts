@@ -15,6 +15,19 @@ export type WorkbenchErrorKind = 'read' | 'command'
 
 export interface WorkbenchSubmitOptions {
   throwOnError?: boolean
+  /** Undo reports its own honest notice instead of the generic 保存失败 banner. */
+  suppressError?: boolean
+}
+
+/** The most recent successful user command of THIS session; never an undo command. */
+export interface UndoTarget {
+  changeSetId: string
+  label: string
+}
+
+export interface UndoStatus {
+  kind: 'success' | 'error'
+  message: string
 }
 
 export interface Workbench {
@@ -23,8 +36,35 @@ export interface Workbench {
   submitting: boolean
   error: string | null
   errorKind: WorkbenchErrorKind | null
+  lastUndoable: UndoTarget | null
+  undoStatus: UndoStatus | null
   refresh: () => Promise<void>
   submitCommand: (operations: Operation[], reason?: string, options?: WorkbenchSubmitOptions) => Promise<boolean>
+  undoLast: () => Promise<boolean>
+  clearUndoStatus: () => void
+}
+
+const OPERATION_LABELS: Record<string, string> = {
+  'task.create': '创建任务',
+  'task.update': '编辑任务',
+  'task.stage.change': '推进阶段',
+  'task.complete': '完成任务',
+  'task.archive': '归档任务',
+  'task.discard': '废弃任务',
+  'task.restore': '恢复任务',
+  'task.reopen': '重开任务',
+  'criterion.upsert': '编辑完成标准',
+  'criterion.mark': '标记完成标准',
+  'checklist.upsert': '编辑检查清单',
+  'dependency.add': '添加依赖',
+  'dependency.remove': '删除依赖',
+  'progress.add': '记录进展',
+}
+
+function undoLabel(operations: Operation[], reason?: string): string {
+  const label = reason?.trim()
+  if (label) return label
+  return OPERATION_LABELS[operations[0]?.type ?? ''] ?? '上一步变更'
 }
 
 function messageFor(error: unknown, fallback: string): string {
@@ -37,8 +77,11 @@ export function useWorkbench(): Workbench {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [errorKind, setErrorKind] = useState<WorkbenchErrorKind | null>(null)
+  const [lastUndoable, setLastUndoable] = useState<UndoTarget | null>(null)
+  const [undoStatus, setUndoStatus] = useState<UndoStatus | null>(null)
 
   const mountedRef = useRef(false)
+  const lastUndoableRef = useRef<UndoTarget | null>(null)
   const snapshotRef = useRef<WorkspaceSnapshot | null>(null)
   const readSequenceRef = useRef(0)
   const errorKindRef = useRef<WorkbenchErrorKind | null>(null)
@@ -58,6 +101,11 @@ export function useWorkbench(): Workbench {
     errorKindRef.current = null
     setErrorKind(null)
     setError(null)
+  }, [])
+
+  const acceptTarget = useCallback((target: UndoTarget | null) => {
+    lastUndoableRef.current = target
+    if (mountedRef.current) setLastUndoable(target)
   }, [])
 
   const acceptSnapshot = useCallback((next: WorkspaceSnapshot) => {
@@ -131,19 +179,30 @@ export function useWorkbench(): Workbench {
       })
       acceptSnapshot(response.snapshot)
       await refreshSnapshot(true)
+      // Undo commands are never the next undo target: no redo, and a successful
+      // undo clears the session target. The changeSetId comes straight from the
+      // command result; the existing boolean return contract is untouched.
+      const isUndo = operations.length === 1 && operations[0].type === 'changeset.undo'
+      if (isUndo) {
+        acceptTarget(null)
+        if (mountedRef.current) setUndoStatus({ kind: 'success', message: '已撤销上一步变更' })
+      } else {
+        acceptTarget({ changeSetId: response.result.changeSetId, label: undoLabel(operations, reason) })
+        if (mountedRef.current) setUndoStatus(null)
+      }
       return true
     } catch (commandError) {
       let message: string
       if (commandError instanceof RevisionConflictError) {
         message = REVISION_CONFLICT_MESSAGE
-        showError('command', message)
+        if (!options.suppressError) showError('command', message)
         await refreshSnapshot(true)
       } else if (commandError instanceof ApiError && commandError.status === 409) {
         message = UNDO_CONFLICT_MESSAGE
-        showError('command', message)
+        if (!options.suppressError) showError('command', message)
       } else {
         message = messageFor(commandError, '命令提交失败，请稍后重试')
-        showError('command', message)
+        if (!options.suppressError) showError('command', message)
       }
       if (options.throwOnError) throw new Error(message)
       return false
@@ -151,7 +210,33 @@ export function useWorkbench(): Workbench {
       submittingRef.current = false
       if (mountedRef.current) setSubmitting(false)
     }
-  }, [acceptSnapshot, clearError, refreshSnapshot, showError])
+  }, [acceptSnapshot, acceptTarget, clearError, refreshSnapshot, showError])
 
-  return { snapshot, loading, submitting, error, errorKind, refresh, submitCommand }
+  const undoLast = useCallback(async (): Promise<boolean> => {
+    const target = lastUndoableRef.current
+    if (!target || submittingRef.current) return false
+    try {
+      // SOLE operation, same command shape as 修改历史's per-entry undo.
+      return await submitCommand(
+        [{ type: 'changeset.undo', changeSetId: target.changeSetId }],
+        undefined,
+        { throwOnError: true, suppressError: true },
+      )
+    } catch (undoError) {
+      // Conflicts are never silent: keep the target, show the real reason.
+      if (mountedRef.current) {
+        setUndoStatus({ kind: 'error', message: `无法撤销：${messageFor(undoError, '请检查当前数据后重试')}` })
+      }
+      return false
+    }
+  }, [submitCommand])
+
+  const clearUndoStatus = useCallback(() => {
+    if (mountedRef.current) setUndoStatus(null)
+  }, [])
+
+  return {
+    snapshot, loading, submitting, error, errorKind,
+    lastUndoable, undoStatus, refresh, submitCommand, undoLast, clearUndoStatus,
+  }
 }

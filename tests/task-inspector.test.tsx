@@ -2434,6 +2434,82 @@ describe('late completion identity at the application boundary', () => {
   })
 })
 
+describe('global Escape dismissal is scoped to the action cancel control', () => {
+  /** A real App with the URL-driven action panel open, as a keyboard user reaches it. */
+  function renderActionPanel(action: 'complete' | 'stage', taskId: string) {
+    const gate = makeTask({
+      id: 'escape-gate', title: '验收中的任务', templateId: 'simple', stageId: 'acceptance', nextAction: '核对',
+    })
+    const work = makeTask({
+      id: 'escape-work', title: '执行中的任务', templateId: 'simple', stageId: 'work', nextAction: '推进',
+    })
+    getSnapshotMock.mockResolvedValue({
+      revision: 0, tasks: [gate, work], dependencies: [], progressEntries: [],
+    })
+    window.history.replaceState(null, '', `/?selected=${taskId}&inspector=1&action=${action}`)
+    return render(<App />)
+  }
+
+  function backgroundSearch(): HTMLInputElement {
+    const search = document.querySelector<HTMLInputElement>('.workspace-search input[type="search"]')
+    if (!search) throw new Error('Missing background search control')
+    return search
+  }
+
+  it('dismisses the 确认完成 panel with Escape from a background control outside the card', async () => {
+    const user = userEvent.setup()
+    renderActionPanel('complete', 'escape-gate')
+    await screen.findByRole('heading', { name: '确认完成' })
+    expect(screen.getByRole('button', { name: '确认完成任务' })).toBeVisible()
+    const chip = document.querySelector<HTMLElement>('.task-card-stage-chip')!
+    expect(chip).toHaveAttribute('data-inspector-action', 'complete')
+    const search = backgroundSearch()
+    search.focus()
+    expect(search).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('heading', { name: '确认完成' })).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: '确认完成任务' })).not.toBeInTheDocument()
+    expect(parseWorkspaceUrl(window.location.href).activeAction).toBeNull()
+    expect(document.querySelector('.task-card')).toBeInTheDocument()
+    expect(executeCommandMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps Escape inside the card dismissing the panel through the inspector handler', async () => {
+    const user = userEvent.setup()
+    renderActionPanel('complete', 'escape-gate')
+    const confirm = await screen.findByRole('button', { name: '确认完成任务' })
+    confirm.focus()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('heading', { name: '确认完成' })).not.toBeInTheDocument())
+    expect(parseWorkspaceUrl(window.location.href).activeAction).toBeNull()
+    expect(document.querySelector('.task-card')).toBeInTheDocument()
+    expect(executeCommandMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps non-gate chips byte-identical while Escape from the background cancels the stage action', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderActionPanel('stage', 'escape-work')
+    await screen.findByRole('heading', { name: '推进阶段' })
+    const chip = document.querySelector<HTMLElement>('.task-card-stage-chip')!
+    expect(chip).toHaveAttribute('title', '点击推进到：待验收')
+    expect(chip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
+    expect(chip).toHaveAttribute('data-inspector-action', 'stage')
+    expect(document.querySelectorAll('.task-card-stage-chip')).toHaveLength(1)
+    const search = backgroundSearch()
+    search.focus()
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('heading', { name: '推进阶段' })).not.toBeInTheDocument())
+    expect(parseWorkspaceUrl(window.location.href).activeAction).toBeNull()
+    expect(screen.queryByLabelText('推进至阶段')).not.toBeInTheDocument()
+    expect(chip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(executeCommandMock).not.toHaveBeenCalled()
+  })
+})
+
 describe('dirty selection guards and origin restoration', () => {
   it('guards an external concise-row selection without losing a canceled draft', async () => {
     const taskA = makeTask({ id: 'task-a', title: '任务 A', nextAction: '行动 A' })

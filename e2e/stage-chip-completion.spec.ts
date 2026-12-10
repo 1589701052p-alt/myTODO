@@ -126,6 +126,18 @@ test.describe('stage chip completion entry on real SQLite', () => {
     expect(new URL(page.url()).searchParams.get('action')).toBe('complete')
     const chipPanelShot = await captureViewport(page, 'task2-a-chip-opens-completion.png')
 
+    // Standing journey regression (review Important): global Escape with focus
+    // OUTSIDE the floating card must click the action's 取消操作 control, never
+    // the header chip that carries the same data-inspector-action marker.
+    await page.locator('.workspace-search input[type="search"]').focus()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('heading', { name: '确认完成' })).toHaveCount(0)
+    expect(new URL(page.url()).searchParams.get('action')).toBeNull()
+    await expect(card).toBeVisible()
+    // Reopen through the chip: the completion entry itself is unchanged.
+    await chip.click()
+    await expect(page.getByRole('heading', { name: '确认完成' })).toBeVisible()
+
     const chipCommand = commandRequest(page)
     const chipSaved = commandResponse(page)
     await confirmButton.click()

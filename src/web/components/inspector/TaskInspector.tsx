@@ -965,7 +965,7 @@ export function TaskInspector({
                 aria-label={stageChipLabel}
                 disabled={stagePending || submitting}
                 onClick={ownerCompletionGate ? () => changeAction('complete') : advanceStage}
-              >阶段：{stageLabel} ▾</button>
+              >{ownerCompletionGate ? '完成任务' : `阶段：${stageLabel} ▾`}</button>
             )}
             {heroDraft?.field === 'due' ? heroEditor : (
               <>

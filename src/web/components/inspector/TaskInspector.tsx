@@ -221,18 +221,55 @@ export function TaskInspector({
   const [heroDraft, setHeroDraft] = useState<HeroDraft | null>(null)
   const [heroDirty, setHeroDirty] = useState(false)
   const [heroPending, setHeroPending] = useState(false)
-  // The strip dismisses itself after ~10s; the session's undo target stays
-  // available to Ctrl+Z until a successful undo or the next user command.
+  // A session-global Ctrl+Z target is NOT a strip on every card: capture the
+  // target present at THIS card's mount and only offer the strip for a target
+  // that changed while this card was mounted (and only for a live task).
+  const mountUndoTargetRef = useRef(lastUndoable?.changeSetId ?? null)
+  const stripTarget = task && lastUndoable && lastUndoable.changeSetId !== mountUndoTargetRef.current
+    ? lastUndoable
+    : null
+  const stripTargetId = stripTarget?.changeSetId ?? null
+  // The strip dismisses itself after ~10s, pausing while it holds focus; the
+  // session's undo target stays available to Ctrl+Z until a successful undo or
+  // the next user command.
   const [stripVisible, setStripVisible] = useState(false)
+  const stripRef = useRef<HTMLDivElement | null>(null)
+  const stripTimerRef = useRef<number | null>(null)
+  const clearStripTimer = useCallback(() => {
+    if (stripTimerRef.current !== null) window.clearTimeout(stripTimerRef.current)
+    stripTimerRef.current = null
+  }, [])
+  const scheduleStripDismiss = useCallback(() => {
+    clearStripTimer()
+    stripTimerRef.current = window.setTimeout(() => {
+      stripTimerRef.current = null
+      // Focus inside the strip pauses the window; onBlur resumes a fresh one.
+      if (stripRef.current?.contains(document.activeElement)) return
+      setStripVisible(false)
+    }, 10_000)
+  }, [clearStripTimer])
   useEffect(() => {
-    if (!lastUndoable) {
+    if (!stripTargetId) {
+      clearStripTimer()
       setStripVisible(false)
       return
     }
     setStripVisible(true)
-    const timer = window.setTimeout(() => setStripVisible(false), 10_000)
-    return () => window.clearTimeout(timer)
-  }, [lastUndoable?.changeSetId])
+    if (!stripRef.current?.contains(document.activeElement)) scheduleStripDismiss()
+    return clearStripTimer
+  }, [stripTargetId, clearStripTimer, scheduleStripDismiss])
+
+  // A successful undo removes the strip (and its focused button): hand focus to
+  // a stable card control instead of letting it fall back to document.body.
+  useEffect(() => {
+    if (undoStatus?.kind !== 'success') return
+    const card = inspectorRef.current
+    if (!card) return
+    const active = document.activeElement
+    if (active && active !== document.body && active !== card && active.isConnected) return
+    const target = card.querySelector<HTMLElement>('.task-card-stage-chip, .task-card-close') ?? card
+    target.focus({ preventScroll: true })
+  }, [undoStatus])
   const mobile = useMediaQuery('(max-width: 800px)')
   const [cardPosition, setCardPosition] = useState<CardPosition | null>(
     () => readCardPosition(!mobile && window.innerWidth > 800),
@@ -1011,9 +1048,17 @@ export function TaskInspector({
           </div>
         )}
       </header>
-      {lastUndoable && (stripVisible || undoStatus?.kind === 'error') && (
-        <div className="task-card-undo-strip" aria-live="polite">
-          <span className="task-card-undo-label">{lastUndoable.label} ·</span>
+      {stripTargetId && (stripVisible || undoStatus?.kind === 'error') && (
+        <div
+          ref={stripRef}
+          className="task-card-undo-strip"
+          aria-live="polite"
+          onFocus={clearStripTimer}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) scheduleStripDismiss()
+          }}
+        >
+          <span className="task-card-undo-label">{stripTarget?.label} ·</span>
           <button type="button" className="task-card-undo-button" onClick={() => onUndo?.()}>
             撤销 (Ctrl+Z)
           </button>

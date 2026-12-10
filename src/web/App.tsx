@@ -520,7 +520,7 @@ function WorkspaceApp() {
       setGraphReveal((current) => current && deletedIds.has(current.taskId) ? null : current)
       if (creationFocusTaskId.current && deletedIds.has(creationFocusTaskId.current)) creationFocusTaskId.current = null
       if (creationRevealTaskId.current && deletedIds.has(creationRevealTaskId.current)) creationRevealTaskId.current = null
-      setDeletionNotice(`已永久删除 ${impact.tasks.length} 项任务，可在修改历史中撤销`)
+      setDeletionNotice(`已永久删除 ${impact.tasks.length} 项任务，可在修改历史中撤销，也可按 Ctrl+Z 撤销上一步`)
       setDeleteTaskId(null)
       setDeleteError(null)
       return true
@@ -619,6 +619,26 @@ function WorkspaceApp() {
   }, [])
 
   const closeComparison = useCallback(() => setComparisonOpen(false), [])
+
+  // A successful session undo can invalidate earlier 已创建/已删除 workspace
+  // notices; keep the status area truthful instead of stacking stale claims.
+  useEffect(() => {
+    if (workbench.undoStatus?.kind !== 'success') return
+    setCreationNotice(null)
+    setDeletionNotice(null)
+  }, [workbench.undoStatus])
+
+  // Undoing a creation removes the selected task from the snapshot. Close the
+  // now-empty inspector and clear ?selected= so no dead card or stale URL stays.
+  useEffect(() => {
+    if (workbench.undoStatus?.kind !== 'success') return
+    const snapshot = workbench.snapshot
+    if (!state.inspector || !state.selectedTask || !snapshot) return
+    if (snapshot.tasks.some((task) => task.id === state.selectedTask)) return
+    updateState((current) => ({
+      ...current, selectedTask: null, inspector: false, activeAction: null,
+    }), { replace: true })
+  }, [state.inspector, state.selectedTask, updateState, workbench.snapshot, workbench.undoStatus])
 
   // Ctrl/Cmd+Z (no shift) undoes the most recent session changeset. Native text
   // undo always wins inside editable controls; no dirty-draft guard is needed.

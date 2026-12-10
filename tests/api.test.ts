@@ -380,7 +380,9 @@ describe('local workbench API', () => {
     })
 
     expect(response.statusCode).toBe(409)
-    expect(response.json().error).toContain('Cannot undo changeset change-set-1')
+    // MIGRATED (F4): the server now diagnoses undo conflicts in Chinese; the
+    // pinned exact text got stronger (whole localized reason, not a prefix).
+    expect(response.json().error).toContain('无法撤销变更集 change-set-1 的任务 undo-target：该实体在这次变更之后又被修改，无法撤销')
     expect(store.read()).toEqual(before)
     expect(store.listChangeSets()).toEqual(history)
     expect(store.commitCount).toBe(2)

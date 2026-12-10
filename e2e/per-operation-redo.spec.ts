@@ -4,6 +4,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type APIRequestContext, type Page, type Response } from '@playwright/test'
 import type { ChangeSet, Operation } from '../src/shared/commands'
 import type { WorkspaceSnapshot } from '../src/shared/model'
+import { buildSequenceReorderOperations } from '../src/web/components/create/create-operations'
 import { e2eDatabasePath, openCardAction } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
@@ -111,8 +112,15 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     await expect(page.getByText('已撤销 · 重做 (Ctrl+Y)')).toBeVisible()
     await expect(operationButtons).toHaveCount(2)
     await expect(entry).toContainText('已撤销此操作')
+    // F2: after a successful per-op undo the entry shows a quiet note instead
+    // of the dead 撤销此变更 button (which would always 409).
+    await expect(entry.locator('.history-partial-undo-note')).toHaveCount(1)
+    await expect(entry).toContainText('已逐条撤销其中部分操作，整条撤销不可用')
+    await expect(entry.getByRole('button', { name: '撤销此变更' })).toHaveCount(0)
+    await expect(entry.locator('.history-undone-badge')).toHaveCount(0)
     // (b) after undoing ONE operation
     const undoneShot = await capture(page, 'b-after-undoing-one-operation.png')
+    const noteShot = await capture(page, 'f2-quiet-partial-undo-note.png')
 
     // Ctrl+Y redoes it by undoing the record the undo just created.
     await focusHeading(page)
@@ -158,9 +166,22 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     await expect(entry.locator('.history-undone-badge')).toHaveCount(0)
     await expect(entry).not.toContainText('已撤销此操作')
     await expect(operationButtons).toHaveCount(3)
+    await expect(entry.locator('.history-partial-undo-note')).toHaveCount(0)
+    await expect(entry.getByRole('button', { name: '撤销此变更' })).toHaveCount(1)
+
+    // FINAL WAVE (3): per-op undo → Ctrl+Y → the SAME row's 撤销此操作 now works,
+    // because the preflight compares entity CONTENT, not just the revision.
+    const reUndoRequest = commandRequest(page)
+    const reUndoResponse = commandResponse(page)
+    await operationButtons.nth(2).click()
+    expect((await reUndoRequest).operations)
+      .toEqual([{ type: 'changeset.undo', changeSetId: batch.id, operationIndex: 2 }])
+    expect((await reUndoResponse).status()).toBe(200)
+    await expect.poll(() => taskIds(request)).toEqual(['op-a', 'op-b'])
+    const reUndoShot = await capture(page, 'f3-reundo-after-redo.png')
 
     await testInfo.attach('per-op-redo-shots', {
-      body: [expandedShot, undoneShot, redoneShot].join('\n'),
+      body: [expandedShot, undoneShot, noteShot, redoneShot, reUndoShot].join('\n'),
       contentType: 'text/plain',
     })
     expect(errors).toEqual([])
@@ -193,8 +214,17 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     const strip = card.locator('.task-card-undo-strip')
     await expect(strip).toBeVisible()
     await expect(strip).toContainText('含 2 条操作')
-    // (c1) strip with the quiet 含 N 条操作 suffix
+    // F5: the strip now LISTS which operations the batch contained.
+    await expect(strip.locator('.task-card-undo-count'))
+      .toHaveText('含 2 条操作：编辑任务、编辑完成标准')
+    // Mobile width: the longer suffix must not cause horizontal page scroll.
+    await page.setViewportSize({ width: 390, height: 900 })
+    await expect(strip.locator('.task-card-undo-count')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    // (c1) strip with the quiet suffix
     const stripShot = await capture(page, 'c1-strip-with-operation-count.png')
+    const labelsShot = await capture(page, 'f5-strip-listed-labels.png')
     // m1: the axe gate now covers the suffix state, including color-contrast.
     const stripAxe = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
@@ -242,8 +272,71 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     await expect(originalEntry.getByRole('button', { name: '撤销此变更' })).toBeVisible()
 
     await testInfo.attach('per-op-redo-strip-shots', {
-      body: [stripShot, noticeShot, finalShot].join('\n'),
+      body: [stripShot, labelsShot, noticeShot, finalShot].join('\n'),
       contentType: 'text/plain',
+    })
+    expect(errors).toEqual([])
+  })
+
+  test('[per-op-redo] final wave: a step-reorder cycle is rejected honestly, no cycle in the graph', async ({ page, request }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+    await apiCommand(request, [
+      { type: 'task.create', input: { id: 'reorder-root', title: '重排父任务' } },
+      // Creation order gives B=0, A=1, C=2: the reorder batch has NO task.move ops.
+      { type: 'task.create', input: { id: 'step-b', title: 'B', parentId: 'reorder-root' } },
+      { type: 'task.create', input: { id: 'step-a', title: 'A', parentId: 'reorder-root' } },
+      { type: 'task.create', input: { id: 'step-c', title: 'C', parentId: 'reorder-root' } },
+      {
+        type: 'dependency.add', predecessorId: 'step-a', successorId: 'step-b',
+        kind: 'finish-to-start', role: 'sequence', source: 'human-report',
+      },
+      {
+        type: 'dependency.add', predecessorId: 'step-b', successorId: 'step-c',
+        kind: 'finish-to-start', role: 'sequence', source: 'human-report',
+      },
+    ], '准备重排批次')
+
+    // Exactly the batch the card's step drag/nudge submits (buildSequenceReorderOperations).
+    const operations = buildSequenceReorderOperations(
+      await snapshot(request), 'reorder-root', ['step-b', 'step-a', 'step-c'],
+    )
+    expect(operations.map((operation) => operation.type)).toEqual([
+      'dependency.remove', 'dependency.remove', 'dependency.add', 'dependency.add',
+    ])
+    await apiCommand(request, operations, '调整步骤顺序')
+
+    await page.goto('/?view=history')
+    const entry = page.locator('.history-entry').filter({ hasText: '原因：调整步骤顺序' }).first()
+    await expect(entry.locator('.history-operation-row')).toHaveCount(4)
+    const before = await snapshot(request)
+    const historyBefore = await changeSets(request)
+
+    // Undo of the first 删除依赖 row would restore A→B alongside B→A: a cycle.
+    const rejection = commandResponse(page)
+    await entry.locator('.history-operation-row').filter({ hasText: '删除依赖' }).first()
+      .getByRole('button', { name: /^撤销此操作/ }).click()
+    const response = await rejection
+    expect(response.status()).toBe(400)
+    const body = await response.json() as { error: string }
+    expect(body.error).toMatch(/^撤销后依赖关系会形成循环：(?:A → B → A|B → A → B)。请先移除其中一条关系再撤销。$/)
+    await expect(page.locator('.history-undo-error')).toContainText('撤销后依赖关系会形成循环')
+    await expect(page.locator('.history-undo-error')).toContainText('请先移除其中一条关系再撤销')
+
+    // Nothing was written and the graph is still acyclic.
+    const after = await snapshot(request)
+    expect(after.revision).toBe(before.revision)
+    expect(after.dependencies.map((dependency) =>
+      `${dependency.predecessorId}→${dependency.successorId}`))
+      .toEqual(['step-b→step-a', 'step-a→step-c'])
+    expect(await changeSets(request)).toEqual(historyBefore)
+    // (1) honest Chinese rejection on the real app
+    const cycleShot = await capture(page, 'f1-cycle-rejection.png')
+    await testInfo.attach('per-op-redo-final-wave-shot', {
+      body: cycleShot, contentType: 'text/plain',
     })
     expect(errors).toEqual([])
   })

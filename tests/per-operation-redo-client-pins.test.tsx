@@ -11,12 +11,14 @@ import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
 import type { UndoTarget } from '../src/web/useWorkbench'
 import {
   ApiError,
+  RevisionConflictError,
   UNDO_CONFLICT_MESSAGE,
   executeCommand,
   getChangeSets,
   getSnapshot,
   type CommandResponse,
 } from '../src/web/api'
+import { useWorkbench } from '../src/web/useWorkbench'
 import { makeTask } from './factories'
 
 vi.mock('../src/web/api', async (importOriginal) => {
@@ -130,7 +132,17 @@ function installServer(options: ServerOptions = {}) {
         snapshot: makeSnapshot(revision),
       }
     }
-    throw new Error(`Unexpected command: ${JSON.stringify(envelope.operations)}`)
+    // Any ordinary batch: the slot must carry distinct labels in first-appearance order.
+    revision += 1
+    const changeSetId = `change-normal-${revision}`
+    changeSets.push({
+      id: changeSetId, workspaceRevision: revision, actor: HUMAN_ACTOR,
+      operations: envelope.operations, changes: [], createdAt: NOW,
+    })
+    return {
+      result: { revision, changeSetId, changedTaskIds: ['task-1'] },
+      snapshot: makeSnapshot(revision),
+    }
   })
   return { changeSets }
 }
@@ -201,6 +213,26 @@ function appendProbe(element: HTMLElement): HTMLElement {
   document.body.appendChild(element)
   insertedNodes.push(element)
   return element
+}
+
+/** Renders the real useWorkbench slot so the label derivation can be inspected. */
+function SlotProbe() {
+  const workbench = useWorkbench()
+  const target = workbench.lastUndoable as UndoTarget & { operationLabels?: string[] } | null
+  return (
+    <>
+      <button type="button" onClick={() => void workbench.submitCommand([
+        { type: 'task.update', taskId: 'task-1', patch: { title: '甲' } },
+        { type: 'progress.add', taskId: 'task-1', entry: { kind: 'human-report', summary: '批次' } },
+        { type: 'task.update', taskId: 'task-1', patch: { title: '乙' } },
+        {
+          type: 'criterion.upsert', taskId: 'task-1',
+          criterion: { id: 'c-1', text: '条件', required: false },
+        },
+      ])}>提交批次</button>
+      <output data-testid="slot-labels">{JSON.stringify(target?.operationLabels ?? null)}</output>
+    </>
+  )
 }
 
 const editableTargets: Array<[string, () => HTMLElement]> = [
@@ -342,7 +374,7 @@ describe('修改历史: 逐条操作撤销', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('offers no per-op button for a whole-changeset undo or an already-compensated operation', async () => {
+  it('replaces the dead 撤销此变更 button with a quiet note after a per-operation undo', async () => {
     const perOpUndone: ChangeSet = {
       id: 'change-op-undo', workspaceRevision: 2, actor: HUMAN_ACTOR,
       operations: [{ type: 'changeset.undo', changeSetId: 'change-batch', operationIndex: 1 }],
@@ -361,7 +393,12 @@ describe('修改历史: 逐条操作撤销', () => {
     const rows = within(batchEntry).getAllByRole('listitem')
     expect(within(rows[0]).getByRole('button', { name: /^撤销此操作/ })).toBeInTheDocument()
     expect(within(rows[1]).queryByRole('button', { name: /^撤销此操作/ })).not.toBeInTheDocument()
-    expect(within(batchEntry).getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
+    expect(within(rows[1]).getByText('已撤销此操作')).toBeInTheDocument()
+    // MIGRATED (F2): the whole-undo button ALWAYS 409s once one operation was
+    // compensated; the quiet note replaces it instead of offering a dead click.
+    expect(within(batchEntry).queryByRole('button', { name: '撤销此变更' })).not.toBeInTheDocument()
+    expect(within(batchEntry).getByText('已逐条撤销其中部分操作，整条撤销不可用'))
+      .toBeInTheDocument()
     expect(within(batchEntry).queryByText('已撤销')).not.toBeInTheDocument()
 
     const legacyEntry = historyEntry('旧批次')
@@ -370,7 +407,8 @@ describe('修改历史: 逐条操作撤销', () => {
   })
 
   it('shows a per-operation undo as LIVE again after Ctrl+Y redid its compensation', async () => {
-    // redo = whole changeset.undo of the per-op compensation record
+    // redo = whole changeset.undo of the per-op compensation record; this is also
+    // the F2 pin that 撤销此变更 COMES BACK when the compensation leaves the state.
     installServer({ changeSets: [
       batchChangeSet,
       compensation('change-op-undo', 2, batchChangeSet.id, 1),
@@ -384,6 +422,8 @@ describe('修改历史: 逐条操作撤销', () => {
     expect(within(entry).queryByText('已撤销')).not.toBeInTheDocument()
     expect(within(entry).getAllByRole('button', { name: /^撤销此操作/ })).toHaveLength(2)
     expect(within(entry).getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
+    expect(within(entry).queryByText('已逐条撤销其中部分操作，整条撤销不可用'))
+      .not.toBeInTheDocument()
     expect(within(entry).getByText('编辑任务')).toBeInTheDocument()
     expect(within(entry).getByText('记录进展')).toBeInTheDocument()
   })
@@ -473,6 +513,43 @@ describe('修改历史: 逐条操作撤销', () => {
     expect(within(entry).getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
     expect(within(entry).queryByText('已撤销')).not.toBeInTheDocument()
   })
+
+  it('never expands a multi-operation changeset with ZERO changes (F6)', async () => {
+    installServer({ changeSets: [{ ...batchChangeSet, id: 'empty-batch', reason: '零变更批次', changes: [] }] })
+    window.history.replaceState(null, '', '/?view=history')
+    render(<App />)
+
+    const entry = await waitFor(() => historyEntry('零变更批次'))
+    expect(within(entry).queryByRole('button', { name: /^撤销此操作/ })).not.toBeInTheDocument()
+    expect(within(entry).queryByRole('list', { name: '逐条操作' })).not.toBeInTheDocument()
+    // The whole-changeset button is untouched by the vacuous truthiness.
+    expect(within(entry).getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
+  })
+
+  it('uses the Chinese revision-conflict notice on the NEW per-op path (F4)', async () => {
+    installServer({ failPerOperation: new RevisionConflictError(1, 2, 'Expected workspace revision 1, found 2') })
+    const user = await renderHistory()
+    await user.click(within(historyEntry('批量编辑与进展'))
+      .getAllByRole('button', { name: /^撤销此操作/ })[0])
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('无法撤销：数据已被其他窗口更新，请重试')
+    expect(alert).not.toHaveTextContent('Expected workspace revision')
+  })
+
+  it('uses the Chinese revision-conflict notice on the NEW redo path (F4)', async () => {
+    installServer({ failRedo: new RevisionConflictError(1, 2, 'Expected workspace revision 1, found 2') })
+    const user = await renderCard()
+    await advanceStage(user)
+    ctrlZ(document.body)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('已撤销 · 重做 (Ctrl+Y)')).toBeInTheDocument()
+    ctrlY(document.body)
+
+    const notice = await screen.findByText(/无法重做/)
+    expect(notice).toHaveTextContent('数据已被其他窗口更新，请重试')
+    expect(notice).not.toHaveTextContent('Expected workspace revision')
+  })
 })
 
 describe('撤销条: 含 N 条操作', () => {
@@ -501,6 +578,89 @@ describe('撤销条: 含 N 条操作', () => {
     expect(strip).toHaveTextContent('批量')
     await userEvent.setup().click(button)
     expect(onUndo).toHaveBeenCalledTimes(1)
+  })
+
+  it('lists the exact distinct operation labels on the suffix of a 2-operation batch (F5)', async () => {
+    const onUndo = vi.fn()
+    const props = {
+      task: makeTask({ id: 'task-1', title: '撤销目标' }),
+      snapshot: makeSnapshot(1),
+      activeAction: null,
+      submitCommand: vi.fn(),
+      onActionChange: vi.fn(),
+      onClose: vi.fn(),
+      onSelectTask: vi.fn(),
+      onShowHistory: vi.fn(),
+      onUndo,
+    }
+    const mounted = { changeSetId: 'change-mounted', label: '装载' } as UndoTarget
+    const batch = {
+      changeSetId: 'change-batch', label: '批量', operationCount: 2,
+      operationLabels: ['编辑任务', '记录进展'],
+    } as UndoTarget
+    const { rerender } = render(<TaskInspector {...props} lastUndoable={mounted} />)
+    rerender(<TaskInspector {...props} lastUndoable={batch} />)
+
+    const suffix = document.querySelector('.task-card-undo-count')
+    expect(suffix?.textContent).toBe('含 2 条操作：编辑任务、记录进展')
+    // Whole-changeset strip undo behaviour is unchanged.
+    await userEvent.setup().click(screen.getByRole('button', { name: /撤销 \(Ctrl\+Z\)/ }))
+    expect(onUndo).toHaveBeenCalledTimes(1)
+  })
+
+  it('caps the suffix at the first 3 distinct labels followed by 等 (F5)', () => {
+    const props = {
+      task: makeTask({ id: 'task-1', title: '撤销目标' }),
+      snapshot: makeSnapshot(1),
+      activeAction: null,
+      submitCommand: vi.fn(),
+      onActionChange: vi.fn(),
+      onClose: vi.fn(),
+      onSelectTask: vi.fn(),
+      onShowHistory: vi.fn(),
+    }
+    const batch = {
+      changeSetId: 'change-batch', label: '批量', operationCount: 6,
+      operationLabels: ['删除依赖', '添加依赖', '编辑任务', '记录进展', '完成任务'],
+    } as UndoTarget
+    const { rerender } = render(<TaskInspector {...props} lastUndoable={null} />)
+    rerender(<TaskInspector {...props} lastUndoable={batch} />)
+
+    expect(document.querySelector('.task-card-undo-count')?.textContent)
+      .toBe('含 6 条操作：删除依赖、添加依赖、编辑任务 等')
+  })
+
+  it('keeps distinct labels in first-appearance order on the undo slot (F5)', async () => {
+    render(<SlotProbe />)
+    expect(screen.getByTestId('slot-labels')).toHaveTextContent('null')
+    await userEvent.setup().click(screen.getByRole('button', { name: '提交批次' }))
+    await waitFor(() => expect(screen.getByTestId('slot-labels'))
+      .toHaveTextContent('["编辑任务","记录进展","编辑完成标准"]'))
+  })
+
+  it('uses tokens for the new history-row styles and keeps WCAG AA (F7)', () => {
+    const css = readFileSync('src/web/styles.css', 'utf8')
+    const block = (name: string): string => {
+      const match = css.match(new RegExp(`\\.${name}\\s*\\{([^}]*)\\}`))
+      if (!match) throw new Error(`Missing CSS block .${name}`)
+      return match[1]
+    }
+    const row = block('history-operation-row')
+    const label = block('history-operation-label')
+    const undone = block('history-operation-undone')
+    expect(row).toMatch(/background:\s*var\(--surface\)/)
+    expect(row).toMatch(/border:\s*1px solid var\(--border\)/)
+    expect(label).toMatch(/color:\s*var\(--text\)/)
+    expect(undone).toMatch(/color:\s*var\(--text\)/)
+    expect(undone).toMatch(/background:\s*var\(--nested-surface\)/)
+    for (const section of [row, label, undone]) expect(section).not.toMatch(/#[0-9a-fA-F]{6}/)
+    const token = (name: string): string => {
+      const match = css.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6});`))
+      if (!match) throw new Error(`Missing token --${name}`)
+      return match[1]
+    }
+    expect(contrastRatio(token('text'), token('surface'))).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(token('text'), token('nested-surface'))).toBeGreaterThanOrEqual(4.5)
   })
 
   it('keeps the quiet 含 N 条操作 suffix at WCAG AA contrast (no opacity dimming)', () => {

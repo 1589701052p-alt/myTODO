@@ -1,0 +1,210 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChangeSet, CommandEnvelope, Operation } from '../src/shared/commands'
+import { HUMAN_ACTOR, type WorkspaceSnapshot } from '../src/shared/model'
+import App from '../src/web/App'
+import { ApiError, executeCommand, getChangeSets, getSnapshot, type CommandResponse } from '../src/web/api'
+import { makeTask } from './factories'
+
+vi.mock('../src/web/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/web/api')>()
+  return {
+    ...actual,
+    getSnapshot: vi.fn(),
+    getChangeSets: vi.fn(),
+    executeCommand: vi.fn(),
+  }
+})
+
+const getSnapshotMock = vi.mocked(getSnapshot)
+const getChangeSetsMock = vi.mocked(getChangeSets)
+const executeCommandMock = vi.mocked(executeCommand)
+
+type Stage = 'work' | 'acceptance'
+
+function makeSnapshot(revision: number, stage: Stage): WorkspaceSnapshot {
+  return {
+    revision,
+    tasks: [makeTask({ id: 'task-1', title: '撤销目标', templateId: 'simple', stageId: stage, revision })],
+    dependencies: [],
+    progressEntries: [],
+  }
+}
+
+const historyChangeSet: ChangeSet = {
+  id: 'change-history',
+  workspaceRevision: 1,
+  actor: HUMAN_ACTOR,
+  reason: '修正任务标题',
+  operations: [{ type: 'task.update', taskId: 'task-1', patch: { title: '撤销目标' } }],
+  changes: [{
+    entityType: 'task',
+    entityId: 'task-1',
+    before: makeTask({ id: 'task-1', title: '旧标题', revision: 0 }),
+    after: makeTask({ id: 'task-1', title: '撤销目标', revision: 1 }),
+  }],
+  createdAt: '2026-02-01T09:00:00.000Z',
+}
+
+/** A tiny fake server: every successful command returns the real changeSetId. */
+function installServer(options: { undoConflicts?: boolean } = {}) {
+  let revision = 1
+  let stage: Stage = 'work'
+  getSnapshotMock.mockImplementation(async () => makeSnapshot(revision, stage))
+  getChangeSetsMock.mockResolvedValue([historyChangeSet])
+  executeCommandMock.mockImplementation(async (envelope: CommandEnvelope): Promise<CommandResponse> => {
+    const operation: Operation | undefined = envelope.operations[0]
+    if (operation?.type === 'task.stage.change') {
+      revision += 1
+      stage = 'acceptance'
+      return {
+        result: { revision, changeSetId: 'change-stage', changedTaskIds: ['task-1'] },
+        snapshot: makeSnapshot(revision, stage),
+      }
+    }
+    if (operation?.type === 'changeset.undo') {
+      if (options.undoConflicts) {
+        throw new ApiError('Cannot undo changeset change-stage for task task-1: the entity has changed', 409)
+      }
+      revision += 1
+      stage = 'work'
+      return {
+        result: { revision, changeSetId: 'change-undo', changedTaskIds: ['task-1'] },
+        snapshot: makeSnapshot(revision, stage),
+      }
+    }
+    throw new Error(`Unexpected command: ${JSON.stringify(envelope.operations)}`)
+  })
+}
+
+async function renderCard() {
+  window.history.replaceState(null, '', '/?selected=task-1&inspector=1')
+  const user = userEvent.setup()
+  render(<App />)
+  await screen.findByRole('complementary', { name: '任务检查器：撤销目标' })
+  return user
+}
+
+/** One successful card-originated mutation whose changeSetId is `change-stage`. */
+async function advanceStage(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: /^推进阶段：/ }))
+  await waitFor(() => expect(executeCommandMock).toHaveBeenCalled())
+}
+
+function ctrlZ(target: HTMLElement | Document = document.body) {
+  fireEvent.keyDown(target, { key: 'z', ctrlKey: true, bubbles: true })
+}
+
+beforeEach(() => {
+  getSnapshotMock.mockReset()
+  getChangeSetsMock.mockReset()
+  executeCommandMock.mockReset()
+  // The 执行 → 待验收 advance asks ONE owner-gate confirm; accept it so the
+  // card-originated command really commits through the shared submit channel.
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  installServer()
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  window.history.replaceState(null, '', '/')
+})
+
+describe('inline undo strip and Ctrl+Z on the card', () => {
+  it('shows an aria-live strip carrying 撤销 (Ctrl+Z) after a successful card command and submits ONLY changeset.undo', async () => {
+    const user = await renderCard()
+    await advanceStage(user)
+
+    const stripButton = await screen.findByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })
+    const strip = stripButton.closest('.task-card-undo-strip')
+    expect(strip).toHaveAttribute('aria-live', 'polite')
+    expect(strip).toHaveTextContent('撤销')
+    expect(strip).toHaveTextContent('Ctrl+Z')
+    // hero 下方、sections 之上
+    const card = screen.getByRole('complementary', { name: '任务检查器：撤销目标' })
+    expect(card.querySelector('.task-card-hero')!.nextElementSibling).toBe(strip)
+
+    await user.click(stripButton)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+    const envelope = executeCommandMock.mock.calls[1][0]
+    expect(envelope.operations).toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage' }])
+    expect(envelope.operations).toHaveLength(1)
+    expect(await screen.findByText(/已撤销/)).toBeInTheDocument()
+  })
+
+  it('Ctrl+Z outside editable controls undoes, but inside input/textarea never reaches the app', async () => {
+    const user = await renderCard()
+    await advanceStage(user)
+    await screen.findByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })
+
+    const search = document.querySelector<HTMLInputElement>('.workspace-search input[type="search"]')!
+    search.focus()
+    ctrlZ(search)
+    const textarea = document.createElement('textarea')
+    document.body.appendChild(textarea)
+    textarea.focus()
+    ctrlZ(textarea)
+    expect(executeCommandMock).toHaveBeenCalledTimes(1)
+    textarea.remove()
+
+    // A button is NOT an editable control: the shortcut must still work there.
+    const chip = screen.getByRole('button', { name: /^完成任务：|^推进阶段：/ })
+    chip.focus()
+    ctrlZ(chip)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+    expect(executeCommandMock.mock.calls[1][0].operations)
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage' }])
+  })
+
+  it('clears lastUndoable after a successful undo: a second Ctrl+Z submits nothing', async () => {
+    const user = await renderCard()
+    await advanceStage(user)
+    ctrlZ(document.body)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText(/已撤销/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })).not.toBeInTheDocument()
+
+    ctrlZ(document.body)
+    ctrlZ(document.body)
+    expect(executeCommandMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('surfaces an honest conflict notice and keeps the undo target for a later retry', async () => {
+    installServer({ undoConflicts: true })
+    const user = await renderCard()
+    await advanceStage(user)
+    ctrlZ(document.body)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/无法撤销/)
+    expect(screen.getByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })).toBeInTheDocument()
+    expect(await screen.findByText('当前快照版本：2，共 1 项任务')).toBeInTheDocument()
+
+    // State was not cleared: the same sole undo operation is retried.
+    ctrlZ(document.body)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(3))
+    expect(executeCommandMock.mock.calls[2][0].operations)
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage' }])
+  })
+})
+
+describe('修改历史 discoverability and per-entry undo', () => {
+  it('shows the static shortcut hint alongside the unchanged per-entry undo', async () => {
+    const user = await renderCard()
+    await user.click(screen.getByRole('button', { name: '修改历史' }))
+    expect(await screen.findByText('Ctrl+Z 撤销上一步')).toBeInTheDocument()
+    const undo = await screen.findByRole('button', { name: '撤销此变更' })
+    await user.click(undo)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledWith({
+      expectedRevision: 1,
+      reason: undefined,
+      operations: [{ type: 'changeset.undo', changeSetId: 'change-history' }],
+    }))
+    // The hint is a static line, not a new interactive component.
+    expect(screen.getByText('Ctrl+Z 撤销上一步').closest('button')).toBeNull()
+  })
+})

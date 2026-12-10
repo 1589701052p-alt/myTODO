@@ -45,7 +45,7 @@ describe('dependency commands', () => {
     }])
     expect(harness.store.getChangeSet(result.changeSetId)?.changes).toEqual([{
       entityType: 'dependency', entityId: 'dependency-1', before: null,
-      after: harness.store.read().dependencies[0],
+      after: harness.store.read().dependencies[0], operationIndexes: [0],
     }])
 
     harness.execute([{ type: 'dependency.remove', dependencyId: 'dependency-1' }])
@@ -53,6 +53,7 @@ describe('dependency commands', () => {
     expect(harness.store.getChangeSet('change-set-2')?.changes).toEqual([{
       entityType: 'dependency', entityId: 'dependency-1',
       before: expect.objectContaining({ id: 'dependency-1' }), after: null,
+      operationIndexes: [0],
     }])
   })
 

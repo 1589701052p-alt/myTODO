@@ -56,6 +56,17 @@ function definedPatch(patch: TaskPatch): TaskPatch {
   ) as TaskPatch
 }
 
+/** Merge the current operation's index into the entity's attribution set (first before, last after). */
+function attributeChange(
+  change: EntityChange,
+  previous: EntityChange | undefined,
+  operationIndex: number,
+): EntityChange {
+  const indexes = new Set(previous?.operationIndexes ?? [])
+  indexes.add(operationIndex)
+  return { ...change, operationIndexes: [...indexes].sort((left, right) => left - right) }
+}
+
 function isLocalOwner(actor: Actor): boolean {
   return actor.type === 'human' && actor.id === HUMAN_ACTOR.id
 }
@@ -186,7 +197,31 @@ export class CommandService {
       if (original.actor.type === 'human' && !isLocalOwner(actor)) {
         throw new PermissionDenied('Only the local owner may undo human changes')
       }
-      const undo = buildUndoPlan(snapshot, original, revision, timestamp)
+      const operationIndex = undoOperation.operationIndex
+      let changesToUndo = original.changes
+      if (operationIndex !== undefined) {
+        if (operationIndex >= original.operations.length) {
+          throw new ValidationError(
+            `操作下标 ${operationIndex} 不存在：该变更集共有 ${original.operations.length} 条操作。`,
+          )
+        }
+        if (original.changes.length === 0
+          || original.changes.some((change) => change.operationIndexes === undefined)) {
+          throw new ValidationError('该变更记录过旧，无法按操作撤销；请整条撤销')
+        }
+        const touched = original.changes.filter(
+          (change) => change.operationIndexes!.includes(operationIndex),
+        )
+        if (touched.length === 0) {
+          throw new ValidationError('该操作没有可单独撤销的变更；请整条撤销')
+        }
+        if (touched.some((change) => change.operationIndexes!.length !== 1
+          || change.operationIndexes![0] !== operationIndex)) {
+          throw new ValidationError('该操作与其他操作修改了同一实体，无法单独撤销')
+        }
+        changesToUndo = touched
+      }
+      const undo = buildUndoPlan(snapshot, original, revision, timestamp, changesToUndo)
       const changeSet: ChangeSet = {
         id: this.createId('change-set'),
         workspaceRevision: revision,
@@ -196,6 +231,7 @@ export class CommandService {
         changes: undo.changes,
         createdAt: timestamp,
         undoOf: original.id,
+        ...(operationIndex !== undefined ? { undoOperationIndex: operationIndex } : {}),
       }
       this.store.commit(parsed.expectedRevision, changeSet)
       return {
@@ -209,6 +245,11 @@ export class CommandService {
     const dependencyChanges = new Map<string, EntityChange>()
     const progressChanges = new Map<string, EntityChange>()
 
+    // Side effects (e.g. auto-advance) run inside the triggering operation's turn.
+    let currentOperationIndex = 0
+    const attributed = (change: EntityChange, previous?: EntityChange): EntityChange =>
+      attributeChange(change, previous, currentOperationIndex)
+
     const requireTask = (taskId: string): Task => {
       const task = draft.tasks.find((candidate) => candidate.id === taskId)
       if (!task) throw new ValidationError(`Task not found: ${taskId}`)
@@ -221,12 +262,12 @@ export class CommandService {
       mutate(task)
       task.revision = revision
       task.updatedAt = timestamp
-      taskChanges.set(task.id, {
+      taskChanges.set(task.id, attributed({
         entityType: 'task',
         entityId: task.id,
         before,
         after: clone(task),
-      })
+      }, previousChange))
     }
 
     const recordDependency = (
@@ -235,12 +276,12 @@ export class CommandService {
       after: Dependency | null,
     ): void => {
       const previousChange = dependencyChanges.get(dependencyId)
-      dependencyChanges.set(dependencyId, {
+      dependencyChanges.set(dependencyId, attributed({
         entityType: 'dependency',
         entityId: dependencyId,
         before: previousChange ? previousChange.before : clone(before),
         after: clone(after),
-      })
+      }, previousChange))
     }
 
     const recordProgress = (
@@ -264,12 +305,12 @@ export class CommandService {
         throw new ValidationError(`Progress entry already exists: ${entry.id}`)
       }
       draft.progressEntries.push(entry)
-      progressChanges.set(entry.id, {
+      progressChanges.set(entry.id, attributed({
         entityType: 'progress-entry',
         entityId: entry.id,
         before: null,
         after: clone(entry),
-      })
+      }))
     }
 
     const changeStage = (
@@ -408,12 +449,12 @@ export class CommandService {
       }
       assertValidPlannedRange(task)
       draft.tasks.push(task)
-      taskChanges.set(id, {
+      taskChanges.set(id, attributed({
         entityType: 'task',
         entityId: id,
         before: null,
         after: clone(task),
-      })
+      }, taskChanges.get(id)))
     }
 
     const moveTask = (operation: Extract<Operation, { type: 'task.move' }>): void => {
@@ -444,7 +485,8 @@ export class CommandService {
       })
     }
 
-    for (const operation of parsed.operations) {
+    for (const [operationIndex, operation] of parsed.operations.entries()) {
+      currentOperationIndex = operationIndex
       switch (operation.type) {
         case 'task.create':
           createTask(operation.input)
@@ -720,12 +762,12 @@ export class CommandService {
           for (const task of impact.tasks) {
             const index = draft.tasks.findIndex((candidate) => candidate.id === task.id)
             if (index >= 0) draft.tasks.splice(index, 1)
-            taskChanges.set(task.id, {
+            taskChanges.set(task.id, attributed({
               entityType: 'task',
               entityId: task.id,
               before: clone(task),
               after: null,
-            })
+            }, taskChanges.get(task.id)))
           }
           for (const dependency of impact.dependencies) {
             const index = draft.dependencies.findIndex((candidate) => candidate.id === dependency.id)
@@ -735,12 +777,12 @@ export class CommandService {
           for (const entry of impact.progressEntries) {
             const index = draft.progressEntries.findIndex((candidate) => candidate.id === entry.id)
             if (index >= 0) draft.progressEntries.splice(index, 1)
-            progressChanges.set(entry.id, {
+            progressChanges.set(entry.id, attributed({
               entityType: 'progress-entry',
               entityId: entry.id,
               before: clone(entry),
               after: null,
-            })
+            }, progressChanges.get(entry.id)))
           }
           for (const originTask of impact.originTasksToDetach) {
             const task = requireTask(originTask.id)

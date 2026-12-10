@@ -213,36 +213,36 @@ describe('protected permanent task deletion', () => {
       actor: HUMAN_ACTOR,
       operations: [{ type: 'task.delete', taskId: 'root', confirmation: '永久删除' }],
       changes: [
-        { entityType: 'task', entityId: 'root', before: before.tasks[0], after: null },
-        { entityType: 'task', entityId: 'child', before: before.tasks[1], after: null },
-        { entityType: 'task', entityId: 'grandchild', before: before.tasks[2], after: null },
+        { entityType: 'task', entityId: 'root', before: before.tasks[0], after: null, operationIndexes: [0] },
+        { entityType: 'task', entityId: 'child', before: before.tasks[1], after: null, operationIndexes: [0] },
+        { entityType: 'task', entityId: 'grandchild', before: before.tasks[2], after: null, operationIndexes: [0] },
         {
           entityType: 'task', entityId: 'external-origin',
-          before: before.tasks[4], after: detachedOrigin,
+          before: before.tasks[4], after: detachedOrigin, operationIndexes: [0],
         },
         {
           entityType: 'dependency', entityId: 'dependency-1',
-          before: before.dependencies[0], after: null,
+          before: before.dependencies[0], after: null, operationIndexes: [0],
         },
         {
           entityType: 'dependency', entityId: 'dependency-2',
-          before: before.dependencies[1], after: null,
+          before: before.dependencies[1], after: null, operationIndexes: [0],
         },
         {
           entityType: 'dependency', entityId: 'dependency-3',
-          before: before.dependencies[2], after: null,
+          before: before.dependencies[2], after: null, operationIndexes: [0],
         },
         {
           entityType: 'progress-entry', entityId: 'progress-entry-1',
-          before: before.progressEntries[0], after: null,
+          before: before.progressEntries[0], after: null, operationIndexes: [0],
         },
         {
           entityType: 'progress-entry', entityId: 'progress-entry-2',
-          before: before.progressEntries[1], after: null,
+          before: before.progressEntries[1], after: null, operationIndexes: [0],
         },
         {
           entityType: 'progress-entry', entityId: 'progress-entry-3',
-          before: before.progressEntries[2], after: null,
+          before: before.progressEntries[2], after: null, operationIndexes: [0],
         },
       ],
       createdAt: COMMAND_NOW,

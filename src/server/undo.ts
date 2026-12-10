@@ -112,8 +112,9 @@ export function buildUndoPlan(
   original: ChangeSet,
   workspaceRevision: number,
   timestamp: string,
+  changesToUndo: EntityChange[] = original.changes,
 ): UndoPlan {
-  for (const change of original.changes) {
+  for (const change of changesToUndo) {
     const current = findEntity(snapshot, change.entityType, change.entityId)
     if (change.after === null) {
       if (current !== null) {
@@ -126,7 +127,7 @@ export function buildUndoPlan(
 
   const draft = clone(snapshot)
   const changes: EntityChange[] = []
-  for (const originalChange of [...original.changes].reverse()) {
+  for (const originalChange of [...changesToUndo].reverse()) {
     const current = findEntity(draft, originalChange.entityType, originalChange.entityId)
     const after = clone(originalChange.before)
     if (after !== null) {

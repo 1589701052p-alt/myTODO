@@ -46,7 +46,7 @@ export type Operation =
   | { type: 'progress.add'; taskId: string; moveToStage?: boolean
       entry: { kind: ProgressKind; summary: string; observedStageId?: string
         externalRef?: ExternalRef; observedAt?: string } }
-  | { type: 'changeset.undo'; changeSetId: string }
+  | { type: 'changeset.undo'; changeSetId: string; operationIndex?: number }
 
 export interface CommandEnvelope {
   expectedRevision: number; reason?: string; operations: Operation[]
@@ -58,10 +58,14 @@ export interface EntityChange {
   entityType: 'task' | 'dependency' | 'progress-entry'; entityId: string
   before: Task | Dependency | ProgressEntry | null
   after: Task | Dependency | ProgressEntry | null
+  /** Operation indexes in the submitting batch that touched this entity; absent on legacy records. */
+  operationIndexes?: number[]
 }
 export interface ChangeSet {
   id: string; workspaceRevision: number; actor: Actor; reason?: string
   operations: Operation[]; changes: EntityChange[]; createdAt: string; undoOf?: string
+  /** Set when this changeset compensated exactly one operation of the original batch. */
+  undoOperationIndex?: number
 }
 
 const entityIdSchema = z.string().min(1)
@@ -189,7 +193,10 @@ export const operationSchema = z.discriminatedUnion('type', [
       observedAt: z.string().optional(),
     }).strict(),
   }).strict(),
-  z.object({ type: z.literal('changeset.undo'), changeSetId: entityIdSchema }).strict(),
+  z.object({
+    type: z.literal('changeset.undo'), changeSetId: entityIdSchema,
+    operationIndex: z.number().int().nonnegative().optional(),
+  }).strict(),
 ])
 
 export const commandEnvelopeSchema = z.object({

@@ -1,5 +1,6 @@
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
+import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type APIRequestContext, type Page, type Response } from '@playwright/test'
 import type { ChangeSet, Operation } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
@@ -153,6 +154,17 @@ test.describe('inline undo strip and Ctrl+Z on the real workbench', () => {
     await expect(strip).toContainText('撤销 (Ctrl+Z)')
     expect(taskById(await snapshot(request), ids.stage).stageId).toBe('acceptance')
     const stripShot = await capture(page, 'a-strip-after-stage-advance.png')
+    // ONE axe pass on the new strip surface: zero serious/critical violations.
+    const stripAxe = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+    await testInfo.attach('inline-undo-strip-axe', {
+      body: JSON.stringify(stripAxe.violations.map((violation) => ({
+        id: violation.id, impact: violation.impact, nodes: violation.nodes.length,
+      })), null, 2),
+      contentType: 'application/json',
+    })
+    expect(stripAxe.violations.filter((violation) =>
+      ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
 
     // Clicking 撤销 submits EXACTLY one changeset.undo operation for the
     // changeSetId the real server returned for this card-originated command.

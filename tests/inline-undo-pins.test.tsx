@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChangeSet, CommandEnvelope, Operation } from '../src/shared/commands'
-import { HUMAN_ACTOR, type WorkspaceSnapshot } from '../src/shared/model'
+import { HUMAN_ACTOR, type Task, type WorkspaceSnapshot } from '../src/shared/model'
+import { CommandService } from '../src/server/command-service'
 import App from '../src/web/App'
 import { ApiError, UNDO_CONFLICT_MESSAGE, executeCommand, getChangeSets, getSnapshot, type CommandResponse } from '../src/web/api'
+import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
+import { MemoryStore } from './harness'
+import { openCardMenu } from './card-actions'
 import { makeTask } from './factories'
 
 vi.mock('../src/web/api', async (importOriginal) => {
@@ -49,6 +53,9 @@ const historyChangeSet: ChangeSet = {
   createdAt: '2026-02-01T09:00:00.000Z',
 }
 
+/** The server diagnosis behind a 409: the UI must show only the generic message. */
+const SERVER_DIAGNOSIS = 'Cannot undo changeset change-stage for task task-1: the entity has changed'
+
 /** A tiny fake server: every successful command returns the real changeSetId. */
 function installServer(options: { undoConflicts?: boolean } = {}) {
   let revision = 1
@@ -67,7 +74,7 @@ function installServer(options: { undoConflicts?: boolean } = {}) {
     }
     if (operation?.type === 'changeset.undo') {
       if (options.undoConflicts) {
-        throw new ApiError('Cannot undo changeset change-stage for task task-1: the entity has changed', 409)
+        throw new ApiError(SERVER_DIAGNOSIS, 409)
       }
       revision += 1
       stage = 'work'
@@ -78,6 +85,22 @@ function installServer(options: { undoConflicts?: boolean } = {}) {
     }
     throw new Error(`Unexpected command: ${JSON.stringify(envelope.operations)}`)
   })
+}
+
+/**
+ * REAL CommandService + MemoryStore for journeys that create/delete tasks and
+ * undo them: the inverse plan (including removing a created task) is the server's.
+ */
+function installRealServer(tasks: Task[] = []) {
+  const store = new MemoryStore(tasks)
+  const service = new CommandService(store)
+  getSnapshotMock.mockImplementation(async () => store.read())
+  getChangeSetsMock.mockImplementation(async () => store.listChangeSets())
+  executeCommandMock.mockImplementation(async (envelope: CommandEnvelope): Promise<CommandResponse> => {
+    const result = service.execute(HUMAN_ACTOR, envelope)
+    return { result, snapshot: store.read() }
+  })
+  return store
 }
 
 async function renderCard() {
@@ -222,6 +245,7 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/无法撤销/)
     // BEHAVIOR PIN: the text is the pre-existing generic message, not a server diagnosis.
     expect(screen.getByRole('alert')).toHaveTextContent(UNDO_CONFLICT_MESSAGE)
+    expect(screen.getByRole('alert')).not.toHaveTextContent(SERVER_DIAGNOSIS)
     expect(screen.getByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })).toBeInTheDocument()
     expect(await screen.findByText('当前快照版本：2，共 1 项任务')).toBeInTheDocument()
 
@@ -294,5 +318,90 @@ describe('修改历史 discoverability and per-entry undo', () => {
     expect(document.querySelector('.undo-feedback')).toBeNull()
     // The hint is a static line, not a new interactive component.
     expect(screen.getByText('Ctrl+Z 撤销上一步').closest('button')).toBeNull()
+  })
+})
+
+describe('final fix wave: mount scope, stale notices and focus', () => {
+  it('keeps the strip to the card that committed; a card mounted after the target was set shows no strip', async () => {
+    const user = await renderCard()
+    await advanceStage(user)
+    // The SAME card whose own command just committed still offers the strip.
+    expect(await screen.findByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: '任务检查器：撤销目标' })).toBeNull())
+    await user.click(screen.getByRole('article', { name: '简洁项：撤销目标' }))
+    expect(await screen.findByRole('complementary', { name: '任务检查器：撤销目标' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })).not.toBeInTheDocument()
+    expect(document.querySelector('.task-card-undo-strip')).toBeNull()
+
+    // The Ctrl+Z target itself stays session-global per ruling.
+    ctrlZ(document.body)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+    expect(executeCommandMock.mock.calls[1][0].operations)
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage' }])
+  })
+
+  it('clears the stale deletion notice when the session undo succeeds', async () => {
+    installRealServer([makeTask({ id: 'task-1', title: '撤销目标', templateId: 'simple', stageId: 'work' })])
+    window.history.replaceState(null, '', '/?selected=task-1&inspector=1')
+    const user = userEvent.setup()
+    render(<App />)
+    const inspector = await screen.findByRole('complementary', { name: '任务检查器：撤销目标' })
+    openCardMenu()
+    await user.click(within(inspector).getByRole('button', { name: '永久删除任务' }))
+    await user.click(screen.getByRole('button', { name: '继续' }))
+    await user.type(screen.getByLabelText('确认文字'), '永久删除')
+    await user.click(screen.getByRole('button', { name: '永久删除' }))
+    expect(await screen.findByText(/已永久删除 1 项任务/)).toBeInTheDocument()
+
+    ctrlZ(document.body)
+    expect(await screen.findByText('已撤销上一步变更')).toBeInTheDocument()
+    expect(screen.queryByText(/已永久删除 1 项任务/)).not.toBeInTheDocument()
+  })
+
+  it('undoing a creation closes the dead card, clears the stale selected URL and the creation notice', async () => {
+    installRealServer()
+    window.history.replaceState(null, '', '/')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 0 项任务')
+
+    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await user.type(screen.getByLabelText('要做什么？'), '临时新建')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+    expect(await screen.findByRole('complementary', { name: '任务检查器：临时新建' })).toBeInTheDocument()
+    const creationNotice = '已创建“临时新建”，已在任务工作台中定位'
+    expect(await screen.findByText(creationNotice)).toBeInTheDocument()
+    expect(parseWorkspaceUrl(window.location.href).selectedTask).not.toBeNull()
+
+    ctrlZ(document.body)
+    expect(await screen.findByText('已撤销上一步变更')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: /任务检查器/ })).toBeNull())
+    expect(screen.queryByRole('heading', { name: '未找到所选任务' })).not.toBeInTheDocument()
+    expect(document.querySelector('.task-card-undo-strip')).toBeNull()
+    expect(screen.queryByText(creationNotice)).not.toBeInTheDocument()
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: null, inspector: false })
+  })
+
+  it('pauses the strip timer while it holds focus and restores card focus after a successful undo', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    await renderCard()
+    await advanceStage(user)
+    const stripButton = await screen.findByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })
+    stripButton.focus()
+    await act(async () => { vi.advanceTimersByTime(10_001) })
+    expect(screen.queryByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })).toBeInTheDocument()
+
+    // Focus leaves the strip: the ~10s window resumes.
+    screen.getByRole('button', { name: '关闭任务检查器' }).focus()
+    await act(async () => { vi.advanceTimersByTime(10_001) })
+    expect(screen.queryByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })).not.toBeInTheDocument()
+
+    ctrlZ(document.body)
+    expect(await screen.findByText('已撤销上一步变更')).toBeInTheDocument()
+    expect(document.activeElement).toHaveClass('task-card-stage-chip')
+    expect(screen.getByRole('complementary', { name: '任务检查器：撤销目标' }).contains(document.activeElement)).toBe(true)
   })
 })

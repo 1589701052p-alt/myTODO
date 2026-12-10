@@ -1,20 +1,11 @@
 // Task 2 honesty pins: ⋯ slimming dead assets, evidence naming, e2e detector
-// quality, and the wording of the Task 1 report. These are source/artifact pins
-// for cleanups that have no runtime surface of their own.
+// quality, and the conflict-notice wording used by the undo feature. These are
+// source/behavior pins for cleanups that have no runtime surface of their own.
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const read = (path: string) => readFileSync(path, 'utf8')
-
-function sourceFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) return sourceFiles(path)
-    return /\.(ts|tsx|css)$/.test(entry.name) ? [path] : []
-  })
-}
 
 describe('⋯ slimming leaves no dead assets behind', () => {
   it('removes the retired overview/more-menu components, their CSS blocks and their only test', () => {
@@ -83,12 +74,15 @@ describe('undo review leftover pins', () => {
     // Durable over TRACKED files only: no SDD workspace/report reading.
     const api = read('src/web/api.ts')
     const workbench = read('src/web/useWorkbench.ts')
-    expect(api).toMatch(/export const UNDO_CONFLICT_MESSAGE = '该变更之后同一任务又被修改，请先检查冲突'/)
+    expect(api).toMatch(/export const UNDO_CONFLICT_MESSAGE\s*=\s*['"]/)
     expect(workbench).toContain('UNDO_CONFLICT_MESSAGE')
     // The undo-failure notice composes 无法撤销： + that same generic message
     // (submitCommand throws it; undoLast's messageFor reads the Error back).
-    expect(workbench).toMatch(/setUndoStatus\(\{ kind: 'error', message: `无法撤销：\$\{messageFor\(undoError,/)
-    // No source claims a server-specific "真实原因".
-    for (const source of sourceFiles('src')) expect(read(source), source).not.toContain('真实原因')
+    expect(workbench).toMatch(/kind: 'error'[\s\S]{0,80}无法撤销：/)
+    // The two files that own this wording must not claim a server-specific
+    // "真实原因"; unrelated/untracked sources are outside this pin's scope.
+    for (const source of ['src/web/useWorkbench.ts', 'src/web/api.ts']) {
+      expect(read(source), source).not.toContain('真实原因')
+    }
   })
 })

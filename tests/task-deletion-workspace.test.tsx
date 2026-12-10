@@ -197,7 +197,7 @@ describe('task deletion in App', () => {
       reason: '永久删除任务',
       operations: [{ type: 'task.delete', taskId: 'root', confirmation: '永久删除' }],
     })
-    expect(screen.getByText('已永久删除 2 项任务，可在修改历史中撤销')).toBeInTheDocument()
+    expect(screen.getByText('已永久删除 2 项任务，可在修改历史中撤销，也可按 Ctrl+Z 撤销上一步')).toBeInTheDocument()
     const workspace = parseWorkspaceUrl(window.location.href)
     expect(workspace).toMatchObject({ selectedTask: null, inspector: false, activeAction: null, compareSet: ['survivor', 'other-survivor'] })
     expect(loadPreferences(storage).focusTaskIds).toEqual(['survivor'])
@@ -219,7 +219,7 @@ describe('task deletion in App', () => {
     await requestDeletion(user, '删除后关闭提示')
     await confirmDeletion(user)
 
-    const notice = '已永久删除 1 项任务，可在修改历史中撤销'
+    const notice = '已永久删除 1 项任务，可在修改历史中撤销，也可按 Ctrl+Z 撤销上一步'
     expect(await screen.findByText(notice)).toBeInTheDocument()
     const dismiss = screen.getByRole('button', { name: '关闭删除提示' })
     await user.click(dismiss)
@@ -352,7 +352,7 @@ describe('task deletion in App', () => {
     expect(await within(screen.getByRole('dialog', { name: '永久删除任务' })).findByRole('alert')).toHaveTextContent('确认文字校验失败')
     expect(screen.getByLabelText('确认文字')).toHaveValue('永久删除')
     expect(screen.getByRole('button', { name: '上一步' })).toBeInTheDocument()
-    expect(screen.queryByText('已永久删除 1 项任务，可在修改历史中撤销')).not.toBeInTheDocument()
+    expect(screen.queryByText('已永久删除 1 项任务，可在修改历史中撤销，也可按 Ctrl+Z 撤销上一步')).not.toBeInTheDocument()
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBe('root')
     expect(executeCommandMock).toHaveBeenCalledTimes(1)
     expect(getSnapshotMock).toHaveBeenCalledTimes(1)
@@ -373,7 +373,7 @@ describe('task deletion in App', () => {
 
     await requestDeletion(user, '创建后删除的父任务')
     await confirmDeletion(user)
-    expect(await screen.findByText('已永久删除 2 项任务，可在修改历史中撤销')).toBeInTheDocument()
+    expect(await screen.findByText('已永久删除 2 项任务，可在修改历史中撤销，也可按 Ctrl+Z 撤销上一步')).toBeInTheDocument()
     expect(screen.queryByText('已创建“创建后删除的父任务”，已在任务工作台中定位')).not.toBeInTheDocument()
     expect(store.read().tasks).toEqual([])
     await waitFor(() => expect(screen.getByRole('heading', { name: '任务工作台', level: 2 })).toHaveFocus())
@@ -396,7 +396,7 @@ describe('task deletion in App', () => {
     await requestDeletion(user, '待删除图节点')
     await confirmDeletion(user)
 
-    expect(await screen.findByText('已永久删除 1 项任务，可在修改历史中撤销')).toBeInTheDocument()
+    expect(await screen.findByText('已永久删除 1 项任务，可在修改历史中撤销，也可按 Ctrl+Z 撤销上一步')).toBeInTheDocument()
     expect(screen.getByTestId('dependency-graph')).toHaveAttribute('data-reveal-task', '')
     expect(store.read().tasks.map((task) => task.id)).toEqual(['survivor'])
   })

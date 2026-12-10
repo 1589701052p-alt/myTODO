@@ -364,7 +364,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect(finalButton).toBeEnabled()
     const deleteResponse = await submitCommand(page, intendedBrowserCommands, () => finalButton.click())
     await expect(deleteDialog).toHaveCount(0)
-    await expect(page.getByText('已永久删除 3 项任务，可在修改历史中撤销')).toBeVisible()
+    await expect(page.getByText('已永久删除 3 项任务，可在修改历史中撤销，也可按 Ctrl+Z 撤销上一步')).toBeVisible()
     expect(deleteResponse.result.changedTaskIds).toHaveLength(4)
     expect(deleteResponse.result.changedTaskIds).toEqual(expect.arrayContaining([root.id, lifecycle.id, progress.id, source.id]))
     expect(deleteResponse.result.changedTaskIds).not.toContain(related.id)

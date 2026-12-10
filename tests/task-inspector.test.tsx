@@ -1524,6 +1524,165 @@ describe('stage-advance and completion quick actions', () => {
   })
 })
 
+describe('stage chip as the visible completion entry at the owner gate', () => {
+  /** URL-driven action state, so the chip can actually open the real QuickActions panel. */
+  function renderLiveCard(options: {
+    task: Task
+    snapshot?: WorkspaceSnapshot
+    submitCommand?: ReturnType<typeof successfulSubmit>
+    onActionChange?: (action: WorkspaceAction | null) => void
+  }) {
+    const onActionChange = options.onActionChange ?? vi.fn()
+    const submitCommand = options.submitCommand ?? successfulSubmit()
+    const snapshot = options.snapshot ?? {
+      revision: 1, tasks: [options.task], dependencies: [], progressEntries: [],
+    }
+    const view = render(
+      <DeepLinkInspector
+        deepLinkAction={null}
+        task={options.task}
+        snapshot={snapshot}
+        submitCommand={submitCommand}
+        onActionChange={onActionChange}
+      />,
+    )
+    return { ...view, onActionChange, submitCommand, snapshot }
+  }
+
+  function chip(): HTMLElement {
+    return document.querySelector<HTMLElement>('.task-card-stage-chip')!
+  }
+
+  function gateTask(overrides: Partial<Task> = {}): Task {
+    return makeTask({
+      id: 'gate-task', title: '待验收任务', templateId: 'simple', stageId: 'acceptance',
+      nextAction: '核对结果', ...overrides,
+    })
+  }
+
+  it('opens the existing 确认完成 panel from the keyboard-operated gate chip through the same action channel', async () => {
+    const user = userEvent.setup()
+    const onActionChange = vi.fn()
+    const submitCommand = successfulSubmit()
+    renderLiveCard({ task: gateTask(), onActionChange, submitCommand })
+    expect(chip().tagName).toBe('BUTTON')
+    expect(chip()).not.toHaveAttribute('data-static')
+    expect(chip()).toHaveTextContent('阶段：待验收 ▾')
+    expect(chip()).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
+    expect(chip()).toHaveAttribute('data-inspector-action', 'complete')
+    // No new element/button: the meta row keeps its exact original children.
+    const meta = document.querySelector<HTMLElement>('.task-card-meta')!
+    expect([...meta.children].map((child) => child.className)).toEqual([
+      'task-card-stage-chip', 'task-card-due-add', 'secondary-button task-card-more',
+    ])
+
+    chip().focus()
+    expect(document.activeElement).toBe(chip())
+    await user.keyboard('{Enter}')
+    expect(onActionChange).toHaveBeenCalledWith('complete')
+    expect(screen.getByRole('heading', { name: '确认完成' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '确认完成任务', exact: true })).toBeVisible()
+    expect(screen.queryByLabelText('推进至阶段')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '确认推进' })).not.toBeInTheDocument()
+    expect(document.querySelectorAll('.task-card-stage-chip')).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: '确认完成任务', exact: true }))
+    expect(submitCommand).toHaveBeenCalledWith([{ type: 'task.complete', taskId: 'gate-task' }], '确认任务完成')
+  })
+
+  it('shows the existing 完成覆盖原因 input when required criteria are unsatisfied', async () => {
+    const user = userEvent.setup()
+    const submitCommand = successfulSubmit()
+    const task = gateTask({
+      criteria: [{ id: 'gate-c1', text: '证据齐备', required: true, satisfied: false }],
+    })
+    renderLiveCard({ task, submitCommand })
+    await user.click(chip())
+    const reason = screen.getByLabelText('完成覆盖原因')
+    expect(reason).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '确认完成任务', exact: true }))
+    expect(screen.getByRole('alert')).toHaveTextContent('请填写完成覆盖原因')
+    expect(submitCommand).not.toHaveBeenCalled()
+    await user.type(reason, '所有者接受剩余风险')
+    await user.click(screen.getByRole('button', { name: '确认完成任务', exact: true }))
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.complete', taskId: 'gate-task', overrideReason: '所有者接受剩余风险',
+    }], '确认任务完成')
+  })
+
+  it('uses the same action channel as ⋯ → 完成任务, never a parallel state or a second panel', async () => {
+    const user = userEvent.setup()
+    const onActionChange = vi.fn()
+    renderLiveCard({ task: gateTask(), onActionChange })
+    await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
+    await user.click(screen.getByRole('button', { name: '完成任务', exact: true }))
+    expect(onActionChange).toHaveBeenCalledWith('complete')
+    expect(screen.getByRole('heading', { name: '确认完成' })).toBeVisible()
+    await user.click(chip())
+    expect(onActionChange).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByRole('heading', { name: '确认完成' })).toHaveLength(1)
+    expect(document.querySelectorAll('.task-card-stage-chip')).toHaveLength(1)
+  })
+
+  it('keeps the non-gate chip byte-identical: advance label, title and exact stage operation', async () => {
+    const user = userEvent.setup()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const submitCommand = successfulSubmit()
+    const onActionChange = vi.fn()
+    const task = makeTask({ id: 'work-task', title: '执行任务', templateId: 'simple', stageId: 'work' })
+    renderLiveCard({ task, submitCommand, onActionChange })
+    expect(chip().tagName).toBe('BUTTON')
+    expect(chip()).toHaveAttribute('title', '点击推进到：待验收')
+    expect(chip()).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
+    expect(chip()).toHaveAttribute('data-inspector-action', 'stage')
+    await user.click(chip())
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onActionChange).not.toHaveBeenCalled()
+    expect(screen.queryByRole('heading', { name: '确认完成' })).not.toBeInTheDocument()
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.stage.change', taskId: 'work-task', stageId: 'acceptance',
+      source: 'human-report', summary: '推进至待验收',
+    }], '人工推进阶段')
+  })
+
+  it('offers no completion entry for a closed task', async () => {
+    const user = userEvent.setup()
+    const task = gateTask({ lifecycle: 'done' })
+    renderLiveCard({ task })
+    expect(chip().tagName).toBe('SPAN')
+    expect(chip()).toHaveAttribute('data-static', 'true')
+    expect(chip()).not.toHaveAttribute('aria-label')
+    expect(screen.queryByRole('button', { name: '完成任务：当前阶段 待验收' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '确认完成任务' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '确认完成' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
+    expect(screen.queryByRole('button', { name: '完成任务', exact: true })).not.toBeInTheDocument()
+  })
+
+  it('spends exactly ONE confirm on a dirty draft when the gate chip opens completion', async () => {
+    const user = userEvent.setup()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const submitCommand = successfulSubmit()
+    const onActionChange = vi.fn()
+    const task = gateTask({
+      criteria: [{ id: 'gate-c1', text: '证据齐备', required: true, satisfied: true }],
+    })
+    renderLiveCard({ task, submitCommand, onActionChange })
+    openCardMoreMenuSync()
+    await user.click(screen.getByRole('button', { name: '最近动态', exact: true }))
+    await user.type(screen.getByLabelText('记进展'), '未保存的进展草稿')
+
+    await user.click(chip())
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(String(confirm.mock.calls[0][0])).toContain('当前操作有未保存修改，确定放弃吗？')
+    expect(onActionChange).toHaveBeenCalledWith('complete')
+    expect(screen.getByRole('heading', { name: '确认完成' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '确认完成任务', exact: true }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(submitCommand).toHaveBeenCalledWith([{ type: 'task.complete', taskId: 'gate-task' }], '确认任务完成')
+  })
+})
+
 describe('goal detail step reordering by dragging the ⋮ handle', () => {
   function goalFixture() {
     const goal = makeTask({ id: 'goal', title: '交付目标', templateId: 'development', stageId: 'implement' })

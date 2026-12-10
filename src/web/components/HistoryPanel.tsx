@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeSet, EntityChange, Operation } from '../../shared/commands'
 import { WORKFLOWS } from '../../shared/workflows'
 import { getChangeSets } from '../api'
-import { operationLabel } from '../useWorkbench'
+import { operationLabel, type Workbench } from '../useWorkbench'
 
 export interface HistoryPanelProps {
-  submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
+  submitCommand: Workbench['submitCommand']
   submitting?: boolean
   workspaceRevision: number
 }
@@ -217,6 +217,7 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [undoingKey, setUndoingKey] = useState<string | null>(null)
+  const [undoError, setUndoError] = useState<string | null>(null)
   const mountedRef = useRef(false)
   const loadSequenceRef = useRef(0)
 
@@ -228,6 +229,7 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
       if (!mountedRef.current || sequence !== loadSequenceRef.current) return
       setChangeSets(next)
       setError(null)
+      setUndoError(null)
     } catch (loadError) {
       if (!mountedRef.current || sequence !== loadSequenceRef.current) return
       setError(loadError instanceof Error && loadError.message
@@ -249,23 +251,42 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
 
   const undo = async (changeSetId: string, operationIndex?: number) => {
     const key = operationIndex === undefined ? changeSetId : `${changeSetId}:${operationIndex}`
+    setUndoError(null)
     setUndoingKey(key)
     try {
       const operation: Operation = operationIndex === undefined
         ? { type: 'changeset.undo', changeSetId }
         : { type: 'changeset.undo', changeSetId, operationIndex }
-      await submitCommand([operation])
+      // A history undo is not a "save": suppress the generic command banner and
+      // show the server's diagnosis in a local, contextual error instead.
+      await submitCommand([operation], undefined, { throwOnError: true, suppressError: true })
+    } catch (undoError) {
+      if (mountedRef.current) {
+        setUndoError(`无法撤销：${undoError instanceof Error && undoError.message
+          ? undoError.message
+          : '请检查当前数据后重试'}`)
+      }
     } finally {
       if (mountedRef.current) setUndoingKey(null)
     }
   }
 
-  // A whole-changeset undo has `undoOf` with NO `undoOperationIndex`; a per-op
-  // compensation carries both and only retires THAT operation's button.
+  // A whole undo of a compensation record IS a redo. Such compensation is no
+  // longer live, so it must not retire its own target's state. Only whole-undo
+  // records count here: per-op-undoing a compensation is conservative (its
+  // target's row stays retired).
+  const wholeUndoneIds = new Set<string>()
+  for (const changeSet of changeSets) {
+    if (typeof changeSet.undoOf === 'string' && changeSet.undoOperationIndex === undefined) {
+      wholeUndoneIds.add(changeSet.undoOf)
+    }
+  }
+  // Effective state: a per-op compensation carries `undoOperationIndex` and
+  // retires only THAT operation's button; a whole compensation retires all.
   const undoneIds = new Set<string>()
   const undoneOperations = new Set<string>()
   for (const changeSet of changeSets) {
-    if (typeof changeSet.undoOf !== 'string') continue
+    if (typeof changeSet.undoOf !== 'string' || wholeUndoneIds.has(changeSet.id)) continue
     if (changeSet.undoOperationIndex === undefined) undoneIds.add(changeSet.undoOf)
     else undoneOperations.add(`${changeSet.undoOf}:${changeSet.undoOperationIndex}`)
   }
@@ -287,6 +308,12 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
         <div className="error-banner" role="alert">
           <span>{error}</span>
           <button type="button" onClick={() => void loadHistory()}>重试</button>
+        </div>
+      )}
+      {undoError && (
+        <div className="error-banner history-undo-error" role="alert">
+          <span>{undoError}</span>
+          <button type="button" onClick={() => setUndoError(null)}>关闭</button>
         </div>
       )}
       {!loading && !error && changeSets.length === 0 && <p>暂无修改历史。</p>}

@@ -1581,12 +1581,12 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     await user.keyboard('{Enter}')
     expect(onActionChange).toHaveBeenCalledWith('complete')
     expect(screen.getByRole('heading', { name: '确认完成' })).toBeVisible()
-    expect(screen.getByRole('button', { name: '确认完成任务', exact: true })).toBeVisible()
+    expect(screen.getByRole('button', { name: '确认完成任务' })).toBeVisible()
     expect(screen.queryByLabelText('推进至阶段')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '确认推进' })).not.toBeInTheDocument()
     expect(document.querySelectorAll('.task-card-stage-chip')).toHaveLength(1)
 
-    await user.click(screen.getByRole('button', { name: '确认完成任务', exact: true }))
+    await user.click(screen.getByRole('button', { name: '确认完成任务' }))
     expect(submitCommand).toHaveBeenCalledWith([{ type: 'task.complete', taskId: 'gate-task' }], '确认任务完成')
   })
 
@@ -1600,11 +1600,11 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     await user.click(chip())
     const reason = screen.getByLabelText('完成覆盖原因')
     expect(reason).toBeVisible()
-    await user.click(screen.getByRole('button', { name: '确认完成任务', exact: true }))
+    await user.click(screen.getByRole('button', { name: '确认完成任务' }))
     expect(screen.getByRole('alert')).toHaveTextContent('请填写完成覆盖原因')
     expect(submitCommand).not.toHaveBeenCalled()
     await user.type(reason, '所有者接受剩余风险')
-    await user.click(screen.getByRole('button', { name: '确认完成任务', exact: true }))
+    await user.click(screen.getByRole('button', { name: '确认完成任务' }))
     expect(submitCommand).toHaveBeenCalledWith([{
       type: 'task.complete', taskId: 'gate-task', overrideReason: '所有者接受剩余风险',
     }], '确认任务完成')
@@ -1615,7 +1615,7 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     const onActionChange = vi.fn()
     renderLiveCard({ task: gateTask(), onActionChange })
     await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
-    await user.click(screen.getByRole('button', { name: '完成任务', exact: true }))
+    await user.click(screen.getByRole('button', { name: '完成任务' }))
     expect(onActionChange).toHaveBeenCalledWith('complete')
     expect(screen.getByRole('heading', { name: '确认完成' })).toBeVisible()
     await user.click(chip())
@@ -1656,7 +1656,7 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     expect(screen.queryByRole('button', { name: '确认完成任务' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '确认完成' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
-    expect(screen.queryByRole('button', { name: '完成任务', exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '完成任务' })).not.toBeInTheDocument()
   })
 
   it('spends exactly ONE confirm on a dirty draft when the gate chip opens completion', async () => {
@@ -1669,7 +1669,7 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     })
     renderLiveCard({ task, submitCommand, onActionChange })
     openCardMoreMenuSync()
-    await user.click(screen.getByRole('button', { name: '最近动态', exact: true }))
+    await user.click(screen.getByRole('button', { name: '最近动态' }))
     await user.type(screen.getByLabelText('记进展'), '未保存的进展草稿')
 
     await user.click(chip())
@@ -1677,7 +1677,7 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     expect(String(confirm.mock.calls[0][0])).toContain('当前操作有未保存修改，确定放弃吗？')
     expect(onActionChange).toHaveBeenCalledWith('complete')
     expect(screen.getByRole('heading', { name: '确认完成' })).toBeVisible()
-    await user.click(screen.getByRole('button', { name: '确认完成任务', exact: true }))
+    await user.click(screen.getByRole('button', { name: '确认完成任务' }))
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(submitCommand).toHaveBeenCalledWith([{ type: 'task.complete', taskId: 'gate-task' }], '确认任务完成')
   })

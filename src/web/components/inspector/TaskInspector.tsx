@@ -329,8 +329,15 @@ export function TaskInspector({
   const nextStage = task
     ? getWorkflow(task.templateId).stages[getStageRank(task.templateId, task.stageId) + 1]
     : undefined
-  const stageChipTitle = nextStage ? `点击推进到：${nextStage.label}` : '已是最后阶段，点击选择阶段'
-  const stageChipLabel = nextStage
+  // At the owner-completion gate the visible stage chip IS the completion entry:
+  // it opens the same action channel as ⋯ → 完成任务 (one-confirm broker included).
+  // Every other stage keeps today's advance label and behavior byte-for-byte.
+  const ownerCompletionGate = Boolean(task && !closedLifecycle
+    && getWorkflow(task.templateId).stages.find((stage) => stage.id === task.stageId)?.requiresOwnerCompletion)
+  const completionChipLabel = `完成任务：当前阶段 ${stageLabel}`
+  const stageChipTitle = ownerCompletionGate ? completionChipLabel
+    : nextStage ? `点击推进到：${nextStage.label}` : '已是最后阶段，点击选择阶段'
+  const stageChipLabel = ownerCompletionGate ? completionChipLabel : nextStage
     ? `推进阶段：${stageLabel} → ${nextStage.label}`
     : `选择阶段：${stageLabel}（已是最后阶段）`
   // Advanced forms live in the folded ⋯ surface; the ⋯ menu itself stays concise.
@@ -953,11 +960,11 @@ export function TaskInspector({
               <button
                 type="button"
                 className="task-card-stage-chip"
-                data-inspector-action="stage"
+                data-inspector-action={ownerCompletionGate ? 'complete' : 'stage'}
                 title={stageChipTitle}
                 aria-label={stageChipLabel}
                 disabled={stagePending || submitting}
-                onClick={advanceStage}
+                onClick={ownerCompletionGate ? () => changeAction('complete') : advanceStage}
               >阶段：{stageLabel} ▾</button>
             )}
             {heroDraft?.field === 'due' ? heroEditor : (

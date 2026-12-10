@@ -294,11 +294,17 @@ describe('visible-is-editable hero', () => {
     }], '人工推进阶段')
   })
 
-  it('does not offer an advance button for a closed lifecycle task', () => {
+  it('does not offer an advance button or a completion entry for a closed lifecycle task', () => {
     renderCard({ fixture: closedCard() })
     const chip = card().querySelector<HTMLElement>('.task-card-stage-chip')!
     expect(chip.tagName).not.toBe('BUTTON')
+    expect(chip).toHaveAttribute('data-static', 'true')
+    expect(chip).not.toHaveAttribute('aria-label')
     expect(screen.queryByRole('button', { name: /推进阶段/ })).not.toBeInTheDocument()
+    // Gate stage + closed lifecycle must not expose the new completion entry.
+    expect(screen.queryByRole('button', { name: '完成任务：当前阶段 待验收' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '完成任务' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '确认完成' })).not.toBeInTheDocument()
   })
 
   it('keeps an inline draft when the chip advances instantly instead of switching actions', async () => {
@@ -675,7 +681,7 @@ describe('stage chip target preview and one-confirm gate', () => {
     expect(submitCommand).not.toHaveBeenCalled()
   })
 
-  it('keeps the final-stage ⋯/inline-form fallback with truthful no-target wording', async () => {
+  it('makes the final-stage acceptance chip the completion entry while ⋯ keeps the inline stage form', async () => {
     const final = makeTask({ id: 'final-task', title: '验收中', templateId: 'simple', stageId: 'acceptance' })
     const fixture: CardFixture = {
       task: final,
@@ -687,12 +693,23 @@ describe('stage chip target preview and one-confirm gate', () => {
     const user = userEvent.setup()
     renderCard({ fixture, onActionChange, submitCommand })
     const chip = card().querySelector<HTMLElement>('.task-card-stage-chip')!
-    expect(chip).toHaveAttribute('title', '已是最后阶段，点击选择阶段')
-    expect(chip).toHaveAttribute('aria-label', '选择阶段：待验收（已是最后阶段）')
+    // MIGRATED (equal-or-stronger): the last stage is the owner-completion gate,
+    // so the chip's no-target wording is replaced by a truthful completion name.
+    // The chip is still the ONLY chip, still a button, and still goes through the
+    // very same action channel as ⋯ →「完成任务」; no new element or button.
+    expect(card().querySelectorAll('.task-card-stage-chip')).toHaveLength(1)
+    expect(chip.tagName).toBe('BUTTON')
+    expect(chip).toHaveAttribute('title', '完成任务：当前阶段 待验收')
+    expect(chip).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
+    expect(chip).toHaveAttribute('data-inspector-action', 'complete')
     await user.click(chip)
     expect(confirm).not.toHaveBeenCalled()
     expect(submitCommand).not.toHaveBeenCalled()
+    expect(onActionChange).toHaveBeenCalledWith('complete')
+    // The folded ⋯/inline-form fallback is intact for arbitrary stage choice.
+    await openStageAction(user)
     expect(onActionChange).toHaveBeenCalledWith('stage')
+    expect(submitCommand).not.toHaveBeenCalled()
   })
 })
 

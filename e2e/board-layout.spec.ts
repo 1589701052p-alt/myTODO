@@ -1,5 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
-import { revealWorkspaceList } from './fixtures'
+import { openCardAction, revealWorkspaceList } from './fixtures'
 import { populatedBoardSnapshot } from './board-fixture'
 
 async function openWorkspace(page: Page, width: number, height: number) {
@@ -182,12 +182,20 @@ test('submits the exact stage command from a keyboard-operated inspector stage a
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog', { name: /任务检查器：/ })).toBeVisible()
   const stageAction = page.locator('.task-card-stage-chip')
-  await stageAction.focus()
-  // This fixture is already at the final stage, so the chip's no-next-stage
-  // fallback calls changeAction('stage'): the inline QuickActions stage form
-  // opens with ⋯ closed. Measure the 44px keyboard target first.
+  // MIGRATED (equal-or-stronger): this fixture sits at the LAST stage, which is
+  // the 待验收 owner-completion gate. The chip no longer opens the stage form;
+  // it is now the visible completion entry through the same action channel as
+  // ⋯ →「完成任务」. Keep the 44px keyboard-target measurement here, then
+  // still submit the exact stage command via the folded ⋯「推进阶段」form.
+  await expect(stageAction).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
   const actionBounds = await stageAction.boundingBox()
+  await stageAction.focus()
   await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: '确认完成' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '确认完成任务' })).toBeVisible()
+  expect(new URL(page.url()).searchParams.get('action')).toBe('complete')
+  await page.getByRole('button', { name: '取消操作' }).click()
+  await openCardAction(page, '推进阶段')
   const stageSelect = page.getByLabel('推进至阶段')
   await stageSelect.selectOption('verify')
   const submit = page.getByRole('button', { name: '确认推进' })

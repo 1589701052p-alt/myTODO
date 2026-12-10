@@ -44,3 +44,24 @@ No formal spec file; conversation ruling is binding authority (provisional-note 
 **Self-verify REQUIRED:** 一次性 e2e 库上驱动真实应用（Playwright，channel chrome）：截图 (a) 子任务全部完成后父任务 chip=待验收 且留痕可见，(b) 下游由阻塞变可推进，(c) 父任务点完成后状态。脚本＋输出进报告。
 
 **Report:** `<workspace>/task-1-report.md`。Return: status + commits + one-line test summary + concerns.
+
+## Task 2: 完成入口提到明面（阶段 chip 即完成入口）
+
+用户验收中反馈「没看到有完成的按钮」。实测：完成藏在卡片右上 ⋯ →「完成任务」→ 面板「确认完成任务」，且仅在阶段为「待验收」时出现（执行阶段菜单无此项）。Controller ruling（遵循用户「可见即可改」原则）：**在验收关口，阶段 chip 本身成为完成入口**——点击即打开既有「确认完成」面板；不加新按钮、不加新元素；非验收阶段保持现有推进行为。
+
+**Files:** `src/web/components/inspector/TaskInspector.tsx`（stage chip 渲染与 onClick）、必要时 `CardMenu`/action 机制复用，tests＋e2e。
+
+- B1. 条件：任务未关闭（`!isClosedLifecycle`）且当前阶段 `requiresOwnerCompletion`（验收关口）时，chip 渲染为 button，点击走**与 ⋯ →「完成任务」完全相同的 action 通道**（`changeAction('complete')`，含既有 dirty-draft broker 一次确认语义），不得另起一套状态。
+- B2. 非验收阶段：chip 行为、aria-label、推进语义逐字不变；已关闭任务不提供完成入口（保持静态/既有行为）。
+- B3. 可访问性：button 需有可读名称（如 `完成任务：当前阶段 待验收`），axe 干净；键盘可达；mobile 触控目标不小于现状。
+- B4. 面板复用：打开的仍是既有「确认完成」面板（「确认完成任务」按钮；必需条件未满足时出现覆盖原因输入）——不改 `task.complete` 任何门槛。
+- B5. 其余不变量：卡片 620 定宽、grow-height、sections 行为、broker 一次确认、待验收即交接解锁、自动推进（Task 1）、图/清单/关系区影响行、axe/tokens/对比度/空字段不占位/mobile 44px。
+
+**Pins（RED on BASE）:**
+- DOM/单测：验收关口 chip 是 button，点击后出现「确认完成」面板（含「确认完成任务」）；必需条件未满足时出现覆盖原因输入；非验收阶段 chip 仍是推进按钮且 aria-label 逐字不变；已关闭任务无完成入口；dirty 草稿时走同一次确认（不双确认）。
+- e2e 旅程（真实 SQLite、一次性库）：chip 点击 → 确认完成面板 → 确认完成任务 → 任务 `done`，下游保持可推进；与 ⋯ 路径等价。
+- 迁移：断言「最后阶段 chip 为静态 / `选择阶段：待验收（已是最后阶段）` / `data-static`」的既有 pin 诚实迁移（等强或更强），逐条记录。
+
+**Self-verify REQUIRED:** 一次性 e2e 库驱动真实应用（Playwright channel chrome）：截图 (a) 待验收时点 chip 打开确认完成面板，(b) 完成后卡片显示已结束，(c) 非验收阶段 chip 未变。
+
+**Report:** `<workspace>/task-2-report.md`。Return: status + commits + one-line test summary + concerns.

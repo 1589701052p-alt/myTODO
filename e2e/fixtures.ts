@@ -1,8 +1,14 @@
 import { resolve } from 'node:path'
 import { expect, type Page } from '@playwright/test'
+import type { WorkspaceSnapshot } from '../src/shared/model'
 
 export const workbenchBaseUrl = 'http://127.0.0.1:3210'
 export const e2eDatabasePath = resolve('data', 'workbench.e2e.db')
+
+/** Fresh fetch of the same route-backed /api/snapshot response the app reads. */
+export async function servedSnapshot(page: Page): Promise<WorkspaceSnapshot> {
+  return page.evaluate(async () => (await (await fetch('/api/snapshot')).json()) as WorkspaceSnapshot)
+}
 
 export async function revealWorkspaceList(page: Page): Promise<void> {
   await page.locator('.workspace-list').evaluate((element) => element.scrollIntoView({ block: 'start', behavior: 'auto' }))

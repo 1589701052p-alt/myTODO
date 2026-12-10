@@ -2,10 +2,19 @@
 // quality, and the wording of the Task 1 report. These are source/artifact pins
 // for cleanups that have no runtime surface of their own.
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const read = (path: string) => readFileSync(path, 'utf8')
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) return sourceFiles(path)
+    return /\.(ts|tsx|css)$/.test(entry.name) ? [path] : []
+  })
+}
 
 describe('⋯ slimming leaves no dead assets behind', () => {
   it('removes the retired overview/more-menu components, their CSS blocks and their only test', () => {
@@ -70,9 +79,16 @@ describe('undo review leftover pins', () => {
     expect(assertions).toBeGreaterThan(0)
   })
 
-  it('reports the conflict notice as the pre-existing generic message, not a "真实原因"', () => {
-    const report = read('.superpowers/sdd/2026-12-10-inline-undo-and-ctrl-z/task-1-report.md')
-    expect(report).toContain('UNDO_CONFLICT_MESSAGE')
-    expect(report).not.toMatch(/无法撤销：\$\{真实原因\}/)
+  it('pins the generic pre-existing conflict message, not a server-specific diagnosis', () => {
+    // Durable over TRACKED files only: no SDD workspace/report reading.
+    const api = read('src/web/api.ts')
+    const workbench = read('src/web/useWorkbench.ts')
+    expect(api).toMatch(/export const UNDO_CONFLICT_MESSAGE = '该变更之后同一任务又被修改，请先检查冲突'/)
+    expect(workbench).toContain('UNDO_CONFLICT_MESSAGE')
+    // The undo-failure notice composes 无法撤销： + that same generic message
+    // (submitCommand throws it; undoLast's messageFor reads the Error back).
+    expect(workbench).toMatch(/setUndoStatus\(\{ kind: 'error', message: `无法撤销：\$\{messageFor\(undoError,/)
+    // No source claims a server-specific "真实原因".
+    for (const source of sourceFiles('src')) expect(read(source), source).not.toContain('真实原因')
   })
 })

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChangeSet, CommandEnvelope, Operation } from '../src/shared/commands'
 import { HUMAN_ACTOR, type WorkspaceSnapshot } from '../src/shared/model'
 import App from '../src/web/App'
-import { ApiError, executeCommand, getChangeSets, getSnapshot, type CommandResponse } from '../src/web/api'
+import { ApiError, UNDO_CONFLICT_MESSAGE, executeCommand, getChangeSets, getSnapshot, type CommandResponse } from '../src/web/api'
 import { makeTask } from './factories'
 
 vi.mock('../src/web/api', async (importOriginal) => {
@@ -98,6 +98,15 @@ function ctrlZ(target: HTMLElement | Document = document.body) {
   fireEvent.keyDown(target, { key: 'z', ctrlKey: true, bubbles: true })
 }
 
+// Probes appended outside React's render root are removed in afterEach even
+// after a failing assertion, so a leaked editable node can never poison later tests.
+const insertedNodes: HTMLElement[] = []
+function appendProbe(element: HTMLElement): HTMLElement {
+  document.body.appendChild(element)
+  insertedNodes.push(element)
+  return element
+}
+
 beforeEach(() => {
   getSnapshotMock.mockReset()
   getChangeSetsMock.mockReset()
@@ -109,6 +118,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const node of insertedNodes) node.remove()
+  insertedNodes.length = 0
   cleanup()
   vi.restoreAllMocks()
   vi.useRealTimers()
@@ -166,12 +177,10 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     const search = document.querySelector<HTMLInputElement>('.workspace-search input[type="search"]')!
     search.focus()
     ctrlZ(search)
-    const textarea = document.createElement('textarea')
-    document.body.appendChild(textarea)
+    const textarea = appendProbe(document.createElement('textarea'))
     textarea.focus()
     ctrlZ(textarea)
     expect(executeCommandMock).toHaveBeenCalledTimes(1)
-    textarea.remove()
 
     // A button is NOT an editable control: the shortcut must still work there.
     const chip = screen.getByRole('button', { name: /^完成任务：|^推进阶段：/ })
@@ -185,12 +194,10 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
   it.each(editableTargets)('Ctrl+Z inside %s never reaches the app', async (_label, createTarget) => {
     const user = await renderCard()
     await advanceStage(user)
-    const target = createTarget()
-    document.body.appendChild(target)
+    const target = appendProbe(createTarget())
     target.focus()
     ctrlZ(target)
     expect(executeCommandMock).toHaveBeenCalledTimes(1)
-    target.remove()
   })
 
   it('clears lastUndoable after a successful undo: a second Ctrl+Z submits nothing', async () => {
@@ -213,6 +220,8 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     ctrlZ(document.body)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/无法撤销/)
+    // BEHAVIOR PIN: the text is the pre-existing generic message, not a server diagnosis.
+    expect(screen.getByRole('alert')).toHaveTextContent(UNDO_CONFLICT_MESSAGE)
     expect(screen.getByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })).toBeInTheDocument()
     expect(await screen.findByText('当前快照版本：2，共 1 项任务')).toBeInTheDocument()
 

@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import type { WorkspaceSnapshot } from '../src/shared/model'
-import { openCardMenu, openCardSection, openDynamicsPanel, revealWorkspaceList } from './fixtures'
+import { openCardMenu, openCardSection, openDynamicsPanel, revealWorkspaceList, servedSnapshot } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 import { SCALE_CLOCK, scaleSnapshot } from './seed-scale'
 
@@ -23,11 +23,6 @@ async function routeSnapshot(page: Page, snapshot: WorkspaceSnapshot, clock: str
     await route.fulfill({ contentType: 'application/json', body: '[]' })
   })
   await page.clock.install({ time: new Date(clock) })
-}
-
-/** Reads the ACTUAL /api/snapshot response the app consumed, not the local fixture object. */
-function servedSnapshot(page: Page): Promise<WorkspaceSnapshot> {
-  return page.evaluate(async () => (await (await fetch('/api/snapshot')).json()) as WorkspaceSnapshot)
 }
 
 async function measureCell(row: Locator, selector: string): Promise<CellMeasurement> {
@@ -257,9 +252,9 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
   await openCardSection(page, 'waiting')
   const waitingSection = page.locator('.task-card-section[data-section-id="waiting"]')
   const waitingText = await waitingSection.textContent()
-  // REAL SNAPSHOT READ: assert the waiting facts on the served /api/snapshot
-  // response the app consumed (route-backed scale data, not a SQLite claim),
-  // instead of re-reading this file's local fixture object.
+  // REAL SNAPSHOT READ: assert the waiting facts from the same route-backed
+  // /api/snapshot response the app reads (scale fixture data, not a SQLite
+  // claim), instead of re-reading this file's local fixture object.
   expect((await servedSnapshot(page)).tasks.find((task) => task.id === 'scale-task-011')!.waitingFor)
     .toMatchObject({ person: '检视人 11', nextFollowUp: '2026-11-20' })
   const rowHeight = await waitingRow.evaluate((element) => element.getBoundingClientRect().height)

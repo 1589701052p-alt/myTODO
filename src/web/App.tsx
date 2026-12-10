@@ -673,8 +673,13 @@ function WorkspaceApp() {
       if (command.type === 'inspector-escape') {
         if (event.target instanceof Element && event.target.closest('.task-inspector')) return
         const inspector = document.querySelector<HTMLElement>('.task-inspector')
+        // An active action is dismissed by its OWN cancel control, not by any
+        // entry button that carries the same action marker (the stage chip in
+        // the card header can match too and would reopen/no-op the action).
         const control = state.activeAction
-          ? inspector?.querySelector<HTMLButtonElement>(`[data-inspector-action="${state.activeAction}"]`)
+          ? inspector?.querySelector<HTMLButtonElement>(
+            `.inspector-action-form .inspector-form-actions [data-inspector-action="${state.activeAction}"]`,
+          )
           : inspector?.querySelector<HTMLButtonElement>('.inspector-close')
         if (!control) return
         event.preventDefault()

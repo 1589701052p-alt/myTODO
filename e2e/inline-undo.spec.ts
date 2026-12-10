@@ -61,6 +61,18 @@ function commandRequest(page: Page): Promise<{ reason?: string; operations: Oper
     .then((request) => request.postDataJSON() as { reason?: string; operations: Operation[] })
 }
 
+/**
+ * A late POST from the shortcut would land on the page's event loop AFTER the
+ * keypress returns. Await two frames and a real 250ms window before asserting
+ * "no extra commands" so the detector can actually observe such a POST;
+ * expect.poll(() => extraCommands).toBe(0) passed on its FIRST poll.
+ */
+async function settleCommandWindow(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 250)))
+  }))
+}
+
 /** Every screenshot survives workspace deletion by landing in .superpowers/mockups too. */
 async function capture(page: Page, name: string): Promise<string> {
   mkdirSync(shotDir, { recursive: true })
@@ -172,12 +184,14 @@ test.describe('inline undo strip and Ctrl+Z on the real workbench', () => {
     page.on('response', countExtra)
     await page.locator('.task-card-stage-chip').focus()
     await page.keyboard.press('Control+z')
-    await expect.poll(() => extraCommands).toBe(0)
+    await settleCommandWindow(page)
+    expect(extraCommands).toBe(0)
     // Native text undo still belongs to the browser inside editable controls.
     const search = page.locator('.workspace-search input[type="search"]')
     await search.fill('撤销')
     await page.keyboard.press('Control+z')
-    await expect.poll(() => extraCommands).toBe(0)
+    await settleCommandWindow(page)
+    expect(extraCommands).toBe(0)
     await search.fill('')
     page.off('response', countExtra)
 

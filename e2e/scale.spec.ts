@@ -5,6 +5,7 @@ import { applyTaskFilter } from '../src/web/workspace/filter-tasks'
 import { buildAgenda } from '../src/shared/agenda'
 import { compareTasksByOrder } from '../src/web/view-models/list-order'
 import { DEFAULT_WORKSPACE_VIEW_STATE } from '../src/web/workspace/types'
+import type { WorkspaceSnapshot } from '../src/shared/model'
 import { assertScaleFixture, SCALE_CLOCK, scaleSnapshot } from './seed-scale'
 
 assertScaleFixture()
@@ -66,6 +67,11 @@ async function revealConciseTask(page: Page, taskId: string) {
 
 async function attach(testInfo: TestInfo, name: string, value: unknown) {
   await testInfo.attach(name, { body: JSON.stringify(value, null, 2), contentType: 'application/json' })
+}
+
+/** Reads the ACTUAL /api/snapshot response the app consumed, not the local fixture object. */
+async function servedSnapshot(page: Page): Promise<WorkspaceSnapshot> {
+  return page.evaluate(async () => (await (await fetch('/api/snapshot')).json()) as WorkspaceSnapshot)
 }
 
 test('seeds exactly 120/200/600 with meaningful ready, waiting, blocked, MR, long-title and strict-evidence states', async () => {
@@ -466,7 +472,10 @@ test('keeps concise-row facts readable and waiting/audit facts in the inspector'
   await expect(waitingSection.locator('.card-row-when')).toHaveText('2026-11-20')
   await expect(waitingSection.getByLabel('等待谁（人名）')).toHaveValue('检视人 11')
   await expect(waitingSection.getByLabel('跟进日期')).toHaveValue('2026-11-20')
-  const waitingRecord = scaleSnapshot.tasks.find((item) => item.id === 'scale-task-011')!.waitingFor!
+  // REAL SNAPSHOT READ: verify the waiting facts on the served /api/snapshot
+  // response (the data the app actually consumed), not on the local object the
+  // fixture just built. This is route-backed scale data, not a SQLite claim.
+  const waitingRecord = (await servedSnapshot(page)).tasks.find((item) => item.id === 'scale-task-011')!.waitingFor!
   expect(waitingRecord).toMatchObject({ since: '2026-11-18', note: '等待真实评审意见' })
   await expect(page.locator('.inspector-waiting-fact')).toHaveCount(0)
   await openDynamicsPanel(page)

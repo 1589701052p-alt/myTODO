@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChangeSet, CommandEnvelope, Operation } from '../src/shared/commands'
@@ -111,9 +111,30 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   window.history.replaceState(null, '', '/')
 })
+
+const editableTargets: Array<[string, () => HTMLElement]> = [
+  ['select', () => {
+    const element = document.createElement('select')
+    element.innerHTML = '<option>甲</option><option>乙</option>'
+    return element
+  }],
+  ['contenteditable', () => {
+    const element = document.createElement('div')
+    element.setAttribute('contenteditable', 'true')
+    element.tabIndex = 0
+    return element
+  }],
+  ['[role=textbox]', () => {
+    const element = document.createElement('div')
+    element.setAttribute('role', 'textbox')
+    element.tabIndex = 0
+    return element
+  }],
+]
 
 describe('inline undo strip and Ctrl+Z on the card', () => {
   it('shows an aria-live strip carrying 撤销 (Ctrl+Z) after a successful card command and submits ONLY changeset.undo', async () => {
@@ -161,6 +182,17 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
       .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage' }])
   })
 
+  it.each(editableTargets)('Ctrl+Z inside %s never reaches the app', async (_label, createTarget) => {
+    const user = await renderCard()
+    await advanceStage(user)
+    const target = createTarget()
+    document.body.appendChild(target)
+    target.focus()
+    ctrlZ(target)
+    expect(executeCommandMock).toHaveBeenCalledTimes(1)
+    target.remove()
+  })
+
   it('clears lastUndoable after a successful undo: a second Ctrl+Z submits nothing', async () => {
     const user = await renderCard()
     await advanceStage(user)
@@ -190,6 +222,45 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     expect(executeCommandMock.mock.calls[2][0].operations)
       .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage' }])
   })
+
+  it('auto-dismisses the success notice after ~10s while the card stays open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    await renderCard()
+    await advanceStage(user)
+    ctrlZ(document.body)
+    expect(await screen.findByText('已撤销上一步变更')).toBeInTheDocument()
+    await act(async () => { vi.advanceTimersByTime(10_001) })
+    expect(screen.queryByText('已撤销上一步变更')).not.toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: '任务检查器：撤销目标' })).toBeInTheDocument()
+  })
+
+  it('keeps an error notice until acknowledged or a later successful command', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    installServer({ undoConflicts: true })
+    await renderCard()
+    await advanceStage(user)
+    ctrlZ(document.body)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/无法撤销/)
+    await act(async () => { vi.advanceTimersByTime(10_001) })
+    expect(screen.getByRole('alert')).toHaveTextContent(/无法撤销/)
+    expect(document.querySelector('.task-card-undo-strip')).not.toBeNull()
+  })
+
+  it('announces an undo error as role="alert" in the workspace notice when the card is closed', async () => {
+    installServer({ undoConflicts: true })
+    const user = await renderCard()
+    await advanceStage(user)
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: '任务检查器：撤销目标' })).toBeNull())
+    ctrlZ(document.body)
+    const notice = await screen.findByText(/无法撤销/)
+    const feedback = notice.closest('.undo-feedback')
+    expect(feedback).not.toBeNull()
+    expect(feedback).toHaveAttribute('role', 'alert')
+    expect(feedback).toHaveClass('is-error')
+  })
 })
 
 describe('修改历史 discoverability and per-entry undo', () => {
@@ -204,6 +275,12 @@ describe('修改历史 discoverability and per-entry undo', () => {
       reason: undefined,
       operations: [{ type: 'changeset.undo', changeSetId: 'change-history' }],
     }))
+    // Wait for the post-command snapshot refresh so any status render has landed.
+    expect(await screen.findByText('当前快照版本：2，共 1 项任务')).toBeInTheDocument()
+    // PIN: a history per-entry undo is NOT "已撤销上一步变更" and adds no status line.
+    expect(screen.queryByText('已撤销上一步变更')).not.toBeInTheDocument()
+    expect(document.querySelector('.task-card-undo-notice')).toBeNull()
+    expect(document.querySelector('.undo-feedback')).toBeNull()
     // The hint is a static line, not a new interactive component.
     expect(screen.getByText('Ctrl+Z 撤销上一步').closest('button')).toBeNull()
   })

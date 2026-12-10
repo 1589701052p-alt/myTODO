@@ -170,6 +170,9 @@ describe('responsive accessibility and Inspector containment', () => {
     expect(getAvailability(snapshot, 'a11y-task-3')).toMatchObject({
       status: 'waiting', reasons: ['等待 等待负责人'],
     })
+    // FIXTURE DOCUMENTATION (pure unit, no DB): documents the waiting facts this
+    // test seeded into its own local `snapshot`, NOT a persistence claim. The
+    // visible 等待与阻塞 section checks above are the real behavior assertions.
     expect(snapshot.tasks[2].waitingFor).toMatchObject({ since: '2026-11-18', note: '保留完整跟进事实' })
   })
 })

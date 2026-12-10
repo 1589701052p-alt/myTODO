@@ -1197,7 +1197,10 @@ describe('truthful inspector reading and deep-linked sections', () => {
     const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }
     renderInspector({ task, snapshot })
     const inspector = screen.getByRole('complementary', { name: '任务检查器：旧任务' })
-    // MIGRATED: the removed overview was the only reader of outcome; the data survives.
+    // FIXTURE DOCUMENTATION (pure unit, no DB): this reads back the value the
+    // test itself just seeded into its local `snapshot`; it is NOT a persistence
+    // assertion. The behavior pin below is the absence of the retired read-only line.
+    // MIGRATED: the removed overview was the only reader of outcome.
     expect(snapshot.tasks[0].outcome).toBe('旧期望结果')
     expect(inspector).not.toHaveTextContent('期望结果（旧）')
     expect(document.querySelector('.inspector-overview')).toBeNull()

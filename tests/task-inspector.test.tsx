@@ -5,6 +5,10 @@ import userEvent from '@testing-library/user-event'
 import { readFileSync } from 'node:fs'
 import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getAvailability } from '../src/shared/availability'
+import { buildAgenda } from '../src/shared/agenda'
+import { deriveNextAction } from '../src/web/view-models/next-action'
+import { formatAvailabilityReasons, formatCriteriaProgress, formatNextAction, formatTaskStage } from '../src/web/view-models/task-display'
 import type { Operation } from '../src/shared/commands'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model'
 import App from '../src/web/App'
@@ -13,6 +17,7 @@ import { TaskInspector, dueLine } from '../src/web/components/inspector/TaskInsp
 import type { CreateRelatedTask } from '../src/web/components/inspector/types'
 import { buildSequenceReorderOperations } from '../src/web/components/create/create-operations'
 import { useInspectorSubmission } from '../src/web/components/inspector/useInspectorSubmission'
+import { makeEditorDraft } from '../src/web/components/inspector/inspector-operations'
 import type { WorkspaceAction } from '../src/web/workspace/types'
 import {
   WorkspaceProvider,
@@ -974,12 +979,49 @@ describe('floating task card shell', () => {
     expect(screen.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
     expect(screen.getByRole('button', { name: '完成任务' })).toBeVisible()
     expect(screen.getByRole('button', { name: '归档任务' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: '概览与下一行动' })).toBeVisible()
-    expect(screen.getByRole('region', { name: '任务关系与外部引用' })).toBeVisible()
-    expect(screen.getByRole('button', { name: '更多任务操作' })).toBeVisible()
+    // MIGRATED: ⋯ now holds actions only; no overview / second relations landmark.
+    expect(screen.queryByRole('heading', { name: '概览与下一行动' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '任务关系与外部引用' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '更多任务操作' })).not.toBeInTheDocument()
+    expect(document.querySelector('.inspector-overview')).toBeNull()
+    expect(screen.getByRole('group', { name: '高级操作' })).toBeVisible()
+    expect(document.querySelector('.task-card-section[data-section-id="relations"]')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '生命周期' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: '打开完整编辑器' }))
     expect(onActionChange).toHaveBeenCalledWith('details')
+  })
+
+  it('⋯ opens actions and the 最近动态 entry with no information panels', async () => {
+    const user = userEvent.setup()
+    renderInspector({ onRequestDelete: vi.fn(), onCreateRelated: vi.fn(), openMenu: false })
+
+    await openCardMenu(user)
+    expect(screen.getByRole('button', { name: '卡片更多操作' })).toHaveAttribute('aria-expanded', 'true')
+    // No overview panel, no legacy relations reading surface in the ⋯ expansion.
+    expect(screen.queryByRole('heading', { name: '概览与下一行动' })).not.toBeInTheDocument()
+    for (const selector of [
+      '.inspector-overview', '.inspector-status-line', '.inspector-availability-reasons',
+      '.inspector-child-summary', '.inspector-more-menu', '.inspector-relations',
+    ]) expect(document.querySelector(selector), selector).toBeNull()
+    expect(screen.queryByRole('button', { name: '更多任务操作' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '任务关系与外部引用' })).not.toBeInTheDocument()
+
+    // Every retained action, the folded dynamics panel and the visible 关系 section stay.
+    expect(screen.getByRole('group', { name: '任务操作' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: '高级操作' })).toBeInTheDocument()
+    for (const label of [
+      '最近动态', '重置位置', '打开完整编辑器', '查看完整修改历史', '完成任务', '归档任务',
+      '记录进展', '记进展（外部来源）', '设置等待', '推进阶段',
+    ]) expect(screen.getByRole('button', { name: label }), label).toBeVisible()
+    expect(screen.getByRole('heading', { name: '生命周期' })).toBeVisible()
+    expect(document.querySelector('.task-card-dynamics-panel')).toBeInTheDocument()
+    expect(document.querySelector('.task-card-section[data-section-id="relations"]')).toBeInTheDocument()
+
+    // Relation management stays where it was, and ⋯ never adds a second landmark.
+    expandCardSection('关系')
+    expect(screen.getAllByRole('region', { name: '任务关系与外部引用' })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '新建前置任务' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '更多任务操作' })).not.toBeInTheDocument()
   })
 
   it('advances one ALL-DONE ordinary stage directly from the chip while arbitrary stage choice stays in ⋯', async () => {
@@ -1132,24 +1174,33 @@ describe('floating task card shell', () => {
 })
 
 describe('truthful inspector reading and deep-linked sections', () => {
-  it('omits unset facts from the overview while keeping real values', () => {
+  it('omits unset facts from the hero while keeping real values in the full editor', () => {
     const bare = makeTask({ id: 'bare', title: '空任务', nextAction: '推进' })
     const snap: WorkspaceSnapshot = { revision: 1, tasks: [bare], dependencies: [], progressEntries: [] }
     const view = renderInspector({ task: bare, snapshot: snap })
     expect(screen.queryByText('未设置')).not.toBeInTheDocument()
+    // No read-only facts panel: the empty hero offers a real add entry instead.
+    expect(document.querySelector('.inspector-facts')).toBeNull()
+    expect(document.querySelector('.task-card-due-add')).toBeInTheDocument()
+    expect(formatAvailabilityReasons(snap, 'bare')).toEqual([])
     view.unmount()
     const full = makeTask({ id: 'full', title: '满任务', hardDue: '2026-12-01', estimateMinutes: 60, nextAction: '推进' })
     renderInspector({ task: full, snapshot: { revision: 1, tasks: [full], dependencies: [], progressEntries: [] } })
-    expect(screen.getByText('2026-12-01')).toBeInTheDocument()
-    expect(screen.getByText('60 分钟')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '编辑截止：截止 2026-12-01' })).toBeVisible()
+    // MIGRATED: facts no longer read in ⋯ are the same ones the retained full editor edits.
+    expect(makeEditorDraft(full)).toMatchObject({ estimateMinutes: '60', remainingMinutes: '', hardDue: '2026-12-01' })
+    expect(makeEditorDraft(bare)).toMatchObject({ estimateMinutes: '', remainingMinutes: '', hardDue: '' })
   })
 
-  it('shows a legacy outcome read-only only when present', () => {
+  it('keeps the legacy outcome in task data but never as a ⋯ read-only panel', () => {
     const task = makeTask({ id: 'legacy', title: '旧任务', outcome: '旧期望结果', nextAction: '旧行动' })
     const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }
     renderInspector({ task, snapshot })
     const inspector = screen.getByRole('complementary', { name: '任务检查器：旧任务' })
-    expect(inspector).toHaveTextContent('期望结果（旧）：旧期望结果')
+    // MIGRATED: the removed overview was the only reader of outcome; the data survives.
+    expect(snapshot.tasks[0].outcome).toBe('旧期望结果')
+    expect(inspector).not.toHaveTextContent('期望结果（旧）')
+    expect(document.querySelector('.inspector-overview')).toBeNull()
   })
 
   it('omits the legacy outcome line when outcome is empty or whitespace', () => {
@@ -1161,24 +1212,32 @@ describe('truthful inspector reading and deep-linked sections', () => {
       view.unmount()
     }
   })
-  it('shows real overview, latest evidence, execution, relations, and activity without ID substitutes', async () => {
+  it('shows real data, latest evidence, execution, relations, and activity without ID substitutes', async () => {
     const user = userEvent.setup()
     const { fixture } = renderInspector()
-    expandCardSection('最近动态')
+    // MIGRATED: the ⋯ overview is gone; the always-inline sections own the reading surfaces.
+    for (const name of ['步骤', '等待与阻塞', '验收', '关系', '最近动态']) expandCardSection(name)
     await user.click(screen.getByRole('button', { name: '显示精确时间' }))
     const inspector = screen.getByRole('complementary', { name: '任务检查器：完成受保护接口联调' })
+    const { task, snapshot } = fixture
 
     expect(inspector).toHaveTextContent('完成受保护接口联调')
-    expect(inspector).toHaveTextContent('待验收')
-    expect(inspector.querySelector('.availability-badge')).toHaveTextContent(/^阻塞$/)
-    expect(inspector).toHaveTextContent('下一步：补齐联调记录（自动取自步骤）')
-    expect(inspector).toHaveTextContent('紧急')
-    expect(inspector).toHaveTextContent('2026-11-25')
-    expect(inspector).toHaveTextContent('剩余 90 分钟')
+    expect(screen.getByRole('button', { name: '完成任务：当前阶段 待验收' })).toBeVisible()
+    expect(inspector.querySelector('.task-card-status-pill')).toHaveTextContent(/^阻塞$/)
+    expect(getAvailability(snapshot, task.id)).toMatchObject({ status: 'blocked', blockingDependencyIds: ['dependency-confirmed'] })
+    expect(formatAvailabilityReasons(snapshot, task.id).join('；')).toContain('完成鉴权开发')
+    expect(deriveNextAction(snapshot, task)).toMatchObject({ label: '补齐联调记录', auto: true })
+    expect(formatNextAction({ nextAction: deriveNextAction(snapshot, task).label })).toBe('下一步：补齐联调记录')
+    expect(formatTaskStage(task)).toBe('待验收')
+    expect(screen.getByRole('button', { name: '编辑截止：截止 2026-11-25' })).toBeVisible()
+    expect(formatCriteriaProgress({
+      criteriaRequired: task.criteria.filter((criterion) => criterion.required).length,
+      criteriaSatisfied: task.criteria.filter((criterion) => criterion.required && criterion.satisfied).length,
+    })).toBe('必需完成条件：0/1 项已满足')
     expect(inspector).toHaveTextContent('来源：CI 构建 #88')
     expect(inspector).toHaveTextContent('2026-11-19T10:00:00.000Z')
     expect(inspector).toHaveTextContent('进展记录存在冲突')
-    expect(inspector).toHaveTextContent('必需完成条件：0/1 项已满足')
+    expect(inspector).toHaveTextContent('验收 0/2 满足')
     expect(inspector).toHaveTextContent('工作台交付目标')
     expect(inspector).toHaveTextContent('补齐联调记录')
     expect(inspector).toHaveTextContent('该任务依赖于')
@@ -1192,6 +1251,10 @@ describe('truthful inspector reading and deep-linked sections', () => {
     expect(inspector).not.toHaveTextContent('predecessor')
     expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
     expect(fixture.task.title).toBe('完成受保护接口联调')
+    // Facts that no longer have a ⋯ panel remain truthful in the retained full editor's draft.
+    expect(makeEditorDraft(task)).toMatchObject({
+      priority: 'urgent', remainingMinutes: '90', estimateMinutes: '480', hardDue: '2026-11-25',
+    })
   })
 
   it('leaves no dynamics badge in the stack and keeps the folded parent log free of invented rows', () => {
@@ -1257,6 +1320,8 @@ describe('truthful inspector reading and deep-linked sections', () => {
     const onShowHistory = vi.fn()
     const user = userEvent.setup()
     renderInspector({ onSelectTask, onShowHistory })
+    // MIGRATED: titled dependency links are in the visible 关系 section.
+    expandCardSection('关系')
 
     await user.click(screen.getByRole('button', { name: '该任务依赖于：完成鉴权开发' }))
     expect(onSelectTask).toHaveBeenCalledWith('predecessor')
@@ -1786,16 +1851,23 @@ describe('goal detail step reordering by dragging the ⋮ handle', () => {
 })
 
 describe('intervention facts and closed-lifecycle gating', () => {
-  it('keeps waiting and blocked facts visible in the read-only default detail', () => {
+  it('keeps waiting facts in the 等待与阻塞 section and blocked people in agenda data', () => {
     const task = makeTask({
       id: 'waiting-task', title: '等待任务', nextAction: '跟进',
       waitingFor: { person: '客户张三', since: '2026-11-18', nextFollowUp: '2026-11-20', note: '等回复' },
       blockedPeople: ['法务李四'],
     })
-    renderInspector({ task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } })
-    const inspector = screen.getByRole('complementary', { name: '任务检查器：等待任务' })
-    expect(inspector).toHaveTextContent('等待 客户张三')
-    expect(inspector).toHaveTextContent('阻塞的人或工作：法务李四')
+    const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }
+    renderInspector({ task, snapshot })
+    // MIGRATED: ⋯ no longer reads facts; the waiting section and the agenda projection do.
+    expandCardSection('等待与阻塞')
+    const waiting = document.querySelector<HTMLElement>('.task-card-section[data-section-id="waiting"]')!
+    expect(waiting.querySelector('.card-wait-label')).toHaveTextContent('卡在：')
+    expect(within(waiting).getByRole('button', { name: '编辑等待：客户张三' })).toBeVisible()
+    expect(waiting.querySelector('.card-row-when')).toHaveTextContent('2026-11-20')
+    expect(getAvailability(snapshot, task.id)).toMatchObject({ status: 'waiting', reasons: ['等待 客户张三'] })
+    expect(buildAgenda(snapshot).waiting[0].reasons).toContain('阻塞人员：法务李四')
+    expect(document.querySelector('.inspector-overview')).toBeNull()
   })
 
   it('hides stage and completion quick actions for closed-lifecycle tasks', () => {
@@ -1830,7 +1902,13 @@ describe('read-only default detail and more menu', () => {
     expect(screen.queryByRole('button', { name: '管理关系' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '打开完整编辑器' })).toBeVisible()
     expect(screen.getByRole('button', { name: '查看完整修改历史' })).toBeVisible()
-    expect(inspector).toHaveTextContent('下一步：补齐联调记录（自动取自步骤）')
+    // MIGRATED: no overview panel; the next action is derived data, not a ⋯ reading surface.
+    expect(document.querySelector('.inspector-overview')).toBeNull()
+    expect(screen.queryByRole('heading', { name: '概览与下一行动' })).not.toBeInTheDocument()
+    const fixture = richFixture()
+    expect(formatNextAction({ nextAction: deriveNextAction(fixture.snapshot, fixture.task).label }))
+      .toBe('下一步：补齐联调记录')
+    expect(screen.getByRole('group', { name: '高级操作' })).toBeVisible()
     expect(screen.getByRole('button', { name: '记录进展' })).toBeVisible()
     expect(screen.getByRole('button', { name: '记进展（外部来源）' })).toBeVisible()
     expect(screen.getByRole('button', { name: '设置等待' })).toBeVisible()
@@ -2600,6 +2678,8 @@ describe('dirty selection guards and origin restoration', () => {
     await user.click(screen.getByRole('button', { name: '取消编辑' }))
     await openCardMenu(user)
     await user.click(screen.getByRole('button', { name: '废弃' }))
+    // MIGRATED: relation navigation starts from the visible 关系 section.
+    if (route === 'relation') expandCardSection('关系')
     await user.type(screen.getByLabelText('废弃原因（可选）'), '尚未提交的废弃原因')
     await user.click(screen.getByRole('button', { name: button }))
     expect(confirm).toHaveBeenCalledTimes(1)

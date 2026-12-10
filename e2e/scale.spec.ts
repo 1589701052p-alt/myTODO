@@ -458,13 +458,17 @@ test('keeps concise-row facts readable and waiting/audit facts in the inspector'
   await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
   const cancel = page.getByRole('button', { name: '取消编辑', exact: true })
   if (await cancel.isVisible()) await cancel.click()
-  // Cold opens are the clean card; legacy reading facts are behind ⋯.
+  // MIGRATED: waiting facts live in the visible 等待与阻塞 section, not behind ⋯.
   await openCardMenu(page)
-  const waitingFact = page.locator('.inspector-waiting-fact')
-  await expect(waitingFact).toContainText('等待 检视人 11')
-  await expect(waitingFact).toContainText('开始于 2026-11-18')
-  await expect(waitingFact).toContainText('下次跟进：2026-11-20')
-  await expect(waitingFact).toContainText('等待真实评审意见')
+  await openCardSection(page, 'waiting')
+  const waitingSection = page.locator('.task-card-section[data-section-id="waiting"]')
+  await expect(waitingSection.locator('.card-inline-text')).toHaveText('检视人 11')
+  await expect(waitingSection.locator('.card-row-when')).toHaveText('2026-11-20')
+  await expect(waitingSection.getByLabel('等待谁（人名）')).toHaveValue('检视人 11')
+  await expect(waitingSection.getByLabel('跟进日期')).toHaveValue('2026-11-20')
+  const waitingRecord = scaleSnapshot.tasks.find((item) => item.id === 'scale-task-011')!.waitingFor!
+  expect(waitingRecord).toMatchObject({ since: '2026-11-18', note: '等待真实评审意见' })
+  await expect(page.locator('.inspector-waiting-fact')).toHaveCount(0)
   await openDynamicsPanel(page)
   await page.getByRole('button', { name: '显示精确时间' }).click()
   await expect(page.locator('.task-card-section[data-section-id="dynamics"] .card-dyn-time').first())
@@ -475,7 +479,8 @@ test('keeps concise-row facts readable and waiting/audit facts in the inspector'
     row: rowBounds,
     nextAction: await nextAction.getAttribute('title'),
     due: await due.getAttribute('title'),
-    waitingFact: await waitingFact.textContent(),
+    waitingSection: await waitingSection.textContent(),
+    waitingRecord,
   })
   await expect(row).toHaveCSS('min-height', '44px')
   expect(pageErrors).toEqual([])

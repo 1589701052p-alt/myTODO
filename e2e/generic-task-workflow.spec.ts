@@ -3,7 +3,7 @@ import { getAvailability } from '../src/shared/availability'
 import type { ChangeSet, CommandResult } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
-import { dismissFloatingCard, e2eDatabasePath, openCardAction, openCardMenu, openStageForm } from './fixtures'
+import { dismissFloatingCard, e2eDatabasePath, openCardAction, openCardMenu, openCardSection, openStageForm } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 async function snapshot(request: APIRequestContext): Promise<WorkspaceSnapshot> {
@@ -146,9 +146,9 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(revealedGeometry).toBe(true)
     await capture(page, testInfo, 'generic-created-graph-1440x900.png')
     // A new predecessor is explicitly “parent depends on new task”.
+    // MIGRATED: guided relation creation lives in the visible 关系 section.
     await openParent(page, parent.title)
-    await openCardMenu(page)
-    await page.getByRole('button', { name: '更多任务操作', exact: true }).click()
+    await openCardSection(page, 'relations')
     await page.getByRole('button', { name: '新建前置任务', exact: true }).click()
     let dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await expect(dialog.getByText('另一任务依赖于该任务')).toBeVisible()
@@ -161,8 +161,7 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     // A successor has the opposite direction and remains blocked until explicit parent completion.
     await openParent(page, parent.title)
-    await openCardMenu(page)
-    await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '更多任务操作', exact: true }).click()
+    await openCardSection(page, 'relations')
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '新建后续任务', exact: true }).click()
     dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await expect(dialog.getByLabel('该任务依赖于', { exact: true })).toBeVisible()
@@ -175,8 +174,7 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     // Related tasks are navigable in both directions but never block.
     await openParent(page, parent.title)
-    await openCardMenu(page)
-    await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '更多任务操作', exact: true }).click()
+    await openCardSection(page, 'relations')
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '新建关联任务', exact: true }).click()
     dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await dialog.getByLabel('要做什么？').fill('露营清单')
@@ -189,11 +187,12 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(relatedLink).toBeDefined()
     expect(getAvailability(current, related.id).status).toBe('ready')
     await openParent(page, parent.title)
-    await openCardMenu(page)
+    // MIGRATED: related-task jumps come from the one relations landmark.
+    await openCardSection(page, 'relations')
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` })
       .getByRole('button', { name: '关联任务：露营清单', exact: true }).click()
     await expect(page.getByRole('complementary', { name: '任务检查器：露营清单' })).toBeVisible()
-    await openCardMenu(page)
+    await openCardSection(page, 'relations')
     await page.getByRole('complementary', { name: '任务检查器：露营清单' }).getByRole('button', { name: '关联任务：准备周末露营', exact: true }).click()
     await expect(page.getByRole('complementary', { name: '任务检查器：准备周末露营' })).toBeVisible()
     await closeInspector(page)

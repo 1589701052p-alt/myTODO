@@ -477,8 +477,13 @@ describe('inspector integration', () => {
 
     expect(screen.getByRole('heading', { name: '生命周期' })).toBeVisible()
     expect(screen.getByRole('region', { name: '危险操作' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '概览与下一行动' })).toBeVisible()
+    // MIGRATED: ⋯ holds actions only; the 关系 section owns the one relations landmark.
+    expect(screen.queryByRole('heading', { name: '概览与下一行动' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '更多任务操作' })).not.toBeInTheDocument()
+    expect(document.querySelector('.inspector-overview')).toBeNull()
+    expandCardSection('关系')
     expect(screen.getByRole('heading', { name: '任务关系与外部引用' })).toBeVisible()
+    expect(screen.getAllByRole('region', { name: '任务关系与外部引用' })).toHaveLength(1)
     expandCardSection('验收')
     expect(document.querySelector('.task-card-section[data-section-id="acceptance"] .card-accept-progress')).toBeInTheDocument()
     expect(document.querySelector('.task-card-section[data-section-id="acceptance"] .card-add-form')).toBeInTheDocument()

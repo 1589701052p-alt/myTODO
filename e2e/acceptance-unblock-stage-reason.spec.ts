@@ -6,6 +6,7 @@ import { getAvailability } from '../src/shared/availability'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { buildExecutionRow } from '../src/web/view-models/execution-row'
 import { getSnapshotPerformanceSelectors } from '../src/web/view-models/performance-selectors'
+import { formatAvailabilityReasons } from '../src/web/view-models/task-display'
 import { e2eDatabasePath, openCardAction, openCardMenu, openCardSection } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
@@ -174,7 +175,9 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     const waitingSection = page.locator('.task-card-section[data-section-id="waiting"]')
     await expect(waitingSection).toContainText(`前置任务 ${firstTitle} 尚未完成（当前：执行）`)
     await openCardMenu(page)
-    await expect(page.locator('.inspector-availability-reasons')).toContainText('（当前：执行）')
+    // MIGRATED: the ⋯ overview is gone; the 等待与阻塞 body and the reasons formatter carry it.
+    await expect(waitingSection).toContainText(`前置任务 ${firstTitle} 尚未完成（当前：执行）`)
+    expect(formatAvailabilityReasons(created, second.id).join('；')).toContain('（当前：执行）')
     await expect(page.locator('.dependency-graph-blockers')).toContainText(firstTitle)
     await expect(page.locator('.dependency-graph-blockers')).not.toContainText('（当前：执行）')
     await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveAttribute('aria-label', /阻塞/)

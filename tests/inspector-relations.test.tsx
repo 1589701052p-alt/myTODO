@@ -7,7 +7,7 @@ import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { InspectorRelations } from '../src/web/components/inspector/InspectorRelations'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
 import { makeTask } from './factories'
-import { openCardMenu } from './card-actions'
+import { expandCardSection } from './card-actions'
 
 function snapshot(tasks: Task[], dependencies: Dependency[] = []): WorkspaceSnapshot {
   return { revision: 0, tasks, dependencies, progressEntries: [] }
@@ -94,8 +94,8 @@ describe('inspector relationship language and creation', () => {
       onCreateRelated={onCreateRelated}
     />)
 
-    openCardMenu()
-    await user.click(screen.getByRole('button', { name: '更多任务操作' }))
+    // MIGRATED: guided creation presets live in the visible 关系 section.
+    expandCardSection('关系')
     await user.click(screen.getByRole('button', { name: '新建前置任务' }))
     expect(onCreateRelated).toHaveBeenCalledWith('predecessor', 'current')
   })

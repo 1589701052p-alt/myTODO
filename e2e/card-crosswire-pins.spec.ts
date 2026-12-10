@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
-import { openCardSection, openConciseInspector, revealWorkspaceList } from './fixtures'
+import { openCardMenu, openCardSection, openConciseInspector, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
 // Standing cross-wire pins. R1–R6 were written BEFORE the production fix and
@@ -217,6 +217,31 @@ test('R4 relations are first-class: summary at rest, inline manage on expand, ab
   // Expanded 关系 + ⋯ must expose exactly one relations landmark in the real app.
   await expect(page.getByRole('region', { name: '任务关系与外部引用' })).toHaveCount(1)
   await expect(page.getByRole('button', { name: '更多任务操作' })).toHaveCount(0)
+})
+
+test('R4b ⋯ reveals only actions and 最近动态; no overview or duplicate relations panels', async ({ page }) => {
+  await openMockWorkspace(page, structuredClone(populatedExecutionSnapshot))
+  await page.goto('/?selected=layout-task-1&inspector=1')
+  await openCardMenu(page)
+  await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'true')
+  for (const selector of [
+    '.inspector-overview', '.inspector-status-line', '.inspector-availability-reasons',
+    '.inspector-child-summary', '.inspector-more-menu', '.inspector-relations:visible',
+  ]) await expect(page.locator(selector), selector).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '更多任务操作' })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: '任务关系与外部引用' })).toHaveCount(0)
+  await expect(page.getByRole('group', { name: '任务操作' })).toBeVisible()
+  await expect(page.getByRole('group', { name: '高级操作' })).toBeVisible()
+  for (const label of ['打开完整编辑器', '查看完整修改历史', '记录进展', '推进阶段']) {
+    await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible()
+  }
+  await expect(page.getByRole('heading', { name: '概览与下一行动' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '最近动态', exact: true })).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('.task-card-dynamics-panel')).toBeHidden()
+  await expect(page.locator('.task-card-section[data-section-id="relations"]')).toBeVisible()
+  await openCardSection(page, 'relations')
+  await expect(page.getByRole('region', { name: '任务关系与外部引用' })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: '新建前置任务' })).toBeVisible()
 })
 
 test('R5 close and reopen shows persisted steps on a clean card with nested list rows', async ({ page }) => {

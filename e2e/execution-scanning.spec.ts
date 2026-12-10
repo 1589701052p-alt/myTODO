@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import type { WorkspaceSnapshot } from '../src/shared/model'
-import { openCardMenu, openDynamicsPanel, revealWorkspaceList } from './fixtures'
+import { openCardMenu, openCardSection, openDynamicsPanel, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 import { SCALE_CLOCK, scaleSnapshot } from './seed-scale'
 
@@ -247,14 +247,18 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
   const waitingRow = page.locator('.concise-row[data-task-id="scale-task-011"]')
   await expect(waitingRow).toBeVisible()
   await openInspectorFromRow(waitingRow, page)
-  // Legacy reading facts live behind ⋯; cold opens are now the clean card.
+  // MIGRATED: cold opens are clean; waiting facts live in the 等待与阻塞 section.
   await openCardMenu(page)
-  const waitingFact = await page.locator('.inspector-waiting-fact').textContent()
+  await openCardSection(page, 'waiting')
+  const waitingSection = page.locator('.task-card-section[data-section-id="waiting"]')
+  const waitingText = await waitingSection.textContent()
+  expect(scaleSnapshot.tasks.find((task) => task.id === 'scale-task-011')!.waitingFor)
+    .toMatchObject({ person: '检视人 11', nextFollowUp: '2026-11-20' })
   const rowHeight = await waitingRow.evaluate((element) => element.getBoundingClientRect().height)
-  await attach(testInfo, 'concise-scale-waiting-fact', { text: waitingFact, rowHeight })
+  await attach(testInfo, 'concise-scale-waiting-fact', { text: waitingText, rowHeight })
   await page.screenshot({ path: testInfo.outputPath('scale-concise-waiting-1440x900.png') })
-  expect(waitingFact).toContain('等待 检视人 11')
-  expect(waitingFact).toContain('下次跟进：2026-11-20')
+  expect(waitingText).toContain('检视人 11')
+  expect(waitingText).toContain('2026-11-20')
   expect(rowHeight).toBeGreaterThanOrEqual(44)
   expect(pageErrors).toEqual([])
 })
@@ -310,13 +314,15 @@ test('retains full extreme waiting facts in the inspector without dense-row plac
   const row = page.locator('.concise-row[data-task-id="scale-task-011"]')
   await expect(row).toBeVisible()
   await openInspectorFromRow(row, page)
-  // Legacy reading facts live behind ⋯; cold opens are now the clean card.
+  // MIGRATED: the extreme name is pinned in the visible waiting section, not a ⋯ panel.
   await openCardMenu(page)
-
-  const waitingFact = await page.locator('.inspector-waiting-fact').textContent()
+  await openCardSection(page, 'waiting')
+  const waitingSection = page.locator('.task-card-section[data-section-id="waiting"]')
+  const waitingText = await waitingSection.textContent()
   const rowHeight = await row.evaluate((element) => element.getBoundingClientRect().height)
-  await attach(testInfo, 'concise-extreme-waiting-fact', { text: waitingFact, rowHeight })
-  expect(waitingFact).toContain(longPerson)
-  expect(waitingFact).not.toContain('未提供')
+  await attach(testInfo, 'concise-extreme-waiting-fact', { text: waitingText, rowHeight })
+  expect(waitingText).toContain(longPerson)
+  expect(waitingText).not.toContain('未提供')
+  await expect(waitingSection.getByLabel('等待谁（人名）')).toHaveValue(longPerson)
   expect(rowHeight).toBeGreaterThanOrEqual(44)
 })

@@ -7,7 +7,7 @@ import App from '../src/web/App'
 import { executeCommand, getSnapshot } from '../src/web/api'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { makeTask } from './factories'
-import { openCardMenu } from './card-actions'
+import { expandCardSection } from './card-actions'
 
 vi.mock('../src/web/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/web/api')>()
@@ -75,7 +75,8 @@ describe('App workspace integration', () => {
 
     const row = await screen.findByRole('article', { name: '简洁项：仅子任务可见' })
     await user.click(row)
-    openCardMenu()
+    // MIGRATED: relation jumps live in the visible 关系 section, not behind ⋯.
+    expandCardSection('关系')
     const inspector = screen.getByRole('complementary', { name: '任务检查器：仅子任务可见' })
     expect(within(inspector).getByRole('button', { name: '上级任务：筛选外的真实目标' })).toBeInTheDocument()
     expect(inspector).not.toHaveTextContent('目标：未知任务')
@@ -94,7 +95,7 @@ describe('App workspace integration', () => {
 
     const row = await screen.findByRole('article', { name: '简洁项：仅后续可见' })
     await user.click(row)
-    openCardMenu()
+    expandCardSection('关系')
     const jump = screen.getByRole('button', { name: '该任务依赖于：筛选外前置' })
     await user.click(jump)
     expect(await screen.findByRole('complementary', { name: '任务检查器：筛选外前置' })).toBeInTheDocument()

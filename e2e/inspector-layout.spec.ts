@@ -802,7 +802,7 @@ test('keeps real card content read-first at constant width with card-level scrol
   expect(pageErrors).toEqual([])
 })
 
-test('auto-expands exactly one section at rest and reveals legacy panels only through ⋯', async ({ page }) => {
+test('auto-expands exactly one section at rest and ⋯ reveals actions but no information panels', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
@@ -822,7 +822,7 @@ test('auto-expands exactly one section at rest and reveals legacy panels only th
   for (const selector of ['.inspector-overview', '.inspector-more-menu', '.inspector-lifecycle']) {
     await expect(page.locator(selector)).toHaveCount(0)
   }
-  // The always-mounted 关系 body is collapsed at rest; only ⋯ reveals a live reading panel.
+  // The always-mounted 关系 body is collapsed at rest; ⋯ never adds a reading panel.
   await expect(page.locator('.inspector-relations:visible')).toHaveCount(0)
   await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
 
@@ -831,10 +831,18 @@ test('auto-expands exactly one section at rest and reveals legacy panels only th
   const dynamicsEntry = page.getByRole('button', { name: '最近动态', exact: true })
   await expect(dynamicsEntry).toHaveAttribute('aria-expanded', 'false')
   await expect(dynamicsEntry).toHaveAttribute('aria-controls', /^card-dynamics-/)
-  for (const selector of ['.inspector-overview', '.inspector-more-menu', '.inspector-lifecycle']) {
-    await expect(page.locator(selector)).toHaveCount(1)
+  // MIGRATED: ⋯ now holds the action groups, the 最近动态 entry and lifecycle only.
+  for (const selector of ['.inspector-overview', '.inspector-more-menu', '.inspector-relations:visible', '.inspector-status-line', '.inspector-availability-reasons', '.inspector-child-summary']) {
+    await expect(page.locator(selector), selector).toHaveCount(0)
   }
-  await expect(page.locator('.inspector-relations:visible')).toHaveCount(1)
+  await expect(page.locator('.inspector-lifecycle')).toHaveCount(1)
+  await expect(page.getByRole('group', { name: '任务操作' })).toBeVisible()
+  await expect(page.getByRole('group', { name: '高级操作' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '更多任务操作', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '概览与下一行动' })).toHaveCount(0)
+  await expect(page.locator('.task-card-section[data-section-id="relations"]')).toBeVisible()
+  await openCardSection(page, 'relations')
+  await expect(page.getByRole('region', { name: '任务关系与外部引用' })).toHaveCount(1)
   expect(pageErrors).toEqual([])
 })
 

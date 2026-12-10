@@ -3,7 +3,7 @@ import { getAvailability } from '../src/shared/availability'
 import type { ChangeSet, CommandResult } from '../src/shared/commands'
 import { HUMAN_ACTOR, type Dependency, type ProgressEntry, type Task, type WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
-import { e2eDatabasePath, openCardAction, openCardMenu, openStageForm } from './fixtures'
+import { e2eDatabasePath, openCardAction, openCardMenu, openCardSection, openStageForm } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 const rootTitle = '生命周期闭环目标'
@@ -157,8 +157,8 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await capture(page, testInfo, 'lifecycle-created-tree-1440x900.png')
 
     // The outside task has a non-blocking related link to the root and no parent in its tree.
-    await openCardMenu(page)
-    await inspector(page, rootTitle).getByRole('button', { name: '更多任务操作', exact: true }).click()
+    // MIGRATED: guided creation of related tasks lives in the visible 关系 section.
+    await openCardSection(page, 'relations')
     await inspector(page, rootTitle).getByRole('button', { name: '新建关联任务', exact: true }).click()
     const relatedDialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await relatedDialog.getByLabel('要做什么？').fill(relatedTitle)

@@ -3,7 +3,9 @@ import type { ChangeSet, Operation } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
 import { getAvailability } from '../src/shared/availability'
-import { e2eDatabasePath, openCardAction, openCardMenu, openDynamicsPanel } from './fixtures'
+import { summarizeTaskProgress } from '../src/shared/progress-summary'
+import { formatAvailabilityReasons } from '../src/web/view-models/task-display'
+import { e2eDatabasePath, openCardAction, openCardMenu, openCardSection, openDynamicsPanel } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 const parentTitle = '开发者并行工作台：鉴权、批量查询与发布验收的真实交付目标'
@@ -318,10 +320,18 @@ test.describe('real SQLite browser acceptance', () => {
 
     await page.goto(`/?selected=${mr2.id}&inspector=1`)
     await openCardMenu(page)
-    await expect(page.locator('.inspector-waiting-fact')).toContainText('下次跟进：2026-11-21')
+    // MIGRATED: waiting facts live in the always-inline 等待与阻塞 section.
+    await openCardSection(page, 'waiting')
+    const waitingSection = page.locator('.task-card-section[data-section-id="waiting"]')
+    await expect(waitingSection).toContainText('王检视')
+    await expect(waitingSection.locator('.card-row-when')).toHaveText('2026-11-21')
+    expect(taskByTitle(await snapshot(request), mr2Title).waitingFor).toMatchObject({ nextFollowUp: '2026-11-21' })
     await page.goto(`/?selected=${parent.id}&inspector=1`)
     await openCardMenu(page)
-    await expect(page.locator('.inspector-child-summary')).toHaveText('子项实际进展：0/3 项完成；1 项可推进，1 项等待，1 项阻塞。')
+    // MIGRATED: child progress is the exact summarizeTaskProgress data the old panel printed.
+    expect(summarizeTaskProgress(await snapshot(request), parent.id)).toMatchObject({
+      done: 0, total: 3, ready: 1, waiting: 1, blocked: 1,
+    })
     await capture(page, testInfo, '02-real-inspector-child-summary-1440x900.png')
 
     await page.goto('/')
@@ -407,8 +417,12 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(page.locator('.task-card-section[data-section-id="dynamics"]')).toContainText('CI 构建 #901（UTC 严格证据）')
     await page.goto(`/?selected=${parent.id}&inspector=1`)
     await openCardMenu(page)
-    await expect(page.locator('.inspector-child-summary')).toContainText('子项实际进展')
-    const persistedEvidence = (await snapshot(request)).progressEntries.find((entry) => entry.id === strictEvidence?.id)
+    // MIGRATED: child progress is checked as the same API-level data, not a ⋯ panel.
+    const evidenceSnapshot = await snapshot(request)
+    expect(summarizeTaskProgress(evidenceSnapshot, parent.id)).toMatchObject({
+      done: 0, total: 3, ready: 1, waiting: 1, blocked: 1,
+    })
+    const persistedEvidence = evidenceSnapshot.progressEntries.find((entry) => entry.id === strictEvidence?.id)
     expect(persistedEvidence).toEqual(strictEvidence)
 
     for (const [stage, summary] of [
@@ -449,7 +463,10 @@ test.describe('real SQLite browser acceptance', () => {
     })
     await page.goto(`/?selected=${mr3.id}&inspector=1`)
     await openCardMenu(page)
-    await expect(page.locator('.inspector-status-line')).toContainText('可推进')
+    // MIGRATED: hero availability + getAvailability replace the ⋯ status line.
+    await expect(page.locator('.task-card-status-pill')).toHaveAttribute('data-status', 'ready')
+    await expect(page.locator('.task-card-status-pill')).toContainText('可推进')
+    expect(getAvailability(await snapshot(request), mr3.id)).toMatchObject({ status: 'ready', blockingDependencyIds: [] })
     await expect(page.locator('.dependency-graph-blockers')).toHaveCount(0)
     await page.goto(`/?selected=${mr2.id}&inspector=1`)
     await toggleRealCheckbox(page, '条件 1 已满足')
@@ -458,9 +475,11 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(page.getByText('任务已由所有者确认完成')).toBeVisible()
     await page.goto(`/?selected=${mr3.id}&inspector=1`)
     await openCardMenu(page)
-    await expect(page.locator('.inspector-status-line')).toContainText('可推进')
+    await expect(page.locator('.task-card-status-pill')).toContainText('可推进')
+    expect(getAvailability(await snapshot(request), mr3.id)).toMatchObject({ status: 'ready', blockingDependencyIds: [] })
     await expect(page.locator('.dependency-graph-blockers')).toHaveCount(0)
-    await expect(page.locator('.inspector-availability-reasons')).toHaveCount(0)
+    // MIGRATED: no availability reasons is an API-level assertion on the same formatter.
+    expect(formatAvailabilityReasons(await snapshot(request), mr3.id)).toEqual([])
     const unblockedSnapshot = await snapshot(request)
     expect(taskByTitle(unblockedSnapshot, mr1Title).lifecycle).toBe('active')
     expect(taskByTitle(unblockedSnapshot, mr2Title).lifecycle).toBe('done')
@@ -543,8 +562,9 @@ test.describe('real SQLite browser acceptance', () => {
     expect(persistedHistoryEvidence?.after).toEqual(strictEvidence)
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
     await openCardMenu(page)
-    await expect(page.locator('.inspector-status-line')).toContainText('进行中')
-    await expect(page.locator('.inspector-status-line')).toContainText('待验收')
+    // MIGRATED: 进行中 / 待验收 were the ⋯ status line; the task data + stage chip own them.
+    expect(taskByTitle(await snapshot(request), mr1Title)).toMatchObject({ lifecycle: 'active', stageId: 'acceptance' })
+    await expect(page.locator('.task-card-stage-chip')).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
     await openDynamicsPanel(page)
     await expect(page.locator('.task-card-section[data-section-id="dynamics"]')).toContainText('严格 UTC 证据可追溯')
     await capture(page, testInfo, '14-real-history-restored-inspector-1440x900.png')

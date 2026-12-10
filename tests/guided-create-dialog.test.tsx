@@ -12,6 +12,7 @@ import { getAvailability } from '../src/shared/availability'
 import { loadDependencyGraphScene } from '../src/web/components/board/dependency-graph-storage'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import { makeTask } from './factories'
+import { expandCardSection } from './card-actions'
 import { MemoryStore } from './harness'
 
 vi.mock('../src/web/api', async (importOriginal) => {
@@ -507,7 +508,8 @@ describe('guided creation in App', () => {
     if (cancelEditor) await user.click(cancelEditor)
     const inspector = screen.getByRole('complementary', { name: '任务检查器：原任务' })
     await user.click(within(inspector).getByRole('button', { name: '卡片更多操作' }))
-    await user.click(within(inspector).getByRole('button', { name: '更多任务操作' }))
+    // MIGRATED: guided creation presets live in the visible 关系 section.
+    expandCardSection('关系')
     await user.click(within(inspector).getByRole('button', { name: '新建后续任务' }))
     await user.type(screen.getByLabelText('要做什么？'), '新后续')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))

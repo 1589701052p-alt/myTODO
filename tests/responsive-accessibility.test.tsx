@@ -7,10 +7,12 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/web/App'
 import { executeCommand, getChangeSets, getSnapshot } from '../src/web/api'
+import { buildAgenda } from '../src/shared/agenda'
+import { getAvailability } from '../src/shared/availability'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
 import { makeTask } from './factories'
-import { openCardMenu } from './card-actions'
+import { expandCardSection, openCardMenu } from './card-actions'
 
 vi.mock('../src/web/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/web/api')>()
@@ -131,10 +133,11 @@ describe('responsive accessibility and Inspector containment', () => {
     expect(document.querySelector('.workspace-background')).not.toHaveAttribute('inert')
   })
 
-  it('exposes intervention reasons in the inspector and full ellipsized text in concise rows', async () => {
+  it('exposes intervention reasons in agenda data and full ellipsized text in concise rows', async () => {
     media(false)
     const user = userEvent.setup()
     await renderApp()
+    const snapshot = fixture()
     const longRow = screen.getByRole('article', { name: /简洁项：超长执行单元标题/ })
     expect(longRow.querySelector('.concise-title')?.getAttribute('title')).toMatch(/完整路径$/)
     expect(longRow.querySelector('.concise-next-action')?.getAttribute('title')).toMatch(/截断文本访问$/)
@@ -142,20 +145,32 @@ describe('responsive accessibility and Inspector containment', () => {
     await user.click(screen.getByRole('article', { name: '简洁项：可访问任务 2' }))
     openCardMenu()
     const inspector = screen.getByRole('complementary', { name: '任务检查器：可访问任务 2' })
-    expect(within(inspector).getByText(/阻塞的人或工作：检视负责人/)).toBeInTheDocument()
+    // MIGRATED: the ⋯ overview is gone; the agenda projection still carries the reason,
+    // and ⋯ must contain no read-only information panel.
+    expect(buildAgenda(snapshot).ready.find((item) => item.task.id === 'a11y-task-2')?.reasons)
+      .toContain('阻塞人员：检视负责人')
+    expect(getAvailability(snapshot, 'a11y-task-2').status).toBe('ready')
+    expect(document.querySelector('.inspector-overview')).toBeNull()
+    expect(within(inspector).queryByRole('button', { name: '更多任务操作' })).not.toBeInTheDocument()
   })
 
-  it('exposes waiting follow-up facts through the read-only inspector', async () => {
+  it('exposes waiting follow-up facts in the 等待与阻塞 section', async () => {
     media(false)
     const user = userEvent.setup()
     await renderApp()
+    const snapshot = fixture()
     const waitingRow = screen.getByRole('article', { name: '简洁项：可访问任务 3' })
     await user.click(waitingRow)
-    openCardMenu()
-
+    // MIGRATED: waiting facts live in the always-inline section, no longer behind ⋯.
+    expandCardSection('等待与阻塞')
     const inspector = screen.getByRole('complementary', { name: '任务检查器：可访问任务 3' })
-    const waitingFact = inspector.querySelector('.inspector-waiting-fact')!
-    expect(waitingFact).toHaveTextContent(/等待 等待负责人，开始于 2026-11-18；下次跟进：2030-01-02/)
+    const waiting = inspector.querySelector<HTMLElement>('.task-card-section[data-section-id="waiting"]')!
+    expect(within(waiting).getByRole('button', { name: '编辑等待：等待负责人' })).toBeVisible()
+    expect(waiting.querySelector('.card-row-when')).toHaveTextContent('2030-01-02')
+    expect(getAvailability(snapshot, 'a11y-task-3')).toMatchObject({
+      status: 'waiting', reasons: ['等待 等待负责人'],
+    })
+    expect(snapshot.tasks[2].waitingFor).toMatchObject({ since: '2026-11-18', note: '保留完整跟进事实' })
   })
 })
 

@@ -527,8 +527,11 @@ test.describe('real SQLite browser acceptance', () => {
     await page.goto(`/?selected=${mr3.id}&inspector=1`)
     await expect(page.getByRole('dialog', { name: `任务检查器：${mr3Title}` })).toBeVisible()
     await openCardMenu(page)
-    await expect(page.locator('.inspector-relations')).toContainText('AI 建议')
-    await expect(page.locator('.inspector-relations')).toContainText(mr1Title)
+    // MIGRATED: the ⋯ read-only relations copy is gone; the visible 关系 section owns it.
+    await openCardSection(page, 'relations')
+    const relations = page.locator('.task-card-section[data-section-id="relations"] .inspector-relations')
+    await expect(relations).toContainText('AI 建议')
+    await expect(relations).toContainText(mr1Title)
     await capture(page, testInfo, '11-real-inspector-mobile-390x844.png', false)
     await page.getByRole('button', { name: '关闭任务检查器', exact: true }).click()
     await page.goto(`/?compare=${mr1.id}&compare=${mr2.id}&compare=${mr3.id}`)

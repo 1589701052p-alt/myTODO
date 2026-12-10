@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeSet, EntityChange, Operation } from '../../shared/commands'
 import { WORKFLOWS } from '../../shared/workflows'
 import { getChangeSets } from '../api'
+import { operationLabel } from '../useWorkbench'
 
 export interface HistoryPanelProps {
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
@@ -215,7 +216,7 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
   const [changeSets, setChangeSets] = useState<ChangeSet[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [undoingId, setUndoingId] = useState<string | null>(null)
+  const [undoingKey, setUndoingKey] = useState<string | null>(null)
   const mountedRef = useRef(false)
   const loadSequenceRef = useRef(0)
 
@@ -246,19 +247,31 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
     }
   }, [loadHistory, workspaceRevision])
 
-  const undo = async (changeSetId: string) => {
-    setUndoingId(changeSetId)
+  const undo = async (changeSetId: string, operationIndex?: number) => {
+    const key = operationIndex === undefined ? changeSetId : `${changeSetId}:${operationIndex}`
+    setUndoingKey(key)
     try {
-      await submitCommand([{ type: 'changeset.undo', changeSetId }])
+      const operation: Operation = operationIndex === undefined
+        ? { type: 'changeset.undo', changeSetId }
+        : { type: 'changeset.undo', changeSetId, operationIndex }
+      await submitCommand([operation])
     } finally {
-      if (mountedRef.current) setUndoingId(null)
+      if (mountedRef.current) setUndoingKey(null)
     }
   }
 
-  const undoneIds = new Set(
-    changeSets.map((changeSet) => changeSet.undoOf)
-      .filter((id): id is string => typeof id === 'string'),
-  )
+  // A whole-changeset undo has `undoOf` with NO `undoOperationIndex`; a per-op
+  // compensation carries both and only retires THAT operation's button.
+  const undoneIds = new Set<string>()
+  const undoneOperations = new Set<string>()
+  for (const changeSet of changeSets) {
+    if (typeof changeSet.undoOf !== 'string') continue
+    if (changeSet.undoOperationIndex === undefined) undoneIds.add(changeSet.undoOf)
+    else undoneOperations.add(`${changeSet.undoOf}:${changeSet.undoOperationIndex}`)
+  }
+  const perOperationUndoable = (changeSet: ChangeSet): boolean =>
+    changeSet.operations.length > 1
+    && changeSet.changes.every((change) => Array.isArray(change.operationIndexes))
   const taskTitles = buildTaskTitles(changeSets)
   const orderedChangeSets = [...changeSets]
     .sort((left, right) => right.workspaceRevision - left.workspaceRevision)
@@ -268,7 +281,7 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
       <p className="visually-hidden">
         每次原子提交显示为一条变更记录；历史仅供查看和撤销，不可删除。
       </p>
-      <p className="history-shortcut-hint">Ctrl+Z 撤销上一步</p>
+      <p className="history-shortcut-hint">Ctrl+Z 撤销上一步 · Ctrl+Y 重做</p>
       {loading && <p role="status">正在加载修改历史…</p>}
       {error && (
         <div className="error-banner" role="alert">
@@ -280,7 +293,8 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
       <ol className="history-list" aria-label="变更记录">
         {orderedChangeSets.map((changeSet) => {
           const undone = undoneIds.has(changeSet.id)
-          const undoing = undoingId === changeSet.id
+          const undoing = undoingKey === changeSet.id
+          const showPerOperation = !undone && perOperationUndoable(changeSet)
           return (
             <li key={changeSet.id}>
               <article className="history-entry">
@@ -297,6 +311,34 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
                 {changeSet.operations.length > 1 && (
                   <p className="history-batch-note">原子批次，共 {changeSet.operations.length} 项操作</p>
                 )}
+                {showPerOperation && (
+                  <ol className="history-operations" aria-label="逐条操作">
+                    {changeSet.operations.map((operation, index) => {
+                      const label = operationLabel(operation)
+                      const key = `${changeSet.id}:${index}`
+                      const alreadyUndone = undoneOperations.has(key)
+                      const undoingOperation = undoingKey === key
+                      return (
+                        <li className="history-operation-row" key={key}>
+                          <span className="history-operation-label">{label}</span>
+                          {alreadyUndone ? (
+                            <span className="history-operation-undone">已撤销此操作</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="secondary-button history-operation-undo-button"
+                              aria-label={`撤销此操作：${label}`}
+                              disabled={submitting || undoingKey !== null}
+                              onClick={() => void undo(changeSet.id, index)}
+                            >
+                              {undoingOperation ? '正在撤销…' : '撤销此操作'}
+                            </button>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ol>
+                )}
                 <div className="history-changes">
                   {changeSet.changes.map((change, index) => (
                     <EntityChangeSummary
@@ -310,7 +352,7 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
                   <button
                     type="button"
                     className="secondary-button history-undo-button"
-                    disabled={submitting || undoingId !== null}
+                    disabled={submitting || undoingKey !== null}
                     onClick={() => void undo(changeSet.id)}
                   >
                     {undoing ? '正在撤销…' : '撤销此变更'}

@@ -1062,6 +1062,9 @@ export function TaskInspector({
           <button type="button" className="task-card-undo-button" onClick={() => onUndo?.()}>
             撤销 (Ctrl+Z)
           </button>
+          {stripTarget?.operationCount !== undefined && stripTarget.operationCount > 1 && (
+            <span className="task-card-undo-count">含 {stripTarget.operationCount} 条操作</span>
+          )}
         </div>
       )}
       {undoStatus && (

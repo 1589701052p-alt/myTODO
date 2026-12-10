@@ -656,6 +656,22 @@ function WorkspaceApp() {
     return () => document.removeEventListener('keydown', handleUndoShortcut, true)
   }, [comparisonOpen, createRequest, deleteDialogOpen, workbench.lastUndoable, workbench.undoLast])
 
+  // Ctrl/Cmd+Y (no shift, no Ctrl+Shift+Z alias) redoes the most recent undo.
+  // Native text redo always wins inside editable controls.
+  useEffect(() => {
+    const handleRedoShortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey
+        || event.key.toLowerCase() !== 'y' || event.repeat || event.isComposing) return
+      if (createRequest || deleteDialogOpen || comparisonOpen) return
+      if (!workbench.redoTarget || isEditedTarget(event.target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      void workbench.redoLast()
+    }
+    document.addEventListener('keydown', handleRedoShortcut, true)
+    return () => document.removeEventListener('keydown', handleRedoShortcut, true)
+  }, [comparisonOpen, createRequest, deleteDialogOpen, workbench.redoTarget, workbench.redoLast])
+
   useEffect(() => {
     const trackPrimaryFocus = (event: FocusEvent) => {
       if (!(event.target instanceof HTMLElement)) return

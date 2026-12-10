@@ -1249,6 +1249,52 @@ details.gantt-critical-summary {
   color: #183d78;
 }
 
+.history-operations {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-operation-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: #ffffff;
+  border: 1px solid #e0e5ee;
+  border-radius: 8px;
+}
+
+.history-operation-label {
+  min-width: 0;
+  color: #33425e;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.history-operation-undo-button {
+  flex: none;
+  font-size: 13px;
+}
+
+.history-operation-undo-button:focus-visible {
+  outline: 3px solid #a9c8ee;
+  outline-offset: 2px;
+}
+
+.history-operation-undone {
+  flex: none;
+  padding: 3px 8px;
+  color: #44506a;
+  background: #e8edf6;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .history-undo-button {
   justify-self: start;
 }
@@ -4104,6 +4150,12 @@ details.gantt-critical-summary {
   border-color: var(--border);
 }
 
+.task-card-undo-count {
+  flex: none;
+  color: var(--text-2);
+  opacity: 0.85;
+}
+
 .task-card-undo-notice {
   flex: none;
   padding: 6px 16px;
@@ -4282,6 +4334,7 @@ details.gantt-critical-summary {
   .inspector-relation-link,
   .completion-panel button,
   .section-editor fieldset > .secondary-button,
+  .history-operation-undo-button,
   .inspector-section a[href] {
     min-width: 44px;
     min-height: 44px;

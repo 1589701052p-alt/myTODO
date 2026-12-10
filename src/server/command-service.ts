@@ -67,6 +67,12 @@ function attributeChange(
   return { ...change, operationIndexes: [...indexes].sort((left, right) => left - right) }
 }
 
+type AttributedEntityChange = EntityChange & { operationIndexes: number[] }
+
+function hasAttribution(change: EntityChange): change is AttributedEntityChange {
+  return Array.isArray(change.operationIndexes)
+}
+
 function isLocalOwner(actor: Actor): boolean {
   return actor.type === 'human' && actor.id === HUMAN_ACTOR.id
 }
@@ -205,18 +211,18 @@ export class CommandService {
             `操作下标 ${operationIndex} 不存在：该变更集共有 ${original.operations.length} 条操作。`,
           )
         }
-        if (original.changes.length === 0
-          || original.changes.some((change) => change.operationIndexes === undefined)) {
+        if (original.changes.length === 0 || !original.changes.every(hasAttribution)) {
           throw new ValidationError('该变更记录过旧，无法按操作撤销；请整条撤销')
         }
-        const touched = original.changes.filter(
-          (change) => change.operationIndexes!.includes(operationIndex),
+        const attributed = original.changes.filter(hasAttribution)
+        const touched = attributed.filter(
+          (change) => change.operationIndexes.includes(operationIndex),
         )
         if (touched.length === 0) {
           throw new ValidationError('该操作没有可单独撤销的变更；请整条撤销')
         }
-        if (touched.some((change) => change.operationIndexes!.length !== 1
-          || change.operationIndexes![0] !== operationIndex)) {
+        if (touched.some((change) => change.operationIndexes.length !== 1
+          || change.operationIndexes[0] !== operationIndex)) {
           throw new ValidationError('该操作与其他操作修改了同一实体，无法单独撤销')
         }
         changesToUndo = touched

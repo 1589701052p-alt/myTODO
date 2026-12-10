@@ -374,10 +374,15 @@ describe('Ctrl+Y 重做', () => {
     await advanceStage(user)
     ctrlZ(document.body)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+    // Deflake: the redo slot is React state; wait for the landed success notice.
+    expect(await screen.findByText('已撤销 · 重做 (Ctrl+Y)')).toBeInTheDocument()
     ctrlY(document.body)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(3))
+    // The redo notice proves the redo slot landed before the next shortcut.
+    expect(await screen.findByText('已重做')).toBeInTheDocument()
     ctrlZ(document.body)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(4))
+    await waitFor(() => expect(screen.queryByText('已重做')).not.toBeInTheDocument())
     ctrlY(document.body)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(5))
 
@@ -396,6 +401,7 @@ describe('Ctrl+Y 重做', () => {
     await advanceStage(user)
     ctrlZ(document.body)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('已撤销 · 重做 (Ctrl+Y)')).toBeInTheDocument()
     ctrlY(document.body)
 
     const notice = await screen.findByText(/无法重做/)

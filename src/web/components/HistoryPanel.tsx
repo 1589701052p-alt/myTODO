@@ -229,7 +229,6 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
       if (!mountedRef.current || sequence !== loadSequenceRef.current) return
       setChangeSets(next)
       setError(null)
-      setUndoError(null)
     } catch (loadError) {
       if (!mountedRef.current || sequence !== loadSequenceRef.current) return
       setError(loadError instanceof Error && loadError.message
@@ -259,7 +258,8 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
         : { type: 'changeset.undo', changeSetId, operationIndex }
       // A history undo is not a "save": suppress the generic command banner and
       // show the server's diagnosis in a local, contextual error instead.
-      await submitCommand([operation], undefined, { throwOnError: true, suppressError: true })
+      const succeeded = await submitCommand([operation], undefined, { throwOnError: true, suppressError: true })
+      if (succeeded && mountedRef.current) setUndoError(null)
     } catch (undoError) {
       if (mountedRef.current) {
         setUndoError(`无法撤销：${undoError instanceof Error && undoError.message
@@ -271,31 +271,28 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
     }
   }
 
-  // A whole undo of a compensation record IS a redo. Such compensation is no
-  // longer live, so it must not retire its own target's state. Only whole-undo
-  // records count here: per-op-undoing a compensation is conservative (its
-  // target's row stays retired).
-  const wholeUndoneIds = new Set<string>()
-  for (const changeSet of changeSets) {
-    if (typeof changeSet.undoOf === 'string' && changeSet.undoOperationIndex === undefined) {
-      wholeUndoneIds.add(changeSet.undoOf)
-    }
-  }
-  // Effective state: a per-op compensation carries `undoOperationIndex` and
-  // retires only THAT operation's button; a whole compensation retires all.
+  const orderedChangeSets = [...changeSets]
+    .sort((left, right) => right.workspaceRevision - left.workspaceRevision)
+  // Chain parity: a WHOLE undo KILLS the record it compensates (that is what a
+  // redo does); a per-op undo reverts a subset and never kills its target. A
+  // record is EFFECTIVE iff no effective record kills it. Killers are always
+  // newer than their targets, so one DESCENDING pass resolves the whole chain.
+  const killedIds = new Set<string>()
   const undoneIds = new Set<string>()
   const undoneOperations = new Set<string>()
-  for (const changeSet of changeSets) {
-    if (typeof changeSet.undoOf !== 'string' || wholeUndoneIds.has(changeSet.id)) continue
-    if (changeSet.undoOperationIndex === undefined) undoneIds.add(changeSet.undoOf)
-    else undoneOperations.add(`${changeSet.undoOf}:${changeSet.undoOperationIndex}`)
+  for (const changeSet of orderedChangeSets) {
+    if (typeof changeSet.undoOf !== 'string' || killedIds.has(changeSet.id)) continue
+    if (changeSet.undoOperationIndex === undefined) {
+      killedIds.add(changeSet.undoOf)
+      undoneIds.add(changeSet.undoOf)
+    } else {
+      undoneOperations.add(`${changeSet.undoOf}:${changeSet.undoOperationIndex}`)
+    }
   }
   const perOperationUndoable = (changeSet: ChangeSet): boolean =>
     changeSet.operations.length > 1
     && changeSet.changes.every((change) => Array.isArray(change.operationIndexes))
   const taskTitles = buildTaskTitles(changeSets)
-  const orderedChangeSets = [...changeSets]
-    .sort((left, right) => right.workspaceRevision - left.workspaceRevision)
 
   return (
     <section className="history-panel" aria-label="修改历史内容">

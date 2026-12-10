@@ -273,7 +273,8 @@ describe('visible-is-editable hero', () => {
 
   it('labels the stage chip with the human workflow stage', () => {
     renderCard()
-    expect(card().querySelector('.task-card-stage-chip')).toHaveTextContent('阶段：实现')
+    // Dual-state (non-gate): exact visible label with the caret, byte-identical.
+    expect(card().querySelector<HTMLElement>('.task-card-stage-chip')!.textContent).toBe('阶段：实现 ▾')
   })
 
   it('confirms before advancing one workflow stage from the chip with unfinished work', async () => {
@@ -597,7 +598,8 @@ describe('stage chip target preview and one-confirm gate', () => {
     expect(message).toContain('仍有 1 个步骤未完成')
     expect(submitCommand).not.toHaveBeenCalled()
     expect(onActionChange).not.toHaveBeenCalled()
-    expect(chip).toHaveTextContent('阶段：执行')
+    // Dual-state (non-gate): cancel keeps the exact 执行 chip label and its caret.
+    expect(chip.textContent).toBe('阶段：执行 ▾')
 
     confirm.mockReturnValue(true)
     await user.click(chip)
@@ -622,7 +624,8 @@ describe('stage chip target preview and one-confirm gate', () => {
     expect(message).toContain('该阶段为验收关口')
     expect(message).not.toContain('个步骤未完成')
     expect(submitCommand).not.toHaveBeenCalled()
-    expect(chip).toHaveTextContent('阶段：执行')
+    // Dual-state (non-gate): cancel keeps the exact 执行 chip label and its caret.
+    expect(chip.textContent).toBe('阶段：执行 ▾')
 
     confirm.mockReturnValue(true)
     await user.click(chip)
@@ -699,6 +702,9 @@ describe('stage chip target preview and one-confirm gate', () => {
     // very same action channel as ⋯ →「完成任务」; no new element or button.
     expect(card().querySelectorAll('.task-card-stage-chip')).toHaveLength(1)
     expect(chip.tagName).toBe('BUTTON')
+    // Dual-state (gate): truthful completion name, no caret; accessibility name
+    // still contains the visible text (label-in-name) and 当前阶段 context.
+    expect(chip.textContent).toBe('完成任务')
     expect(chip).toHaveAttribute('title', '完成任务：当前阶段 待验收')
     expect(chip).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
     expect(chip).toHaveAttribute('data-inspector-action', 'complete')

@@ -187,6 +187,8 @@ test('submits the exact stage command from a keyboard-operated inspector stage a
   // it is now the visible completion entry through the same action channel as
   // ⋯ →「完成任务」. Keep the 44px keyboard-target measurement here, then
   // still submit the exact stage command via the folded ⋯「推进阶段」form.
+  // Dual-state (gate): 44px measurement target is the label-only 完成任务 chip.
+  await expect(stageAction).toHaveText('完成任务')
   await expect(stageAction).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
   const actionBounds = await stageAction.boundingBox()
   await stageAction.focus()

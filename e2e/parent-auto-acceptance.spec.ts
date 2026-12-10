@@ -173,7 +173,9 @@ test.describe('parent auto-advance to acceptance on real SQLite', () => {
     await page.goto(`/?selected=${ids.first}&inspector=1`)
     const card = page.getByRole('complementary', { name: `任务检查器：${titles.first}` })
     await expect(card).toBeVisible()
-    await expect(card.locator('.task-card-stage-chip')).toContainText('阶段：待验收')
+    // MIGRATED (label-only): the parent is at the 待验收 gate, so its chip
+    // visibly says 完成任务 and drops the ▾ that implied a dropdown.
+    await expect(card.locator('.task-card-stage-chip')).toHaveText('完成任务')
     const chipOnlyShot = await captureViewport(page, 'a1-parent-chip-acceptance.png')
     await openDynamicsPanel(page)
     const dynamics = page.locator('.task-card-dynamics-panel')
@@ -221,7 +223,10 @@ test.describe('parent auto-advance to acceptance on real SQLite', () => {
     const doneCard = page.getByRole('complementary', { name: `任务检查器：${titles.first}` })
     await expect(doneCard).toBeVisible()
     await expect(doneCard.locator('.task-card-status-pill')).toHaveAttribute('data-status', 'inactive')
-    await expect(doneCard.locator('.task-card-stage-chip')).toContainText('阶段：待验收')
+    // Dual-state (closed static): a done task keeps the byte-identical static
+    // span label, caret included — no completion entry, no ▾ removal.
+    await expect(doneCard.locator('.task-card-stage-chip')).toHaveText('阶段：待验收 ▾')
+    await expect(doneCard.locator('.task-card-stage-chip')).toHaveAttribute('data-static', 'true')
     const doneCardShot = await captureViewport(page, 'c2-parent-done-card.png')
 
     await testInfo.attach('parent-auto-acceptance-evidence', {

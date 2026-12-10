@@ -117,8 +117,9 @@ test.describe('stage chip completion entry on real SQLite', () => {
     const card = page.getByRole('complementary', { name: `任务检查器：${titles.gate}` })
     await expect(card).toBeVisible()
     const chip = card.locator('.task-card-stage-chip')
+    // (a) MIGRATED (label-only): the gate chip visibly says 完成任务, no ▾.
     await expect(chip).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
-    await expect(chip).toContainText('阶段：待验收')
+    await expect(chip).toHaveText('完成任务')
     await chip.click()
     await expect(page.getByRole('heading', { name: '确认完成' })).toBeVisible()
     const confirmButton = page.getByRole('button', { name: '确认完成任务', exact: true })
@@ -151,6 +152,8 @@ test.describe('stage chip completion entry on real SQLite', () => {
     const doneCard = page.getByRole('complementary', { name: `任务检查器：${titles.gate}` })
     await expect(doneCard).toBeVisible()
     await expect(doneCard.locator('.task-card-status-pill')).toHaveText('已结束')
+    // Dual-state (closed static): the done card keeps the exact old span label.
+    await expect(doneCard.locator('.task-card-stage-chip')).toHaveText('阶段：待验收 ▾')
     await expect(doneCard.locator('.task-card-stage-chip')).toHaveAttribute('data-static', 'true')
     const doneShot = await captureViewport(page, 'task2-b-done-card-ended.png')
     await page.goto('/')
@@ -183,6 +186,8 @@ test.describe('stage chip completion entry on real SQLite', () => {
     const workCard = page.getByRole('complementary', { name: `任务检查器：${titles.work}` })
     await expect(workCard).toBeVisible()
     const workChip = workCard.locator('.task-card-stage-chip')
+    // Dual-state (non-gate): exact advance label and caret, byte-identical.
+    await expect(workChip).toHaveText('阶段：执行 ▾')
     await expect(workChip).toHaveAttribute('title', '点击推进到：待验收')
     await expect(workChip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
     await expect(workChip).toHaveAttribute('data-inspector-action', 'stage')
@@ -195,6 +200,9 @@ test.describe('stage chip completion entry on real SQLite', () => {
     await advanceSaved
     await expect.poll(() => dialogs.length).toBe(1)
     expect(dialogs[0]).toContain('该阶段为验收关口')
+    // Dual-state transition: after the advance into the gate, the same chip
+    // element now reads 完成任务 while aria-label/title stay unchanged.
+    await expect(workChip).toHaveText('完成任务')
     await expect(workChip).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
     expect(taskById(await snapshot(request), work.id).stageId).toBe('acceptance')
 

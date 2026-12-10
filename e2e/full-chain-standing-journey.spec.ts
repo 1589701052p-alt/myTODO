@@ -160,7 +160,9 @@ test.describe('standing full chain on real SQLite', () => {
     await page.goto(`/?selected=${ids.first}&inspector=1`)
     const card = page.getByRole('complementary', { name: `任务检查器：${titles.first}` })
     await expect(card).toBeVisible()
-    await expect(card.locator('.task-card-stage-chip')).toContainText('阶段：待验收')
+    // Link 2 visible pin (MIGRATED): the gate chip reads 完成任务 with no ▾
+    // (the caret implied a dropdown); the label-only change leaves the journey intact.
+    await expect(card.locator('.task-card-stage-chip')).toHaveText('完成任务')
 
     // Link 3: acceptance handoff unlocks 第二步 and its inherited child.
     await page.goto('/')
@@ -176,6 +178,7 @@ test.describe('standing full chain on real SQLite', () => {
     await page.goto(`/?selected=${ids.first}&inspector=1`)
     await expect(card).toBeVisible()
     const chip = card.locator('.task-card-stage-chip')
+    await expect(chip).toHaveText('完成任务')
     await expect(chip).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
     await chip.click()
     await expect(page.getByRole('heading', { name: '确认完成' })).toBeVisible()

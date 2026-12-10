@@ -127,6 +127,8 @@ test.describe('default show completed on real SQLite', () => {
     const card = page.getByRole('complementary', { name: `任务检查器：${titles.gate}` })
     await expect(card).toBeVisible()
     const chip = card.locator('.task-card-stage-chip')
+    // Dual-state (gate): the completion entry reads 完成任务, no ▾.
+    await expect(chip).toHaveText('完成任务')
     await expect(chip).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
     await chip.click()
     await expect(page.getByRole('heading', { name: '确认完成' })).toBeVisible()

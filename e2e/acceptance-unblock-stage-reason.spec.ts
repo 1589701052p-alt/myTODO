@@ -89,6 +89,8 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     const dialogs: string[] = []
     page.once('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.accept() })
     const stageSaved = commandResponse(page)
+    // Dual-state (non-gate): the step chip keeps its 阶段：X ▾ label before the advance.
+    await expect(card.locator('.task-card-stage-chip')).toHaveText(/^阶段：.+ ▾$/)
     await card.locator('.task-card-stage-chip').click()
     await stageSaved
     await expect.poll(() => dialogs.length).toBe(1)
@@ -102,7 +104,9 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     })
 
     await page.goto(`/?selected=${first.id}&inspector=1`)
-    await expect(card.locator('.task-card-stage-chip')).toContainText('阶段：待验收')
+    // MIGRATED (label-only): at the owner gate the chip visibly says 完成任务,
+    // with no ▾; the stage context lives in the unchanged aria-label/title.
+    await expect(card.locator('.task-card-stage-chip')).toHaveText('完成任务')
     await expect(page.getByRole('region', { name: '工作台依赖图' })).toBeVisible()
     await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveAttribute('aria-label', /可推进/)
     await expect(page.locator('.dependency-graph-blockers')).toHaveCount(0)

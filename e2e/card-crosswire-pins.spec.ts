@@ -327,7 +327,8 @@ test('R7 simple 执行 chip previews 待验收 and asks ONE gate confirm; cancel
   expect(dialogs[0]).toContain('待验收')
   expect(dialogs[0]).toContain('该阶段为验收关口')
   expect(dialogs[0]).toContain('仍有 1 个步骤未完成')
-  await expect(chip).toContainText('阶段：执行')
+  // Dual-state (non-gate): cancel keeps the exact 执行 label and its caret.
+  await expect(chip).toHaveText('阶段：执行 ▾')
   expect(commands).toHaveLength(0)
   page.removeAllListeners('dialog')
 

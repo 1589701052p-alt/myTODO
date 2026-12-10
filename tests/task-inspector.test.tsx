@@ -438,7 +438,11 @@ describe('floating task card shell', () => {
     const description = hero.querySelector<HTMLElement>('.task-card-desc')!
     expect(description).toHaveTextContent('联调真实鉴权链路')
     expect(description.style.color).toBe('')
-    expect(hero.querySelector('.task-card-stage-chip')).toHaveTextContent('阶段：待验收')
+    // MIGRATED (label-only increment): the hero task is at the 待验收 owner gate,
+    // so the chip reads 「完成任务」 with no ▾; aria-label/title still carry 当前阶段.
+    const stageChip = hero.querySelector<HTMLElement>('.task-card-stage-chip')!
+    expect(stageChip.textContent).toBe('完成任务')
+    expect(stageChip).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
     expect(within(hero).getByText(/截止 2026-11-25/)).toBeInTheDocument()
     expect(hero.querySelector('.task-card-more')).toBeInTheDocument()
     expect(within(hero).getByRole('button', { name: '关闭任务检查器' })).toBeInTheDocument()
@@ -997,6 +1001,8 @@ describe('floating task card shell', () => {
     })
     const meta = document.querySelector<HTMLElement>('.task-card-meta')!
     const chip = meta.querySelector<HTMLElement>('.task-card-stage-chip')!
+    // Non-gate dual-state pin: exact visible label, caret included (byte-identical).
+    expect(chip.textContent).toBe('阶段：实现 ▾')
     expect(chip).toHaveTextContent('阶段：实现 ▾')
     await user.click(chip)
     expect(confirm).not.toHaveBeenCalled()
@@ -1560,6 +1566,36 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     })
   }
 
+  it('labels only the gate chip 完成任务 (no ▾); non-gate and closed chips keep their exact labels', () => {
+    // RED pin (label-only increment): the gate is the owner completion entry, so
+    // its visible text must say so and must not imply a dropdown that never existed.
+    const gate = renderLiveCard({ task: gateTask() })
+    expect(chip().tagName).toBe('BUTTON')
+    expect(chip().textContent).toBe('完成任务')
+    expect(chip().textContent).not.toContain('▾')
+    expect(chip()).toHaveAttribute('title', '完成任务：当前阶段 待验收')
+    expect(chip()).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
+    expect(chip()).toHaveAttribute('data-inspector-action', 'complete')
+    gate.unmount()
+
+    // Dual-state: an ordinary stage chip stays byte-identical, caret included.
+    const work = renderLiveCard({
+      task: makeTask({ id: 'label-work', title: '执行任务', templateId: 'simple', stageId: 'work' }),
+    })
+    expect(chip().tagName).toBe('BUTTON')
+    expect(chip().textContent).toBe('阶段：执行 ▾')
+    expect(chip()).toHaveAttribute('data-inspector-action', 'stage')
+    work.unmount()
+
+    // Dual-state: a closed task renders the unchanged static span, caret included.
+    const closed = renderLiveCard({ task: gateTask({ lifecycle: 'done' }) })
+    expect(chip().tagName).toBe('SPAN')
+    expect(chip()).toHaveAttribute('data-static', 'true')
+    expect(chip().textContent).toBe('阶段：待验收 ▾')
+    expect(chip()).not.toHaveAttribute('aria-label')
+    closed.unmount()
+  })
+
   it('opens the existing 确认完成 panel from the keyboard-operated gate chip through the same action channel', async () => {
     const user = userEvent.setup()
     const onActionChange = vi.fn()
@@ -1567,7 +1603,11 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     renderLiveCard({ task: gateTask(), onActionChange, submitCommand })
     expect(chip().tagName).toBe('BUTTON')
     expect(chip()).not.toHaveAttribute('data-static')
-    expect(chip()).toHaveTextContent('阶段：待验收 ▾')
+    // MIGRATED (label-only increment): gate chip says 完成任务, and the caret
+    // that implied a nonexistent dropdown is gone; accessibility name is unchanged.
+    expect(chip().textContent).toBe('完成任务')
+    expect(chip()).toHaveTextContent('完成任务')
+    expect(chip()).not.toHaveTextContent('▾')
     expect(chip()).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
     expect(chip()).toHaveAttribute('data-inspector-action', 'complete')
     // No new element/button: the meta row keeps its exact original children.
@@ -1632,6 +1672,7 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     const task = makeTask({ id: 'work-task', title: '执行任务', templateId: 'simple', stageId: 'work' })
     renderLiveCard({ task, submitCommand, onActionChange })
     expect(chip().tagName).toBe('BUTTON')
+    expect(chip().textContent).toBe('阶段：执行 ▾')
     expect(chip()).toHaveAttribute('title', '点击推进到：待验收')
     expect(chip()).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
     expect(chip()).toHaveAttribute('data-inspector-action', 'stage')
@@ -1650,6 +1691,7 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     const task = gateTask({ lifecycle: 'done' })
     renderLiveCard({ task })
     expect(chip().tagName).toBe('SPAN')
+    expect(chip().textContent).toBe('阶段：待验收 ▾')
     expect(chip()).toHaveAttribute('data-static', 'true')
     expect(chip()).not.toHaveAttribute('aria-label')
     expect(screen.queryByRole('button', { name: '完成任务：当前阶段 待验收' })).not.toBeInTheDocument()

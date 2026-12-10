@@ -41,3 +41,18 @@ No formal spec file; conversation ruling is binding authority (provisional-note 
 **Self-verify REQUIRED:** 一次性 e2e 库驱动真实应用（Playwright channel chrome）：截图 (a) 推进阶段后的撤销条，(b) 点撤销后阶段回退，(c) Ctrl+Z 路径与冲突提示；截图同时拷进 `.superpowers/mockups/`。
 
 **Report:** `<workspace>/task-1-report.md`。Return: status + commits + one-line test summary + concerns.
+
+## Task 2: ⋯ 瘦身遗留清理（死资产＋测试质量）
+
+上一增量（⋯ 瘦身，`f5b06d2..677b9fc`）复审 **Ready**、零 Critical/Important，带出三个 Minor；用户常设口径「遗留的也修了吧」，本任务一并清掉：
+
+- B1. **删除死资产**：`src/web/components/inspector/InspectorOverview.tsx`、`InspectorMoreMenu.tsx`、它们在 `src/web/styles.css` 的选择器块、`tests/inspector-overview.test.tsx`、只为其存在的样式保留 pin（`tests/card-visible-editable.test.tsx:352`），以及 `InspectorRelations.tsx` 已无调用方的 `readOnly` 分支。删除前全仓 grep 确认无其他引用（含 e2e/测试选择器）。删除必须是"清理"而非"弱化"：不得顺手改动任何仍在用的关系分区/卡片行为。
+- B2. **修掉同义反复的 fixture 自检**：以下断言读的是测试自己刚构造/路由的本地 fixture，任何生产改动都不会让它失败——`tests/task-inspector.test.tsx:1201`（`outcome`）、`tests/responsive-accessibility.test.tsx:173`（`waitingFor.since/note`）、`e2e/scale.spec.ts:469-470`、`e2e/execution-scanning.spec.ts:255-256`。改为在有真实 DB 的场景从 `/api/snapshot` 读取并断言（真实持久化），纯单元场景则**明确标注为 fixture 文档**而非"数据存活"断言。不得删除任何断言。
+- B3. **陈旧证据名与重复断言**：`e2e/workbench-flow.spec.ts:335` 仍写出 `02-real-inspector-child-summary-1440x900.png`（面板已不存在）→ 改名或加注；`e2e/acceptance-unblock-stage-reason.spec.ts:176-179` 在 `openCardMenu` 前后重复断言同一段等待分区文案 → 去重并注明第二次读取是"⋯ 展开态"检查。
+- B4. 全量门禁绿；不回归任何既有 pin。
+
+**Pins:** 死资产删除后无引用残留（可加一条"源码中不再出现 InspectorOverview/InspectorMoreMenu 渲染"的 pin）；B2 的断言改为真实快照读取后仍能 RED 于真实回归（至少对其一做变异证明：临时改服务端返回或数据，断言失败）；B3 改名后产物名与断言一致。
+
+**Self-verify:** `npm run check` + `npm run e2e` 全绿；截图非必需（无 UI 变化）。
+
+**Report:** `<workspace>/task-2-report.md`。Return: status + commits + one-line test summary + concerns.

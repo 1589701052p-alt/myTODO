@@ -244,13 +244,15 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     expect(await screen.findByRole('complementary', { name: '任务检查器：鉴权前置 MR' })).toBeVisible()
   })
 
-  it('hides discarded rows by default and reveals them through the include-completed filter', async () => {
+  it('hides discarded rows with the explicit hide flag and reveals them by clearing 隐藏已完成', async () => {
     const input = snapshot([
       scheduled('gantt-active', '活动排期', '2026-11-18', '2026-11-19'),
       scheduled('gantt-discarded', '废弃排期', '2026-11-18', '2026-11-19', { lifecycle: 'discarded' }),
     ])
     getSnapshotMock.mockResolvedValue(input)
-    window.history.replaceState(null, '', '/?view=gantt')
+    // MIGRATED (Task 3): the old default hidden state is now an explicit
+    // ?completed=0 scene; the same row-count assertion is kept verbatim.
+    window.history.replaceState(null, '', '/?view=gantt&completed=0')
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：9，共 2 项任务')
@@ -259,7 +261,11 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     expect(screen.queryByRole('listitem', { name: '甘特任务：废弃排期' })).not.toBeInTheDocument()
 
     await user.click(screen.getByText('更多筛选'))
-    await user.click(screen.getByRole('checkbox', { name: '包含已完成、已废弃和归档' }))
+    const hide = screen.getByRole('checkbox', { name: '隐藏已完成、已废弃和归档' })
+    expect(hide).toBeChecked()
+    await user.click(hide)
     expect(await screen.findByRole('listitem', { name: '甘特任务：废弃排期' })).toBeInTheDocument()
+    await user.click(hide)
+    expect(screen.queryByRole('listitem', { name: '甘特任务：废弃排期' })).not.toBeInTheDocument()
   })
 })

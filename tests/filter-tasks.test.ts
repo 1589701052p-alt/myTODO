@@ -174,7 +174,7 @@ describe('task search and filters', () => {
     expect(query(snapshot, '', { waitingOverdue: true }).map((task) => task.id)).toEqual(['waiting'])
   })
 
-  it('默认排除完成、废弃和归档任务，保留收集箱，显式选择后恢复', () => {
+  it('默认保留完成、废弃和归档任务，隐藏勾选框（includeCompleted: false）才排除，显式包含仍恢复全部', () => {
     const inbox = makeTask({ id: 'inbox', lifecycle: 'inbox' })
     const active = makeTask({ id: 'active' })
     const done = makeTask({ id: 'done', lifecycle: 'done' })
@@ -182,7 +182,11 @@ describe('task search and filters', () => {
     const archived = makeTask({ id: 'archived', lifecycle: 'archived' })
     const snapshot = makeSnapshot([inbox, active, done, discarded, archived])
 
-    expect(query(snapshot, '').map((task) => task.id)).toEqual(['inbox', 'active'])
+    // MIGRATED (Task 3): default now includes closed lifecycles; the old
+    // hidden-state assertion is preserved verbatim on the explicit hide flag.
+    expect(query(snapshot, '').map((task) => task.id))
+      .toEqual(['inbox', 'active', 'done', 'discarded', 'archived'])
+    expect(query(snapshot, '', { includeCompleted: false }).map((task) => task.id)).toEqual(['inbox', 'active'])
     expect(query(snapshot, '', { includeCompleted: true }).map((task) => task.id))
       .toEqual(['inbox', 'active', 'done', 'discarded', 'archived'])
   })

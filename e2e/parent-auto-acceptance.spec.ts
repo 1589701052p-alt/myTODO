@@ -215,7 +215,8 @@ test.describe('parent auto-advance to acceptance on real SQLite', () => {
     expect(getAvailability(completed, ids.second).status).toBe('ready')
     expect(getAvailability(completed, ids.exec1).status).toBe('ready')
     const completedShot = await capture(page, 'c-parent-completed-downstream-ready.png')
-    // The done card is only reachable with the completed filter enabled.
+    // MIGRATED (Task 3): done cards are visible by default; this keeps proving
+    // that the legacy ?completed=1 include URL still opens one.
     await page.goto(`/?completed=1&selected=${ids.first}&inspector=1`)
     const doneCard = page.getByRole('complementary', { name: `任务检查器：${titles.first}` })
     await expect(doneCard).toBeVisible()

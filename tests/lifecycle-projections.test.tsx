@@ -53,11 +53,17 @@ afterEach(() => {
 })
 
 describe('discarded tasks share one projection across every view', () => {
-  it('default filtering hides done, discarded, and archived while includeCompleted restores all', () => {
+  it('default filtering includes done, discarded, and archived; the hide flag excludes them and includeCompleted restores all', () => {
     const input = lifecycleSnapshot()
 
+    // MIGRATED (Task 3): only the default flipped. The old hidden-state pin is
+    // preserved exactly on { includeCompleted: false } (?completed=0 / checkbox).
     expect(applyTaskFilter(input, { search: '', filter: DEFAULT_FILTER_STATE }, now).map((task) => task.id))
-      .toEqual(['goal', 'active'])
+      .toEqual(['goal', 'active', 'done', 'discarded', 'archived'])
+    expect(applyTaskFilter(input, {
+      search: '',
+      filter: { ...DEFAULT_FILTER_STATE, includeCompleted: false },
+    }, now).map((task) => task.id)).toEqual(['goal', 'active'])
     expect(applyTaskFilter(input, {
       search: '',
       filter: { ...DEFAULT_FILTER_STATE, includeCompleted: true },
@@ -179,11 +185,16 @@ describe('discarded inspector and creation projections', () => {
     expect(within(picker).getByRole('option', { name: '活动目标' })).toBeEnabled()
   })
 
-  it('labels the include-completed filter with the discarded state', async () => {
+  it('labels the hide-closed filter with the discarded state', async () => {
     const user = userEvent.setup()
     render(<WorkspaceProvider><FilterBar tasks={[]} /></WorkspaceProvider>)
 
     await user.click(screen.getByText('更多筛选'))
-    expect(screen.getByRole('checkbox', { name: '包含已完成、已废弃和归档' })).toBeInTheDocument()
+    // MIGRATED (Task 3): the same checkbox is now the inverse "hide" control.
+    const hide = screen.getByRole('checkbox', { name: '隐藏已完成、已废弃和归档' })
+    expect(hide).toBeInTheDocument()
+    expect(hide).not.toBeChecked()
+    await user.click(hide)
+    expect(hide).toBeChecked()
   })
 })

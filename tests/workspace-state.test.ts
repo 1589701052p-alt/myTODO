@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DEFAULT_FILTER_STATE,
   DEFAULT_WORKSPACE_VIEW_STATE,
   normalizeFilterState,
   WORKSPACE_VIEWS,
@@ -124,7 +125,7 @@ describe('workspace URL state', () => {
 
   it('recovers defaults from unknown and malformed values', () => {
     const restored = parseWorkspaceUrl(
-      '/?view=unknown&q=ok&goal=&deadline=eventually&evidence=-2&missingNext=maybe&mr=yes&waitingOverdue=1&completed=1&inspector=1&action=destroy',
+      '/?view=unknown&q=ok&goal=&deadline=eventually&evidence=-2&missingNext=maybe&mr=yes&waitingOverdue=1&completed=0&inspector=1&action=destroy',
     )
 
     expect(restored).toEqual({
@@ -133,9 +134,17 @@ describe('workspace URL state', () => {
       filter: {
         ...DEFAULT_WORKSPACE_VIEW_STATE.filter,
         waitingOverdue: true,
-        includeCompleted: true,
+        includeCompleted: false,
       },
     })
+    // MIGRATED (Task 3): ?completed=1 is a legacy include URL and malformed
+    // values converge to the include default; ?completed=0 is the sole hide flag.
+    expect(parseWorkspaceUrl('/?completed=0&selected=task-1').filter.includeCompleted).toBe(false)
+    expect(parseWorkspaceUrl('/?completed=1').filter.includeCompleted).toBe(true)
+    expect(parseWorkspaceUrl('/?completed=bogus').filter.includeCompleted).toBe(true)
+    expect(parseWorkspaceUrl('/').filter.includeCompleted).toBe(true)
+    expect(serializeWorkspaceUrl({ ...DEFAULT_WORKSPACE_VIEW_STATE,
+      filter: { ...DEFAULT_FILTER_STATE, includeCompleted: false } })).toContain('completed=0')
   })
 
   it('recovers comparison state deterministically to between two and four unique tasks', () => {

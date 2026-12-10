@@ -106,10 +106,11 @@ async function setInactiveFilter(page: Page, include: boolean) {
   const details = page.locator('details.advanced-filters')
   const open = await details.evaluate((element) => (element as HTMLDetailsElement).open)
   if (!open) await details.locator('summary').click()
-  const checkbox = page.getByRole('checkbox', { name: '包含已完成、已废弃和归档' })
+  // MIGRATED (Task 3): the checkbox is now the inverse 「隐藏…」 control.
+  const checkbox = page.getByRole('checkbox', { name: '隐藏已完成、已废弃和归档' })
   await expect(checkbox).toBeVisible()
-  if (include) await checkbox.check()
-  else await checkbox.uncheck()
+  if (include) await checkbox.uncheck()
+  else await checkbox.check()
 }
 
 async function capture(page: Page, testInfo: TestInfo, name: string) {
@@ -136,7 +137,9 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
       }
     })
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.goto('/')
+    // MIGRATED (Task 3): this journey pins the old hidden-by-default lifecycle
+    // scene, so it starts on the explicit ?completed=0 hide URL.
+    await page.goto('/?completed=0')
     await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
 
     // A real goal, two children and their sequence edge are created through the built UI.
@@ -216,7 +219,8 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     current = await snapshot(request)
     expect(current.progressEntries.some((entry) => entry.taskId === progress.id && entry.summary === progressSummary)).toBe(true)
 
-    // Discarding persists the optional reason, hides the card by default and is recoverable by explicit filter.
+    // Discarding persists the optional reason, hides the card under the explicit
+    // hide flag and is recoverable by clearing that flag.
     await openLeaf(page, lifecycleTitle)
     await inspector(page, lifecycleTitle).getByRole('button', { name: '废弃', exact: true }).click()
     await inspector(page, lifecycleTitle).getByLabel('废弃原因（可选）').fill(discardReason)

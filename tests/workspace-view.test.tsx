@@ -351,20 +351,33 @@ describe('App workspace navigation and scope', () => {
     expect(parseWorkspaceUrl(window.location.href).view).toBe('workspace')
   })
 
-  it('shows closed tasks in both panes when 包含已完成 is enabled', async () => {
+  // MIGRATED (Task 3): closed tasks are visible by DEFAULT; the inverse
+  // 「隐藏…」 checkbox now produces the old hidden state. Both directions are
+  // pinned here, so the migration is stronger than the original one-way check.
+  it('shows closed tasks in both panes by default and hides them through 隐藏已完成', async () => {
     window.history.replaceState(null, '', '/?view=workspace')
     getSnapshotMock.mockResolvedValue(completedSnapshot())
     const user = userEvent.setup()
     render(<App />)
 
     await screen.findByRole('region', { name: '工作台清单' })
-    expect(graphNode('closed')).toBeNull()
-    expect(document.querySelector('.concise-row[data-task-id="closed"]')).toBeNull()
+    expect(graphNode('closed')).toBeInTheDocument()
+    const closedRow = document.querySelector('.concise-row[data-task-id="closed"]')
+    expect(closedRow).toHaveTextContent('状态：已结束')
+    expect(closedRow?.querySelector('.concise-lifecycle-pill')).toHaveTextContent('已完成')
+    expect(parseWorkspaceUrl(window.location.href).filter.includeCompleted).toBe(true)
 
     await user.click(screen.getByText('更多筛选'))
-    await user.click(screen.getByRole('checkbox', { name: /包含已完成/ }))
+    const hide = screen.getByRole('checkbox', { name: '隐藏已完成、已废弃和归档' })
+    expect(hide).not.toBeChecked()
+    await user.click(hide)
+    await waitFor(() => expect(graphNode('closed')).toBeNull())
+    expect(document.querySelector('.concise-row[data-task-id="closed"]')).toBeNull()
+    expect(parseWorkspaceUrl(window.location.href).filter.includeCompleted).toBe(false)
+    expect(new URL(window.location.href).searchParams.get('completed')).toBe('0')
+
+    await user.click(hide)
     await waitFor(() => expect(graphNode('closed')).toBeInTheDocument())
-    expect(document.querySelector('.concise-row[data-task-id="closed"]')).toHaveTextContent('状态：已结束')
     expect(parseWorkspaceUrl(window.location.href).filter.includeCompleted).toBe(true)
   })
 

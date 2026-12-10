@@ -163,7 +163,7 @@ describe('WorkspaceProvider', () => {
     render(<WorkspaceProvider storage={new MemoryStorage()}><WorkspaceProbe /></WorkspaceProvider>)
 
     act(() => {
-      window.history.pushState(null, '', '/?view=map&q=MR-42&goal=goal-1&deadline=this-week&evidence=3&missingNext=1&mr=1&waitingOverdue=1&completed=1&selected=task-2&compare=task-1&compare=task-2&inspector=1&action=evidence&saved=custom-1')
+      window.history.pushState(null, '', '/?view=map&q=MR-42&goal=goal-1&deadline=this-week&evidence=3&missingNext=1&mr=1&waitingOverdue=1&completed=0&selected=task-2&compare=task-1&compare=task-2&inspector=1&action=evidence&saved=custom-1')
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
 
@@ -177,7 +177,9 @@ describe('WorkspaceProvider', () => {
         missingNextAction: true,
         hasMergeRequest: true,
         waitingOverdue: true,
-        includeCompleted: true,
+        // MIGRATED (Task 3): ?completed=0 is the explicit hide flag; the full
+        // scene round-trip now proves the non-default boolean survives too.
+        includeCompleted: false,
         templateId: 'all',
       },
       selectedTask: 'task-2',
@@ -194,6 +196,7 @@ describe('WorkspaceProvider', () => {
     expect(navigated.compareSet).toEqual(['task-1', 'task-2'])
     expect(navigated.selectedTask).toBe('task-2')
     expect(navigated.activeAction).toBe('evidence')
+    expect(new URL(window.location.href).searchParams.get('completed')).toBe('0')
   })
 
   it('applies a saved filter through the shared contract without dropping selection or comparison', async () => {

@@ -120,11 +120,12 @@ describe('workspace graph and concise-list integration', () => {
     expect(screen.queryByRole('article', { name: '简洁项：支付接口' })).not.toBeInTheDocument()
   })
 
-  it('hides discarded tasks by default and reveals them through the include-completed filter in both panes', async () => {
+  it('hides discarded tasks with the explicit hide flag and reveals them by clearing 隐藏已完成 in both panes', async () => {
     const visible = task({ id: 'map-visible', title: '可见任务', order: 0 })
     const discarded = task({ id: 'map-discarded', title: '废弃任务', order: 1, lifecycle: 'discarded' })
     getSnapshotMock.mockResolvedValue(snapshot([visible, discarded]))
-    window.history.replaceState(null, '', '/')
+    // MIGRATED (Task 3): ?completed=0 is the old default; its row/node pins stay.
+    window.history.replaceState(null, '', '/?completed=0')
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：8，共 2 项任务')
@@ -134,9 +135,15 @@ describe('workspace graph and concise-list integration', () => {
     expect(graphNode('map-discarded')).toBeNull()
 
     await user.click(screen.getByText('更多筛选'))
-    await user.click(screen.getByRole('checkbox', { name: '包含已完成、已废弃和归档' }))
+    const hide = screen.getByRole('checkbox', { name: '隐藏已完成、已废弃和归档' })
+    expect(hide).toBeChecked()
+    await user.click(hide)
     await waitFor(() => expect(conciseRow('map-discarded')).toBeInTheDocument())
     expect(graphNode('map-discarded')).toBeInTheDocument()
+    expect(conciseRow('map-discarded')?.querySelector('.concise-lifecycle-pill')).toHaveTextContent('已废弃')
+    await user.click(hide)
+    expect(conciseRow('map-discarded')).toBeNull()
+    expect(graphNode('map-discarded')).toBeNull()
   })
 
   it('traces sibling selection in both workspace panes', async () => {

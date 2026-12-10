@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from 'node:fs'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -169,6 +170,32 @@ function historyEntry(reason: string): HTMLElement {
   return entry
 }
 
+function luminance(hex: string): number {
+  const channels = hex.replace('#', '').match(/../g)!.map((part) => {
+    const value = Number.parseInt(part, 16) / 255
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+}
+
+function contrastRatio(foreground: string, background: string): number {
+  const lighter = Math.max(luminance(foreground), luminance(background))
+  const darker = Math.min(luminance(foreground), luminance(background))
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
+/** Seeded compensation records for the effective-state pins; no command needed. */
+function compensation(id: string, workspaceRevision: number, undoOf: string, operationIndex?: number): ChangeSet {
+  return {
+    id, workspaceRevision, actor: HUMAN_ACTOR,
+    operations: [operationIndex === undefined
+      ? { type: 'changeset.undo', changeSetId: undoOf }
+      : { type: 'changeset.undo', changeSetId: undoOf, operationIndex }],
+    changes: [], createdAt: NOW, undoOf,
+    ...(operationIndex !== undefined ? { undoOperationIndex: operationIndex } : {}),
+  }
+}
+
 const insertedNodes: HTMLElement[] = []
 function appendProbe(element: HTMLElement): HTMLElement {
   document.body.appendChild(element)
@@ -276,6 +303,24 @@ describe('修改历史: 逐条操作撤销', () => {
     expect(await screen.findByText('当前快照版本：1，共 1 项任务')).toBeInTheDocument()
   })
 
+  it('frames a history per-op undo rejection as 无法撤销 inside the panel, never as 保存失败', async () => {
+    installServer({ failPerOperation: new ApiError(SHARED_MESSAGE, 400) })
+    const user = await renderHistory()
+    await user.click(within(historyEntry('批量编辑与进展'))
+      .getAllByRole('button', { name: /^撤销此操作/ })[0])
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('无法撤销')
+    expect(alert).toHaveTextContent(SHARED_MESSAGE)
+    expect(alert.closest('.history-panel')).not.toBeNull()
+    expect(screen.queryByText('保存失败')).not.toBeInTheDocument()
+    expect(screen.queryByText('修改尚未保存，当前内容和旧数据仍会保留。请解决错误后重试。'))
+      .not.toBeInTheDocument()
+    // The rejected undo does not retire its button.
+    expect(within(historyEntry('批量编辑与进展'))
+      .getAllByRole('button', { name: /^撤销此操作/ })).toHaveLength(2)
+  })
+
   it('offers no per-op button for a whole-changeset undo or an already-compensated operation', async () => {
     const perOpUndone: ChangeSet = {
       id: 'change-op-undo', workspaceRevision: 2, actor: HUMAN_ACTOR,
@@ -301,6 +346,71 @@ describe('修改历史: 逐条操作撤销', () => {
     const legacyEntry = historyEntry('旧批次')
     expect(within(legacyEntry).getByText('已撤销')).toBeInTheDocument()
     expect(within(legacyEntry).queryByRole('button', { name: '撤销此变更' })).not.toBeInTheDocument()
+  })
+
+  it('shows a per-operation undo as LIVE again after Ctrl+Y redid its compensation', async () => {
+    // redo = whole changeset.undo of the per-op compensation record
+    installServer({ changeSets: [
+      batchChangeSet,
+      compensation('change-op-undo', 2, batchChangeSet.id, 1),
+      compensation('change-redo', 3, 'change-op-undo'),
+    ] })
+    window.history.replaceState(null, '', '/?view=history')
+    render(<App />)
+
+    const entry = await waitFor(() => historyEntry('批量编辑与进展'))
+    expect(within(entry).queryByText('已撤销此操作')).not.toBeInTheDocument()
+    expect(within(entry).queryByText('已撤销')).not.toBeInTheDocument()
+    expect(within(entry).getAllByRole('button', { name: /^撤销此操作/ })).toHaveLength(2)
+    expect(within(entry).getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
+    expect(within(entry).getByText('编辑任务')).toBeInTheDocument()
+    expect(within(entry).getByText('记录进展')).toBeInTheDocument()
+  })
+
+  it('shows a whole-undo entry as LIVE again after Ctrl+Y redid that undo', async () => {
+    installServer({ changeSets: [
+      batchChangeSet,
+      compensation('change-whole-undo', 2, batchChangeSet.id),
+      compensation('change-redo', 3, 'change-whole-undo'),
+    ] })
+    window.history.replaceState(null, '', '/?view=history')
+    render(<App />)
+
+    const entry = await waitFor(() => historyEntry('批量编辑与进展'))
+    expect(within(entry).queryByText('已撤销')).not.toBeInTheDocument()
+    expect(within(entry).getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
+    expect(within(entry).getAllByRole('button', { name: /^撤销此操作/ })).toHaveLength(2)
+  })
+
+  it('keeps a Z→Y→Z→Y chain truthful: only effects of live compensations are retired', async () => {
+    // C1 per-op undo, R1 redo, C2 undo of R1, R2 redo of C2 → batch stays live.
+    installServer({ changeSets: [
+      batchChangeSet,
+      compensation('C1', 2, batchChangeSet.id, 1),
+      compensation('R1', 3, 'C1'),
+      compensation('C2', 4, 'R1'),
+      compensation('R2', 5, 'C2'),
+    ] })
+    window.history.replaceState(null, '', '/?view=history')
+    render(<App />)
+
+    const entry = await waitFor(() => historyEntry('批量编辑与进展'))
+    expect(within(entry).queryByText('已撤销此操作')).not.toBeInTheDocument()
+    expect(within(entry).getAllByRole('button', { name: /^撤销此操作/ })).toHaveLength(2)
+  })
+
+  it('conservatively keeps a retired row when its compensation was only per-op-undone', async () => {
+    installServer({ changeSets: [
+      batchChangeSet,
+      compensation('C1', 2, batchChangeSet.id, 1),
+      compensation('partial', 3, 'C1', 0),
+    ] })
+    window.history.replaceState(null, '', '/?view=history')
+    render(<App />)
+
+    const entry = await waitFor(() => historyEntry('批量编辑与进展'))
+    expect(within(entry).getByText('已撤销此操作')).toBeInTheDocument()
+    expect(within(entry).getAllByRole('button', { name: /^撤销此操作/ })).toHaveLength(1)
   })
 })
 
@@ -330,6 +440,22 @@ describe('撤销条: 含 N 条操作', () => {
     expect(strip).toHaveTextContent('批量')
     await userEvent.setup().click(button)
     expect(onUndo).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the quiet 含 N 条操作 suffix at WCAG AA contrast (no opacity dimming)', () => {
+    const css = readFileSync('src/web/styles.css', 'utf8')
+    const block = css.match(/\.task-card-undo-count\s*\{([^}]*)\}/)?.[1]
+    expect(block).toBeDefined()
+    expect(block).not.toMatch(/opacity\s*:/)
+    const token = (name: string): string => {
+      const match = css.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6});`))
+      if (!match) throw new Error(`Missing token --${name}`)
+      return match[1]
+    }
+    const color = block!.match(/color:\s*(#[0-9a-fA-F]{6}|var\(--([a-z0-9-]+)\))/)
+    expect(color).not.toBeNull()
+    const foreground = color![1].startsWith('#') ? color![1] : token(color![2])
+    expect(contrastRatio(foreground, token('bg'))).toBeGreaterThanOrEqual(4.5)
   })
 })
 

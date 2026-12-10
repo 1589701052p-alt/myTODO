@@ -1,5 +1,6 @@
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
+import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type APIRequestContext, type Page, type Response } from '@playwright/test'
 import type { ChangeSet, Operation } from '../src/shared/commands'
 import type { WorkspaceSnapshot } from '../src/shared/model'
@@ -126,6 +127,12 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     // (d) after Ctrl+Y
     const redoneShot = await capture(page, 'd-after-ctrl-y-redo.png')
 
+    // FIX I1: the redo makes the original operation LIVE again. No false
+    // 已撤销 state and all per-operation buttons are available once more.
+    await expect(entry.locator('.history-undone-badge')).toHaveCount(0)
+    await expect(entry).not.toContainText('已撤销此操作')
+    await expect(operationButtons).toHaveCount(3)
+
     // Z↔Y alternation: Ctrl+Z undoes the redo, Ctrl+Y redoes that undo.
     await focusHeading(page)
     const secondUndoRequest = commandRequest(page)
@@ -141,6 +148,10 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     expect((await secondRedoRequest).operations)
       .toEqual([{ type: 'changeset.undo', changeSetId: secondUndoBody.result.changeSetId }])
     await expect.poll(() => taskIds(request)).toEqual(['op-a', 'op-b', 'op-c'])
+    // A longer Z↔Y chain must not accumulate stale compensation state either.
+    await expect(entry.locator('.history-undone-badge')).toHaveCount(0)
+    await expect(entry).not.toContainText('已撤销此操作')
+    await expect(operationButtons).toHaveCount(3)
 
     await testInfo.attach('per-op-redo-shots', {
       body: [expandedShot, undoneShot, redoneShot].join('\n'),
@@ -178,6 +189,17 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     await expect(strip).toContainText('含 2 条操作')
     // (c1) strip with the quiet 含 N 条操作 suffix
     const stripShot = await capture(page, 'c1-strip-with-operation-count.png')
+    // m1: the axe gate now covers the suffix state, including color-contrast.
+    const stripAxe = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+    await testInfo.attach('per-op-redo-strip-axe', {
+      body: JSON.stringify(stripAxe.violations.map((violation) => ({
+        id: violation.id, impact: violation.impact, nodes: violation.nodes.length,
+      })), null, 2),
+      contentType: 'application/json',
+    })
+    expect(stripAxe.violations.filter((violation) =>
+      ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
 
     const undoRequest = commandRequest(page)
     const undoResponse = commandResponse(page)
@@ -203,6 +225,15 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
       return task?.title ?? null
     }).toBe('撤销条批量（已编辑）')
     const finalShot = await capture(page, 'c3-after-ctrl-y-redo-strip.png')
+
+    // FIX I1 (whole-undo case): redoing a whole undo restores the original
+    // entry's buttons; no stale 已撤销 badge hides it forever.
+    await page.getByRole('navigation', { name: '主导航' })
+      .getByRole('button', { name: '修改历史', exact: true }).click()
+    const originalEntry = page.locator('.history-entry')
+      .filter({ hasText: '原因：编辑任务' }).first()
+    await expect(originalEntry.locator('.history-undone-badge')).toHaveCount(0)
+    await expect(originalEntry.getByRole('button', { name: '撤销此变更' })).toBeVisible()
 
     await testInfo.attach('per-op-redo-strip-shots', {
       body: [stripShot, noticeShot, finalShot].join('\n'),

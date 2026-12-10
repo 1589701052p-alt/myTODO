@@ -377,6 +377,11 @@ describe('change history', () => {
     await user.click(await screen.findByRole('button', { name: '撤销此变更' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('该变更之后同一任务又被修改，请先检查冲突')
+    // MIGRATED: an undo rejection is framed as 无法撤销 inside the history panel,
+    // never as a generic 保存失败 command banner; the diagnosis stays verbatim.
+    expect(screen.getByRole('alert')).toHaveTextContent('无法撤销')
+    expect(screen.getByRole('alert').closest('.history-panel')).not.toBeNull()
+    expect(screen.queryByText('保存失败')).not.toBeInTheDocument()
     expect(screen.getByText('原因：修正任务标题')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
     expect(screen.getByText('当前快照版本：1，共 1 项任务')).toBeInTheDocument()

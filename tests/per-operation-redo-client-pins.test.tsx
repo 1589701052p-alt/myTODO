@@ -321,6 +321,27 @@ describe('修改历史: 逐条操作撤销', () => {
       .getAllByRole('button', { name: /^撤销此操作/ })).toHaveLength(2)
   })
 
+  it('keeps the contextual undo error through a revision bump / history reload', async () => {
+    installServer({ failPerOperation: new ApiError(SHARED_MESSAGE, 400) })
+    const user = await renderHistory()
+    await user.click(within(historyEntry('批量编辑与进展'))
+      .getAllByRole('button', { name: /^撤销此操作/ })[0])
+    expect(await screen.findByRole('alert')).toHaveTextContent(SHARED_MESSAGE)
+
+    // A background sync / RevisionConflict refresh advances the shared revision
+    // and reloads the history without any successful command of our own.
+    getSnapshotMock.mockImplementation(async () => makeSnapshot(2))
+    fireEvent.focus(window)
+    expect(await screen.findByText('当前快照版本：2，共 1 项任务')).toBeInTheDocument()
+    await waitFor(() => expect(getChangeSetsMock.mock.calls.length).toBeGreaterThan(1))
+    expect(screen.getByRole('alert')).toHaveTextContent(`无法撤销：${SHARED_MESSAGE}`)
+    expect(screen.getByRole('alert').closest('.history-panel')).not.toBeNull()
+
+    // Explicit dismissal is still the way out.
+    await user.click(screen.getByRole('button', { name: '关闭' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('offers no per-op button for a whole-changeset undo or an already-compensated operation', async () => {
     const perOpUndone: ChangeSet = {
       id: 'change-op-undo', workspaceRevision: 2, actor: HUMAN_ACTOR,
@@ -411,6 +432,46 @@ describe('修改历史: 逐条操作撤销', () => {
     const entry = await waitFor(() => historyEntry('批量编辑与进展'))
     expect(within(entry).getByText('已撤销此操作')).toBeInTheDocument()
     expect(within(entry).getAllByRole('button', { name: /^撤销此操作/ })).toHaveLength(1)
+  })
+
+  it('keeps the TRUE 已撤销 state on an odd whole-undo chain edit → Z → Y → Z', async () => {
+    // W1 whole-undoes B; R redoes W1; Z2 whole-undoes R → W1 is LIVE again.
+    installServer({ changeSets: [
+      batchChangeSet,
+      compensation('W1', 2, batchChangeSet.id),
+      compensation('R', 3, 'W1'),
+      compensation('Z2', 4, 'R'),
+    ] })
+    window.history.replaceState(null, '', '/?view=history')
+    render(<App />)
+
+    const entry = await waitFor(() => historyEntry('批量编辑与进展'))
+    expect(within(entry).getByText('已撤销')).toBeInTheDocument()
+    expect(within(entry).queryByRole('button', { name: '撤销此变更' })).not.toBeInTheDocument()
+    // A fully undone changeset shows NO per-operation rows.
+    expect(within(entry).queryAllByRole('listitem')).toHaveLength(0)
+    expect(within(entry).queryByRole('button', { name: /^撤销此操作/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps the TRUE 已撤销此操作 state on an odd per-op chain undo → Y → Z', async () => {
+    // C1 per-op-undoes B:1; R1 redoes C1; C2 whole-undoes R1 → C1 is LIVE again.
+    installServer({ changeSets: [
+      batchChangeSet,
+      compensation('C1', 2, batchChangeSet.id, 1),
+      compensation('R1', 3, 'C1'),
+      compensation('C2', 4, 'R1'),
+    ] })
+    window.history.replaceState(null, '', '/?view=history')
+    render(<App />)
+
+    const entry = await waitFor(() => historyEntry('批量编辑与进展'))
+    expect(within(entry).getByText('已撤销此操作')).toBeInTheDocument()
+    expect(within(entry).getAllByRole('button', { name: /^撤销此操作/ })).toHaveLength(1)
+    const rows = within(entry).getAllByRole('listitem')
+    expect(within(rows[0]).getByRole('button', { name: /^撤销此操作/ })).toBeInTheDocument()
+    expect(within(rows[1]).getByText('已撤销此操作')).toBeInTheDocument()
+    expect(within(entry).getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
+    expect(within(entry).queryByText('已撤销')).not.toBeInTheDocument()
   })
 })
 

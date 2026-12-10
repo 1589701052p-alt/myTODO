@@ -142,6 +142,12 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
       .toEqual([{ type: 'changeset.undo', changeSetId: redoBody.result.changeSetId }])
     const secondUndoBody = await (await secondUndoResponse).json() as { result: { changeSetId: string } }
     await expect.poll(() => taskIds(request)).toEqual(['op-a', 'op-b'])
+    // FIX round 2: odd chain C1,R1,C2 → the compensated operation is retired
+    // again, no stale badge, exactly 2 undoable rows and 1 retired row.
+    await expect(entry.locator('.history-undone-badge')).toHaveCount(0)
+    await expect(entry.locator('.history-operation-undone')).toHaveCount(1)
+    await expect(entry).toContainText('已撤销此操作')
+    await expect(operationButtons).toHaveCount(2)
     await focusHeading(page)
     const secondRedoRequest = commandRequest(page)
     await page.keyboard.press('Control+y')

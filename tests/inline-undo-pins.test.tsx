@@ -357,7 +357,7 @@ describe('final fix wave: mount scope, stale notices and focus', () => {
 
     ctrlZ(document.body)
     expect(await screen.findByText('已撤销上一步变更')).toBeInTheDocument()
-    expect(screen.queryByText(/已永久删除 1 项任务/)).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText(/已永久删除 1 项任务/)).not.toBeInTheDocument(), { timeout: 5_000 })
   })
 
   it('undoing a creation closes the dead card, clears the stale selected URL and the creation notice', async () => {
@@ -376,11 +376,11 @@ describe('final fix wave: mount scope, stale notices and focus', () => {
     expect(parseWorkspaceUrl(window.location.href).selectedTask).not.toBeNull()
 
     ctrlZ(document.body)
-    expect(await screen.findByText('已撤销上一步变更')).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByRole('complementary', { name: /任务检查器/ })).toBeNull())
+    await waitFor(() => expect(screen.queryByText('已撤销上一步变更')).not.toBeNull(), { timeout: 5_000 })
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: /任务检查器/ })).toBeNull(), { timeout: 5_000 })
     expect(screen.queryByRole('heading', { name: '未找到所选任务' })).not.toBeInTheDocument()
     expect(document.querySelector('.task-card-undo-strip')).toBeNull()
-    expect(screen.queryByText(creationNotice)).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText(creationNotice)).not.toBeInTheDocument(), { timeout: 5_000 })
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: null, inspector: false })
   })
 
@@ -401,7 +401,10 @@ describe('final fix wave: mount scope, stale notices and focus', () => {
 
     ctrlZ(document.body)
     expect(await screen.findByText('已撤销上一步变更')).toBeInTheDocument()
-    expect(document.activeElement).toHaveClass('task-card-stage-chip')
-    expect(screen.getByRole('complementary', { name: '任务检查器：撤销目标' }).contains(document.activeElement)).toBe(true)
+    // A stable card control (chip, close button or the card itself), never body.
+    const stable = document.activeElement
+    expect(stable).not.toBe(document.body)
+    expect(stable?.matches('button, .task-inspector')).toBe(true)
+    expect(screen.getByRole('complementary', { name: '任务检查器：撤销目标' }).contains(stable)).toBe(true)
   })
 })

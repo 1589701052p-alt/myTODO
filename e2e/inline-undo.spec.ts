@@ -228,7 +228,7 @@ test.describe('inline undo strip and Ctrl+Z on the real workbench', () => {
 
     // Static discoverability + the unchanged per-entry undo in 修改历史.
     await page.getByRole('button', { name: '修改历史' }).click()
-    await expect(page.getByText('Ctrl+Z 撤销上一步')).toBeVisible()
+    await expect(page.getByText('Ctrl+Z 撤销上一步 · Ctrl+Y 重做')).toBeVisible()
     const latestSet = (await changeSets(request))
       .sort((left, right) => right.workspaceRevision - left.workspaceRevision)[0]
     const historyUndo = page.getByRole('button', { name: '撤销此变更' }).first()

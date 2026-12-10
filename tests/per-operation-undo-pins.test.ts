@@ -145,6 +145,76 @@ describe('per-operation undo', () => {
     },
   )
 
+  it('honestly rejects a per-operation undo that touches no attributed change', () => {
+    // Seeded changeset: BOTH operations exist, but only op 0 has changes.
+    // This is the `touched.length === 0` branch, not a range/legacy rejection.
+    const harness = createCommandHarness()
+    const seeded: ChangeSet = {
+      id: 'no-touched-changes',
+      workspaceRevision: 1,
+      actor: harness.owner,
+      operations: [
+        { type: 'task.create', input: { id: 'only', title: 'Only' } },
+        { type: 'task.archive', taskId: 'only' },
+      ],
+      changes: [{
+        entityType: 'task', entityId: 'only', before: null,
+        after: makeTask({ id: 'only', title: 'Only', revision: 1 }),
+        operationIndexes: [0],
+      }],
+      createdAt: COMMAND_NOW,
+    }
+    harness.store.commit(0, seeded)
+    const before = harness.store.read()
+    const history = harness.store.listChangeSets()
+
+    expect(() => harness.execute([undoOperation(seeded.id, 1)]))
+      .toThrow('该操作没有可单独撤销的变更；请整条撤销')
+    expect(harness.store.read()).toEqual(before)
+    expect(harness.store.listChangeSets()).toEqual(history)
+    expect(harness.store.commitCount).toBe(1)
+  })
+
+  it('honestly rejects a partially attributed changeset and leaves whole undo intact', () => {
+    const harness = createCommandHarness()
+    const seeded: ChangeSet = {
+      id: 'partially-attributed',
+      workspaceRevision: 1,
+      actor: harness.owner,
+      operations: [
+        { type: 'task.create', input: { id: 'attributed', title: 'Attributed' } },
+        { type: 'task.create', input: { id: 'unattributed', title: 'Unattributed' } },
+      ],
+      changes: [
+        {
+          entityType: 'task', entityId: 'attributed', before: null,
+          after: makeTask({ id: 'attributed', title: 'Attributed', revision: 1 }),
+          operationIndexes: [0],
+        },
+        {
+          entityType: 'task', entityId: 'unattributed', before: null,
+          after: makeTask({ id: 'unattributed', title: 'Unattributed', revision: 1 }),
+        },
+      ],
+      createdAt: COMMAND_NOW,
+    }
+    harness.store.commit(0, seeded)
+    const before = harness.store.read()
+    const history = harness.store.listChangeSets()
+
+    expect(() => harness.execute([undoOperation(seeded.id, 1)]))
+      .toThrow('该变更记录过旧，无法按操作撤销；请整条撤销')
+    expect(harness.store.read()).toEqual(before)
+    expect(harness.store.listChangeSets()).toEqual(history)
+    expect(harness.store.commitCount).toBe(1)
+
+    const result = harness.execute([undoOperation(seeded.id)])
+    expect(result.changedTaskIds).toEqual(['unattributed', 'attributed'])
+    expect(harness.store.read().tasks).toEqual([])
+    expect((harness.store.getChangeSet(result.changeSetId) as IndexedChangeSet).undoOperationIndex)
+      .toBeUndefined()
+  })
+
   it('honestly rejects an inverse that would orphan a same-batch dependency, but allows the safe order', () => {
     const harness = createCommandHarness([makeTask({ id: 'anchor' })])
     const batch = harness.execute([

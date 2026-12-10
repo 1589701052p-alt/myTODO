@@ -1,0 +1,421 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChangeSet, CommandEnvelope, Operation } from '../src/shared/commands'
+import { HUMAN_ACTOR, type WorkspaceSnapshot } from '../src/shared/model'
+import App from '../src/web/App'
+import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
+import type { UndoTarget } from '../src/web/useWorkbench'
+import {
+  ApiError,
+  UNDO_CONFLICT_MESSAGE,
+  executeCommand,
+  getChangeSets,
+  getSnapshot,
+  type CommandResponse,
+} from '../src/web/api'
+import { makeTask } from './factories'
+
+vi.mock('../src/web/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/web/api')>()
+  return {
+    ...actual,
+    getSnapshot: vi.fn(),
+    getChangeSets: vi.fn(),
+    executeCommand: vi.fn(),
+  }
+})
+
+const getSnapshotMock = vi.mocked(getSnapshot)
+const getChangeSetsMock = vi.mocked(getChangeSets)
+const executeCommandMock = vi.mocked(executeCommand)
+
+const NOW = '2026-02-01T10:00:00.000Z'
+const SHARED_MESSAGE = '该操作与其他操作修改了同一实体，无法单独撤销'
+const ORPHAN_MESSAGE = '撤销该操作会造成孤儿引用：任务依赖仍指向被移除的任务'
+const REDO_CONFLICT_MESSAGE = '重做失败：该撤销变更之后同一任务又被修改'
+
+function makeSnapshot(revision = 1): WorkspaceSnapshot {
+  return {
+    revision,
+    tasks: [makeTask({ id: 'task-1', title: '撤销目标', templateId: 'simple', stageId: 'work', revision })],
+    dependencies: [],
+    progressEntries: [],
+  }
+}
+
+const taskBefore = makeTask({ id: 'task-1', title: '旧标题', revision: 0 })
+const taskAfter = makeTask({ id: 'task-1', title: '撤销目标', revision: 1 })
+
+/** A 2-operation batch with attribution on EVERY change (expandable in 修改历史). */
+const batchChangeSet: ChangeSet = {
+  id: 'change-batch',
+  workspaceRevision: 1,
+  actor: HUMAN_ACTOR,
+  reason: '批量编辑与进展',
+  operations: [
+    { type: 'task.update', taskId: 'task-1', patch: { title: '撤销目标' } },
+    { type: 'progress.add', taskId: 'task-1', entry: { kind: 'human-report', summary: '批量进展' } },
+  ],
+  changes: [
+    { entityType: 'task', entityId: 'task-1', before: taskBefore, after: taskAfter, operationIndexes: [0] },
+    {
+      entityType: 'progress-entry', entityId: 'progress-1', before: null,
+      after: {
+        id: 'progress-1', taskId: 'task-1', kind: 'human-report', summary: '批量进展',
+        observedStageId: null, externalRef: null, observedAt: NOW, createdAt: NOW,
+        conflict: false, revision: 1,
+      },
+      operationIndexes: [1],
+    },
+  ],
+  createdAt: NOW,
+}
+
+/** An old AI batch whose changes carry NO attribution: no per-op rows. */
+const legacyBatch: ChangeSet = {
+  ...batchChangeSet,
+  id: 'change-legacy',
+  reason: '旧批次',
+  changes: batchChangeSet.changes.map(({ operationIndexes: _indexes, ...change }) => change),
+}
+
+interface ServerOptions {
+  changeSets?: ChangeSet[]
+  failPerOperation?: ApiError
+  failRedo?: ApiError
+}
+
+/** Tiny fake server: deterministic changeSetIds, no writes on rejection. */
+function installServer(options: ServerOptions = {}) {
+  let revision = 1
+  let undoCount = 0
+  const changeSets: ChangeSet[] = structuredClone(options.changeSets ?? [batchChangeSet])
+  getSnapshotMock.mockImplementation(async () => makeSnapshot(revision))
+  getChangeSetsMock.mockImplementation(async () => structuredClone(changeSets))
+  executeCommandMock.mockImplementation(async (envelope: CommandEnvelope): Promise<CommandResponse> => {
+    const operation: Operation | undefined = envelope.operations[0]
+    if (operation?.type === 'task.stage.change') {
+      revision += 1
+      changeSets.push({
+        id: 'change-stage', workspaceRevision: revision, actor: HUMAN_ACTOR,
+        reason: '人工推进阶段', operations: envelope.operations, changes: [], createdAt: NOW,
+      })
+      return {
+        result: { revision, changeSetId: 'change-stage', changedTaskIds: ['task-1'] },
+        snapshot: makeSnapshot(revision),
+      }
+    }
+    if (operation?.type === 'changeset.undo') {
+      const isRedo = changeSets.some((changeSet) =>
+        changeSet.id === operation.changeSetId && changeSet.undoOf !== undefined)
+      if (operation.operationIndex !== undefined && options.failPerOperation) throw options.failPerOperation
+      if (isRedo && options.failRedo) throw options.failRedo
+      undoCount += 1
+      revision += 1
+      const changeSetId = `change-undo-${undoCount}`
+      changeSets.push({
+        id: changeSetId, workspaceRevision: revision, actor: HUMAN_ACTOR,
+        operations: envelope.operations, changes: [], createdAt: NOW,
+        undoOf: operation.changeSetId,
+        ...(operation.operationIndex !== undefined
+          ? { undoOperationIndex: operation.operationIndex }
+          : {}),
+      })
+      return {
+        result: { revision, changeSetId, changedTaskIds: ['task-1'] },
+        snapshot: makeSnapshot(revision),
+      }
+    }
+    throw new Error(`Unexpected command: ${JSON.stringify(envelope.operations)}`)
+  })
+  return { changeSets }
+}
+
+async function renderHistory() {
+  window.history.replaceState(null, '', '/?view=history')
+  const user = userEvent.setup()
+  render(<App />)
+  await screen.findByText('原因：批量编辑与进展')
+  return user
+}
+
+async function renderCard() {
+  window.history.replaceState(null, '', '/?selected=task-1&inspector=1')
+  const user = userEvent.setup()
+  render(<App />)
+  await screen.findByRole('complementary', { name: '任务检查器：撤销目标' })
+  return user
+}
+
+async function advanceStage(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: /^推进阶段：/ }))
+  await waitFor(() => expect(executeCommandMock).toHaveBeenCalled())
+}
+
+function ctrlZ(target: HTMLElement | Document = document.body) {
+  fireEvent.keyDown(target, { key: 'z', ctrlKey: true, bubbles: true })
+}
+
+function ctrlY(target: HTMLElement | Document = document.body) {
+  fireEvent.keyDown(target, { key: 'y', ctrlKey: true, bubbles: true })
+}
+
+function historyEntry(reason: string): HTMLElement {
+  const entry = screen.getByText(`原因：${reason}`).closest('li')
+  if (!entry) throw new Error(`History entry not found for ${reason}`)
+  return entry
+}
+
+const insertedNodes: HTMLElement[] = []
+function appendProbe(element: HTMLElement): HTMLElement {
+  document.body.appendChild(element)
+  insertedNodes.push(element)
+  return element
+}
+
+const editableTargets: Array<[string, () => HTMLElement]> = [
+  ['input', () => document.createElement('input')],
+  ['textarea', () => document.createElement('textarea')],
+  ['select', () => {
+    const element = document.createElement('select')
+    element.innerHTML = '<option>甲</option><option>乙</option>'
+    return element
+  }],
+  ['contenteditable', () => {
+    const element = document.createElement('div')
+    element.setAttribute('contenteditable', 'true')
+    element.tabIndex = 0
+    return element
+  }],
+]
+
+beforeEach(() => {
+  getSnapshotMock.mockReset()
+  getChangeSetsMock.mockReset()
+  executeCommandMock.mockReset()
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  installServer()
+})
+
+afterEach(() => {
+  for (const node of insertedNodes) node.remove()
+  insertedNodes.length = 0
+  cleanup()
+  vi.restoreAllMocks()
+  window.history.replaceState(null, '', '/')
+})
+
+describe('修改历史: 逐条操作撤销', () => {
+  it('expands an attributed multi-operation batch into labeled per-operation undo rows', async () => {
+    await renderHistory()
+
+    const entry = historyEntry('批量编辑与进展')
+    expect(within(entry).getByText('原子批次，共 2 项操作')).toBeInTheDocument()
+    const rows = within(entry).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByText('编辑任务')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('记录进展')).toBeInTheDocument()
+    const buttons = within(entry).getAllByRole('button', { name: /^撤销此操作/ })
+    expect(buttons).toHaveLength(2)
+    expect(within(entry).getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
+  })
+
+  it('never expands a legacy batch with missing attribution', async () => {
+    installServer({ changeSets: [legacyBatch] })
+    window.history.replaceState(null, '', '/?view=history')
+    render(<App />)
+    const entry = await waitFor(() => historyEntry('旧批次'))
+    expect(within(entry).queryByRole('button', { name: /^撤销此操作/ })).not.toBeInTheDocument()
+    expect(within(entry).getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
+  })
+
+  it('submits a SOLE changeset.undo carrying operationIndex and exposes the redo notice', async () => {
+    const user = await renderHistory()
+    const entry = historyEntry('批量编辑与进展')
+    const buttons = within(entry).getAllByRole('button', { name: /^撤销此操作/ })
+
+    await user.click(buttons[1])
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledWith({
+      expectedRevision: 1,
+      reason: undefined,
+      operations: [{ type: 'changeset.undo', changeSetId: 'change-batch', operationIndex: 1 }],
+    }))
+    expect(await screen.findByText('已撤销 · 重做 (Ctrl+Y)')).toBeInTheDocument()
+    expect(await screen.findByText(`当前快照版本：2，共 1 项任务`)).toBeInTheDocument()
+    // The compensated operation has no second button; the other one still does.
+    await waitFor(() => expect(within(historyEntry('批量编辑与进展'))
+      .getAllByRole('button', { name: /^撤销此操作/ })).toHaveLength(1))
+  })
+
+  it('shows the exact server 400 shared-entity rejection verbatim on the per-op path', async () => {
+    installServer({ failPerOperation: new ApiError(SHARED_MESSAGE, 400) })
+    const user = await renderHistory()
+    await user.click(within(historyEntry('批量编辑与进展'))
+      .getAllByRole('button', { name: /^撤销此操作/ })[0])
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(SHARED_MESSAGE)
+    expect(alert).not.toHaveTextContent(UNDO_CONFLICT_MESSAGE)
+    expect(executeCommandMock).toHaveBeenCalledTimes(1)
+    expect(within(historyEntry('批量编辑与进展'))
+      .getAllByRole('button', { name: /^撤销此操作/ })).toHaveLength(2)
+  })
+
+  it('shows the server 409 orphan diagnosis verbatim on the per-op path', async () => {
+    installServer({ failPerOperation: new ApiError(ORPHAN_MESSAGE, 409) })
+    const user = await renderHistory()
+    await user.click(within(historyEntry('批量编辑与进展'))
+      .getAllByRole('button', { name: /^撤销此操作/ })[1])
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(ORPHAN_MESSAGE)
+    expect(alert).not.toHaveTextContent(UNDO_CONFLICT_MESSAGE)
+    expect(await screen.findByText('当前快照版本：1，共 1 项任务')).toBeInTheDocument()
+  })
+
+  it('offers no per-op button for a whole-changeset undo or an already-compensated operation', async () => {
+    const perOpUndone: ChangeSet = {
+      id: 'change-op-undo', workspaceRevision: 2, actor: HUMAN_ACTOR,
+      operations: [{ type: 'changeset.undo', changeSetId: 'change-batch', operationIndex: 1 }],
+      changes: [], createdAt: NOW, undoOf: 'change-batch', undoOperationIndex: 1,
+    }
+    const wholeUndone: ChangeSet = {
+      ...perOpUndone, id: 'change-whole-undo', workspaceRevision: 3,
+      operations: [{ type: 'changeset.undo', changeSetId: 'change-legacy' }],
+      undoOf: 'change-legacy', undoOperationIndex: undefined,
+    }
+    installServer({ changeSets: [batchChangeSet, legacyBatch, perOpUndone, wholeUndone] })
+    window.history.replaceState(null, '', '/?view=history')
+    render(<App />)
+
+    const batchEntry = await waitFor(() => historyEntry('批量编辑与进展'))
+    const rows = within(batchEntry).getAllByRole('listitem')
+    expect(within(rows[0]).getByRole('button', { name: /^撤销此操作/ })).toBeInTheDocument()
+    expect(within(rows[1]).queryByRole('button', { name: /^撤销此操作/ })).not.toBeInTheDocument()
+    expect(within(batchEntry).getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
+    expect(within(batchEntry).queryByText('已撤销')).not.toBeInTheDocument()
+
+    const legacyEntry = historyEntry('旧批次')
+    expect(within(legacyEntry).getByText('已撤销')).toBeInTheDocument()
+    expect(within(legacyEntry).queryByRole('button', { name: '撤销此变更' })).not.toBeInTheDocument()
+  })
+})
+
+describe('撤销条: 含 N 条操作', () => {
+  it('appends 含 N 条操作 to a multi-op strip while still undoing the whole changeset', async () => {
+    const task = makeTask({ id: 'task-1', title: '撤销目标' })
+    const onUndo = vi.fn()
+    const props = {
+      task,
+      snapshot: makeSnapshot(1),
+      activeAction: null,
+      submitCommand: vi.fn(),
+      onActionChange: vi.fn(),
+      onClose: vi.fn(),
+      onSelectTask: vi.fn(),
+      onShowHistory: vi.fn(),
+      onUndo,
+    }
+    const mounted = { changeSetId: 'change-mounted', label: '装载' } as UndoTarget
+    const batch = { changeSetId: 'change-batch', label: '批量', operationCount: 3 } as UndoTarget
+    const { rerender } = render(<TaskInspector {...props} lastUndoable={mounted} />)
+    rerender(<TaskInspector {...props} lastUndoable={batch} />)
+
+    const button = await screen.findByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })
+    const strip = button.closest('.task-card-undo-strip')!
+    expect(strip).toHaveTextContent('含 3 条操作')
+    expect(strip).toHaveTextContent('批量')
+    await userEvent.setup().click(button)
+    expect(onUndo).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Ctrl+Y 重做', () => {
+  it('triggers redo on body and on a button, never inside editable controls or via Ctrl+Shift+Z', async () => {
+    const user = await renderCard()
+    await advanceStage(user)
+    ctrlZ(document.body)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('已撤销 · 重做 (Ctrl+Y)')).toBeInTheDocument()
+
+    // Native text redo wins inside every editable control.
+    const search = document.querySelector<HTMLInputElement>('.workspace-search input[type="search"]')!
+    search.focus()
+    ctrlY(search)
+    for (const [label, createTarget] of editableTargets) {
+      const target = appendProbe(createTarget())
+      target.focus()
+      ctrlY(target)
+      expect(executeCommandMock, label).toHaveBeenCalledTimes(2)
+    }
+    expect(executeCommandMock).toHaveBeenCalledTimes(2)
+    // No Ctrl+Shift+Z alias.
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true })
+    expect(executeCommandMock).toHaveBeenCalledTimes(2)
+
+    // A button is NOT an editable control: redo must fire there.
+    const chip = screen.getByRole('button', { name: /^完成任务：|^推进阶段：/ })
+    chip.focus()
+    ctrlY(chip)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(3))
+    expect(executeCommandMock.mock.calls[2][0].operations)
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-undo-1' }])
+    expect(await screen.findByText('已重做')).toBeInTheDocument()
+    // A second Ctrl+Y submits nothing: redoTarget was consumed.
+    ctrlY(document.body)
+    expect(executeCommandMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('Z → Y → Z → Y alternates the undo/redo slots (Ctrl+Z undoes the redo)', async () => {
+    const user = await renderCard()
+    await advanceStage(user)
+    ctrlZ(document.body)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+    ctrlY(document.body)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(3))
+    ctrlZ(document.body)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(4))
+    ctrlY(document.body)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(5))
+
+    expect(executeCommandMock.mock.calls.map(([envelope]) => envelope.operations)).toEqual([
+      [expect.objectContaining({ type: 'task.stage.change' })],
+      [{ type: 'changeset.undo', changeSetId: 'change-stage' }],
+      [{ type: 'changeset.undo', changeSetId: 'change-undo-1' }],
+      [{ type: 'changeset.undo', changeSetId: 'change-undo-2' }],
+      [{ type: 'changeset.undo', changeSetId: 'change-undo-3' }],
+    ])
+  })
+
+  it('surfaces the server redo conflict honestly and keeps the redo target for a retry', async () => {
+    installServer({ failRedo: new ApiError(REDO_CONFLICT_MESSAGE, 409) })
+    const user = await renderCard()
+    await advanceStage(user)
+    ctrlZ(document.body)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+    ctrlY(document.body)
+
+    const notice = await screen.findByText(/无法重做/)
+    expect(notice).toHaveTextContent(REDO_CONFLICT_MESSAGE)
+    expect(notice).not.toHaveTextContent(UNDO_CONFLICT_MESSAGE)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(3))
+    ctrlY(document.body)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(4))
+    expect(executeCommandMock.mock.calls[3][0].operations)
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-undo-1' }])
+  })
+})
+
+describe('可发现性文案', () => {
+  it('uses 已撤销 · 重做 (Ctrl+Y) and the Ctrl+Z/Ctrl+Y history hint', async () => {
+    const user = await renderCard()
+    await advanceStage(user)
+    ctrlZ(document.body)
+    expect(await screen.findByText('已撤销 · 重做 (Ctrl+Y)')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '修改历史' }))
+    expect(await screen.findByText('Ctrl+Z 撤销上一步 · Ctrl+Y 重做')).toBeInTheDocument()
+  })
+})

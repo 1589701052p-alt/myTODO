@@ -262,11 +262,11 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     await renderCard()
     await advanceStage(user)
     ctrlZ(document.body)
-    expect(await screen.findByText('已撤销上一步变更')).toBeInTheDocument()
+    expect(await screen.findByText('已撤销 · 重做 (Ctrl+Y)')).toBeInTheDocument()
     // Flush the effect that schedules the auto-dismiss timer before advancing.
     await act(async () => {})
     await act(async () => { vi.advanceTimersByTime(10_001) })
-    expect(screen.queryByText('已撤销上一步变更')).not.toBeInTheDocument()
+    expect(screen.queryByText('已撤销 · 重做 (Ctrl+Y)')).not.toBeInTheDocument()
     expect(screen.getByRole('complementary', { name: '任务检查器：撤销目标' })).toBeInTheDocument()
   })
 
@@ -302,7 +302,7 @@ describe('修改历史 discoverability and per-entry undo', () => {
   it('shows the static shortcut hint alongside the unchanged per-entry undo', async () => {
     const user = await renderCard()
     await user.click(screen.getByRole('button', { name: '修改历史' }))
-    expect(await screen.findByText('Ctrl+Z 撤销上一步')).toBeInTheDocument()
+    expect(await screen.findByText('Ctrl+Z 撤销上一步 · Ctrl+Y 重做')).toBeInTheDocument()
     const undo = await screen.findByRole('button', { name: '撤销此变更' })
     await user.click(undo)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledWith({
@@ -312,12 +312,12 @@ describe('修改历史 discoverability and per-entry undo', () => {
     }))
     // Wait for the post-command snapshot refresh so any status render has landed.
     expect(await screen.findByText('当前快照版本：2，共 1 项任务')).toBeInTheDocument()
-    // PIN: a history per-entry undo is NOT "已撤销上一步变更" and adds no status line.
-    expect(screen.queryByText('已撤销上一步变更')).not.toBeInTheDocument()
+    // PIN: a history per-entry undo is NOT "已撤销 · 重做 (Ctrl+Y)" and adds no status line.
+    expect(screen.queryByText('已撤销 · 重做 (Ctrl+Y)')).not.toBeInTheDocument()
     expect(document.querySelector('.task-card-undo-notice')).toBeNull()
     expect(document.querySelector('.undo-feedback')).toBeNull()
     // The hint is a static line, not a new interactive component.
-    expect(screen.getByText('Ctrl+Z 撤销上一步').closest('button')).toBeNull()
+    expect(screen.getByText('Ctrl+Z 撤销上一步 · Ctrl+Y 重做').closest('button')).toBeNull()
   })
 })
 
@@ -356,7 +356,7 @@ describe('final fix wave: mount scope, stale notices and focus', () => {
     expect(await screen.findByText(/已永久删除 1 项任务/)).toBeInTheDocument()
 
     ctrlZ(document.body)
-    expect(await screen.findByText('已撤销上一步变更')).toBeInTheDocument()
+    expect(await screen.findByText('已撤销 · 重做 (Ctrl+Y)')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByText(/已永久删除 1 项任务/)).not.toBeInTheDocument(), { timeout: 5_000 })
   })
 
@@ -376,7 +376,7 @@ describe('final fix wave: mount scope, stale notices and focus', () => {
     expect(parseWorkspaceUrl(window.location.href).selectedTask).not.toBeNull()
 
     ctrlZ(document.body)
-    await waitFor(() => expect(screen.queryByText('已撤销上一步变更')).not.toBeNull(), { timeout: 5_000 })
+    await waitFor(() => expect(screen.queryByText('已撤销 · 重做 (Ctrl+Y)')).not.toBeNull(), { timeout: 5_000 })
     await waitFor(() => expect(screen.queryByRole('complementary', { name: /任务检查器/ })).toBeNull(), { timeout: 5_000 })
     expect(screen.queryByRole('heading', { name: '未找到所选任务' })).not.toBeInTheDocument()
     expect(document.querySelector('.task-card-undo-strip')).toBeNull()
@@ -400,7 +400,7 @@ describe('final fix wave: mount scope, stale notices and focus', () => {
     expect(screen.queryByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })).not.toBeInTheDocument()
 
     ctrlZ(document.body)
-    expect(await screen.findByText('已撤销上一步变更')).toBeInTheDocument()
+    expect(await screen.findByText('已撤销 · 重做 (Ctrl+Y)')).toBeInTheDocument()
     // A stable card control (chip, close button or the card itself), never body.
     const stable = document.activeElement
     expect(stable).not.toBe(document.body)

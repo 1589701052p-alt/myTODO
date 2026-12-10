@@ -16,9 +16,6 @@ import { useMediaQuery } from '../../workspace/use-media-query'
 import type { CreateRelatedTask } from './types'
 import { CardSections } from './CardSections'
 import { CardMenu } from './CardMenu'
-import { InspectorMoreMenu } from './InspectorMoreMenu'
-import { InspectorOverview } from './InspectorOverview'
-import { InspectorRelations } from './InspectorRelations'
 import { LifecycleActions } from './LifecycleActions'
 import { QuickActions } from './QuickActions'
 import { SectionEditor } from './SectionEditor'
@@ -208,7 +205,6 @@ export function TaskInspector({
   const [moreOpen, setMoreOpen] = useState(false)
   const [sectionsDirty, setSectionsDirty] = useState(false)
   const [sectionsExpanded, setSectionsExpanded] = useState(false)
-  const [relationsSectionOpen, setRelationsSectionOpen] = useState(false)
   // Manually toggled through ⋯ only: a closed/inactive status must never auto-open it.
   const [dynamicsOpen, setDynamicsOpen] = useState(false)
   const rawDynamicsId = useId()
@@ -362,10 +358,6 @@ export function TaskInspector({
     setSectionsExpanded((current) => current === expanded ? current : expanded)
   }, [])
 
-  const reportRelationsExpanded = useCallback((expanded: boolean) => {
-    setRelationsSectionOpen((current) => current === expanded ? current : expanded)
-  }, [])
-
   // A saving-disabled input loses focus in a real browser. Remember the control
   // that started the submit and restore it (or the nearest still-enabled retry
   // control in the same form) once the failed command has re-enabled inputs.
@@ -480,7 +472,6 @@ export function TaskInspector({
 
   useEffect(() => {
     setSectionsDirty(false)
-    setRelationsSectionOpen(false)
     setDynamicsOpen(false)
   }, [task?.id])
 
@@ -1064,7 +1055,6 @@ export function TaskInspector({
               onCreateRelated={onCreateRelated}
               onDirtyChange={setSectionsDirty}
               onExpandedChange={reportSectionsExpanded}
-              onRelationsExpandedChange={reportRelationsExpanded}
               resetKey={discardNonce}
               dynamicsOpen={dynamicsOpen}
               dynamicsPanelId={dynamicsPanelId}
@@ -1083,28 +1073,6 @@ export function TaskInspector({
                       >{label}</button>
                     ))}
                   </div>
-                )}
-                <InspectorOverview snapshot={snapshot} task={task} />
-                {/* The visible 关系 section wins: ⋯ never renders a second relations landmark. */}
-                {!relationsSectionOpen && (
-                  <>
-                    <InspectorRelations
-                      snapshot={snapshot}
-                      task={task}
-                      onSelectTask={onSelectTask}
-                      readOnly
-                    />
-                    <InspectorMoreMenu
-                      task={task}
-                      snapshot={snapshot}
-                      onSelectTask={onSelectTask}
-                      onCreateRelated={onCreateRelated}
-                      submitting={submitting}
-                      onRemoveRelation={(dependencyId) => {
-                        void submitWithFocusRestore([{ type: 'dependency.remove', dependencyId }], '移除任务关系')
-                      }}
-                    />
-                  </>
                 )}
                 {onRequestDelete && (
                   <LifecycleActions

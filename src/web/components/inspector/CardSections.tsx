@@ -35,8 +35,6 @@ export interface CardSectionsProps {
   onDirtyChange?: (dirty: boolean) => void
   /** Reports multi-section growth so a dragged card re-clamps as bodies grow. */
   onExpandedChange?: (expanded: boolean) => void
-  /** Reports the always-visible 关系 section so ⋯ never renders a duplicate landmark. */
-  onRelationsExpandedChange?: (expanded: boolean) => void
   /** Incremented by the card after a confirmed discard so inline drafts are dropped. */
   resetKey?: number
   /** 最近动态 is folded behind ⋯: manually toggled, collapsed by default, never auto-opened. */
@@ -629,7 +627,6 @@ export function CardSections({
   onCreateRelated,
   onDirtyChange,
   onExpandedChange,
-  onRelationsExpandedChange,
   resetKey = 0,
   dynamicsOpen,
   dynamicsPanelId,
@@ -667,7 +664,6 @@ export function CardSections({
   // The folded dynamics panel grows the card just like a second stack section.
   useEffect(() => onExpandedChange?.(openSections.size > 1 || (dynamicsOpen && openSections.size > 0)),
     [openSections, dynamicsOpen, onExpandedChange])
-  useEffect(() => onRelationsExpandedChange?.(openSections.has('relations')), [openSections, onRelationsExpandedChange])
 
   const steps = orderedSteps(snapshot, task.id)
   const doneSteps = steps.filter((step) => step.lifecycle === 'done').length

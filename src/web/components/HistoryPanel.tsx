@@ -280,6 +280,7 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
   const killedIds = new Set<string>()
   const undoneIds = new Set<string>()
   const undoneOperations = new Set<string>()
+  const partiallyUndoneIds = new Set<string>()
   for (const changeSet of orderedChangeSets) {
     if (typeof changeSet.undoOf !== 'string' || killedIds.has(changeSet.id)) continue
     if (changeSet.undoOperationIndex === undefined) {
@@ -287,10 +288,12 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
       undoneIds.add(changeSet.undoOf)
     } else {
       undoneOperations.add(`${changeSet.undoOf}:${changeSet.undoOperationIndex}`)
+      partiallyUndoneIds.add(changeSet.undoOf)
     }
   }
   const perOperationUndoable = (changeSet: ChangeSet): boolean =>
-    changeSet.operations.length > 1
+    changeSet.changes.length > 0
+    && changeSet.operations.length > 1
     && changeSet.changes.every((change) => Array.isArray(change.operationIndexes))
   const taskTitles = buildTaskTitles(changeSets)
 
@@ -319,6 +322,9 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
           const undone = undoneIds.has(changeSet.id)
           const undoing = undoingKey === changeSet.id
           const showPerOperation = !undone && perOperationUndoable(changeSet)
+          // An effective per-op compensation makes the whole-undo preflight
+          // impossible: never offer the dead 撤销此变更 button.
+          const partiallyUndone = !undone && partiallyUndoneIds.has(changeSet.id)
           return (
             <li key={changeSet.id}>
               <article className="history-entry">
@@ -372,7 +378,10 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
                     />
                   ))}
                 </div>
-                {!undone && (
+                {partiallyUndone && (
+                  <p className="history-partial-undo-note">已逐条撤销其中部分操作，整条撤销不可用</p>
+                )}
+                {!undone && !partiallyUndone && (
                   <button
                     type="button"
                     className="secondary-button history-undo-button"

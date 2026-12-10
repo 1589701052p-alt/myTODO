@@ -6,14 +6,27 @@ import type {
   WorkspaceSnapshot,
 } from '../shared/model'
 
+import {
+  assertAcyclicDependencies,
+  assertAcyclicTaskHierarchy,
+  assertNoDuplicateDependencies,
+  undoDependencyCycleCopy,
+} from './invariants'
+
+const entityLabels: Record<EntityChange['entityType'], string> = {
+  task: '任务',
+  dependency: '依赖关系',
+  'progress-entry': '进展记录',
+}
+
 export class UndoConflict extends Error {
   constructor(
     readonly changeSetId: string,
     readonly entityType: EntityChange['entityType'],
     readonly entityId: string,
-    reason = 'the entity has changed since the original changeset',
+    reason = '该实体在这次变更之后又被修改，无法撤销',
   ) {
-    super(`Cannot undo changeset ${changeSetId} for ${entityType} ${entityId}: ${reason}`)
+    super(`无法撤销变更集 ${changeSetId} 的${entityLabels[entityType]} ${entityId}：${reason}`)
     this.name = 'UndoConflict'
   }
 }
@@ -87,7 +100,7 @@ function assertReferencesRemainValid(
       changeSetId,
       entityType,
       entityId,
-      'the inverse changes would orphan an entity reference',
+      '撤销后会让引用它的数据悬空，无法撤销',
     )
   }
 
@@ -107,6 +120,38 @@ function assertReferencesRemainValid(
   }
 }
 
+/** Key-order-independent structural equality, ignoring bookkeeping fields. */
+function sameContent(left: unknown, right: unknown, ignored: ReadonlySet<string>): boolean {
+  if (left === right) return true
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    return left.every((item, index) => sameContent(item, right[index], ignored))
+  }
+  if (typeof left === 'object' && left !== null && typeof right === 'object' && right !== null) {
+    const leftRecord = left as Record<string, unknown>
+    const rightRecord = right as Record<string, unknown>
+    const keys = Object.keys(leftRecord).filter((key) => !ignored.has(key))
+    const rightKeys = Object.keys(rightRecord).filter((key) => !ignored.has(key))
+    if (keys.length !== rightKeys.length) return false
+    return keys.every((key) =>
+      Object.prototype.hasOwnProperty.call(rightRecord, key)
+      && sameContent(leftRecord[key], rightRecord[key], ignored))
+  }
+  return false
+}
+
+/** An undo→redo cycle restores the SAME content with a newer revision. */
+function matchesOriginalContent(
+  current: Entity,
+  after: Entity,
+  entityType: EntityChange['entityType'],
+): boolean {
+  const ignored = entityType === 'task'
+    ? new Set(['revision', 'updatedAt'])
+    : new Set(['revision'])
+  return sameContent(current, after, ignored)
+}
+
 export function buildUndoPlan(
   snapshot: WorkspaceSnapshot,
   original: ChangeSet,
@@ -120,7 +165,8 @@ export function buildUndoPlan(
       if (current !== null) {
         throw new UndoConflict(original.id, change.entityType, change.entityId)
       }
-    } else if (current === null || current.revision !== change.after.revision) {
+    } else if (current === null || (current.revision !== change.after.revision
+      && !matchesOriginalContent(current, change.after, change.entityType))) {
       throw new UndoConflict(original.id, change.entityType, change.entityId)
     }
   }
@@ -145,6 +191,11 @@ export function buildUndoPlan(
   }
 
   assertReferencesRemainValid(draft, original.id)
+  // A per-operation (or later-changeset) undo lands on a state the command path
+  // never validated: re-run its structural guards BEFORE anything is committed.
+  assertAcyclicDependencies(draft.dependencies, draft.tasks, undoDependencyCycleCopy)
+  assertAcyclicTaskHierarchy(draft.tasks)
+  assertNoDuplicateDependencies(draft.dependencies, draft.tasks)
   return {
     changes,
     changedTaskIds: changes

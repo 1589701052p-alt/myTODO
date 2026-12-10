@@ -27,6 +27,8 @@ export interface UndoTarget {
   label: string
   /** Operation count of the originating batch, for the quiet strip suffix. */
   operationCount?: number
+  /** Distinct operation labels in first-appearance order, for the strip suffix. */
+  operationLabels?: string[]
 }
 
 export interface UndoStatus {
@@ -82,6 +84,11 @@ const HISTORY_OPERATION_LABELS: Record<string, string> = {
 
 export function operationLabel(operation: Operation): string {
   return HISTORY_OPERATION_LABELS[operation.type] ?? operation.type
+}
+
+/** Distinct labels in first-appearance order; the strip lists at most 3. */
+export function distinctOperationLabels(operations: Operation[]): string[] {
+  return Array.from(new Set(operations.map(operationLabel)))
 }
 
 function undoLabel(operations: Operation[], reason?: string): string {
@@ -247,6 +254,7 @@ export function useWorkbench(): Workbench {
           changeSetId: response.result.changeSetId,
           label: undoLabel(operations, reason),
           operationCount: operations.length,
+          operationLabels: distinctOperationLabels(operations),
         })
         acceptRedoTarget(null)
       }
@@ -261,9 +269,9 @@ export function useWorkbench(): Workbench {
     } catch (commandError) {
       let message: string
       if (commandError instanceof RevisionConflictError) {
-        message = honestConflict
-          ? messageFor(commandError, REVISION_CONFLICT_MESSAGE)
-          : REVISION_CONFLICT_MESSAGE
+        // Workspace-level revision conflicts stay localized even on the NEW
+        // honest paths; the English store.ts text must never reach the user.
+        message = REVISION_CONFLICT_MESSAGE
         if (!options.suppressError) showError('command', message)
         await refreshSnapshot(true)
       } else if (commandError instanceof ApiError && commandError.status === 409) {

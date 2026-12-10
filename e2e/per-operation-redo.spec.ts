@@ -1,7 +1,7 @@
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type APIRequestContext, type Page, type Response } from '@playwright/test'
+import { expect, test, type APIRequestContext, type Locator, type Page, type Response } from '@playwright/test'
 import type { ChangeSet, Operation } from '../src/shared/commands'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { buildSequenceReorderOperations } from '../src/web/components/create/create-operations'
@@ -53,6 +53,15 @@ async function capture(page: Page, name: string): Promise<string> {
   mkdirSync(mockupDir, { recursive: true })
   const path = resolve(shotDir, name)
   await page.screenshot({ path, fullPage: true })
+  copyFileSync(path, resolve(mockupDir, `per-op-redo-${name}`))
+  return path
+}
+
+async function captureLocator(locator: Locator, name: string): Promise<string> {
+  mkdirSync(shotDir, { recursive: true })
+  mkdirSync(mockupDir, { recursive: true })
+  const path = resolve(shotDir, name)
+  await locator.screenshot({ path })
   copyFileSync(path, resolve(mockupDir, `per-op-redo-${name}`))
   return path
 }
@@ -121,6 +130,7 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     // (b) after undoing ONE operation
     const undoneShot = await capture(page, 'b-after-undoing-one-operation.png')
     const noteShot = await capture(page, 'f2-quiet-partial-undo-note.png')
+    const noteClipShot = await captureLocator(entry, 'f2-entry-note-clip.png')
 
     // Ctrl+Y redoes it by undoing the record the undo just created.
     await focusHeading(page)
@@ -181,7 +191,7 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     const reUndoShot = await capture(page, 'f3-reundo-after-redo.png')
 
     await testInfo.attach('per-op-redo-shots', {
-      body: [expandedShot, undoneShot, noteShot, redoneShot, reUndoShot].join('\n'),
+      body: [expandedShot, undoneShot, noteShot, noteClipShot, redoneShot, reUndoShot].join('\n'),
       contentType: 'text/plain',
     })
     expect(errors).toEqual([])
@@ -218,10 +228,13 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     await expect(strip.locator('.task-card-undo-count'))
       .toHaveText('含 2 条操作：编辑任务、编辑完成标准')
     // Mobile width: the longer suffix must not cause horizontal page scroll.
+    // The card's ARIA role changes with the responsive layout, so use the
+    // stable class locator here (a role-based locator races the remount).
     await page.setViewportSize({ width: 390, height: 900 })
-    await expect(strip.locator('.task-card-undo-count')).toBeVisible()
+    await expect(page.locator('.task-card-undo-count')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(strip.locator('.task-card-undo-count')).toBeVisible()
     // (c1) strip with the quiet suffix
     const stripShot = await capture(page, 'c1-strip-with-operation-count.png')
     const labelsShot = await capture(page, 'f5-strip-listed-labels.png')

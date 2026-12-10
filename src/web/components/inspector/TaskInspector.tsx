@@ -58,6 +58,14 @@ interface HeroDraft {
 }
 
 const CARD_POSITION_KEY = 'local-workbench.card.pos'
+
+/** The quiet suffix LISTS the distinct operation labels (first 3, then 等). */
+function stripSuffix(target: UndoTarget): string {
+  const count = target.operationCount ?? 0
+  const labels = target.operationLabels ?? []
+  if (labels.length === 0) return `含 ${count} 条操作`
+  return `含 ${count} 条操作：${labels.slice(0, 3).join('、')}${labels.length > 3 ? ' 等' : ''}`
+}
 const CARD_EDGE_MARGIN = 8
 const CARD_INTERACTIVE_SELECTOR = 'button, input, textarea, select, a, [contenteditable="true"]'
 const CARD_GRIP_SELECTOR = '.task-card-grip'
@@ -1063,7 +1071,7 @@ export function TaskInspector({
             撤销 (Ctrl+Z)
           </button>
           {stripTarget?.operationCount !== undefined && stripTarget.operationCount > 1 && (
-            <span className="task-card-undo-count">含 {stripTarget.operationCount} 条操作</span>
+            <span className="task-card-undo-count">{stripSuffix(stripTarget)}</span>
           )}
         </div>
       )}

@@ -22,14 +22,11 @@ import {
 import { getTaskDeletionImpact } from '../shared/task-deletion'
 import { getStageRank, getWorkflow } from '../shared/workflows'
 import type { Store } from './store'
+import { assertAcyclicDependencies, ValidationError } from './invariants'
 import { buildUndoPlan } from './undo'
 
-export class ValidationError extends Error {
-  constructor(message: string, readonly issues: unknown[] = []) {
-    super(message)
-    this.name = 'ValidationError'
-  }
-}
+// Re-exported so existing server imports keep the same source and behaviour.
+export { ValidationError }
 
 export class PermissionDenied extends Error {
   constructor(message = 'Only the local owner may change task progress policy') {
@@ -114,36 +111,6 @@ function assertAllLeafStepsComplete(tasks: Task[], task: Task): void {
       throw new ValidationError('A parent task cannot be completed while leaf steps are unfinished')
     }
   }
-}
-
-function assertAcyclicDependencies(dependencies: Dependency[], tasks: Task[]): void {
-  const taskLabel = (taskId: string) => tasks.find((task) => task.id === taskId)?.title.trim() || taskId
-  const successors = new Map<string, string[]>()
-  for (const dependency of dependencies) {
-    if (dependency.kind === 'related') continue
-    const taskSuccessors = successors.get(dependency.predecessorId) ?? []
-    taskSuccessors.push(dependency.successorId)
-    successors.set(dependency.predecessorId, taskSuccessors)
-  }
-
-  const visiting = new Set<string>()
-  const visited = new Set<string>()
-  const path: string[] = []
-  const visit = (taskId: string): void => {
-    if (visiting.has(taskId)) {
-      const start = path.indexOf(taskId)
-      const cycle = [...path.slice(Math.max(0, start)), taskId]
-      throw new ValidationError(`依赖会形成循环：${cycle.map(taskLabel).join(' → ')}。请移除其中一条关系后重试。`)
-    }
-    if (visited.has(taskId)) return
-    visiting.add(taskId)
-    path.push(taskId)
-    for (const successorId of successors.get(taskId) ?? []) visit(successorId)
-    path.pop()
-    visiting.delete(taskId)
-    visited.add(taskId)
-  }
-  for (const taskId of successors.keys()) visit(taskId)
 }
 
 function assertValidPlannedRange(task: Task): void {

@@ -510,7 +510,11 @@ describe('修改历史: 逐条操作撤销', () => {
     const rows = within(entry).getAllByRole('listitem')
     expect(within(rows[0]).getByRole('button', { name: /^撤销此操作/ })).toBeInTheDocument()
     expect(within(rows[1]).getByText('已撤销此操作')).toBeInTheDocument()
-    expect(within(entry).getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
+    // MIGRATED (F2): a LIVE per-op compensation replaces the guaranteed-409
+    // whole-undo button with the honest note. The badge assertion stays.
+    expect(within(entry).queryByRole('button', { name: '撤销此变更' })).not.toBeInTheDocument()
+    expect(within(entry).getByText('已逐条撤销其中部分操作，整条撤销不可用'))
+      .toBeInTheDocument()
     expect(within(entry).queryByText('已撤销')).not.toBeInTheDocument()
   })
 

@@ -65,3 +65,27 @@ No formal spec file; conversation ruling is binding authority (provisional-note 
 **Self-verify REQUIRED:** 一次性 e2e 库驱动真实应用（Playwright channel chrome）：截图 (a) 待验收时点 chip 打开确认完成面板，(b) 完成后卡片显示已结束，(c) 非验收阶段 chip 未变。
 
 **Report:** `<workspace>/task-2-report.md`。Return: status + commits + one-line test summary + concerns.
+
+## Task 3: 默认显示已完成（清单与图）
+
+用户在验收中反馈「完成之后任务就直接消失了」。根因（先于本增量存在）：`includeCompleted` 默认 false（`src/web/workspace/types.ts:55`、`filter-tasks.ts:132`、`url-state.ts:79`），清单行来自 agenda 三段（跳过 inactive），图可见集同样过滤；Task 2 只是让「完成」变得可达。用户 2026-12-10 拍板 **「默认显示已完成」**：完成的任务默认仍留在清单与图里（muted 样式、排在活跃项之后），勾选框改为「隐藏已完成、已废弃和归档」。
+
+**Files:** `src/web/workspace/types.ts`（默认）、`src/web/workspace/url-state.ts`（`?completed=0` 表示隐藏；`?completed=1` 仍兼容）、`src/web/components/FilterBar.tsx`（勾选框语义与文案）、`src/web/workspace/filter-tasks.ts`、`src/web/view-models/execution-row.ts` / 清单与图渲染（已完成行的排序与 muted 样式）、tests＋e2e（**大面积既有 pin 迁移**）。
+
+- B1. 默认包含所有已关闭生命周期（done / archived / discarded），与既有勾选框语义一致，只是默认打开；勾选框文案改为「隐藏已完成、已废弃和归档」，勾选后隐藏。
+- B2. URL：`?completed=1` 继续有效（=包含）；新增 `?completed=0` 表示隐藏；缺省＝包含。
+- B3. 清单：已关闭行保留在列表中，muted 样式，排在活跃项之后（同一父分组内保持手动顺序）；不因完成而从列表消失。状态徽标如实显示 已完成/已归档/已废弃。
+- B4. 图：已关闭节点默认可见（沿用既有「已结束」可用性标签与 muted 呈现），不因完成而消失。
+- B5. 不改任何命令/领域/完成门槛；不弱化「已完成」与「可推进」的语义区分；保留 Task 1 自动推进、验收交接、chip 完成入口（Task 2）、关系区影响行、chunk 拆分、deflake、openCardMenu mount-wait、axe/tokens/对比度/mobile 44px。
+
+**Pins（RED on BASE）:**
+- 默认筛选下：完成的任务其清单行仍在（状态 已完成，排在活跃项之后）；图节点仍在（已结束）。
+- `?completed=0` 与勾选框隐藏后：行与节点消失（等价于旧默认）。
+- `?completed=1` 仍包含；URL 往返保持。
+- 归档/废弃同规则。
+- 迁移：所有断言「已完成默认隐藏 / 列表行数 / 图节点集合」的既有 pin 诚实迁移（等强或更强），逐条记录；先跑全量找全，再改。
+- e2e 旅程（真实 SQLite）：通过 chip 完成一个任务 → 该任务行与图节点**仍在**（已完成态），下游可推进；再勾选隐藏 → 消失。
+
+**Self-verify REQUIRED:** 一次性 e2e 库驱动真实应用（Playwright channel chrome）：截图 (a) 完成前清单/图，(b) 完成同一任务后行与节点仍在（已完成 muted），(c) 勾选「隐藏…」后消失。
+
+**Report:** `<workspace>/task-3-report.md`。Return: status + commits + one-line test summary + concerns.

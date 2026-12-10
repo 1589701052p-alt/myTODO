@@ -76,7 +76,8 @@ export function parseWorkspaceUrl(input: string | URL): WorkspaceViewState {
       missingNextAction: params.get('missingNext') === '1',
       hasMergeRequest: params.get('mr') === '1',
       waitingOverdue: params.get('waitingOverdue') === '1',
-      includeCompleted: params.get('completed') === '1',
+      // Absent and ?completed=1 both include; ?completed=0 is the explicit hide flag.
+      includeCompleted: params.get('completed') !== '0',
       templateId: params.get('workflow'),
     }),
     selectedTask,
@@ -110,7 +111,7 @@ export function serializeWorkspaceUrl(
   if (filter.missingNextAction) params.set('missingNext', '1')
   if (filter.hasMergeRequest) params.set('mr', '1')
   if (filter.waitingOverdue) params.set('waitingOverdue', '1')
-  if (filter.includeCompleted) params.set('completed', '1')
+  if (!filter.includeCompleted) params.set('completed', '0')
   if (selectedTask) params.set('selected', selectedTask)
   if (compareSet.length >= 2) {
     for (const taskId of compareSet) params.append('compare', taskId)

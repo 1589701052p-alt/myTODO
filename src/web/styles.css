@@ -4563,6 +4563,27 @@ details.gantt-critical-summary {
   white-space: nowrap;
 }
 
+/* Closed lifecycles stay visible by default: muted but WCAG-AA text, plus a
+   truthful lifecycle pill. The availability status (已结束) is unchanged. */
+.concise-row.is-closed .concise-title {
+  font-weight: 500;
+  color: var(--text-2);
+}
+.concise-row.is-closed.is-nested .concise-title { color: #5b6472; }
+
+.concise-lifecycle-pill {
+  flex: none;
+  padding: 1px 6px;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.concise-row.is-nested .concise-lifecycle-pill { color: #5b6472; }
+
 .concise-next-action {
   flex: 1 1 40%;
   min-width: 0;

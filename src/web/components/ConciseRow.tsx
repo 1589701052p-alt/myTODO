@@ -1,4 +1,5 @@
 import type { CSSProperties, DragEvent, KeyboardEvent, MouseEvent } from 'react'
+import { isClosedLifecycle, type ClosedLifecycle } from '../../shared/model'
 import { useWorkspace } from '../workspace/WorkspaceContext'
 import type { ExecutionRowData } from '../view-models/execution-row'
 import { nextActionDisplayText } from '../view-models/next-action'
@@ -10,6 +11,13 @@ const TRACE_LABELS: Record<ConciseTraceRole, string> = {
   upstream: '上游任务',
   downstream: '下游任务',
   related: '关联任务',
+}
+
+/** Truthful lifecycle pill for closed rows (availability still reads 已结束). */
+const CLOSED_LIFECYCLE_LABELS: Record<ClosedLifecycle, string> = {
+  done: '已完成',
+  archived: '已归档',
+  discarded: '已废弃',
 }
 
 export interface ConciseRowProps {
@@ -66,6 +74,7 @@ export function ConciseRow({
   const isSelected = selected ?? state.selectedTask === task.id
   const nextAction = nextActionDisplayText(data.nextActionLabel, data.nextIsAuto, data.missingNextAction)
   const nextActionClass = `concise-next-action${data.missingNextAction ? ' is-optional' : ''}`
+  const closedLabel = isClosedLifecycle(task.lifecycle) ? CLOSED_LIFECYCLE_LABELS[task.lifecycle] : null
   const hiddenContext = [traceRole ? TRACE_LABELS[traceRole] : null, highlighted ? '目标子项' : null, nested ? '上级任务下的步骤' : null]
     .filter(Boolean)
     .join('，')
@@ -96,8 +105,9 @@ export function ConciseRow({
 
   return (
     <article
-      className={`concise-row${focused ? ' is-focused' : ''}${isSelected ? ' is-selected' : ''}${traceRole ? ` is-${traceRole}` : ''}${highlighted ? ' is-goal-highlight' : ''}${nested ? ' is-nested' : ''}`}
+      className={`concise-row${focused ? ' is-focused' : ''}${isSelected ? ' is-selected' : ''}${closedLabel ? ' is-closed' : ''}${traceRole ? ` is-${traceRole}` : ''}${highlighted ? ' is-goal-highlight' : ''}${nested ? ' is-nested' : ''}`}
       data-task-id={task.id}
+      data-lifecycle={task.lifecycle}
       data-primary-task={task.id}
       data-parent-task-id={nested && parentTaskId ? parentTaskId : undefined}
       data-nest-depth={nested ? depth : undefined}
@@ -146,6 +156,7 @@ export function ConciseRow({
       >⋮⋮</button>
       {hiddenContext && <span className="visually-hidden">{hiddenContext}</span>}
       <span className="concise-title" title={data.title}>{data.title}</span>
+      {closedLabel && <span className="concise-lifecycle-pill" data-lifecycle={task.lifecycle}>{closedLabel}</span>}
       <span className={nextActionClass} title={nextAction}>{nextAction}</span>
       {data.dueLabel && <span className="concise-due" title={data.dueLabel}>{data.dueLabel}</span>}
       <span className="concise-row-actions">

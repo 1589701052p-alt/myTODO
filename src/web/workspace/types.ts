@@ -52,7 +52,8 @@ export const DEFAULT_FILTER_STATE: FilterState = Object.freeze({
   missingNextAction: false,
   hasMergeRequest: false,
   waitingOverdue: false,
-  includeCompleted: false,
+  // Closed lifecycles stay in the list and graph unless the inverse "hide" flag is set.
+  includeCompleted: true,
   templateId: 'all',
 })
 
@@ -90,7 +91,8 @@ export function normalizeFilterState(value: unknown): FilterState {
     missingNextAction: input.missingNextAction === true,
     hasMergeRequest: input.hasMergeRequest === true,
     waitingOverdue: input.waitingOverdue === true,
-    includeCompleted: input.includeCompleted === true,
+    // Unknown/missing values converge to the include default; an explicit false is the hide flag.
+    includeCompleted: input.includeCompleted !== false,
     templateId: validTemplateId(input.templateId),
   }
 }

@@ -65,7 +65,7 @@ function commandRequest(page: Page): Promise<{ reason?: string; operations: Oper
  * A late POST from the shortcut would land on the page's event loop AFTER the
  * keypress returns. Await two frames and a real 250ms window before asserting
  * "no extra commands" so the detector can actually observe such a POST;
- * expect.poll(() => extraCommands).toBe(0) passed on its FIRST poll.
+ * an immediate poll of the counter used to pass on its very first poll.
  */
 async function settleCommandWindow(page: Page): Promise<void> {
   await page.evaluate(() => new Promise<void>((resolve) => {

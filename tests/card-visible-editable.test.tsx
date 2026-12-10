@@ -349,7 +349,6 @@ describe('visible-is-editable hero', () => {
     ]) expect(css, retired).not.toContain(retired)
     expect(css).toContain('.card-empty')
     expect(css).toContain('.inspector-relation-link')
-    expect(css).toContain('.inspector-more-menu')
     expect(css).toContain('.inspector-progress-line')
     expect(css).toContain('.inspector-permission-note')
     expect(css).toContain('.inspector-section-heading')

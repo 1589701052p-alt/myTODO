@@ -230,6 +230,8 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     await advanceStage(user)
     ctrlZ(document.body)
     expect(await screen.findByText('已撤销上一步变更')).toBeInTheDocument()
+    // Flush the effect that schedules the auto-dismiss timer before advancing.
+    await act(async () => {})
     await act(async () => { vi.advanceTimersByTime(10_001) })
     expect(screen.queryByText('已撤销上一步变更')).not.toBeInTheDocument()
     expect(screen.getByRole('complementary', { name: '任务检查器：撤销目标' })).toBeInTheDocument()

@@ -332,7 +332,7 @@ test.describe('real SQLite browser acceptance', () => {
     expect(summarizeTaskProgress(await snapshot(request), parent.id)).toMatchObject({
       done: 0, total: 3, ready: 1, waiting: 1, blocked: 1,
     })
-    await capture(page, testInfo, '02-real-inspector-child-summary-1440x900.png')
+    await capture(page, testInfo, '02-real-parent-child-progress-1440x900.png')
 
     await page.goto('/')
     await expect(page.getByRole('region', { name: '工作台依赖图' })).toBeVisible()

@@ -955,7 +955,7 @@ function WorkspaceApp() {
                   </div>
                 )}
                 {workbench.undoStatus && !inspectorOpen && (
-                  <div className={`undo-feedback${workbench.undoStatus.kind === 'error' ? ' is-error' : ''}`} role="status">
+                  <div className={`undo-feedback${workbench.undoStatus.kind === 'error' ? ' is-error' : ''}`} role={workbench.undoStatus.kind === 'error' ? 'alert' : 'status'}>
                     <p>{workbench.undoStatus.message}</p>
                     <button type="button" className="secondary-button" aria-label="关闭撤销提示" onClick={workbench.clearUndoStatus}>关闭</button>
                   </div>

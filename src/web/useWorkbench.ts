@@ -155,6 +155,16 @@ export function useWorkbench(): Workbench {
     }
   }, [refreshSnapshot])
 
+  // Success notices clear themselves after ~10s (same window as the card strip).
+  // Error notices stay until acknowledged or the next successful command.
+  useEffect(() => {
+    if (undoStatus?.kind !== 'success') return
+    const timer = window.setTimeout(() => {
+      if (mountedRef.current) setUndoStatus(null)
+    }, 10_000)
+    return () => window.clearTimeout(timer)
+  }, [undoStatus])
+
   const submitCommand = useCallback(async (
     operations: Operation[],
     reason?: string,
@@ -183,13 +193,10 @@ export function useWorkbench(): Workbench {
       // undo clears the session target. The changeSetId comes straight from the
       // command result; the existing boolean return contract is untouched.
       const isUndo = operations.length === 1 && operations[0].type === 'changeset.undo'
-      if (isUndo) {
-        acceptTarget(null)
-        if (mountedRef.current) setUndoStatus({ kind: 'success', message: '已撤销上一步变更' })
-      } else {
-        acceptTarget({ changeSetId: response.result.changeSetId, label: undoLabel(operations, reason) })
-        if (mountedRef.current) setUndoStatus(null)
-      }
+      if (isUndo) acceptTarget(null)
+      else acceptTarget({ changeSetId: response.result.changeSetId, label: undoLabel(operations, reason) })
+      // Any successful command clears an older notice (including undo errors).
+      if (mountedRef.current) setUndoStatus(null)
       return true
     } catch (commandError) {
       let message: string
@@ -217,13 +224,19 @@ export function useWorkbench(): Workbench {
     if (!target || submittingRef.current) return false
     try {
       // SOLE operation, same command shape as 修改历史's per-entry undo.
-      return await submitCommand(
+      const undone = await submitCommand(
         [{ type: 'changeset.undo', changeSetId: target.changeSetId }],
         undefined,
         { throwOnError: true, suppressError: true },
       )
+      // Only the SESSION's last-change undo earns this wording; 修改历史's
+      // per-entry undo adds no status line at all.
+      if (undone && mountedRef.current) {
+        setUndoStatus({ kind: 'success', message: '已撤销上一步变更' })
+      }
+      return undone
     } catch (undoError) {
-      // Conflicts are never silent: keep the target, show the real reason.
+      // Conflicts are never silent: keep the target, show the generic conflict notice.
       if (mountedRef.current) {
         setUndoStatus({ kind: 'error', message: `无法撤销：${messageFor(undoError, '请检查当前数据后重试')}` })
       }

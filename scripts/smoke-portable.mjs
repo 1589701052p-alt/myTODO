@@ -9,6 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -40,6 +41,7 @@ const expect = baseExpect.configure({ timeout: 15_000 })
 const steps = []
 const launchers = []
 const batLaunches = []
+const mutexHandleHolders = []
 let browser
 let launch
 let launcher
@@ -174,6 +176,61 @@ function launcherProcesses() {
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error(`Launcher process count failed: ${result.stderr || result.stdout}`)
   return result.stdout.trim().split(/\r?\n/).filter(Boolean).map(Number)
+}
+
+/** Total CPU time (100ns units) of this copy's launcher processes, to evidence a spin. */
+function launcherCpu() {
+  const script = [
+    `$exe = ${quotePowerShell(launcherExe)}`,
+    `$rows = @(Get-CimInstance Win32_Process -Filter "Name = '个人任务工作台.exe'" | Where-Object {`,
+    `  $_.ExecutablePath -and $_.ExecutablePath -ieq $exe`,
+    `})`,
+    `$rows | ForEach-Object { [string]([uint64]$_.KernelModeTime + [uint64]$_.UserModeTime) }`,
+  ].join('\n')
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(`Launcher CPU check failed: ${result.stderr || result.stdout}`)
+  return result.stdout.trim().split(/\r?\n/).filter(Boolean).reduce((sum, value) => sum + Number(value), 0)
+}
+
+/** The launcher's mutex name: SHA-256 of the lowercased full app dir, first 8 bytes. */
+function mutexHandleName() {
+  const hash = createHash('sha256').update(copyDir.toLowerCase(), 'utf8').digest('hex').slice(0, 16)
+  return `Local\\WorkbenchPortable_${hash}`
+}
+
+/** An outside handle keeps the named object alive, so createdNew is always false. */
+function spawnMutexHandleHolder(name, holdSeconds = 120) {
+  const script = [
+    `$m = [System.Threading.Mutex]::new($false, ${quotePowerShell(name)})`,
+    `Start-Sleep -Seconds ${holdSeconds}`,
+    `$m.Dispose()`,
+  ].join('\n')
+  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    stdio: 'ignore',
+    windowsHide: true,
+  })
+  mutexHandleHolders.push(child)
+  return child
+}
+
+function namedMutexExists(name) {
+  const script = [
+    `$created = $false`,
+    `$m = [System.Threading.Mutex]::new($false, ${quotePowerShell(name)}, [ref]$created)`,
+    `$m.Dispose()`,
+    `if ($created) { 'new' } else { 'exists' }`,
+  ].join('\n')
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(`Mutex probe failed: ${result.stderr || result.stdout}`)
+  return result.stdout.trim() === 'exists'
 }
 
 function isAlivePid(pid) {
@@ -406,6 +463,11 @@ async function stopQuietly() {
   for (const state of [...launchers, ...batLaunches]) {
     if (state.child.exitCode === null) {
       try { state.child.kill() } catch { /* already gone */ }
+    }
+  }
+  for (const holder of mutexHandleHolders) {
+    if (holder.exitCode === null) {
+      try { holder.kill() } catch { /* already gone */ }
     }
   }
 }
@@ -746,8 +808,8 @@ async function main() {
         assert(await httpOk('/api/snapshot'), 'the portable server is not serving its store')
         assert(!existsSync(decoy), `Decoy DB was created: ${decoy}`)
         assert(statSync(repoDb).mtimeMs === repoMtime, 'Repo DB mtime changed')
-        await delay(1500)
-        assert(openerProcesses(ready).length === 0, 'The server opened a browser process for the portable URL')
+        // The bat deliberately respects a pre-set WORKBENCH_OPEN_BROWSER=1,
+        // so browser-process counts are environment-dependent here (F9).
         return { url: ready, decoy, portableDb }
       } finally {
         await stopClean('cleanup after decoy-env 启动.bat')
@@ -821,6 +883,52 @@ async function main() {
         writeFileSync(pidFile, realPid)
         writeFileSync(urlFile, realUrl)
         await stopClean('cleanup after unverifiable-pid pin')
+      }
+    })
+
+    await step('8i: three simultaneous cold starts are bounded (multi-waiter)', async () => {
+      const serverEntry = join(copyDir, 'app/server.mjs')
+      const serverBytes = readFileSync(serverEntry)
+      const states = []
+      // Every cold start fails, so the owner exits first and its waiters must
+      // either take the lock or fail within ONE 30s deadline (no livelock).
+      rmSync(serverEntry, { force: true })
+      // A foreign handle makes `createdNew` false for EVERY launcher, the exact
+      // condition that turns two waiters into an unbounded spin on FIX_BASE.
+      const name = mutexHandleName()
+      const holder = spawnMutexHandleHolder(name)
+      const started = Date.now()
+      try {
+        await waitUntil('external mutex handle is open', () => namedMutexExists(name) ? true : undefined, 15_000, 250)
+        for (let i = 0; i < 3; i += 1) states.push(spawnExe())
+        const outcome = await waitUntil('three bounded launcher exits', () => {
+          const codes = states.map((state) => state.child.exitCode)
+          return codes.every((code) => code !== null) ? codes : undefined
+        }, 60_000, 250).catch(async (error) => {
+          const alive = launcherProcesses()
+          const cpuBefore = launcherCpu()
+          await delay(1000)
+          const cpuAfter = launcherCpu()
+          throw new Error(`${error.message}; launcher processes still alive: ${alive.length} (${alive.join(', ')}); nodes: ${nodeProcesses().length}; launcherCpu100nsPerSecond=${cpuAfter - cpuBefore}`)
+        })
+        const elapsed = Date.now() - started
+        assert(elapsed <= 45_000, `Three launchers took ${elapsed} ms to finish (spin window)`)
+        assert(outcome.every((code) => code !== 0), `A launcher exited 0 although app/server.mjs is missing: ${outcome.join(', ')}`)
+        assert(nodeProcesses().length === 0, 'A portable node.exe was left behind')
+        await waitUntil('no launcher process left', () => launcherProcesses().length === 0 ? true : undefined, 10_000)
+        assert(statSync(repoDb).mtimeMs === repoMtime, 'Repo DB mtime changed')
+        return { exitCodes: outcome, elapsedMs: elapsed, launchers: launcherProcesses(), nodes: nodeProcesses() }
+      } finally {
+        writeFileSync(serverEntry, serverBytes)
+        for (const state of states) {
+          if (state.child.exitCode === null) {
+            try { state.child.kill() } catch { /* already gone */ }
+          }
+        }
+        if (holder.exitCode === null) {
+          try { holder.kill() } catch { /* already gone */ }
+        }
+        await stopClean('cleanup after multi-waiter pin')
       }
     })
 

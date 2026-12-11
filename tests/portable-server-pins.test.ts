@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:net'
@@ -8,6 +9,7 @@ import { startServer, type RunningServer } from '../src/server/start'
 
 const runningServers: RunningServer[] = []
 const blockers: Server[] = []
+const childProcesses: ChildProcess[] = []
 const temporaryDirectories: string[] = []
 
 async function makeDirectory(): Promise<string> {
@@ -50,6 +52,18 @@ interface Harness {
   openUrl: ReturnType<typeof vi.fn>
 }
 
+async function exitedChildPid(): Promise<number> {
+  const child = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' })
+  childProcesses.push(child)
+  const pid = child.pid
+  if (pid === undefined) throw new Error('Could not spawn a child process')
+  await new Promise<void>((resolve, reject) => {
+    child.once('exit', () => resolve())
+    child.once('error', reject)
+  })
+  return pid
+}
+
 async function start(env: NodeJS.ProcessEnv): Promise<Harness> {
   const options = await startOptions(env)
   const logs: string[] = []
@@ -70,6 +84,9 @@ afterEach(async () => {
   await Promise.all(blockers.splice(0).map((server) =>
     new Promise<void>((resolve) => server.close(() => resolve())),
   ))
+  for (const child of childProcesses.splice(0)) {
+    if (child.exitCode === null && child.signalCode === null) child.kill()
+  }
   for (const directory of temporaryDirectories.splice(0)) {
     rmSync(directory, { recursive: true, force: true })
   }
@@ -101,13 +118,23 @@ describe('portable server mode', () => {
   it('falls back to an OS-assigned free port when the requested port is busy in portable mode', async () => {
     const port = await freePort()
     await occupy(port)
-    const { running } = await start({ WORKBENCH_PORT: String(port), WORKBENCH_PORTABLE: '1' })
+    const { running, cwd, logs } = await start({ WORKBENCH_PORT: String(port), WORKBENCH_PORTABLE: '1' })
 
     expect(running.requestedPort).toBe(port)
     expect(running.port).not.toBe(port)
     expect(running.port).toBeGreaterThan(0)
+    expect(running.url).not.toBe(`http://127.0.0.1:${port}`)
     const response = await fetch(`${running.url}/api/health`)
     expect(response.status).toBe(200)
+    expect(logs).toHaveLength(1)
+    expect(logs[0].startsWith('WORKBENCH_READY ')).toBe(true)
+    const ready = JSON.parse(logs[0].slice('WORKBENCH_READY '.length)) as { url: string; pid: number }
+    expect(ready.url).toBe(running.url)
+    expect(new URL(ready.url).port).toBe(String(running.port))
+    expect(new URL(ready.url).port).not.toBe(String(port))
+    expect(ready.pid).toBe(process.pid)
+    expect(readFileSync(join(cwd, 'runtime.pid'), 'utf8')).toBe(String(process.pid))
+    expect(readFileSync(join(cwd, 'runtime.url'), 'utf8')).toBe(running.url)
   })
 
   it('prints exactly one WORKBENCH_READY line and writes runtime files in portable mode', async () => {
@@ -188,5 +215,75 @@ describe('portable server mode', () => {
 
     const quiet = await start({ WORKBENCH_PORT: String(await freePort()) })
     expect(quiet.openUrl).not.toHaveBeenCalled()
+  })
+
+  it('refuses a second portable start while runtime.pid holds a live foreign process', async () => {
+    const port = await freePort()
+    const options = await startOptions({ WORKBENCH_PORT: String(port), WORKBENCH_PORTABLE: '1' })
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    childProcesses.push(child)
+    const foreignPid = child.pid
+    if (foreignPid === undefined) throw new Error('Could not spawn a live foreign process')
+    const pidFile = join(options.cwd, 'runtime.pid')
+    const urlFile = join(options.cwd, 'runtime.url')
+    const pidBefore = String(foreignPid)
+    const urlBefore = 'http://127.0.0.1:1/sentinel'
+    await writeFile(pidFile, pidBefore)
+    await writeFile(urlFile, urlBefore)
+    const logs: string[] = []
+
+    let running: RunningServer | undefined
+    let failure: unknown
+    try {
+      running = await startServer({ ...options, log: (line) => { logs.push(line) } })
+    } catch (error) {
+      failure = error
+    }
+    await running?.stop()
+
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toBe(
+      `检测到已有实例在运行（进程 ${foreignPid}）。若它不是本程序，请删除 runtime.pid 后重试。`,
+    )
+    expect(readFileSync(pidFile, 'utf8')).toBe(pidBefore)
+    expect(readFileSync(urlFile, 'utf8')).toBe(urlBefore)
+    expect(logs.filter((line) => line.includes('WORKBENCH_READY'))).toEqual([])
+    expect(existsSync(join(options.cwd, 'data', 'workbench.db'))).toBe(false)
+    await expect(fetch(`http://127.0.0.1:${port}/api/health`)).rejects.toThrow()
+  })
+
+  it('starts normally and overwrites stale runtime files when runtime.pid holds a dead pid', async () => {
+    const port = await freePort()
+    const options = await startOptions({ WORKBENCH_PORT: String(port), WORKBENCH_PORTABLE: '1' })
+    const deadPid = await exitedChildPid()
+    expect(() => process.kill(deadPid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+    const pidFile = join(options.cwd, 'runtime.pid')
+    const urlFile = join(options.cwd, 'runtime.url')
+    await writeFile(pidFile, String(deadPid))
+    await writeFile(urlFile, 'stale-sentinel-url')
+
+    const running = await startServer(options)
+    runningServers.push(running)
+
+    expect(running.port).toBe(port)
+    expect(readFileSync(pidFile, 'utf8')).toBe(String(process.pid))
+    expect(readFileSync(urlFile, 'utf8')).toBe(running.url)
+    expect(readFileSync(urlFile, 'utf8')).not.toBe('stale-sentinel-url')
+    const response = await fetch(`${running.url}/api/health`)
+    expect(response.status).toBe(200)
+  })
+
+  it('does not treat its own pid in runtime.pid as a foreign instance', async () => {
+    const port = await freePort()
+    const options = await startOptions({ WORKBENCH_PORT: String(port), WORKBENCH_PORTABLE: '1' })
+    const urlFile = join(options.cwd, 'runtime.url')
+    await writeFile(join(options.cwd, 'runtime.pid'), String(process.pid))
+    await writeFile(urlFile, 'stale-sentinel-url')
+
+    const running = await startServer(options)
+    runningServers.push(running)
+
+    expect(running.port).toBe(port)
+    expect(readFileSync(urlFile, 'utf8')).toBe(running.url)
   })
 })

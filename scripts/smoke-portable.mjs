@@ -9,6 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,6 +38,8 @@ const missingVerifyTool = join(tmpdir(), `workbench-verify-missing-${process.pid
 const expect = baseExpect.configure({ timeout: 15_000 })
 
 const steps = []
+const launchers = []
+const batLaunches = []
 let browser
 let launch
 let launcher
@@ -200,28 +203,34 @@ function exeEnv() {
 }
 
 /** A second launcher must run to completion (exit code 0) without a second server. */
-function runExe(label, timeout = 60_000) {
+function runExeRaw(label, env = exeEnv(), timeout = 60_000) {
   const result = spawnSync(launcherExe, [], {
     cwd: copyDir,
-    env: exeEnv(),
+    env,
     encoding: 'utf8',
     timeout,
     windowsHide: true,
   })
   if (result.error) throw result.error
+  return result
+}
+
+function runExe(label, timeout = 60_000) {
+  const result = runExeRaw(label, exeEnv(), timeout)
   assert(result.status === 0, `${label} exited ${result.status}: ${result.stderr || result.stdout}`)
   return result
 }
 
 /** The first launcher stays alive in the tray, so it must be spawned, not spawnSync. */
-function spawnExe() {
+function spawnExe(env = exeEnv()) {
   const child = spawn(launcherExe, [], {
     cwd: copyDir,
-    env: exeEnv(),
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   })
   const state = { child, error: undefined }
+  launchers.push(state)
   child.on('error', (error) => {
     state.error = error
     launcherOutput = (launcherOutput + `launcher error: ${error.message}\n`).slice(-8000)
@@ -230,6 +239,95 @@ function spawnExe() {
     stream?.on('data', (chunk) => { launcherOutput = (launcherOutput + chunk.toString('utf8')).slice(-8000) })
   }
   return state
+}
+
+/** Cold-start 启动.bat with a caller-chosen environment (the bat stays in the foreground). */
+function spawnBat(env) {
+  const child = spawn('cmd.exe', ['/c', startBat], {
+    cwd: copyDir,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  })
+  const state = { child, error: undefined, output: '' }
+  batLaunches.push(state)
+  child.on('error', (error) => {
+    state.error = error
+    state.output = (state.output + `bat error: ${error.message}\n`).slice(-8000)
+  })
+  for (const stream of [child.stdout, child.stderr]) {
+    stream?.on('data', (chunk) => { state.output = (state.output + chunk.toString('utf8')).slice(-8000) })
+  }
+  return state
+}
+
+/** Browser / cmd processes carrying the portable URL: the server must not open one. */
+function openerProcesses(urlToCheck) {
+  const script = [
+    `$u = ${quotePowerShell(urlToCheck)}`,
+    `$browsers = @(Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe' OR Name = 'chrome.exe' OR Name = 'firefox.exe'" | Where-Object {`,
+    `  $_.CommandLine -and $_.CommandLine.Contains($u)`,
+    `})`,
+    `$openers = @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object {`,
+    `  $_.CommandLine -and $_.CommandLine.Contains($u) -and $_.CommandLine.Contains('start')`,
+    `})`,
+    `@($browsers + $openers) | ForEach-Object { $_.ProcessId }`,
+  ].join('\n')
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(`Opener process check failed: ${result.stderr || result.stdout}`)
+  return result.stdout.trim().split(/\r?\n/).filter(Boolean).map(Number)
+}
+
+/** A healthy HTTP service OUTSIDE the package, for the stale-runtime.url pin. */
+async function startForeignHealth() {
+  const server = createServer((request, response) => {
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end('{"status":"ok"}')
+  })
+  await new Promise((done, fail) => {
+    server.once('error', fail)
+    server.listen(0, '127.0.0.1', () => done())
+  })
+  const { port } = server.address()
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close: () => new Promise((done) => server.close(done)),
+  }
+}
+
+async function waitForPortableReady(label) {
+  const ready = await waitUntil(`${label} runtime.url`, () => existsSync(urlFile) ? readFileSync(urlFile, 'utf8').trim() || undefined : undefined)
+  assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(ready), `Unexpected runtime.url from ${label}: ${ready}`)
+  await waitUntil(`${label} GET /api/health`, () => health(ready))
+  return ready
+}
+
+async function spawned(state, label) {
+  await waitUntil(`${label} spawn`, () => state.error || state.child.pid ? true : undefined, 5_000)
+  assert(!state.error, `Failed to launch ${label}: ${state.error?.message}`)
+}
+
+/** Every pin leaves a clean copy behind, even after a failing assertion. */
+async function stopClean(label) {
+  try {
+    runBatch(stopBat, label, 20_000)
+  } catch (error) {
+    log(`stopClean stop failed: ${error.message}`)
+  }
+  await waitUntil('clean node.exe', () => nodeProcesses().length === 0 ? true : undefined, 10_000).catch(() => undefined)
+  try {
+    const taskkill = join(envValue(process.env, 'SystemRoot') ?? 'C:\\Windows', 'System32/taskkill.exe')
+    for (const pid of nodeProcesses()) {
+      spawnSync(taskkill, ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 10_000 })
+    }
+  } catch (error) {
+    log(`stopClean sweep failed: ${error.message}`)
+  }
+  await waitUntil('clean launcher.exe', () => launcherProcesses().length === 0 ? true : undefined, 10_000).catch(() => undefined)
 }
 
 /** Swap ONLY the PowerShell invocation path in the temp copy's 退出.bat. */
@@ -305,8 +403,10 @@ async function stopQuietly() {
   if (launch && launch.exitCode === null) {
     try { launch.kill() } catch { /* already gone */ }
   }
-  if (launcher?.child && launcher.child.exitCode === null) {
-    try { launcher.child.kill() } catch { /* already gone */ }
+  for (const state of [...launchers, ...batLaunches]) {
+    if (state.child.exitCode === null) {
+      try { state.child.kill() } catch { /* already gone */ }
+    }
   }
 }
 
@@ -601,6 +701,127 @@ async function main() {
       }, 15_000)
       assert(unreachable, 'health still reachable after stop')
       return { exitCode: stopped.status, output: stopped.stdout?.trim(), url }
+    })
+
+    await step('8e: exe ignores inherited WORKBENCH_* (decoy DB / browser opener)', async () => {
+      const decoy = join(tmpdir(), `workbench-decoy-${process.pid}-exe.db`)
+      const env = { ...exeEnv(), WORKBENCH_DB_PATH: decoy, WORKBENCH_OPEN_BROWSER: '1' }
+      assert(!existsSync(decoy), `Decoy DB already exists: ${decoy}`)
+      // A true cold start: the copy's earlier journey must not mask the DB check.
+      rmSync(join(copyDir, 'data'), { recursive: true, force: true })
+      try {
+        const state = spawnExe(env)
+        await spawned(state, 'decoy-env exe')
+        const ready = await waitForPortableReady('decoy-env exe')
+        url = ready
+        await waitUntil('decoy-env one node.exe', () => nodeProcesses().length === 1 ? true : undefined, 15_000)
+        const portableDb = join(copyDir, 'data/workbench.db')
+        assert(existsSync(portableDb), `exe inherited WORKBENCH_DB_PATH: portable DB missing (${portableDb})`)
+        assert(statSync(portableDb).size > 0, 'portable DB is empty')
+        assert(await httpOk('/api/snapshot'), 'the portable server is not serving its store')
+        assert(!existsSync(decoy), `Decoy DB was created: ${decoy}`)
+        assert(statSync(repoDb).mtimeMs === repoMtime, 'Repo DB mtime changed')
+        await delay(1500)
+        assert(openerProcesses(ready).length === 0, 'The server opened a browser process for the portable URL')
+        return { url: ready, decoy, portableDb }
+      } finally {
+        await stopClean('cleanup after decoy-env exe')
+        rmSync(decoy, { force: true })
+      }
+    })
+
+    await step('8f: 启动.bat ignores inherited WORKBENCH_* (decoy DB / browser opener)', async () => {
+      const decoy = join(tmpdir(), `workbench-decoy-${process.pid}-bat.db`)
+      const env = { ...cleanEnv(), WORKBENCH_DB_PATH: decoy, WORKBENCH_OPEN_BROWSER: '1' }
+      assert(!existsSync(decoy), `Decoy DB already exists: ${decoy}`)
+      rmSync(join(copyDir, 'data'), { recursive: true, force: true })
+      try {
+        const state = spawnBat(env)
+        await spawned(state, 'decoy-env 启动.bat')
+        const ready = await waitForPortableReady('decoy-env 启动.bat')
+        url = ready
+        const portableDb = join(copyDir, 'data/workbench.db')
+        assert(existsSync(portableDb), `启动.bat inherited WORKBENCH_DB_PATH: portable DB missing (${portableDb})`)
+        assert(statSync(portableDb).size > 0, 'portable DB is empty')
+        assert(await httpOk('/api/snapshot'), 'the portable server is not serving its store')
+        assert(!existsSync(decoy), `Decoy DB was created: ${decoy}`)
+        assert(statSync(repoDb).mtimeMs === repoMtime, 'Repo DB mtime changed')
+        await delay(1500)
+        assert(openerProcesses(ready).length === 0, 'The server opened a browser process for the portable URL')
+        return { url: ready, decoy, portableDb }
+      } finally {
+        await stopClean('cleanup after decoy-env 启动.bat')
+        rmSync(decoy, { force: true })
+      }
+    })
+
+    await step('8g: mutex waiter rejects a stale URL of a healthy foreign service', async () => {
+      const foreign = await startForeignHealth()
+      let realPid
+      let realUrl
+      try {
+        const first = spawnExe()
+        await spawned(first, 'first exe')
+        const ready = await waitForPortableReady('first exe')
+        url = ready
+        await waitUntil('one node.exe', () => nodeProcesses().length === 1 ? true : undefined, 15_000)
+        await waitUntil('one launcher.exe', () => launcherProcesses().length === 1 ? true : undefined, 15_000)
+        realPid = readFileSync(pidFile)
+        realUrl = readFileSync(urlFile)
+        const before = nodeProcesses()
+        rmSync(pidFile, { force: true })
+        writeFileSync(urlFile, foreign.url)
+        assert(await health(foreign.url), 'Foreign health service is not healthy')
+        const second = spawnExe()
+        const code = await waitUntil('second launcher exit', () => second.child.exitCode, 45_000, 150)
+        assert(code !== 0, `Second launcher exited 0 claiming success on a stale foreign URL`)
+        const after = nodeProcesses()
+        assert(after.length === 1 && after[0] === before[0], 'A second node.exe of this package appeared')
+        assert(await health(foreign.url), 'Foreign health service was disturbed')
+        assert(await health(ready), 'The portable server is no longer healthy')
+        assert(readFileSync(urlFile, 'utf8') === foreign.url, 'Stale runtime.url was overwritten')
+        assert(!existsSync(pidFile), 'A fresh runtime.pid was written')
+        assert(statSync(repoDb).mtimeMs === repoMtime, 'Repo DB mtime changed')
+        return { foreignUrl: foreign.url, portableUrl: ready, exitCode: code, pids: after }
+      } finally {
+        if (realPid) writeFileSync(pidFile, realPid)
+        if (realUrl) writeFileSync(urlFile, realUrl)
+        await stopClean('cleanup after mutex-waiter pin')
+        await foreign.close()
+      }
+    })
+
+    await step('8h: garbage runtime.pid with a healthy URL must not delete or start', async () => {
+      const bat = spawnBat(cleanEnv())
+      await spawned(bat, 'bat for unverifiable pid')
+      const ready = await waitForPortableReady('bat for unverifiable pid')
+      url = ready
+      const realPid = readFileSync(pidFile)
+      const realUrl = readFileSync(urlFile)
+      const before = nodeProcesses()
+      const garbage = 'garbage-not-a-pid'
+      try {
+        writeFileSync(pidFile, garbage)
+        const second = spawnExe()
+        const outcome = await waitUntil('unverifiable-pid launcher outcome', () => {
+          if (nodeProcesses().length > 1) return 'second-server'
+          return second.child.exitCode === null ? undefined : `exit:${second.child.exitCode}`
+        }, 45_000, 200)
+        assert(outcome !== 'second-server', 'A second node.exe appeared after an unverifiable runtime.pid')
+        const code = Number(outcome.slice('exit:'.length))
+        assert(code !== 0, 'Launcher exited 0 after an unverifiable runtime.pid')
+        assert(readFileSync(pidFile, 'utf8') === garbage, 'runtime.pid was touched')
+        assert(readFileSync(urlFile).equals(realUrl), 'runtime.url was touched')
+        const after = nodeProcesses()
+        assert(after.length === 1 && after[0] === before[0], 'A portable node.exe appeared or disappeared')
+        assert(await health(ready), 'Portable server is no longer healthy')
+        assert(statSync(repoDb).mtimeMs === repoMtime, 'Repo DB mtime changed')
+        return { exitCode: code, pids: after }
+      } finally {
+        writeFileSync(pidFile, realPid)
+        writeFileSync(urlFile, realUrl)
+        await stopClean('cleanup after unverifiable-pid pin')
+      }
     })
 
     await step('9: remove the temp copy', () => {

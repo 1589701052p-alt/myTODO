@@ -26,7 +26,7 @@ internal static class Program
     private const string ReadyPrefix = "WORKBENCH_READY ";
     private const int WaitMs = 30000;
     private const int PollMs = 150;
-    private const int RetryNormalPath = 2;
+    private const int ProceedNormalPath = 2;
     private const string UnresponsiveMessage = "已有实例在运行但未响应，请从托盘退出后重试";
     private const string CannotConfirmMessage = "无法确认是否已有实例在运行（runtime.pid 无法核验，但 runtime.url 仍可访问）。请先确认程序状态，必要时手动删除 runtime.pid 后重试。";
 
@@ -57,38 +57,59 @@ internal static class Program
         Directory.CreateDirectory(Path.GetDirectoryName(logFile));
         mutexName = MutexName(appDir);
 
-        while (true)
+        // createdNew reports object CREATION, not ownership: while any other
+        // launcher holds a handle, it is false even for an unowned mutex.
+        // Open without ownership and acquire explicitly to avoid the
+        // release-and-restart spin between two or more waiters.
+        Mutex gate;
+        try
         {
-            // The mutex only guards two launchers attempting a cold start at once.
-            bool owner;
-            Mutex gate;
+            gate = new Mutex(false, mutexName);
+        }
+        catch (Exception error)
+        {
+            AppendLog("launcher", "single-instance mutex failed: " + error.Message);
+            Fail("无法创建单实例锁：" + error.Message);
+            return 1;
+        }
+        try
+        {
+            if (!TryAcquire(gate))
+            {
+                int result = WaitForOtherLauncher(gate);
+                // ProceedNormalPath means the waiter acquired and KEPT ownership.
+                if (result != ProceedNormalPath) return result;
+            }
             try
             {
-                gate = new Mutex(true, mutexName, out owner);
+                return Run();
             }
-            catch (Exception error)
+            finally
             {
-                AppendLog("launcher", "single-instance mutex failed: " + error.Message);
-                Fail("无法创建单实例锁：" + error.Message);
-                return 1;
+                try { gate.ReleaseMutex(); } catch { /* already released */ }
             }
-            if (owner)
-            {
-                try
-                {
-                    return Run();
-                }
-                finally
-                {
-                    try { gate.ReleaseMutex(); } catch { /* already released */ }
-                    gate.Dispose();
-                }
-            }
-            int result = WaitForOtherLauncher(gate);
+        }
+        finally
+        {
             gate.Dispose();
-            // The other launcher exited: go back through the normal path.
-            if (result == RetryNormalPath) continue;
-            return result;
+        }
+    }
+
+    /** A zero-timeout acquisition; an abandoned mutex is already ours. */
+    private static bool TryAcquire(Mutex gate)
+    {
+        try
+        {
+            return gate.WaitOne(0);
+        }
+        catch (AbandonedMutexException)
+        {
+            return true;
+        }
+        catch (Exception error)
+        {
+            AppendLog("launcher", "mutex wait failed: " + error.Message);
+            return false;
         }
     }
 
@@ -109,9 +130,10 @@ internal static class Program
     }
 
     /**
-     * The mutex holder is cold-starting. Success requires BOTH a verified pid
-     * (this directory's node.exe) and a healthy runtime.url; a stale URL of a
-     * foreign local service is never proof of our instance.
+     * The mutex holder is cold-starting. ONE deadline covers the whole wait
+     * (never reset). Success requires BOTH a verified pid (this directory's
+     * node.exe) and a healthy runtime.url; a stale URL of a foreign local
+     * service is never proof of our instance.
      */
     private static int WaitForOtherLauncher(Mutex gate)
     {
@@ -125,26 +147,9 @@ internal static class Program
                 OpenWindow(candidate, true);
                 return 0;
             }
-            // If the other launcher exited, the mutex is free: re-run the normal
-            // path (existing-instance detection, then a cold start if safe).
-            bool acquired = false;
-            try
-            {
-                acquired = gate.WaitOne(0);
-            }
-            catch (AbandonedMutexException)
-            {
-                acquired = true;
-            }
-            catch (Exception error)
-            {
-                AppendLog("launcher", "mutex wait failed: " + error.Message);
-            }
-            if (acquired)
-            {
-                gate.ReleaseMutex();
-                return RetryNormalPath;
-            }
+            // Only a process that now OWNS the mutex may take the normal path.
+            // Keep ownership: releasing and restarting Main() would spin.
+            if (TryAcquire(gate)) return ProceedNormalPath;
             Thread.Sleep(PollMs);
         }
         Fail(UnresponsiveMessage);
@@ -210,9 +215,9 @@ internal static class Program
         }
         catch (Exception error)
         {
+            FailureCleanup();
             AppendLog("launcher", "unexpected failure after node start: " + error);
             Fail("启动器异常：" + error.Message);
-            FailureCleanup();
             return 1;
         }
     }
@@ -334,10 +339,11 @@ internal static class Program
         }
         catch (Exception error)
         {
+            // BeginOutputReadLine/BeginErrorReadLine may throw after Start().
+            // Clean up before reporting: a message box must not orphan the node.
+            if (started) FailureCleanup();
             AppendLog("launcher", "cannot start node.exe: " + error.Message);
             Fail("无法启动服务端：" + error.Message + "\r\n\r\n" + LogTail(20));
-            // BeginOutputReadLine/BeginErrorReadLine may throw after Start().
-            if (started) FailureCleanup();
             return false;
         }
     }

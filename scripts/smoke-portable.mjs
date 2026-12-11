@@ -29,6 +29,8 @@ const startBat = join(copyDir, '启动.bat')
 const stopBat = join(copyDir, '退出.bat')
 const pidFile = join(copyDir, 'runtime.pid')
 const urlFile = join(copyDir, 'runtime.url')
+const verifyStub = join(tmpdir(), `workbench-verify-stub-${process.pid}.cmd`)
+const missingVerifyTool = join(tmpdir(), `workbench-verify-missing-${process.pid}.exe`)
 
 // expect.configure returns a configured instance; the standalone default is 5s.
 const expect = baseExpect.configure({ timeout: 15_000 })
@@ -171,6 +173,18 @@ function runBatch(bat, label, timeout = 30_000, options = {}) {
   return result
 }
 
+/** Swap ONLY the PowerShell invocation path in the temp copy's 退出.bat. */
+function patchStopVerificationTool(replacementPath, { call = false } = {}) {
+  const original = readFileSync(stopBat)
+  const tool = '"%SYSDIR%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"'
+  const lines = original.toString('ascii').split(/\r?\n/)
+  const index = lines.findIndex((line) => line.startsWith(`${tool} -NoProfile`))
+  assert(index >= 0, 'Could not find the PowerShell verification line in 退出.bat')
+  lines[index] = lines[index].replace(tool, `${call ? 'call ' : ''}"${replacementPath}"`)
+  writeFileSync(stopBat, lines.join('\r\n'), 'ascii')
+  return original
+}
+
 async function health(urlToCheck) {
   const response = await fetch(`${urlToCheck}/api/health`, { signal: AbortSignal.timeout(2000) })
   return response.status === 200 && (await response.json()).status === 'ok'
@@ -188,6 +202,27 @@ async function capture(page, name) {
   await page.screenshot({ path, fullPage: true })
   copyFileSync(path, resolve(mockupDir, name))
   return path
+}
+
+/** A verification tool that cannot verify must never delete the live instance's files. */
+async function cannotVerifyProbe(label, toolPath, options) {
+  const original = patchStopVerificationTool(toolPath, options)
+  try {
+    const pidBefore = readFileSync(pidFile)
+    const urlBefore = readFileSync(urlFile)
+    const before = nodeProcesses()
+    assert(before.length === 1, 'expected exactly one portable node.exe before the probe')
+    const result = runBatch(stopBat, label, 20_000)
+    assert(result.status !== 0, `退出.bat should have refused, exited ${result.status}: ${(result.stdout || '').trim()}`)
+    assert(readFileSync(pidFile).equals(pidBefore), 'runtime.pid was touched')
+    assert(readFileSync(urlFile).equals(urlBefore), 'runtime.url was touched')
+    assert(await health(url), 'portable server is no longer healthy')
+    const after = nodeProcesses()
+    assert(after.length === 1 && after[0] === before[0], 'a portable node.exe appeared or disappeared')
+    return { exitCode: result.status, output: (result.stdout || result.stderr || '').trim(), pids: after }
+  } finally {
+    writeFileSync(stopBat, original)
+  }
 }
 
 async function stopQuietly() {
@@ -402,6 +437,19 @@ async function main() {
       assert(nodeProcesses().length === 1 && nodeProcesses()[0] === before[0], 'a second node.exe appeared')
       assert(await health(url), 'portable server is no longer healthy')
       return { exitCode: result.status, output: (result.stdout || result.stderr || '').trim() }
+    })
+
+    await step('7d: 退出.bat cannot verify (stub exit 9) keeps files and the live server', async () => {
+      writeFileSync(verifyStub, '@echo off\r\nexit /b 9\r\n', 'ascii')
+      try {
+        return await cannotVerifyProbe('退出.bat with failing verification tool', verifyStub, { call: true })
+      } finally {
+        rmSync(verifyStub, { force: true })
+      }
+    })
+
+    await step('7e: 退出.bat cannot verify (missing tool) keeps files and the live server', () => {
+      return cannotVerifyProbe('退出.bat with missing verification tool', missingVerifyTool)
     })
 
     await step('8: 退出.bat leaves no process, no runtime files, no health', async () => {

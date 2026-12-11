@@ -339,6 +339,28 @@ function openerProcesses(urlToCheck) {
   return result.stdout.trim().split(/\r?\n/).filter(Boolean).map(Number)
 }
 
+/**
+ * PIDs of browser / cmd processes whose command line carries ANY loopback URL.
+ * A browser the user already opened with `msedge.exe http://127.0.0.1:3210/`
+ * is not an opener started by the portable server; take this baseline before a
+ * launch and only count processes that appear afterwards.
+ */
+function loopbackUrlProcesses() {
+  const script = [
+    `$rows = @(Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe' OR Name = 'chrome.exe' OR Name = 'firefox.exe' OR Name = 'cmd.exe'" | Where-Object {`,
+    `  $_.CommandLine -and $_.CommandLine.Contains('http://127.0.0.1')`,
+    `})`,
+    `$rows | ForEach-Object { $_.ProcessId }`,
+  ].join('\n')
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(`Loopback URL process check failed: ${result.stderr || result.stdout}`)
+  return result.stdout.trim().split(/\r?\n/).filter(Boolean).map(Number)
+}
+
 /** A healthy HTTP service OUTSIDE the package, for the stale-runtime.url pin. */
 async function startForeignHealth() {
   const server = createServer((request, response) => {
@@ -771,6 +793,7 @@ async function main() {
       assert(!existsSync(decoy), `Decoy DB already exists: ${decoy}`)
       // A true cold start: the copy's earlier journey must not mask the DB check.
       rmSync(join(copyDir, 'data'), { recursive: true, force: true })
+      const openersBefore = new Set(loopbackUrlProcesses())
       try {
         const state = spawnExe(env)
         await spawned(state, 'decoy-env exe')
@@ -784,7 +807,8 @@ async function main() {
         assert(!existsSync(decoy), `Decoy DB was created: ${decoy}`)
         assert(statSync(repoDb).mtimeMs === repoMtime, 'Repo DB mtime changed')
         await delay(1500)
-        assert(openerProcesses(ready).length === 0, 'The server opened a browser process for the portable URL')
+        const newOpeners = openerProcesses(ready).filter((pid) => !openersBefore.has(pid))
+        assert(newOpeners.length === 0, `The server opened a browser process for the portable URL: ${newOpeners.join(', ')}`)
         return { url: ready, decoy, portableDb }
       } finally {
         await stopClean('cleanup after decoy-env exe')

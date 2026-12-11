@@ -7,6 +7,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -71,10 +72,16 @@ async function step(name, action) {
   }
 }
 
-function cleanEnv() {
+function cleanEnv({ blankSystemRoot = false } = {}) {
   const env = { ...process.env, WORKBENCH_OPEN_BROWSER: '0' }
   // A stray inherited variable must never redirect the portable DB into the repo.
   for (const key of ['WORKBENCH_DB_PATH', 'WORKBENCH_PORT', 'WORKBENCH_WEB_ROOT', 'WORKBENCH_PORTABLE', 'WORKBENCH_E2E']) delete env[key]
+  if (blankSystemRoot) {
+    // Windows drops empty env values, so this really leaves cmd without
+    // SystemRoot (libuv re-adds it when the key is simply absent).
+    for (const key of Object.keys(env)) if (/^systemroot$/i.test(key)) delete env[key]
+    env.SystemRoot = ''
+  }
   // Behave like the target machine: no installed Node on PATH, so the batch and
   // the launcher can only succeed with the node.exe bundled in the package.
   env.PATH = (env.PATH ?? '').split(';').filter((entry) => !/nodejs/i.test(entry)).join(';')
@@ -122,10 +129,19 @@ function nodeProcesses() {
   return result.stdout.trim().split(/\r?\n/).filter(Boolean).map(Number)
 }
 
-function runBatch(bat, label, timeout = 30_000) {
+function isAlivePid(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return typeof error === 'object' && error !== null && 'code' in error && error.code === 'EPERM'
+  }
+}
+
+function runBatch(bat, label, timeout = 30_000, options = {}) {
   const result = spawnSync('cmd.exe', ['/c', bat], {
     cwd: copyDir,
-    env: cleanEnv(),
+    env: cleanEnv(options),
     encoding: 'utf8',
     timeout,
     windowsHide: true,
@@ -297,6 +313,62 @@ async function main() {
       assert(after[0] === before[0], 'Second launch replaced the running server')
       await waitUntil('health after second launch', () => health(url), 15_000)
       return { pids: after, secondExitCode: second.status, secondOutput: second.stdout?.trim() }
+    })
+
+    await step('7a: stale runtime.pid with a live foreign PID is not killed', async () => {
+      const realPid = readFileSync(pidFile, 'utf8')
+      const before = nodeProcesses()
+      assert(before.length === 1 && String(before[0]) === realPid.trim(), 'portable server pid changed')
+      // A long-lived process that is NOT this package's node.exe.
+      const foreign = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        stdio: 'ignore', windowsHide: true,
+      })
+      let foreignError
+      foreign.on('error', (error) => { foreignError = error })
+      try {
+        await waitUntil('live foreign process', () => foreign.pid && isAlivePid(foreign.pid) ? true : undefined, 10_000)
+        assert(!foreignError, `foreign process launch failed: ${foreignError?.message}`)
+        writeFileSync(pidFile, String(foreign.pid))
+        const stopped = runBatch(stopBat, '退出.bat with stale foreign pid', 30_000)
+        assert(stopped.status === 0, `退出.bat exited ${stopped.status}: ${stopped.stderr || stopped.stdout}`)
+        assert(isAlivePid(foreign.pid), '退出.bat killed an unrelated live process')
+        assert(!existsSync(pidFile) && !existsSync(urlFile), 'stale runtime files were not removed')
+        assert(nodeProcesses().length === 1, 'portable server was killed or a second one appeared')
+        assert(await health(url), 'portable server is no longer healthy')
+        return { foreignPid: foreign.pid, exitCode: stopped.status, output: stopped.stdout?.trim() }
+      } finally {
+        // Restore the live instance's real runtime files for the remaining steps.
+        writeFileSync(pidFile, realPid)
+        writeFileSync(urlFile, url)
+        try { foreign.kill() } catch { /* already gone */ }
+      }
+    })
+
+    await step('7b: 启动.bat without SystemRoot fails safe on a live instance', async () => {
+      const before = nodeProcesses()
+      const pidBefore = readFileSync(pidFile, 'utf8')
+      const urlBefore = readFileSync(urlFile, 'utf8')
+      const result = runBatch(startBat, '启动.bat without SystemRoot', 10_000, { blankSystemRoot: true })
+      assert(result.status !== 0, `启动.bat should have refused, exited ${result.status}`)
+      assert(nodeProcesses().length === 1 && nodeProcesses()[0] === before[0], 'a second node.exe appeared')
+      assert(readFileSync(pidFile, 'utf8') === pidBefore, 'runtime.pid was touched')
+      assert(readFileSync(urlFile, 'utf8') === urlBefore, 'runtime.url was touched')
+      assert(await health(url), 'portable server is no longer healthy')
+      return { exitCode: result.status, output: (result.stdout || result.stderr || '').trim() }
+    })
+
+    await step('7c: 退出.bat without SystemRoot refuses and keeps runtime files', async () => {
+      const before = nodeProcesses()
+      const pidBefore = readFileSync(pidFile, 'utf8')
+      const urlBefore = readFileSync(urlFile, 'utf8')
+      const result = runBatch(stopBat, '退出.bat without SystemRoot', 10_000, { blankSystemRoot: true })
+      assert(result.status !== 0, `退出.bat should have refused, exited ${result.status}`)
+      assert(existsSync(pidFile) && existsSync(urlFile), 'runtime files were deleted')
+      assert(readFileSync(pidFile, 'utf8') === pidBefore, 'runtime.pid was touched')
+      assert(readFileSync(urlFile, 'utf8') === urlBefore, 'runtime.url was touched')
+      assert(nodeProcesses().length === 1 && nodeProcesses()[0] === before[0], 'a second node.exe appeared')
+      assert(await health(url), 'portable server is no longer healthy')
+      return { exitCode: result.status, output: (result.stdout || result.stderr || '').trim() }
     })
 
     await step('8: 退出.bat leaves no process, no runtime files, no health', async () => {

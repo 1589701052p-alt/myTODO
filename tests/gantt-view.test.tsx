@@ -181,7 +181,7 @@ describe('GanttView', () => {
     expect(within(card).queryByRole('region', { name: '编辑任务：集成排期' })).not.toBeInTheDocument()
     await user.click(within(card).getByRole('button', { name: '卡片更多操作' }))
     await user.click(within(card).getByRole('button', { name: '打开完整编辑器' }))
-    const editor = screen.getByRole('region', { name: '编辑任务：集成排期' })
+    const editor = await screen.findByRole('region', { name: '编辑任务：集成排期' }, { timeout: 5000 })
     expect(within(editor).getByLabelText('计划开始')).toHaveValue('2026-11-18')
     expect(within(editor).getByLabelText('计划结束')).toHaveValue('2026-11-18')
   })

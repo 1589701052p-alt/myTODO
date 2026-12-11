@@ -154,7 +154,7 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     // (2) The picker opens the neutral stage form; Escape from outside the card
     // cancels ONLY that form, never clicks an entry button or opens another panel.
     await picker.click()
-    await expect(page.getByLabel('调整阶段')).toBeVisible()
+    await expect(page.getByRole('combobox', { name: '调整阶段', exact: true })).toBeVisible()
     expect(new URL(page.url()).searchParams.get('action')).toBe('stage')
     await page.locator('.workspace-search input[type="search"]').focus()
     await page.keyboard.press('Escape')
@@ -162,9 +162,9 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     expect(new URL(page.url()).searchParams.get('action')).toBeNull()
     await expect(card).toBeVisible()
     await expect(page.getByRole('heading', { name: '确认完成' })).toHaveCount(0)
-    await expect(page.getByRole('heading', { name: '推进阶段' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: '调整阶段' })).toHaveCount(0)
     await picker.click()
-    await expect(page.getByLabel('调整阶段')).toBeVisible()
+    await expect(page.getByRole('combobox', { name: '调整阶段', exact: true })).toBeVisible()
 
     // (3) An unchanged selection writes nothing at all.
     let commandPosts = 0
@@ -178,7 +178,7 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     expect(commandPosts).toBe(0)
 
     // (4) Regressing to 执行 records a regression and re-blocks the downstream.
-    await page.getByLabel('调整阶段').selectOption('work')
+    await page.getByRole('combobox', { name: '调整阶段', exact: true }).selectOption('work')
     const regressButton = page.getByRole('button', { name: '确认退回', exact: true })
     await expect(regressButton).toBeVisible()
     const regressRequest = commandRequest(page)
@@ -225,8 +225,8 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     const devCard = page.getByRole('complementary', { name: `任务检查器：${titles.dev}` })
     await expect(devCard).toBeVisible()
     await devCard.locator('.task-card-stage-picker').click()
-    await expect(page.getByLabel('调整阶段')).toBeVisible()
-    await page.getByLabel('调整阶段').selectOption('implement')
+    await expect(page.getByRole('combobox', { name: '调整阶段', exact: true })).toBeVisible()
+    await page.getByRole('combobox', { name: '调整阶段', exact: true }).selectOption('implement')
     const devSaved = commandResponse(page)
     const devRequest = commandRequest(page)
     await page.getByRole('button', { name: '确认退回', exact: true }).click()

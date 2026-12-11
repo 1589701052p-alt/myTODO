@@ -198,7 +198,7 @@ test('submits the exact stage command from a keyboard-operated inspector stage a
   expect(new URL(page.url()).searchParams.get('action')).toBe('complete')
   await page.getByRole('button', { name: '取消操作' }).click()
   await openCardAction(page, '推进阶段')
-  const stageSelect = page.getByLabel('调整阶段')
+  const stageSelect = page.getByRole('combobox', { name: '调整阶段', exact: true })
   await stageSelect.selectOption('verify')
   // MIGRATED (equal-or-stronger, user ruling): 待验收 → 合入后验证 is an earlier
   // stage, so the exact submit label and command wording are the 退回 variant.

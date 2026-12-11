@@ -286,7 +286,7 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
 
     await openLeaf(page, lifecycleTitle)
     await openStageForm(page)
-    await page.getByLabel('调整阶段').selectOption('acceptance')
+    await page.getByRole('combobox', { name: '调整阶段', exact: true }).selectOption('acceptance')
     await submitCommand(page, intendedBrowserCommands, () => page.getByRole('button', { name: '确认推进', exact: true }).click())
     await expect(page.getByText('任务阶段已推进。')).toBeVisible()
     await inspector(page, lifecycleTitle).getByRole('button', { name: '取消操作', exact: true }).click()

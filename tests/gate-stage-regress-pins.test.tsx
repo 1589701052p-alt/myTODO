@@ -112,7 +112,7 @@ describe('gate stage picker and directional stage form', () => {
 
     await user.click(picker)
     expect(onActionChange).toHaveBeenCalledWith('stage')
-    expect(screen.getByLabelText('调整阶段')).toBeInTheDocument()
+    expect(screen.getByLabelText('调整阶段', { selector: 'select' })).toBeInTheDocument()
   })
 
   it('opens the gate picker under a visible 调整阶段 heading', async () => {
@@ -127,7 +127,7 @@ describe('gate stage picker and directional stage form', () => {
     expect(heading).toBeVisible()
     expect(heading.textContent).toBe('调整阶段')
     expect(screen.queryByRole('heading', { name: '推进阶段' })).not.toBeInTheDocument()
-    expect(screen.getByLabelText('调整阶段')).toBeInTheDocument()
+    expect(screen.getByLabelText('调整阶段', { selector: 'select' })).toBeInTheDocument()
   })
 
   it('never renders the stage picker on a non-gate or closed card', () => {
@@ -152,7 +152,7 @@ describe('gate stage picker and directional stage form', () => {
     const { task } = renderLiveCard({ task: gateTask(), submitCommand })
 
     await user.click(pickers()[0])
-    await user.selectOptions(screen.getByLabelText('调整阶段'), 'work')
+    await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'work')
     expect(confirm).not.toHaveBeenCalled()
     const submit = screen.getByRole('button', { name: '确认退回' })
     expect(submit.textContent).toBe('确认退回')
@@ -171,7 +171,7 @@ describe('gate stage picker and directional stage form', () => {
 
     await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
     await user.click(screen.getByRole('button', { name: /^推进阶段$/ }))
-    await user.selectOptions(screen.getByLabelText('调整阶段'), 'acceptance')
+    await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'acceptance')
     const submit = screen.getByRole('button', { name: '确认推进' })
     expect(submit.textContent).toBe('确认推进')
     await user.click(submit)

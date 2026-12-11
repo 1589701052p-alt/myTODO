@@ -121,7 +121,7 @@ describe('R2 — an action never pops the ⋯ menu', () => {
       />,
     )
     await waitFor(() => expect(more).toHaveAttribute('aria-expanded', 'false'))
-    expect(screen.getByLabelText('调整阶段')).toBeInTheDocument()
+    expect(screen.getByLabelText('调整阶段', { selector: 'select' })).toBeInTheDocument()
   })
 })
 

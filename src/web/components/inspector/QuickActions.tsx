@@ -322,7 +322,7 @@ function StageForm(props: ActionFormProps) {
         <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : regressing ? '确认退回' : '确认推进'}</button>
         <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={props.onCancel}>取消操作</button>
       </div>
-      <span className="visually-hidden" id={headingId}>推进阶段</span>
+      <span className="visually-hidden" id={headingId}>调整阶段</span>
     </form>
   )
 }
@@ -375,7 +375,7 @@ function CompleteForm(props: ActionFormProps) {
 }
 
 const actionHeadings: Record<Exclude<WorkspaceAction, 'details'>, string> = {
-  progress: '记录进展', evidence: '记进展（外部来源）', waiting: '设置等待与跟进', stage: '推进阶段', complete: '确认完成',
+  progress: '记录进展', evidence: '记进展（外部来源）', waiting: '设置等待与跟进', stage: '调整阶段', complete: '确认完成',
 }
 
 export function QuickActions(props: QuickActionsProps) {

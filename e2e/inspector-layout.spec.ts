@@ -1425,7 +1425,7 @@ test('keeps the hero description black and one-line alongside the ⋯ stage edit
   await expect(page.locator('.is-blocker')).toHaveCount(1)
 
   await openStageForm(page)
-  await expect(page.getByLabel('调整阶段')).toBeVisible()
+  await expect(page.getByRole('combobox', { name: '调整阶段', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '取消操作', exact: true }).click()
   await expect(page.locator('.task-card-stage-chip')).toBeVisible()
   expect(pageErrors).toEqual([])

@@ -1466,7 +1466,7 @@ describe('stage-advance and completion quick actions', () => {
     const task = makeTask({ id: 'stage-task', title: '推进任务', templateId: 'development', stageId: 'implement', nextAction: '推进' })
     renderInspector({ action: 'stage', task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }, submitCommand })
 
-    await user.selectOptions(screen.getByLabelText('调整阶段'), 'review')
+    await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'review')
     await user.click(screen.getByRole('button', { name: '确认推进' }))
 
     expect(submitCommand).toHaveBeenCalledWith([{
@@ -1487,7 +1487,7 @@ describe('stage-advance and completion quick actions', () => {
     }
     renderInspector({ action: 'stage', task, snapshot, submitCommand })
 
-    await user.selectOptions(screen.getByLabelText('调整阶段'), 'review')
+    await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'review')
     await user.click(screen.getByRole('button', { name: '确认推进' }))
 
     expect(confirm).toHaveBeenCalledTimes(1)
@@ -1507,7 +1507,7 @@ describe('stage-advance and completion quick actions', () => {
     }
     const view = renderInspector({ action: 'stage', task, snapshot, submitCommand })
 
-    await user.selectOptions(screen.getByLabelText('调整阶段'), 'review')
+    await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'review')
     await user.click(screen.getByRole('button', { name: '确认推进' }))
 
     expect(confirm).toHaveBeenCalledTimes(1)
@@ -1534,7 +1534,7 @@ describe('stage-advance and completion quick actions', () => {
     // MIGRATED (equal-or-stronger, user ruling): a backward choice is now a
     // regression — exact button, summary and reason change to the truthful 退回
     // wording while the no-second-confirm pin and every exact assertion stay.
-    await user.selectOptions(screen.getByLabelText('调整阶段'), 'rework')
+    await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'rework')
     await user.click(screen.getByRole('button', { name: '确认退回' }))
 
     expect(confirm).toHaveBeenCalledTimes(1)
@@ -1550,7 +1550,7 @@ describe('stage-advance and completion quick actions', () => {
     const task = makeTask({ id: 'acc-task', title: '验收任务', templateId: 'development', stageId: 'verify', nextAction: '推进' })
     renderInspector({ action: 'stage', task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }, submitCommand })
 
-    await user.selectOptions(screen.getByLabelText('调整阶段'), 'acceptance')
+    await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'acceptance')
     await user.click(screen.getByRole('button', { name: '确认推进' }))
 
     expect(submitCommand).toHaveBeenCalledWith([{
@@ -2619,7 +2619,7 @@ describe('global Escape dismissal is scoped to the action cancel control', () =>
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
     renderActionPanel('stage', 'escape-work')
-    await screen.findByRole('heading', { name: '推进阶段' })
+    await screen.findByRole('heading', { name: '调整阶段' })
     const chip = document.querySelector<HTMLElement>('.task-card-stage-chip')!
     expect(chip).toHaveAttribute('title', '点击推进到：待验收')
     expect(chip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
@@ -2629,7 +2629,7 @@ describe('global Escape dismissal is scoped to the action cancel control', () =>
     search.focus()
 
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByRole('heading', { name: '推进阶段' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('heading', { name: '调整阶段' })).not.toBeInTheDocument())
     expect(parseWorkspaceUrl(window.location.href).activeAction).toBeNull()
     expect(screen.queryByLabelText('调整阶段')).not.toBeInTheDocument()
     expect(chip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')

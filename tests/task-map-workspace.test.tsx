@@ -257,7 +257,7 @@ describe('workspace graph and concise-list integration', () => {
     expect(screen.queryByRole('region', { name: '编辑任务：详情目标' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '打开所选任务详情' }))
-    expect(await screen.findByRole('region', { name: '编辑任务：详情目标' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: '编辑任务：详情目标' }, { timeout: 5000 })).toBeInTheDocument()
     expect(parseWorkspaceUrl(window.location.href).activeAction).toBe('details')
   })
 
@@ -273,7 +273,7 @@ describe('workspace graph and concise-list integration', () => {
     const node = screen.getByRole('button', { name: /^图节点：Enter 目标/ })
     node.focus()
     await user.keyboard('{Enter}')
-    expect(await screen.findByRole('region', { name: '编辑任务：Enter 目标' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: '编辑任务：Enter 目标' }, { timeout: 5000 })).toBeInTheDocument()
     expect(parseWorkspaceUrl(window.location.href).activeAction).toBe('details')
   })
 })

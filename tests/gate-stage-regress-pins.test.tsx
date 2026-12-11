@@ -115,6 +115,21 @@ describe('gate stage picker and directional stage form', () => {
     expect(screen.getByLabelText('调整阶段')).toBeInTheDocument()
   })
 
+  it('opens the gate picker under a visible 调整阶段 heading', async () => {
+    const user = userEvent.setup()
+    renderLiveCard({ task: gateTask() })
+
+    await user.click(pickers()[0])
+    // FIX ROUND F1: the panel opened from 「选择阶段（可退回更早阶段）」 must
+    // not greet the user with forward-only 「推进阶段」 above 调整阶段.
+    const heading = await screen.findByRole('heading', { name: '调整阶段' })
+    expect(heading.tagName).toBe('H3')
+    expect(heading).toBeVisible()
+    expect(heading.textContent).toBe('调整阶段')
+    expect(screen.queryByRole('heading', { name: '推进阶段' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('调整阶段')).toBeInTheDocument()
+  })
+
   it('never renders the stage picker on a non-gate or closed card', () => {
     const work = renderLiveCard({ task: workTask() })
     expect(pickers()).toHaveLength(0)

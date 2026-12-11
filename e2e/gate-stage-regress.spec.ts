@@ -125,6 +125,32 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     await expect(picker).toHaveAttribute('data-inspector-action', 'stage')
     const twoEntriesShot = await capture(page, 'gate-regress-a-two-entries.png')
 
+    // (1b) FIX ROUND F2: the quiet picker keeps the shared 44px mobile chip
+    // target, and the mobile card never gains horizontal scroll. Measure the
+    // real DOM rect like e2e/board-layout.spec.ts measures actionBounds.
+    await page.setViewportSize({ width: 390, height: 844 })
+    const mobileCard = page.locator('.task-card')
+    await expect(mobileCard).toHaveClass(/is-mobile/)
+    const mobilePicker = mobileCard.locator('.task-card-stage-picker')
+    await expect(mobilePicker).toBeVisible()
+    const pickerBounds = await mobilePicker.boundingBox()
+    expect(pickerBounds?.width ?? 0).toBeGreaterThanOrEqual(44)
+    expect(pickerBounds?.height ?? 0).toBeGreaterThanOrEqual(44)
+    const mobileGeometry = await mobileCard.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+      rootWidth: document.documentElement.scrollWidth,
+      bodyWidth: document.body.scrollWidth,
+      viewportWidth: window.innerWidth,
+    }))
+    expect(mobileGeometry.scrollWidth).toBeLessThanOrEqual(mobileGeometry.clientWidth)
+    expect(mobileGeometry.rootWidth).toBeLessThanOrEqual(mobileGeometry.viewportWidth)
+    expect(mobileGeometry.bodyWidth).toBeLessThanOrEqual(mobileGeometry.viewportWidth)
+    const mobileShot = await capture(page, 'gate-regress-c-mobile-picker.png')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(card).toBeVisible()
+    await expect(mobileCard).not.toHaveClass(/is-mobile/)
+
     // (2) The picker opens the neutral stage form; Escape from outside the card
     // cancels ONLY that form, never clicks an entry button or opens another panel.
     await picker.click()
@@ -169,6 +195,12 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     await expect.poll(async () => taskById(await snapshot(request), ids.gate).stageId).toBe('work')
     await expect.poll(async () => getAvailability(await snapshot(request), ids.downstream).status).toBe('blocked')
     expect(getAvailability(await snapshot(request), ids.downstream).status).toBe('blocked')
+    // FIX ROUND F3: Review Focus 2 is a RENDERED invariant, not just API data.
+    // The concise row and graph node must show the downstream blocked again.
+    const downstreamRow = page.locator(`.concise-row[data-task-id="${ids.downstream}"]`)
+    const downstreamNode = page.locator(`[data-graph-target="${ids.downstream}"][data-graph-target-kind="node"]`)
+    await expect(downstreamRow).toContainText('状态：阻塞')
+    await expect(downstreamNode).toHaveAttribute('aria-label', /阻塞/)
     await expect(card.locator('.task-card-stage-picker')).toHaveCount(0)
     await expect(card.locator('.task-card-stage-chip')).toHaveText('阶段：执行 ▾')
     const afterRegressShot = await capture(page, 'gate-regress-b-after-regress.png')
@@ -183,6 +215,8 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     await expect.poll(async () => taskById(await snapshot(request), ids.gate).stageId).toBe('acceptance')
     await expect.poll(async () => getAvailability(await snapshot(request), ids.downstream).status).toBe('ready')
     expect(getAvailability(await snapshot(request), ids.downstream).status).toBe('ready')
+    await expect(downstreamRow).toContainText('状态：可推进')
+    await expect(downstreamNode).toHaveAttribute('aria-label', /可推进/)
     await expect(card.locator('.task-card-stage-chip')).toHaveText('完成任务')
     await expect(card.locator('.task-card-stage-picker')).toHaveText('阶段：待验收 ▾')
 
@@ -210,7 +244,7 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
         gateStageId: taskById(await snapshot(request), ids.gate).stageId,
         devStageId: taskById(await snapshot(request), ids.dev).stageId,
         downstreamAvailability: getAvailability(await snapshot(request), ids.downstream),
-        screenshots: [twoEntriesShot, afterRegressShot],
+        screenshots: [twoEntriesShot, afterRegressShot, mobileShot],
         pageErrors: errors,
       }, null, 2),
       contentType: 'application/json',

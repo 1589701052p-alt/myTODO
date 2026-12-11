@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -10,6 +12,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -23,15 +26,19 @@ internal static class Program
     private const string ReadyPrefix = "WORKBENCH_READY ";
     private const int WaitMs = 30000;
     private const int PollMs = 150;
+    private const int RetryNormalPath = 2;
     private const string UnresponsiveMessage = "已有实例在运行但未响应，请从托盘退出后重试";
+    private const string CannotConfirmMessage = "无法确认是否已有实例在运行（runtime.pid 无法核验，但 runtime.url 仍可访问）。请先确认程序状态，必要时手动删除 runtime.pid 后重试。";
 
     private static string appDir;
     private static string nodeExe;
     private static string pidFile;
     private static string urlFile;
     private static string logFile;
+    private static string mutexName;
     private static bool noWindow;
     private static Process node;
+    private static bool nodeStarted;
     private static NotifyIcon tray;
     private static Icon trayIcon;
     private static ApplicationContext context;
@@ -45,56 +52,98 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(
-            Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        InitializePaths();
+        noWindow = Environment.GetEnvironmentVariable("WORKBENCH_NO_WINDOW") == "1";
+        Directory.CreateDirectory(Path.GetDirectoryName(logFile));
+        mutexName = MutexName(appDir);
+
+        while (true)
+        {
+            // The mutex only guards two launchers attempting a cold start at once.
+            bool owner;
+            Mutex gate;
+            try
+            {
+                gate = new Mutex(true, mutexName, out owner);
+            }
+            catch (Exception error)
+            {
+                AppendLog("launcher", "single-instance mutex failed: " + error.Message);
+                Fail("无法创建单实例锁：" + error.Message);
+                return 1;
+            }
+            if (owner)
+            {
+                try
+                {
+                    return Run();
+                }
+                finally
+                {
+                    try { gate.ReleaseMutex(); } catch { /* already released */ }
+                    gate.Dispose();
+                }
+            }
+            int result = WaitForOtherLauncher(gate);
+            gate.Dispose();
+            // The other launcher exited: go back through the normal path.
+            if (result == RetryNormalPath) continue;
+            return result;
+        }
+    }
+
+    /** Keep a drive root (E:\) rooted: "E:" would be a drive-relative path. */
+    private static void InitializePaths()
+    {
+        string full = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
+        string root = Path.GetPathRoot(full);
+        char[] separators = new char[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+        string trimmed = full.TrimEnd(separators);
+        appDir = string.Equals(trimmed, root.TrimEnd(separators), StringComparison.OrdinalIgnoreCase)
+            ? full : trimmed;
         Directory.SetCurrentDirectory(appDir);
         nodeExe = Path.Combine(appDir, "node.exe");
         pidFile = Path.Combine(appDir, "runtime.pid");
         urlFile = Path.Combine(appDir, "runtime.url");
         logFile = Path.Combine(appDir, "logs", "server.log");
-        noWindow = Environment.GetEnvironmentVariable("WORKBENCH_NO_WINDOW") == "1";
-        Directory.CreateDirectory(Path.GetDirectoryName(logFile));
-
-        // The mutex only guards two launchers attempting a cold start at once.
-        bool owner;
-        Mutex gate;
-        try
-        {
-            gate = new Mutex(true, MutexName(appDir), out owner);
-        }
-        catch (Exception error)
-        {
-            AppendLog("launcher", "single-instance mutex failed: " + error.Message);
-            Fail("无法创建单实例锁：" + error.Message);
-            return 1;
-        }
-        if (!owner)
-        {
-            gate.Dispose();
-            return WaitForOtherLauncher();
-        }
-        try
-        {
-            return Run();
-        }
-        finally
-        {
-            gate.ReleaseMutex();
-            gate.Dispose();
-        }
     }
 
-    /** The mutex holder is cold-starting: give it time to publish a healthy URL. */
-    private static int WaitForOtherLauncher()
+    /**
+     * The mutex holder is cold-starting. Success requires BOTH a verified pid
+     * (this directory's node.exe) and a healthy runtime.url; a stale URL of a
+     * foreign local service is never proof of our instance.
+     */
+    private static int WaitForOtherLauncher(Mutex gate)
     {
         DateTime deadline = DateTime.UtcNow.AddMilliseconds(WaitMs);
         while (DateTime.UtcNow < deadline)
         {
+            int pid;
             string candidate = ReadUrl();
-            if (candidate != null && IsHealthy(candidate))
+            if (TryReadPid(out pid) && IsOurNode(pid) && candidate != null && IsHealthy(candidate))
             {
-                OpenWindow(candidate);
+                OpenWindow(candidate, true);
                 return 0;
+            }
+            // If the other launcher exited, the mutex is free: re-run the normal
+            // path (existing-instance detection, then a cold start if safe).
+            bool acquired = false;
+            try
+            {
+                acquired = gate.WaitOne(0);
+            }
+            catch (AbandonedMutexException)
+            {
+                acquired = true;
+            }
+            catch (Exception error)
+            {
+                AppendLog("launcher", "mutex wait failed: " + error.Message);
+            }
+            if (acquired)
+            {
+                gate.ReleaseMutex();
+                return RetryNormalPath;
             }
             Thread.Sleep(PollMs);
         }
@@ -106,8 +155,9 @@ internal static class Program
     {
         // Existing-instance detection comes before ANY start action. Only a live
         // process whose MainModule is THIS directory's node.exe counts.
-        int existingPid;
-        if (TryReadPid(out existingPid) && IsOurNode(existingPid))
+        int existingPid = 0;
+        bool ours = File.Exists(pidFile) && TryReadPid(out existingPid) && IsOurNode(existingPid);
+        if (ours)
         {
             DateTime deadline = DateTime.UtcNow.AddMilliseconds(WaitMs);
             bool processGone = false;
@@ -116,7 +166,7 @@ internal static class Program
                 string candidate = ReadUrl();
                 if (candidate != null && IsHealthy(candidate))
                 {
-                    OpenWindow(candidate);
+                    OpenWindow(candidate, true);
                     return 0;
                 }
                 if (!IsOurNode(existingPid))
@@ -126,17 +176,49 @@ internal static class Program
                 }
                 Thread.Sleep(PollMs);
             }
-            if (!processGone && IsOurNode(existingPid))
+            if (!processGone)
             {
-                // Never start a second server while a live instance is unresponsive.
-                Fail(UnresponsiveMessage);
+                if (IsOurNode(existingPid))
+                {
+                    // Never start a second server while a live instance is unresponsive.
+                    Fail(UnresponsiveMessage);
+                    return 1;
+                }
+                processGone = true;
+            }
+            // The verified process died during the wait: its files are stale.
+        }
+        else if (File.Exists(pidFile))
+        {
+            // Unclassifiable pid (garbage, unreadable module, foreign process):
+            // a healthy runtime.url means we cannot safely delete or start.
+            string candidate = ReadUrl();
+            if (candidate != null && IsHealthy(candidate))
+            {
+                Fail(CannotConfirmMessage);
                 return 1;
             }
         }
         DeleteRuntimeFiles();
 
         if (!StartNode()) return 1;
+        // Every failure after the child starts must clean up THAT child and the
+        // runtime files naming it, including unexpected exceptions in setup.
+        try
+        {
+            return RunAfterStart();
+        }
+        catch (Exception error)
+        {
+            AppendLog("launcher", "unexpected failure after node start: " + error);
+            Fail("启动器异常：" + error.Message);
+            FailureCleanup();
+            return 1;
+        }
+    }
 
+    private static int RunAfterStart()
+    {
         // The ready line is printed BEFORE runtime.url is written; the files are
         // only a fallback source for the URL.
         string url = null;
@@ -152,7 +234,7 @@ internal static class Program
             if (node.HasExited)
             {
                 Fail("服务端启动失败：\r\n\r\n" + LogTail(20));
-                KillNode();
+                FailureCleanup();
                 return 1;
             }
             Thread.Sleep(PollMs);
@@ -160,23 +242,25 @@ internal static class Program
         if (url == null)
         {
             Fail("服务端在 30 秒内没有就绪：\r\n\r\n" + LogTail(20));
-            KillNode();
+            FailureCleanup();
             return 1;
         }
         AppendLog("launcher", "ready " + url);
         if (!WaitForHealth(url))
         {
             Fail("服务端未通过健康检查：\r\n\r\n" + LogTail(20));
-            KillNode();
+            FailureCleanup();
             return 1;
         }
-        OpenWindow(url);
+        // Cold start: never de-duplicate, so a stale app window from a dead
+        // instance can never be foregrounded instead of opening a new one.
+        OpenWindow(url, false);
 
         context = new ApplicationContext();
         trayIcon = MakeTrayIcon();
         ContextMenuStrip menu = new ContextMenuStrip();
         ToolStripMenuItem openItem = new ToolStripMenuItem("打开窗口");
-        openItem.Click += delegate(object sender, EventArgs e) { OpenWindow(url); };
+        openItem.Click += delegate(object sender, EventArgs e) { OpenWindow(url, true); };
         ToolStripMenuItem quitItem = new ToolStripMenuItem("退出");
         quitItem.Click += delegate(object sender, EventArgs e) { Quit(); };
         menu.Items.Add(openItem);
@@ -185,7 +269,7 @@ internal static class Program
         tray.Icon = trayIcon;
         tray.Text = Title;
         tray.ContextMenuStrip = menu;
-        tray.DoubleClick += delegate(object sender, EventArgs e) { OpenWindow(url); };
+        tray.DoubleClick += delegate(object sender, EventArgs e) { OpenWindow(url, true); };
         tray.Visible = true;
 
         // node.exe exiting for ANY reason (crash, 退出.bat, task manager) ends us.
@@ -218,19 +302,32 @@ internal static class Program
         start.RedirectStandardError = true;
         start.StandardOutputEncoding = new UTF8Encoding(false);
         start.StandardErrorEncoding = new UTF8Encoding(false);
-        start.EnvironmentVariables["WORKBENCH_PORTABLE"] = "1";
+
+        // A caller's shell must never steer the portable server (notably
+        // WORKBENCH_DB_PATH, which could point at the repository database).
+        StringDictionary childEnv = start.EnvironmentVariables;
+        List<string> inherited = new List<string>();
+        foreach (string key in childEnv.Keys)
+        {
+            if (key.StartsWith("WORKBENCH_", StringComparison.OrdinalIgnoreCase)) inherited.Add(key);
+        }
+        foreach (string key in inherited) childEnv.Remove(key);
+        childEnv["WORKBENCH_PORTABLE"] = "1";
         string port = Environment.GetEnvironmentVariable("WORKBENCH_PORT");
-        start.EnvironmentVariables["WORKBENCH_PORT"] = string.IsNullOrEmpty(port) ? "3210" : port;
-        start.EnvironmentVariables["WORKBENCH_WEB_ROOT"] = "app/web";
+        childEnv["WORKBENCH_PORT"] = string.IsNullOrEmpty(port) ? "3210" : port;
+        childEnv["WORKBENCH_WEB_ROOT"] = "app/web";
 
         node = new Process();
         node.StartInfo = start;
         node.OutputDataReceived += OnStdout;
         node.ErrorDataReceived += OnStderr;
         AppendLog("launcher", "starting " + nodeExe + " \"app\\server.mjs\"");
+        bool started = false;
         try
         {
             node.Start();
+            started = true;
+            nodeStarted = true;
             node.BeginOutputReadLine();
             node.BeginErrorReadLine();
             return true;
@@ -239,8 +336,16 @@ internal static class Program
         {
             AppendLog("launcher", "cannot start node.exe: " + error.Message);
             Fail("无法启动服务端：" + error.Message + "\r\n\r\n" + LogTail(20));
+            // BeginOutputReadLine/BeginErrorReadLine may throw after Start().
+            if (started) FailureCleanup();
             return false;
         }
+    }
+
+    private sealed class ReadyLine
+    {
+        public string url { get; set; }
+        public int pid { get; set; }
     }
 
     private static void OnStdout(object sender, DataReceivedEventArgs e)
@@ -248,11 +353,21 @@ internal static class Program
         if (e.Data == null) return;
         AppendLog("stdout", e.Data);
         if (!e.Data.StartsWith(ReadyPrefix, StringComparison.Ordinal)) return;
-        Match match = Regex.Match(
-            e.Data.Substring(ReadyPrefix.Length), "\"url\"\\s*:\\s*\"([^\"]+)\"");
-        if (match.Success && Regex.IsMatch(match.Groups[1].Value, "^http://127\\.0\\.0\\.1:[0-9]+$"))
+        try
         {
-            readyUrl = match.Groups[1].Value;
+            ReadyLine info = new JavaScriptSerializer().Deserialize<ReadyLine>(
+                e.Data.Substring(ReadyPrefix.Length));
+            if (info == null || !Regex.IsMatch(info.url ?? "", "^http://127\\.0\\.0\\.1:[0-9]+$")) return;
+            if (info.pid != (nodeStarted ? node.Id : 0))
+            {
+                AppendLog("launcher", "ignored ready line from a different pid: " + info.pid);
+                return;
+            }
+            readyUrl = info.url;
+        }
+        catch (Exception error)
+        {
+            AppendLog("launcher", "invalid ready line: " + error.Message);
         }
     }
 
@@ -267,7 +382,7 @@ internal static class Program
         exiting = true;
         AppendLog("launcher", "tray quit");
         KillNode();
-        DeleteRuntimeFilesFor(node.Id);
+        FailureCleanupFiles();
         DisposeTray();
         context.ExitThread();
     }
@@ -277,13 +392,26 @@ internal static class Program
         if (exiting) return;
         exiting = true;
         AppendLog("launcher", "node.exe exited; launcher closing");
-        DeleteRuntimeFilesFor(node.Id);
+        FailureCleanupFiles();
         DisposeTray();
         context.ExitThread();
     }
 
+    /** End the child we started and remove ONLY the runtime files naming it. */
+    private static void FailureCleanup()
+    {
+        KillNode();
+        FailureCleanupFiles();
+    }
+
+    private static void FailureCleanupFiles()
+    {
+        if (nodeStarted) DeleteRuntimeFilesFor(node.Id);
+    }
+
     private static void KillNode()
     {
+        if (!nodeStarted) return;
         try
         {
             if (!node.HasExited)
@@ -482,10 +610,15 @@ internal static class Program
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
-    private static void OpenWindow(string candidate)
+    /**
+     * allowExisting = false on a cold start: always open a new app window.
+     * allowExisting = true on the already-running path: foreground an EXACT
+     * title match (an app-mode window), otherwise open a new app window.
+     */
+    private static void OpenWindow(string candidate, bool allowExisting)
     {
         if (noWindow || string.IsNullOrEmpty(candidate)) return;
-        if (ForegroundExistingWindow()) return;
+        if (allowExisting && ForegroundExistingWindow()) return;
         string edge = FindEdge();
         if (edge != null)
         {
@@ -517,7 +650,7 @@ internal static class Program
         }
     }
 
-    /** Reuse a visible window titled 「个人任务工作台…」 instead of stacking windows. */
+    /** App-mode windows carry the page title EXACTLY; browser tabs have a suffix. */
     private static bool ForegroundExistingWindow()
     {
         IntPtr found = IntPtr.Zero;
@@ -526,7 +659,7 @@ internal static class Program
             if (!IsWindowVisible(hWnd)) return true;
             StringBuilder text = new StringBuilder(512);
             GetWindowText(hWnd, text, text.Capacity);
-            if (!text.ToString().StartsWith(Title, StringComparison.Ordinal)) return true;
+            if (!string.Equals(text.ToString().Trim(), Title, StringComparison.Ordinal)) return true;
             found = hWnd;
             return false;
         };

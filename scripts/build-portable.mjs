@@ -103,8 +103,11 @@ if not "%WORKBENCH_OPEN_BROWSER%"=="0" start "" "%URL%"
 goto :eof
 :start
 if not defined WORKBENCH_OPEN_BROWSER set WORKBENCH_OPEN_BROWSER=1
-set WORKBENCH_PORTABLE=1
-set WORKBENCH_WEB_ROOT=app/web
+set "WORKBENCH_DB_PATH="
+set "WORKBENCH_E2E="
+set "WORKBENCH_PORT="
+set "WORKBENCH_PORTABLE=1"
+set "WORKBENCH_WEB_ROOT=app/web"
 "%~dp0node.exe" app\\server.mjs
 goto :eof
 :nocd
@@ -197,6 +200,7 @@ const INSTRUCTIONS = `个人任务工作台 · Windows 便携版 使用说明
 六、其它
 建议使用系统自带的解压缩功能，第三方解压工具可能让中文文件名乱码。
 目标电脑不需要安装 Node.js：node.exe 和所需的 VC++ 运行库 DLL 已随包提供。
+WORKBENCH_NO_WINDOW=1 仅供自动化测试使用：设置后启动器不会打开应用窗口，普通使用请勿设置。
 `
 
 /** Wait for the portable ready line on stdout, then prove health + web root. */

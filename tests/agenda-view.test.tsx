@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/web/App'
@@ -53,6 +53,11 @@ describe('App workspace integration', () => {
     expect(screen.queryByText('现在可以推进、正在等待和受到阻塞的工作将在这里展示。'))
       .not.toBeInTheDocument()
 
+    // The app focuses the first task row ASYNCHRONOUSLY after the snapshot
+    // lands. Wait for that load-time pass before simulating the user: under the
+    // parallel full suite it can otherwise run between focus() and the keydown
+    // and move focus onto the row, so Enter opens the card cold (no editor).
+    await waitFor(() => expect(screen.getByRole('article', { name: '简洁项：集成任务' })).toHaveFocus())
     const node = screen.getByRole('button', { name: /图节点：集成任务/ })
     node.focus()
     await user.keyboard('{Enter}')

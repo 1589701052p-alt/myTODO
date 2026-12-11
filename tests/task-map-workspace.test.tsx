@@ -270,6 +270,11 @@ describe('workspace graph and concise-list integration', () => {
     render(<App />)
     await screen.findByText('当前快照版本：8，共 2 项任务')
 
+    // The app focuses the first task row ASYNCHRONOUSLY after the snapshot
+    // lands. Wait for that load-time pass before simulating the user: under the
+    // parallel full suite it can otherwise run between focus() and the keydown
+    // and move focus onto the row, so Enter opens the card cold (no editor).
+    await waitFor(() => expect(screen.getByRole('article', { name: '简洁项：Enter 目标' })).toHaveFocus())
     const node = screen.getByRole('button', { name: /^图节点：Enter 目标/ })
     node.focus()
     await user.keyboard('{Enter}')

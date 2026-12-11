@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { createApp } from './app'
@@ -26,15 +26,48 @@ function isAddressInUse(error: unknown): boolean {
     && 'code' in error && error.code === 'EADDRINUSE'
 }
 
+function isAlivePid(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // EPERM means the process exists but we may not signal it.
+    return typeof error === 'object' && error !== null
+      && 'code' in error && error.code === 'EPERM'
+  }
+}
+
+function liveForeignInstancePid(cwd: string): number | undefined {
+  let text: string
+  try {
+    text = readFileSync(join(cwd, 'runtime.pid'), 'utf8').trim()
+  } catch {
+    return undefined
+  }
+  if (!/^[1-9][0-9]*$/.test(text)) return undefined
+  const pid = Number(text)
+  if (!Number.isSafeInteger(pid) || pid === process.pid) return undefined
+  return isAlivePid(pid) ? pid : undefined
+}
+
 function openInDefaultBrowser(url: string): void {
   if (process.platform !== 'win32') return
-  spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref()
+  const child = spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' })
+  // An async spawn failure must not become an unhandled 'error' event.
+  child.on('error', () => undefined)
+  child.unref()
 }
 
 export async function startServer(options: StartOptions): Promise<RunningServer> {
   const { env, cwd } = options
   const requestedPort = Number(env.WORKBENCH_PORT ?? 3210)
   const portable = env.WORKBENCH_PORTABLE === '1'
+  if (portable) {
+    const existingPid = liveForeignInstancePid(cwd)
+    if (existingPid !== undefined) {
+      throw new Error(`检测到已有实例在运行（进程 ${existingPid}）。若它不是本程序，请删除 runtime.pid 后重试。`)
+    }
+  }
   const store = new SQLiteStore(env.WORKBENCH_DB_PATH)
   const service = new CommandService(store)
   const app = createApp({

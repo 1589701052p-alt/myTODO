@@ -136,9 +136,9 @@ if not exist runtime.pid goto notrunning
 set /p PID=<runtime.pid
 set "WORKBENCH_STOP_PID=%PID%"
 set "WORKBENCH_EXE_PATH=%~dp0node.exe"
-"%SYSDIR%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -Command "& { $p = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $env:WORKBENCH_STOP_PID) -ErrorAction SilentlyContinue; if ($p -and $p.ExecutablePath -and $p.ExecutablePath -ieq $env:WORKBENCH_EXE_PATH) { exit 7 } else { exit 8 } }"
-if errorlevel 8 goto stale
-if errorlevel 7 goto verified
+"%SYSDIR%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -Command "& { try { $p = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $env:WORKBENCH_STOP_PID) -ErrorAction Stop; if ($p -and $p.ExecutablePath -and $p.ExecutablePath -ieq $env:WORKBENCH_EXE_PATH) { exit 7 } else { exit 8 } } catch { exit 9 } }"
+if "%ERRORLEVEL%"=="7" goto verified
+if "%ERRORLEVEL%"=="8" goto stale
 goto verifyfailed
 :verified
 "%SYSDIR%\\System32\\taskkill.exe" /PID %PID% /T /F >nul 2>&1
@@ -154,7 +154,7 @@ goto :eof
 echo Workbench is not running.
 goto :eof
 :verifyfailed
-echo ERROR: Could not verify the running process; runtime files kept.
+echo ERROR: Cannot verify the Workbench process (system query failed or returned an unexpected code); runtime files kept, nothing stopped.
 exit /b 1
 :killfailed
 echo ERROR: Could not stop the Workbench process; runtime files kept.

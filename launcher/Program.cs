@@ -28,7 +28,7 @@ internal static class Program
     private const int PollMs = 150;
     private const int ProceedNormalPath = 2;
     private const string UnresponsiveMessage = "已有实例在运行但未响应，请从托盘退出后重试";
-    private const string CannotConfirmMessage = "无法确认是否已有实例在运行（runtime.pid 无法核验，但 runtime.url 仍可访问）。请先确认程序状态，必要时手动删除 runtime.pid 后重试。";
+    private const string CannotConfirmMessage = "无法确认是否已有实例在运行。为避免同时运行两份、损坏数据，本次未启动也未删除任何文件。请先确认程序状态：若程序其实正在运行，请用托盘「退出」或「退出.bat」正常停止后再重试；只有确认没有任何进程在运行时，才手动删除 runtime.pid。";
 
     private static string appDir;
     private static string nodeExe;

@@ -21,9 +21,23 @@ export interface RunningServer {
   stop: () => Promise<void>
 }
 
-function isAddressInUse(error: unknown): boolean {
+interface PortableClaim {
+  key: string
+  pidFile: string
+  urlFile: string
+  url?: string
+}
+
+/** Canonical directories with a live server claimed by THIS process. */
+const livePortableDirectories = new Set<string>()
+
+function hasCode(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null
-    && 'code' in error && error.code === 'EADDRINUSE'
+    && 'code' in error && error.code === code
+}
+
+function isAddressInUse(error: unknown): boolean {
+  return hasCode(error, 'EADDRINUSE')
 }
 
 function isAlivePid(pid: number): boolean {
@@ -32,22 +46,90 @@ function isAlivePid(pid: number): boolean {
     return true
   } catch (error) {
     // EPERM means the process exists but we may not signal it.
-    return typeof error === 'object' && error !== null
-      && 'code' in error && error.code === 'EPERM'
+    return hasCode(error, 'EPERM')
   }
 }
 
-function liveForeignInstancePid(cwd: string): number | undefined {
-  let text: string
+function canonicalDirectory(cwd: string): string {
+  const absolute = resolve(cwd)
+  return process.platform === 'win32' ? absolute.toLowerCase() : absolute
+}
+
+function readTrimmed(file: string): string | undefined {
   try {
-    text = readFileSync(join(cwd, 'runtime.pid'), 'utf8').trim()
+    return readFileSync(file, 'utf8').trim()
   } catch {
     return undefined
   }
-  if (!/^[1-9][0-9]*$/.test(text)) return undefined
+}
+
+function recordedPid(text: string | undefined): number | undefined {
+  if (text === undefined || !/^[1-9][0-9]*$/.test(text)) return undefined
   const pid = Number(text)
-  if (!Number.isSafeInteger(pid) || pid === process.pid) return undefined
-  return isAlivePid(pid) ? pid : undefined
+  return Number.isSafeInteger(pid) ? pid : undefined
+}
+
+function refuseInstance(pid: number): never {
+  throw new Error(`检测到已有实例在运行（进程 ${pid}）。若它不是本程序，请删除 runtime.pid 后重试。`)
+}
+
+/** Only the claim owner may give the directory back. */
+function releaseClaim(claim: PortableClaim): void {
+  livePortableDirectories.delete(claim.key)
+  if (readTrimmed(claim.pidFile) !== String(process.pid)) return
+  rmSync(claim.pidFile, { force: true })
+  if (claim.url !== undefined && readTrimmed(claim.urlFile) === claim.url) {
+    rmSync(claim.urlFile, { force: true })
+  }
+}
+
+/**
+ * Atomically claim the portable directory BEFORE the store, the app and the
+ * listener exist: `runtime.pid` created with 'wx' is the single-writer lock.
+ * A live recorded pid (or a live in-process claim) refuses without touching
+ * any file; dead / unparsable / own-pid-without-a-live-claim records are stale.
+ * Retries are bounded: only a CHANGING stale record keeps the loop going.
+ */
+function claimPortableDirectory(cwd: string): PortableClaim {
+  const key = canonicalDirectory(cwd)
+  const pidFile = join(cwd, 'runtime.pid')
+  const urlFile = join(cwd, 'runtime.url')
+  const claim: PortableClaim = { key, pidFile, urlFile }
+  if (livePortableDirectories.has(key)) {
+    refuseInstance(recordedPid(readTrimmed(pidFile)) ?? process.pid)
+  }
+  let previousStaleRecord: string | undefined
+  for (;;) {
+    try {
+      writeFileSync(pidFile, String(process.pid), { flag: 'wx' })
+      livePortableDirectories.add(key)
+      return claim
+    } catch (error) {
+      if (!hasCode(error, 'EEXIST')) throw error
+    }
+    const recorded = readTrimmed(pidFile) ?? ''
+    const pid = recordedPid(recorded)
+    // Two starts from this same process are distinguishable only by the registry.
+    if (livePortableDirectories.has(key)) refuseInstance(pid ?? process.pid)
+    if (pid !== undefined && pid !== process.pid && isAlivePid(pid)) refuseInstance(pid)
+    if (previousStaleRecord !== undefined && previousStaleRecord === recorded) {
+      throw new Error(`无法取得便携目录的启动权：runtime.pid 持续指向陈旧记录 ${JSON.stringify(recorded)}。`)
+    }
+    previousStaleRecord = recorded
+    // A concurrent claim may have replaced the stale file; never delete it.
+    if (readTrimmed(pidFile) !== recorded) continue
+    rmSync(pidFile, { force: true })
+    rmSync(urlFile, { force: true })
+  }
+}
+
+function requestedPort(env: NodeJS.ProcessEnv): number {
+  const raw = env.WORKBENCH_PORT
+  if (raw === undefined) return 3210
+  if (!/^[0-9]+$/.test(raw) || Number(raw) > 65535) {
+    throw new Error(`WORKBENCH_PORT 必须是 0..65535 的整数，收到 ${JSON.stringify(raw)}。`)
+  }
+  return Number(raw)
 }
 
 function openInDefaultBrowser(url: string): void {
@@ -60,65 +142,64 @@ function openInDefaultBrowser(url: string): void {
 
 export async function startServer(options: StartOptions): Promise<RunningServer> {
   const { env, cwd } = options
-  const requestedPort = Number(env.WORKBENCH_PORT ?? 3210)
+  const requested = requestedPort(env)
   const portable = env.WORKBENCH_PORTABLE === '1'
-  if (portable) {
-    const existingPid = liveForeignInstancePid(cwd)
-    if (existingPid !== undefined) {
-      throw new Error(`检测到已有实例在运行（进程 ${existingPid}）。若它不是本程序，请删除 runtime.pid 后重试。`)
-    }
-  }
-  const store = new SQLiteStore(env.WORKBENCH_DB_PATH)
-  const service = new CommandService(store)
-  const app = createApp({
-    store,
-    service,
-    webRoot: resolve(cwd, env.WORKBENCH_WEB_ROOT || 'dist/web'),
-  })
-
+  const claim = portable ? claimPortableDirectory(cwd) : undefined
   try {
+    const store = new SQLiteStore(env.WORKBENCH_DB_PATH)
+    const service = new CommandService(store)
+    const app = createApp({
+      store,
+      service,
+      webRoot: resolve(cwd, env.WORKBENCH_WEB_ROOT || 'dist/web'),
+    })
+
     try {
-      await app.listen({ host: '127.0.0.1', port: requestedPort })
+      try {
+        await app.listen({ host: '127.0.0.1', port: requested })
+      } catch (error) {
+        if (!portable || !isAddressInUse(error)) throw error
+        await app.listen({ host: '127.0.0.1', port: 0 })
+      }
     } catch (error) {
-      if (!portable || !isAddressInUse(error)) throw error
-      await app.listen({ host: '127.0.0.1', port: 0 })
+      await app.close().catch(() => undefined)
+      store.close()
+      // The thin entry keeps its previous `app.log.error` failure reporting
+      // without widening StartOptions with an app factory or a logger.
+      if (error instanceof Error) Object.defineProperty(error, 'app', { value: app })
+      throw error
+    }
+
+    const address = app.server.address()
+    const port = address !== null && typeof address === 'object' ? address.port : requested
+    const url = `http://127.0.0.1:${port}`
+
+    if (claim) {
+      options.log?.(`WORKBENCH_READY ${JSON.stringify({ url, pid: process.pid })}`)
+      claim.url = url
+      writeFileSync(claim.urlFile, url)
+    }
+    if (env.WORKBENCH_OPEN_BROWSER === '1') {
+      (options.openUrl ?? openInDefaultBrowser)(url)
+    }
+
+    return {
+      app,
+      url,
+      port,
+      requestedPort: requested,
+      stop: async () => {
+        try {
+          await app.close()
+        } finally {
+          store.close()
+          if (claim) releaseClaim(claim)
+        }
+      },
     }
   } catch (error) {
-    await app.close().catch(() => undefined)
-    store.close()
-    // The thin entry keeps its previous `app.log.error` failure reporting
-    // without widening StartOptions with an app factory or a logger.
-    if (error instanceof Error) Object.defineProperty(error, 'app', { value: app })
+    // A failed start must not leave our claim (or the winner's files) behind.
+    if (claim) releaseClaim(claim)
     throw error
-  }
-
-  const address = app.server.address()
-  const port = address !== null && typeof address === 'object' ? address.port : requestedPort
-  const url = `http://127.0.0.1:${port}`
-  const pidFile = join(cwd, 'runtime.pid')
-  const urlFile = join(cwd, 'runtime.url')
-
-  if (portable) {
-    options.log?.(`WORKBENCH_READY ${JSON.stringify({ url, pid: process.pid })}`)
-    writeFileSync(pidFile, String(process.pid))
-    writeFileSync(urlFile, url)
-  }
-  if (env.WORKBENCH_OPEN_BROWSER === '1') {
-    (options.openUrl ?? openInDefaultBrowser)(url)
-  }
-
-  return {
-    app,
-    url,
-    port,
-    requestedPort,
-    stop: async () => {
-      await app.close()
-      store.close()
-      if (portable) {
-        rmSync(pidFile, { force: true })
-        rmSync(urlFile, { force: true })
-      }
-    },
   }
 }

@@ -35,11 +35,17 @@ function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
 
-/** Windows env variable names are case-insensitive; a plain object is not. */
+/** Windows env names are case-insensitive at the OS level, not on a plain object. */
 function envValue(env, name) {
   const key = Object.keys(env).find((candidate) => candidate.toLowerCase() === name.toLowerCase())
   return key === undefined ? undefined : env[key]
 }
+
+/** Case-insensitive names the self-test owns (smoke's OMITTED_ENV_KEYS pattern). */
+const SELFTEST_ENV_KEYS = new Set([
+  'workbench_db_path', 'workbench_port', 'workbench_web_root',
+  'workbench_portable', 'workbench_e2e', 'workbench_open_browser',
+])
 
 /**
  * Node 24's fs.cpSync mangles non-ASCII Windows destination paths (it created a
@@ -139,7 +145,7 @@ if not exist runtime.pid goto notrunning
 set /p PID=<runtime.pid
 set "WORKBENCH_STOP_PID=%PID%"
 set "WORKBENCH_EXE_PATH=%~dp0node.exe"
-"%SYSDIR%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -Command "& { try { $p = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $env:WORKBENCH_STOP_PID) -ErrorAction Stop; if ($p -and $p.ExecutablePath -and $p.ExecutablePath -ieq $env:WORKBENCH_EXE_PATH) { exit 7 } else { exit 8 } } catch { exit 9 } }"
+"%SYSDIR%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -Command "& { try { $p = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $env:WORKBENCH_STOP_PID) -ErrorAction Stop; if ($p -and -not $p.ExecutablePath) { exit 9 } elseif ($p -and $p.ExecutablePath -and $p.ExecutablePath -ieq $env:WORKBENCH_EXE_PATH) { exit 7 } else { exit 8 } } catch { exit 9 } }"
 if "%ERRORLEVEL%"=="7" goto verified
 if "%ERRORLEVEL%"=="8" goto stale
 goto verifyfailed
@@ -189,6 +195,7 @@ const INSTRUCTIONS = `个人任务工作台 · Windows 便携版 使用说明
 三、再次双击
 程序已经在运行时再次双击 exe 只会打开 / 前置已有窗口，不会启动第二个服务端；
 再次双击「启动.bat」会显示 Workbench is already running. 并打开已运行的页面，也不会启动第二个服务端。
+若提示「无法确认是否已有实例在运行」：本次不启动也不删除任何文件；程序其实在运行请用托盘「退出」或「退出.bat」正常停止后重试，只有确认没有任何进程在运行时才手动删除 runtime.pid。
 
 四、数据位置与备份
 所有数据都在程序目录的 data/workbench.db，首次运行时自动创建（本包不带任何数据库，从空库开始）。
@@ -206,15 +213,23 @@ WORKBENCH_NO_WINDOW=1 仅供自动化测试使用：设置后启动器不会打�
 /** Wait for the portable ready line on stdout, then prove health + web root. */
 async function selfTestBundle() {
   const selftestDir = join(out, '.selftest')
-  const env = {
-    ...process.env,
+  const env = {}
+  // A lowercase spelling in the caller's env block would compete with ours
+  // under libuv's case-insensitive de-duplication. Drop EVERY case variant
+  // before assigning exactly one spelling of each self-test variable.
+  for (const [key, value] of Object.entries(process.env)) {
+    if (SELFTEST_ENV_KEYS.has(key.toLowerCase())) continue
+    env[key] = value
+  }
+  Object.assign(env, {
     WORKBENCH_PORTABLE: '1',
     WORKBENCH_PORT: '0',
     WORKBENCH_WEB_ROOT: 'app/web',
     WORKBENCH_DB_PATH: join(selftestDir, 'workbench.db'),
     WORKBENCH_OPEN_BROWSER: '0',
-  }
-  for (const key of ['WORKBENCH_E2E']) delete env[key]
+  })
+  const selfTestDb = resolve(out, envValue(env, 'WORKBENCH_DB_PATH'))
+  assert(resolve(selfTestDb, '..') === resolve(selftestDir), `Self-test database path escapes .selftest: ${selfTestDb}`)
   const child = spawn(nodeExe, ['app/server.mjs'], {
     cwd: out,
     env,

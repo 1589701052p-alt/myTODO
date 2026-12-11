@@ -180,7 +180,7 @@ test('R2 all-done ordinary stage chip advances instantly without a form or ⋯ c
     type: 'task.stage.change', taskId: 'layout-goal', stageId: 'build',
     source: 'human-report', summary: '推进至编译或基础验证',
   }])
-  await expect(page.getByLabel('推进至阶段')).toHaveCount(0)
+  await expect(page.getByLabel('调整阶段')).toHaveCount(0)
   await expect(page.locator('.task-card-more')).toHaveAttribute('aria-expanded', 'false')
   await expect(page.locator('.task-card-more-menu')).toHaveCount(0)
 })
@@ -301,7 +301,7 @@ test('R6 operation journey never cross-wires the legacy wall or ⋯ menu', async
   expect(dialogs[0]).toContain('编译或基础验证')
   expect(dialogs[0]).toContain('仍有 1 个步骤未完成')
   await expectCleanCard(page)
-  await expect(page.getByLabel('推进至阶段')).toHaveCount(0)
+  await expect(page.getByLabel('调整阶段')).toHaveCount(0)
   expect(new URL(page.url()).searchParams.get('action')).toBeNull()
 
   // ⋯ open/close → lifecycle entries, never 管理关系
@@ -333,7 +333,7 @@ test('R6 operation journey never cross-wires the legacy wall or ⋯ menu', async
   await expect(createdCard).toBeVisible()
   await expect(createdCard.locator('.task-card-title')).toHaveText('旅程新建任务')
   await expectCleanCard(page)
-  await expect(page.getByLabel('推进至阶段')).toHaveCount(0)
+  await expect(page.getByLabel('调整阶段')).toHaveCount(0)
   expect(new URL(page.url()).searchParams.get('action')).toBeNull()
 })
 
@@ -367,7 +367,7 @@ test('R7 simple 执行 chip previews 待验收 and asks ONE gate confirm; cancel
     type: 'task.stage.change', taskId: 'simple-goal', stageId: 'acceptance',
     source: 'human-report', summary: '推进至待验收',
   }])
-  await expect(page.getByLabel('推进至阶段')).toHaveCount(0)
+  await expect(page.getByLabel('调整阶段')).toHaveCount(0)
 })
 
 test('R8 hidden-filter 清除筛选并查看 opens the CLEAN card (deferred 查看 promise)', async ({ page }) => {

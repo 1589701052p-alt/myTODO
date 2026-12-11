@@ -281,6 +281,9 @@ function StageForm(props: ActionFormProps) {
   const [notice, setNotice] = useState('')
   const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
   const controlsDisabled = pending
+  // The form is direction-aware: choosing an earlier stage is a regression, not
+  // a forward push. Keep the forward wording and its one-confirm gate untouched.
+  const regressing = getStageRank(task.templateId, stageId) < getStageRank(task.templateId, task.stageId)
 
   useEffect(() => {
     onDirtyChange(stageId !== task.stageId)
@@ -298,24 +301,25 @@ function StageForm(props: ActionFormProps) {
     const stage = getWorkflow(task.templateId).stages.find((candidate) => candidate.id === stageId)
     if (!stage) return
     if (await submit([{
-      type: 'task.stage.change', taskId: task.id, stageId, source: 'human-report', summary: `推进至${stage.label}`,
-    }], '人工推进阶段')) {
-      setNotice('任务阶段已推进。')
+      type: 'task.stage.change', taskId: task.id, stageId, source: 'human-report',
+      summary: `${regressing ? '退回' : '推进'}至${stage.label}`,
+    }], regressing ? '人工退回阶段' : '人工推进阶段')) {
+      setNotice(regressing ? '任务阶段已退回。' : '任务阶段已推进。')
     }
   }
 
   return (
     <form ref={registerForm} className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
       <label>
-        推进至阶段
+        调整阶段
         <select autoFocus disabled={controlsDisabled} value={stageId} onChange={(event) => { setStageId(event.target.value); setNotice('') }}>
           <StageOptions task={task} />
         </select>
       </label>
-      <p className="inspector-field-help">推进到更高阶段会记录一次人工阶段变更；被阻塞时推进需确认异常。完成验收请用「完成」。</p>
+      <p className="inspector-field-help">推进到更高阶段会记录一次人工阶段变更；被阻塞时推进需确认异常。完成验收请用「完成」。选择更早的阶段会记录一次退回。</p>
       {notice && <p className="inspector-notice" role="status">{notice}</p>}
       <div className="inspector-form-actions">
-        <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '确认推进'}</button>
+        <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : regressing ? '确认退回' : '确认推进'}</button>
         <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={props.onCancel}>取消操作</button>
       </div>
       <span className="visually-hidden" id={headingId}>推进阶段</span>

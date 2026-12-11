@@ -155,7 +155,7 @@ describe('gate stage picker and directional stage form', () => {
     const { task } = renderLiveCard({ task: workTask(), submitCommand })
 
     await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
-    await user.click(screen.getByRole('button', { name: '推进阶段', exact: true }))
+    await user.click(screen.getByRole('button', { name: /^推进阶段$/ }))
     await user.selectOptions(screen.getByLabelText('调整阶段'), 'acceptance')
     const submit = screen.getByRole('button', { name: '确认推进' })
     expect(submit.textContent).toBe('确认推进')

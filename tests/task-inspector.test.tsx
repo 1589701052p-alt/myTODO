@@ -1049,7 +1049,7 @@ describe('floating task card shell', () => {
     await user.click(chip)
     expect(confirm).not.toHaveBeenCalled()
     expect(onActionChange).not.toHaveBeenCalled()
-    expect(screen.queryByLabelText('推进至阶段')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('调整阶段')).not.toBeInTheDocument()
     expect(submitCommand).toHaveBeenCalledWith([{
       type: 'task.stage.change', taskId: fixture.parent.id, stageId: 'build',
       source: 'human-report', summary: '推进至编译或基础验证',
@@ -1466,7 +1466,7 @@ describe('stage-advance and completion quick actions', () => {
     const task = makeTask({ id: 'stage-task', title: '推进任务', templateId: 'development', stageId: 'implement', nextAction: '推进' })
     renderInspector({ action: 'stage', task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }, submitCommand })
 
-    await user.selectOptions(screen.getByLabelText('推进至阶段'), 'review')
+    await user.selectOptions(screen.getByLabelText('调整阶段'), 'review')
     await user.click(screen.getByRole('button', { name: '确认推进' }))
 
     expect(submitCommand).toHaveBeenCalledWith([{
@@ -1487,7 +1487,7 @@ describe('stage-advance and completion quick actions', () => {
     }
     renderInspector({ action: 'stage', task, snapshot, submitCommand })
 
-    await user.selectOptions(screen.getByLabelText('推进至阶段'), 'review')
+    await user.selectOptions(screen.getByLabelText('调整阶段'), 'review')
     await user.click(screen.getByRole('button', { name: '确认推进' }))
 
     expect(confirm).toHaveBeenCalledTimes(1)
@@ -1507,7 +1507,7 @@ describe('stage-advance and completion quick actions', () => {
     }
     const view = renderInspector({ action: 'stage', task, snapshot, submitCommand })
 
-    await user.selectOptions(screen.getByLabelText('推进至阶段'), 'review')
+    await user.selectOptions(screen.getByLabelText('调整阶段'), 'review')
     await user.click(screen.getByRole('button', { name: '确认推进' }))
 
     expect(confirm).toHaveBeenCalledTimes(1)
@@ -1531,14 +1531,17 @@ describe('stage-advance and completion quick actions', () => {
       />,
     )
 
-    await user.selectOptions(screen.getByLabelText('推进至阶段'), 'rework')
-    await user.click(screen.getByRole('button', { name: '确认推进' }))
+    // MIGRATED (equal-or-stronger, user ruling): a backward choice is now a
+    // regression — exact button, summary and reason change to the truthful 退回
+    // wording while the no-second-confirm pin and every exact assertion stay.
+    await user.selectOptions(screen.getByLabelText('调整阶段'), 'rework')
+    await user.click(screen.getByRole('button', { name: '确认退回' }))
 
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(submitCommand).toHaveBeenCalledTimes(2)
     expect(submitCommand).toHaveBeenNthCalledWith(2, [{
-      type: 'task.stage.change', taskId: 'blocked-task', stageId: 'rework', source: 'human-report', summary: '推进至按意见修改',
-    }], '人工推进阶段')
+      type: 'task.stage.change', taskId: 'blocked-task', stageId: 'rework', source: 'human-report', summary: '退回至按意见修改',
+    }], '人工退回阶段')
   })
 
   it('advancing to acceptance changes stage without completing the task', async () => {
@@ -1547,7 +1550,7 @@ describe('stage-advance and completion quick actions', () => {
     const task = makeTask({ id: 'acc-task', title: '验收任务', templateId: 'development', stageId: 'verify', nextAction: '推进' })
     renderInspector({ action: 'stage', task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }, submitCommand })
 
-    await user.selectOptions(screen.getByLabelText('推进至阶段'), 'acceptance')
+    await user.selectOptions(screen.getByLabelText('调整阶段'), 'acceptance')
     await user.click(screen.getByRole('button', { name: '确认推进' }))
 
     expect(submitCommand).toHaveBeenCalledWith([{
@@ -1678,10 +1681,12 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     expect(chip()).not.toHaveTextContent('▾')
     expect(chip()).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
     expect(chip()).toHaveAttribute('data-inspector-action', 'complete')
-    // No new element/button: the meta row keeps its exact original children.
+    // MIGRATED (user ruling 「选阶段和完成任务两个都保留」): the meta row keeps
+    // exact children, now with BOTH entries — the completion chip and the quiet
+    // stage picker immediately after it. Exact list stays exhaustive, not looser.
     const meta = document.querySelector<HTMLElement>('.task-card-meta')!
     expect([...meta.children].map((child) => child.className)).toEqual([
-      'task-card-stage-chip', 'task-card-due-add', 'secondary-button task-card-more',
+      'task-card-stage-chip', 'task-card-stage-picker', 'task-card-due-add', 'secondary-button task-card-more',
     ])
 
     chip().focus()
@@ -1690,7 +1695,7 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     expect(onActionChange).toHaveBeenCalledWith('complete')
     expect(screen.getByRole('heading', { name: '确认完成' })).toBeVisible()
     expect(screen.getByRole('button', { name: '确认完成任务' })).toBeVisible()
-    expect(screen.queryByLabelText('推进至阶段')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('调整阶段')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '确认推进' })).not.toBeInTheDocument()
     expect(document.querySelectorAll('.task-card-stage-chip')).toHaveLength(1)
 
@@ -2626,7 +2631,7 @@ describe('global Escape dismissal is scoped to the action cancel control', () =>
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('heading', { name: '推进阶段' })).not.toBeInTheDocument())
     expect(parseWorkspaceUrl(window.location.href).activeAction).toBeNull()
-    expect(screen.queryByLabelText('推进至阶段')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('调整阶段')).not.toBeInTheDocument()
     expect(chip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
     expect(confirm).not.toHaveBeenCalled()
     expect(executeCommandMock).not.toHaveBeenCalled()

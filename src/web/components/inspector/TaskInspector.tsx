@@ -1023,6 +1023,17 @@ export function TaskInspector({
                 onClick={ownerCompletionGate ? () => changeAction('complete') : advanceStage}
               >{ownerCompletionGate ? '完成任务' : `阶段：${stageLabel} ▾`}</button>
             )}
+            {ownerCompletionGate && (
+              <button
+                type="button"
+                className="task-card-stage-picker"
+                data-inspector-action="stage"
+                title="点击选择阶段（可退回更早阶段）"
+                aria-label={`选择阶段：${stageLabel}（可退回更早阶段）`}
+                disabled={stagePending || submitting}
+                onClick={() => changeAction('stage')}
+              >阶段：{stageLabel} ▾</button>
+            )}
             {heroDraft?.field === 'due' ? heroEditor : (
               <>
                 {dueText && (

@@ -3398,7 +3398,8 @@ details.gantt-critical-summary {
   font-size: 13px;
 }
 
-.task-card-stage-chip {
+.task-card-stage-chip,
+.task-card-stage-picker {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -3415,13 +3416,20 @@ details.gantt-critical-summary {
   cursor: pointer;
 }
 
+/* The gate's stage picker shares the chip shape but stays quiet next to 完成任务. */
+.task-card-stage-picker {
+  color: var(--text-2);
+}
+
 .task-card-stage-chip[data-static="true"] {
   color: var(--text-2);
   cursor: default;
 }
 
 .task-card-stage-chip:hover:not([data-static="true"]),
-.task-card-stage-chip:focus-visible:not([data-static="true"]) {
+.task-card-stage-picker:hover,
+.task-card-stage-chip:focus-visible:not([data-static="true"]),
+.task-card-stage-picker:focus-visible {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
@@ -4325,6 +4333,7 @@ details.gantt-critical-summary {
   .task-card-title,
   .task-card-more,
   .task-card-stage-chip,
+  .task-card-stage-picker,
   .task-card-due,
   .task-card-desc-trigger,
   .task-card-desc-add,

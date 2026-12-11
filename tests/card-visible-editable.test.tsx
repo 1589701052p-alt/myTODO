@@ -288,7 +288,7 @@ describe('visible-is-editable hero', () => {
     expect(String(confirm.mock.calls[0][0])).toContain('编译或基础验证')
     expect(String(confirm.mock.calls[0][0])).toContain('仍有 1 个步骤未完成')
     expect(onActionChange).not.toHaveBeenCalled()
-    expect(screen.queryByLabelText('推进至阶段')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('调整阶段')).not.toBeInTheDocument()
     expect(submitCommand).toHaveBeenCalledWith([{
       type: 'task.stage.change', taskId: 'card-task', stageId: 'build',
       source: 'human-report', summary: '推进至编译或基础验证',
@@ -683,7 +683,7 @@ describe('stage chip target preview and one-confirm gate', () => {
     expect(submitCommand).not.toHaveBeenCalled()
   })
 
-  it('makes the final-stage acceptance chip the completion entry while ⋯ keeps the inline stage form', async () => {
+  it('keeps the completion chip AND a stage picker as the two gate entries while ⋯ keeps the inline stage form', async () => {
     const final = makeTask({ id: 'final-task', title: '验收中', templateId: 'simple', stageId: 'acceptance' })
     const fixture: CardFixture = {
       task: final,
@@ -695,11 +695,12 @@ describe('stage chip target preview and one-confirm gate', () => {
     const user = userEvent.setup()
     renderCard({ fixture, onActionChange, submitCommand })
     const chip = card().querySelector<HTMLElement>('.task-card-stage-chip')!
-    // MIGRATED (equal-or-stronger): the last stage is the owner-completion gate,
-    // so the chip's no-target wording is replaced by a truthful completion name.
-    // The chip is still the ONLY chip, still a button, and still goes through the
-    // very same action channel as ⋯ →「完成任务」; no new element or button.
+    // MIGRATED (user ruling 「选阶段和完成任务两个都保留」): the last stage is
+    // the owner-completion gate, so the chip says 完成任务, and BOTH entries are
+    // present. The chip is still the ONLY chip, and the quiet picker is the ONLY
+    // stage entry; each keeps exact labels/markers and its own action channel.
     expect(card().querySelectorAll('.task-card-stage-chip')).toHaveLength(1)
+    expect(card().querySelectorAll('.task-card-stage-picker')).toHaveLength(1)
     expect(chip.tagName).toBe('BUTTON')
     // Dual-state (gate): truthful completion name, no caret; accessibility name
     // still contains the visible text (label-in-name) and 当前阶段 context.
@@ -707,6 +708,12 @@ describe('stage chip target preview and one-confirm gate', () => {
     expect(chip).toHaveAttribute('title', '完成任务：当前阶段 待验收')
     expect(chip).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
     expect(chip).toHaveAttribute('data-inspector-action', 'complete')
+    const picker = card().querySelector<HTMLElement>('.task-card-stage-picker')!
+    expect(picker.tagName).toBe('BUTTON')
+    expect(picker.textContent).toBe('阶段：待验收 ▾')
+    expect(picker).toHaveAttribute('title', '点击选择阶段（可退回更早阶段）')
+    expect(picker).toHaveAttribute('aria-label', '选择阶段：待验收（可退回更早阶段）')
+    expect(picker).toHaveAttribute('data-inspector-action', 'stage')
     await user.click(chip)
     expect(confirm).not.toHaveBeenCalled()
     expect(submitCommand).not.toHaveBeenCalled()

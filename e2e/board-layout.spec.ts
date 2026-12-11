@@ -198,9 +198,12 @@ test('submits the exact stage command from a keyboard-operated inspector stage a
   expect(new URL(page.url()).searchParams.get('action')).toBe('complete')
   await page.getByRole('button', { name: '取消操作' }).click()
   await openCardAction(page, '推进阶段')
-  const stageSelect = page.getByLabel('推进至阶段')
+  const stageSelect = page.getByLabel('调整阶段')
   await stageSelect.selectOption('verify')
-  const submit = page.getByRole('button', { name: '确认推进' })
+  // MIGRATED (equal-or-stronger, user ruling): 待验收 → 合入后验证 is an earlier
+  // stage, so the exact submit label and command wording are the 退回 variant.
+  // The 44px keyboard-target measurement and exact payload assertions stay.
+  const submit = page.getByRole('button', { name: '确认退回' })
   await submit.focus()
   await page.screenshot({ path: testInfo.outputPath('workspace-mobile-stage-action-390x844.png') })
 
@@ -212,13 +215,13 @@ test('submits the exact stage command from a keyboard-operated inspector stage a
 
   expect(commandPayload).toEqual({
     expectedRevision: 42,
-    reason: '人工推进阶段',
+    reason: '人工退回阶段',
     operations: [{
       type: 'task.stage.change',
       taskId: 'layout-task-1',
       stageId: 'verify',
       source: 'human-report',
-      summary: '推进至合入后验证',
+      summary: '退回至合入后验证',
     }],
   })
   expect(commandCount).toBe(1)

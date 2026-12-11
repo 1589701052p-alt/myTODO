@@ -81,7 +81,7 @@ async function completeLeaf(page: Page, title: string, request: APIRequestContex
   await openLeaf(page, title)
   await submitCommand(page, async () => {
     await openStageForm(page)
-    await page.getByLabel('推进至阶段').selectOption('acceptance')
+    await page.getByLabel('调整阶段').selectOption('acceptance')
     await page.getByRole('button', { name: '确认推进' }).click()
   })
   await openCardMenu(page)
@@ -234,7 +234,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     // A blocked forward move needs explicit confirmation; dismissing writes nothing.
     await openLeaf(page, '确认日期')
     await openStageForm(page)
-    await page.getByLabel('推进至阶段').selectOption('acceptance')
+    await page.getByLabel('调整阶段').selectOption('acceptance')
     page.once('dialog', (confirmation) => confirmation.dismiss())
     await page.getByRole('button', { name: '确认推进' }).click()
     expect(taskByTitle(await snapshot(request), '确认日期').stageId).toBe('work')

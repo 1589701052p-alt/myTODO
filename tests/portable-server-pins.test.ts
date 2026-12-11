@@ -286,4 +286,102 @@ describe('portable server mode', () => {
     expect(running.port).toBe(port)
     expect(readFileSync(urlFile, 'utf8')).toBe(running.url)
   })
+
+  it('claims the directory atomically when two portable cold starts race', async () => {
+    const port = await freePort()
+    const options = await startOptions({ WORKBENCH_PORT: String(port), WORKBENCH_PORTABLE: '1' })
+    const pidFile = join(options.cwd, 'runtime.pid')
+    const urlFile = join(options.cwd, 'runtime.url')
+    const logs: string[] = []
+    const log = (line: string) => { logs.push(line) }
+    let filesAtRefusal: { pid?: string; url?: string } | undefined
+    const observe = () => startServer({ ...options, log }).catch((error: unknown) => {
+      filesAtRefusal = {
+        pid: existsSync(pidFile) ? readFileSync(pidFile, 'utf8') : undefined,
+        url: existsSync(urlFile) ? readFileSync(urlFile, 'utf8') : undefined,
+      }
+      throw error
+    })
+    const results = await Promise.allSettled([observe(), observe()])
+    // A failed pin must not leak either server into the rest of the suite.
+    for (const result of results) {
+      if (result.status === 'fulfilled') runningServers.push(result.value)
+    }
+
+    const fulfilled = results.filter((result) => result.status === 'fulfilled')
+    const rejected = results.filter((result) => result.status === 'rejected')
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    const refusal = (rejected[0] as PromiseRejectedResult).reason
+    expect(refusal).toBeInstanceOf(Error)
+    expect((refusal as Error).message).toBe(
+      `检测到已有实例在运行（进程 ${process.pid}）。若它不是本程序，请删除 runtime.pid 后重试。`,
+    )
+    const winner = (fulfilled[0] as PromiseFulfilledResult<RunningServer>).value
+    expect(winner.port).toBe(port)
+    expect(logs.filter((line) => line.includes('WORKBENCH_READY'))).toHaveLength(1)
+    expect((await fetch(`${winner.url}/api/health`)).status).toBe(200)
+    expect(readFileSync(pidFile, 'utf8')).toBe(String(process.pid))
+    expect(readFileSync(urlFile, 'utf8')).toBe(winner.url)
+    // The refusal itself must not delete or overwrite the winner's claim.
+    expect(filesAtRefusal?.pid).toBe(String(process.pid))
+    expect(filesAtRefusal?.url === undefined || filesAtRefusal.url === winner.url).toBe(true)
+  })
+
+  it('releases the directory claim on stop so a later start in the same cwd succeeds', async () => {
+    const port = await freePort()
+    const options = await startOptions({ WORKBENCH_PORT: String(port), WORKBENCH_PORTABLE: '1' })
+    const pidFile = join(options.cwd, 'runtime.pid')
+    const urlFile = join(options.cwd, 'runtime.url')
+
+    const first = await startServer(options)
+    await first.stop()
+    runningServers.splice(runningServers.indexOf(first), 1)
+    expect(existsSync(pidFile)).toBe(false)
+    expect(existsSync(urlFile)).toBe(false)
+
+    const second = await startServer(options)
+    runningServers.push(second)
+    expect(second.port).toBe(port)
+    expect(readFileSync(pidFile, 'utf8')).toBe(String(process.pid))
+    expect(readFileSync(urlFile, 'utf8')).toBe(second.url)
+    expect((await fetch(`${second.url}/api/health`)).status).toBe(200)
+  })
+
+  it('stop removes only the runtime files that still name this server', async () => {
+    const port = await freePort()
+    const options = await startOptions({ WORKBENCH_PORT: String(port), WORKBENCH_PORTABLE: '1' })
+    const running = await startServer(options)
+    runningServers.push(running)
+    const pidFile = join(options.cwd, 'runtime.pid')
+    const urlFile = join(options.cwd, 'runtime.url')
+    const foreign = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    childProcesses.push(foreign)
+    const foreignPid = foreign.pid
+    if (foreignPid === undefined) throw new Error('Could not spawn a live foreign process')
+    const pidAfterTakeover = String(foreignPid)
+    const urlAfterTakeover = 'http://127.0.0.1:1/sentinel'
+    await writeFile(pidFile, pidAfterTakeover)
+    await writeFile(urlFile, urlAfterTakeover)
+
+    await running.stop()
+    runningServers.splice(runningServers.indexOf(running), 1)
+
+    expect(readFileSync(pidFile, 'utf8')).toBe(pidAfterTakeover)
+    expect(readFileSync(urlFile, 'utf8')).toBe(urlAfterTakeover)
+    await expect(fetch(`${running.url}/api/health`)).rejects.toThrow()
+  })
+
+  it('rejects a WORKBENCH_PORT that is not an integer in 0..65535', async () => {
+    for (const value of ['abc', '', '-1', '65536', '3.5', ' 3210 ']) {
+      const options = await startOptions({ WORKBENCH_PORT: value, WORKBENCH_PORTABLE: '1' })
+      await expect(startServer(options)).rejects.toThrow(/WORKBENCH_PORT/)
+      expect(existsSync(join(options.cwd, 'runtime.pid'))).toBe(false)
+      expect(existsSync(join(options.cwd, 'runtime.url'))).toBe(false)
+      expect(existsSync(join(options.cwd, 'data', 'workbench.db'))).toBe(false)
+    }
+    const port = await freePort()
+    const valid = await start({ WORKBENCH_PORT: String(port), WORKBENCH_PORTABLE: '1' })
+    expect(valid.running.requestedPort).toBe(port)
+  })
 })

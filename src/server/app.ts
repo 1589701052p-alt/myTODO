@@ -40,11 +40,18 @@ function isLoopbackHost(host: string | undefined): boolean {
   return port >= 1 && port <= 65_535
 }
 
-function isAllowedBrowserOrigin(origin: string): boolean {
+function actualServerOrigins(app: FastifyInstance): string[] {
+  const address = app.server.address()
+  if (address === null || typeof address !== 'object') return []
+  return [`http://127.0.0.1:${address.port}`, `http://localhost:${address.port}`]
+}
+
+function isAllowedBrowserOrigin(origin: string, app: FastifyInstance): boolean {
   try {
     const url = new URL(origin)
     return url.username === '' && url.password === '' && url.pathname === '/'
-      && url.search === '' && url.hash === '' && allowedBrowserOrigins.has(url.origin)
+      && url.search === '' && url.hash === ''
+      && (allowedBrowserOrigins.has(url.origin) || actualServerOrigins(app).includes(url.origin))
   } catch {
     return false
   }
@@ -76,7 +83,7 @@ export function createApp({ store, service, webRoot }: CreateAppOptions): Fastif
       return reply.status(403).send({ error: '仅允许通过本机回环地址访问工作台。' })
     }
     const origin = request.headers.origin
-    if (origin !== undefined && !isAllowedBrowserOrigin(origin)) {
+    if (origin !== undefined && !isAllowedBrowserOrigin(origin, app)) {
       return reply.status(403).send({ error: '请求来源不受信任，请使用本机工作台地址。' })
     }
   })

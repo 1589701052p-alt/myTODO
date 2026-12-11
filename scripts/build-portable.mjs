@@ -174,16 +174,18 @@ const INSTRUCTIONS = `个人任务工作台 · Windows 便携版 使用说明
 
 一、启动
 建议用 Windows 自带的「全部解压缩…」把 zip 解压到一个普通文件夹（含中文或空格的路径也可以），
-然后双击「启动.bat」。程序就绪后会自动打开页面；弹出的控制台窗口是服务端，使用时请不要关闭它。
+然后双击「个人任务工作台.exe」。程序会打开一个没有地址栏的应用窗口，托盘图标的右键菜单有「打开窗口」和「退出」。
 未签名的 exe 首次运行可能出现 Windows Defender SmartScreen 提示：点「更多信息」→「仍要运行」。
+也可以双击「启动.bat」启动：弹出的控制台窗口是服务端，使用时请不要关闭它；程序就绪后会自动打开页面。
 「启动.bat」是未经签名的纯文本批处理，不需要签名，也不会触发 SmartScreen，可直接双击使用。
 
 二、退出
-双击「退出.bat」即可停止服务端并清理 runtime.pid / runtime.url；也可以在运行中的控制台按 Ctrl+C。
+在托盘图标右键菜单点「退出」，或双击「退出.bat」即可停止服务端并清理 runtime.pid / runtime.url；
+用「启动.bat」启动时也可以在运行中的控制台按 Ctrl+C。
 
 三、再次双击
-程序已经在运行时再次双击「启动.bat」不会启动第二个服务端，只会显示 Workbench is already running.
-并打开已运行的页面。
+程序已经在运行时再次双击 exe 只会打开 / 前置已有窗口，不会启动第二个服务端；
+再次双击「启动.bat」会显示 Workbench is already running. 并打开已运行的页面，也不会启动第二个服务端。
 
 四、数据位置与备份
 所有数据都在程序目录的 data/workbench.db，首次运行时自动创建（本包不带任何数据库，从空库开始）。
@@ -359,6 +361,28 @@ function writeLicenses(keys, packages) {
   log(`THIRD-PARTY-LICENSES.txt: ${keys.size} production packages, ${withLicense} with LICENSE files`)
 }
 
+/** Compile the WinExe launcher with the .NET Framework 4.x compiler Windows ships. */
+function compileLauncher() {
+  const systemRoot = envValue(process.env, 'SystemRoot') ?? 'C:\\Windows'
+  const candidates = [
+    join(systemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
+    join(systemRoot, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe'),
+  ]
+  const csc = candidates.find((candidate) => existsSync(candidate))
+  assert(csc, `Cannot compile 个人任务工作台.exe: no .NET Framework 4.x csc.exe found (looked in ${candidates.join(', ')}). Windows 10/11 ship it in C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319.`)
+  const exe = join(out, '个人任务工作台.exe')
+  log(`csc.exe -> ${exe}`)
+  run(csc, [
+    '/nologo', '/target:winexe', '/optimize+',
+    `/out:${exe}`,
+    '/r:System.Windows.Forms.dll',
+    '/r:System.Drawing.dll',
+    join(root, 'launcher', 'Program.cs'),
+  ])
+  assert(existsSync(exe) && statSync(exe).size > 0, 'csc.exe did not produce the launcher exe')
+  return exe
+}
+
 function gitShortHead() {
   const result = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' })
   return result.status === 0 ? result.stdout.trim() : 'unknown'
@@ -370,6 +394,7 @@ function assertCleanPackage() {
   assert(existsSync(join(appDir, 'web/index.html')), 'app/web/index.html missing')
   assert(existsSync(join(out, '启动.bat')) && existsSync(join(out, '退出.bat')), 'batch launchers missing')
   assert(existsSync(join(out, '使用说明.txt')), 'instructions missing')
+  assert(existsSync(join(out, '个人任务工作台.exe')), 'launcher exe missing')
   assert(!existsSync(join(out, 'data')), 'data/ must not be shipped')
   assert(!existsSync(join(out, '.selftest')), '.selftest must be removed')
   assert(!existsSync(join(out, 'runtime.pid')) && !existsSync(join(out, 'runtime.url')), 'runtime files must not be shipped')
@@ -443,6 +468,7 @@ async function main() {
   writeFileSync(join(out, '退出.bat'), asciiBat(STOP_BAT))
   writeFileSync(join(out, '使用说明.txt'), `\uFEFF${INSTRUCTIONS}`, 'utf8')
 
+  compileLauncher()
   assertCleanPackage()
   log(`Compress-Archive -> ${zip}`)
   const psQuote = (value) => `'${value.replace(/'/g, "''")}'`

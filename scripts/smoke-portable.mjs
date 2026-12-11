@@ -27,6 +27,7 @@ const repoDb = resolve(root, 'data/workbench.db')
 const copyDir = join(tmpdir(), `workbench 便携 冒烟 ${Math.random().toString(36).slice(2, 10)}`)
 const startBat = join(copyDir, '启动.bat')
 const stopBat = join(copyDir, '退出.bat')
+const launcherExe = join(copyDir, '个人任务工作台.exe')
 const pidFile = join(copyDir, 'runtime.pid')
 const urlFile = join(copyDir, 'runtime.url')
 const verifyStub = join(tmpdir(), `workbench-verify-stub-${process.pid}.cmd`)
@@ -38,7 +39,9 @@ const expect = baseExpect.configure({ timeout: 15_000 })
 const steps = []
 let browser
 let launch
+let launcher
 let launchOutput = ''
+let launcherOutput = ''
 let url = ''
 let shotPath = ''
 
@@ -152,6 +155,24 @@ function nodeProcesses() {
   return result.stdout.trim().split(/\r?\n/).filter(Boolean).map(Number)
 }
 
+/** The GUI launcher processes belonging to THIS copy (not another install). */
+function launcherProcesses() {
+  const script = [
+    `$exe = ${quotePowerShell(launcherExe)}`,
+    `$rows = @(Get-CimInstance Win32_Process -Filter "Name = '个人任务工作台.exe'" | Where-Object {`,
+    `  $_.ExecutablePath -and $_.ExecutablePath -ieq $exe`,
+    `})`,
+    `$rows | ForEach-Object { $_.ProcessId }`,
+  ].join('\n')
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(`Launcher process count failed: ${result.stderr || result.stdout}`)
+  return result.stdout.trim().split(/\r?\n/).filter(Boolean).map(Number)
+}
+
 function isAlivePid(pid) {
   try {
     process.kill(pid, 0)
@@ -171,6 +192,44 @@ function runBatch(bat, label, timeout = 30_000, options = {}) {
   })
   if (result.error) throw result.error
   return result
+}
+
+/** The test hook suppresses the Edge app window; it never weakens a runtime assertion. */
+function exeEnv() {
+  return { ...cleanEnv(), WORKBENCH_NO_WINDOW: '1' }
+}
+
+/** A second launcher must run to completion (exit code 0) without a second server. */
+function runExe(label, timeout = 60_000) {
+  const result = spawnSync(launcherExe, [], {
+    cwd: copyDir,
+    env: exeEnv(),
+    encoding: 'utf8',
+    timeout,
+    windowsHide: true,
+  })
+  if (result.error) throw result.error
+  assert(result.status === 0, `${label} exited ${result.status}: ${result.stderr || result.stdout}`)
+  return result
+}
+
+/** The first launcher stays alive in the tray, so it must be spawned, not spawnSync. */
+function spawnExe() {
+  const child = spawn(launcherExe, [], {
+    cwd: copyDir,
+    env: exeEnv(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  })
+  const state = { child, error: undefined }
+  child.on('error', (error) => {
+    state.error = error
+    launcherOutput = (launcherOutput + `launcher error: ${error.message}\n`).slice(-8000)
+  })
+  for (const stream of [child.stdout, child.stderr]) {
+    stream?.on('data', (chunk) => { launcherOutput = (launcherOutput + chunk.toString('utf8')).slice(-8000) })
+  }
+  return state
 }
 
 /** Swap ONLY the PowerShell invocation path in the temp copy's 退出.bat. */
@@ -245,6 +304,9 @@ async function stopQuietly() {
   }
   if (launch && launch.exitCode === null) {
     try { launch.kill() } catch { /* already gone */ }
+  }
+  if (launcher?.child && launcher.child.exitCode === null) {
+    try { launcher.child.kill() } catch { /* already gone */ }
   }
 }
 
@@ -469,6 +531,78 @@ async function main() {
       return { exitCode: stopped.status, output: stopped.stdout?.trim(), url }
     })
 
+    await step('8a: start 个人任务工作台.exe with WORKBENCH_NO_WINDOW=1', async () => {
+      assert(existsSync(launcherExe), `Launcher exe missing in the package copy: ${launcherExe}`)
+      assert(launcherProcesses().length === 0, 'a launcher is already running in the temp copy')
+      launcher = spawnExe()
+      await new Promise((done) => {
+        launcher.child.once('spawn', () => done())
+        launcher.child.once('error', () => done())
+        setTimeout(done, 5000)
+      })
+      assert(!launcher.error, `Failed to launch the exe: ${launcher.error?.message}`)
+      const ready = await waitUntil('launcher runtime.url', () => existsSync(urlFile) ? readFileSync(urlFile, 'utf8').trim() || undefined : undefined)
+      assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(ready), `Unexpected runtime.url from launcher: ${ready}`)
+      url = ready
+      await waitUntil('launcher GET /api/health', () => health(url))
+      assert(/^\d+$/.test(readFileSync(pidFile, 'utf8').trim()), 'runtime.pid must contain a PID')
+      await waitUntil('one launcher-owned node.exe', () => nodeProcesses().length === 1 ? true : undefined, 15_000)
+      await waitUntil('launcher process alive', () => launcherProcesses().length === 1 ? true : undefined, 15_000)
+      return { exe: launcherExe, launcherPid: launcher.child.pid, url, pids: nodeProcesses() }
+    })
+
+    await step('8b: second exe keeps one node.exe and exits 0', async () => {
+      const before = nodeProcesses()
+      const launchersBefore = launcherProcesses()
+      assert(before.length === 1 && launchersBefore.length === 1, 'exe path did not leave exactly one server and one launcher')
+      const second = runExe('second 个人任务工作台.exe')
+      const after = await waitUntil('still one portable node.exe', () => {
+        const pids = nodeProcesses()
+        return pids.length === 1 ? pids : undefined
+      }, 15_000)
+      assert(after[0] === before[0], 'Second launcher replaced the running server')
+      const launchersAfter = await waitUntil('second launcher exited', () => {
+        const pids = launcherProcesses()
+        return pids.length === 1 ? pids : undefined
+      }, 15_000)
+      assert(launchersAfter[0] === launchersBefore[0], 'Second launcher replaced the tray icon')
+      await waitUntil('health after second launcher', () => health(url), 15_000)
+      return { secondExitCode: second.status, pids: after, launcherPids: launchersAfter }
+    })
+
+    await step('8c: 启动.bat with the exe running starts nothing new', async () => {
+      const before = nodeProcesses()
+      const launchersBefore = launcherProcesses()
+      const bat = runBatch(startBat, '启动.bat with exe running')
+      assert(bat.status === 0, `启动.bat exited ${bat.status}: ${bat.stderr || bat.stdout}`)
+      const after = await waitUntil('still one portable node.exe', () => {
+        const pids = nodeProcesses()
+        return pids.length === 1 ? pids : undefined
+      }, 15_000)
+      assert(after[0] === before[0], '启动.bat replaced the running server')
+      assert(launcherProcesses().length === 1 && launcherProcesses()[0] === launchersBefore[0], 'the launcher disappeared')
+      await waitUntil('health after 启动.bat', () => health(url), 15_000)
+      return { exitCode: bat.status, output: bat.stdout?.trim(), pids: after }
+    })
+
+    await step('8d: 退出.bat stops the server, files and the launcher', async () => {
+      const stopped = runBatch(stopBat, '退出.bat after exe path')
+      assert(stopped.status === 0, `退出.bat exited ${stopped.status}: ${stopped.stderr || stopped.stdout}`)
+      await waitUntil('portable node.exe gone', () => nodeProcesses().length === 0 ? true : undefined, 15_000)
+      await waitUntil('launcher process gone', () => launcherProcesses().length === 0 ? true : undefined, 15_000)
+      assert(!existsSync(pidFile), 'runtime.pid remains')
+      assert(!existsSync(urlFile), 'runtime.url remains')
+      const unreachable = await waitUntil('health unreachable', async () => {
+        try {
+          return (await health(url)) ? undefined : true
+        } catch {
+          return true
+        }
+      }, 15_000)
+      assert(unreachable, 'health still reachable after stop')
+      return { exitCode: stopped.status, output: stopped.stdout?.trim(), url }
+    })
+
     await step('9: remove the temp copy', () => {
       rmSync(copyDir, { recursive: true, force: true })
       assert(!existsSync(copyDir), 'Temp copy was not removed')
@@ -489,7 +623,7 @@ async function main() {
     url,
     screenshot: shotPath,
     steps,
-    ...(failure ? { error: failure instanceof Error ? failure.message : String(failure), launchOutput: launchOutput.slice(-3000) } : {}),
+    ...(failure ? { error: failure instanceof Error ? failure.message : String(failure), launchOutput: launchOutput.slice(-3000), launcherOutput: launcherOutput.slice(-3000) } : {}),
   }
   process.stdout.write(`${JSON.stringify(summary)}\n`)
   if (failure) {

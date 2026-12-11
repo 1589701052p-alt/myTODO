@@ -162,7 +162,7 @@
 5. 复制 `dist/web` → `app/web`；复制 `process.execPath` → `node.exe`；从 `C:\Windows\System32` 复制存在的 `vcruntime140.dll`、`vcruntime140_1.dll`、`msvcp140.dll` 到 `node.exe` 旁边。
 6. 生成 `app/THIRD-PARTY-LICENSES.txt`：用 `npm ls --omit=dev --all --json`（或等价遍历）收集全部生产依赖的包目录，拼接各自的 `LICENSE*` 文件（找不到则写一行「包名@版本：未找到 LICENSE 文件，package.json license = X」）；最后加一行 `node.exe — Node.js <版本> — MIT — https://nodejs.org`。
 7. 写 `app/runtime.json`：`{ name, version, node: process.version, builtAt, git }`（`git` 取 `git rev-parse --short HEAD`）。
-8. 写 `启动.bat`（纯 ASCII；不用括号块，避免 `%VAR%` 在块内提前展开）：
+8. 写 `启动.bat`（纯 ASCII；不用括号块，避免 `%VAR%` 在块内提前展开）。Task 1 的服务端在便携模式下会拒绝"`runtime.pid` 指向存活的外部进程"时的启动，所以 pid 存活但不是 `node.exe` 时必须先删掉陈旧的 runtime 文件：
 
    ```bat
    @echo off
@@ -170,14 +170,14 @@
    cd /d "%~dp0"
    if not exist runtime.pid goto start
    set /p PID=<runtime.pid
-   tasklist /FI "PID eq %PID%" /NH 2>nul | find /I "node.exe" >nul || goto start
-   if not exist runtime.url goto running
-   set /p URL=<runtime.url
-   start "" "%URL%"
-   echo Workbench is already running; opened the window.
-   goto :eof
+   tasklist /FI "PID eq %PID%" /NH 2>nul | find /I "node.exe" >nul && goto running
+   del /q runtime.pid runtime.url >nul 2>&1
+   goto start
    :running
    echo Workbench is already running.
+   if not exist runtime.url goto :eof
+   set /p URL=<runtime.url
+   if not "%WORKBENCH_OPEN_BROWSER%"=="0" start "" "%URL%"
    goto :eof
    :start
    if not defined WORKBENCH_OPEN_BROWSER set WORKBENCH_OPEN_BROWSER=1

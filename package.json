@@ -17,6 +17,8 @@
     "e2e:real": "node scripts/with-playwright-env.mjs node_modules/playwright/cli.js test e2e/workbench-flow.spec.ts e2e/generic-task-workflow.spec.ts e2e/task-lifecycle.spec.ts",
     "e2e:visual": "node scripts/with-playwright-env.mjs node_modules/playwright/cli.js test e2e/visual-regression.spec.ts",
     "e2e:check": "node scripts/check-playwright.mjs",
+    "portable": "node scripts/build-portable.mjs",
+    "portable:smoke": "node scripts/smoke-portable.mjs",
     "check": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {

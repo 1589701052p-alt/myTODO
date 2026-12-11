@@ -1,0 +1,349 @@
+import { spawn, spawnSync } from 'node:child_process'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium, expect as baseExpect } from '@playwright/test'
+
+/**
+ * Portable package smoke: drive the REAL package in a throwaway copy whose name
+ * contains spaces and Chinese characters. Never reads or writes the repo DB.
+ */
+const root = fileURLToPath(new URL('..', import.meta.url))
+const packageDir = resolve(root, 'release/个人任务工作台')
+const workspaceDir = resolve(root, '.superpowers/sdd/2026-12-11-windows-portable')
+const shotDir = resolve(workspaceDir, 'shots')
+const mockupDir = resolve(root, '.superpowers/mockups')
+const repoDb = resolve(root, 'data/workbench.db')
+const copyDir = join(tmpdir(), `workbench 便携 冒烟 ${Math.random().toString(36).slice(2, 10)}`)
+const startBat = join(copyDir, '启动.bat')
+const stopBat = join(copyDir, '退出.bat')
+const pidFile = join(copyDir, 'runtime.pid')
+const urlFile = join(copyDir, 'runtime.url')
+
+// expect.configure returns a configured instance; the standalone default is 5s.
+const expect = baseExpect.configure({ timeout: 15_000 })
+
+const steps = []
+let browser
+let launch
+let launchOutput = ''
+let url = ''
+let shotPath = ''
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message)
+}
+
+/** fs.cpSync mangles non-ASCII Windows destinations; copy with wide-path primitives. */
+function copyTree(source, destination) {
+  mkdirSync(destination, { recursive: true })
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    const from = join(source, entry.name)
+    const to = join(destination, entry.name)
+    if (entry.isDirectory()) copyTree(from, to)
+    else if (!entry.isSymbolicLink()) copyFileSync(from, to)
+  }
+}
+
+function log(line) {
+  process.stderr.write(`[portable-smoke] ${line}\n`)
+}
+
+async function step(name, action) {
+  const started = Date.now()
+  try {
+    const detail = await action()
+    steps.push({ step: name, result: 'pass', ms: Date.now() - started, ...(detail === undefined ? {} : { detail }) })
+    log(`PASS ${name}`)
+    return detail
+  } catch (error) {
+    steps.push({ step: name, result: 'fail', ms: Date.now() - started, error: error instanceof Error ? error.message : String(error) })
+    throw error
+  }
+}
+
+function cleanEnv() {
+  const env = { ...process.env, WORKBENCH_OPEN_BROWSER: '0' }
+  // A stray inherited variable must never redirect the portable DB into the repo.
+  for (const key of ['WORKBENCH_DB_PATH', 'WORKBENCH_PORT', 'WORKBENCH_WEB_ROOT', 'WORKBENCH_PORTABLE', 'WORKBENCH_E2E']) delete env[key]
+  // Behave like the target machine: no installed Node on PATH, so the batch and
+  // the launcher can only succeed with the node.exe bundled in the package.
+  env.PATH = (env.PATH ?? '').split(';').filter((entry) => !/nodejs/i.test(entry)).join(';')
+  return env
+}
+
+const delay = (ms) => new Promise((done) => setTimeout(done, ms))
+
+async function waitUntil(label, probe, timeoutMs = 30_000, intervalMs = 150) {
+  const deadline = Date.now() + timeoutMs
+  let lastError
+  while (Date.now() < deadline) {
+    try {
+      const value = await probe()
+      if (value !== undefined && value !== false && value !== null) return value
+    } catch (error) {
+      lastError = error
+    }
+    await delay(intervalMs)
+  }
+  throw new Error(`Timed out waiting for ${label}${lastError ? `: ${lastError.message}` : ''}`)
+}
+
+function quotePowerShell(value) {
+  return `'${value.replace(/'/g, "''")}'`
+}
+
+/** node.exe processes belonging to THIS copy (command line or executable path). */
+function nodeProcesses() {
+  const script = [
+    `$dir = ${quotePowerShell(copyDir)}`,
+    `$exe = ${quotePowerShell(join(copyDir, 'node.exe'))}`,
+    `$rows = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object {`,
+    `  ($_.CommandLine -and $_.CommandLine.Contains($dir)) -or`,
+    `  ($_.ExecutablePath -and $_.ExecutablePath -ieq $exe)`,
+    `})`,
+    `$rows | ForEach-Object { $_.ProcessId }`,
+  ].join('\n')
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(`Process count failed: ${result.stderr || result.stdout}`)
+  return result.stdout.trim().split(/\r?\n/).filter(Boolean).map(Number)
+}
+
+function runBatch(bat, label, timeout = 30_000) {
+  const result = spawnSync('cmd.exe', ['/c', bat], {
+    cwd: copyDir,
+    env: cleanEnv(),
+    encoding: 'utf8',
+    timeout,
+    windowsHide: true,
+  })
+  if (result.error) throw result.error
+  return result
+}
+
+async function health(urlToCheck) {
+  const response = await fetch(`${urlToCheck}/api/health`, { signal: AbortSignal.timeout(2000) })
+  return response.status === 200 && (await response.json()).status === 'ok'
+}
+
+async function httpOk(path) {
+  const response = await fetch(`${url}${path}`, { signal: AbortSignal.timeout(2000) })
+  return response.status === 200
+}
+
+async function capture(page, name) {
+  mkdirSync(shotDir, { recursive: true })
+  mkdirSync(mockupDir, { recursive: true })
+  const path = resolve(shotDir, name)
+  await page.screenshot({ path, fullPage: true })
+  copyFileSync(path, resolve(mockupDir, name))
+  return path
+}
+
+async function stopQuietly() {
+  if (existsSync(stopBat)) {
+    try {
+      runBatch(stopBat, 'cleanup', 15_000)
+    } catch (error) {
+      log(`cleanup stop failed: ${error.message}`)
+    }
+  }
+  // A failed step can leave a server whose runtime.pid was removed: force any
+  // remaining package node.exe to exit so this script's stdio handles close.
+  try {
+    const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/taskkill.exe')
+    for (const pid of nodeProcesses()) {
+      spawnSync(taskkill, ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 10_000 })
+    }
+  } catch (error) {
+    log(`cleanup process sweep failed: ${error.message}`)
+  }
+  if (launch && launch.exitCode === null) {
+    try { launch.kill() } catch { /* already gone */ }
+  }
+}
+
+async function main() {
+  let failure
+  try {
+    await step('1: copy package into a spaced/Chinese temp directory', () => {
+      assert(existsSync(packageDir), `Built package not found: ${packageDir} (run npm run portable first)`)
+      assert(!existsSync(copyDir), `Temp copy already exists: ${copyDir}`)
+      copyTree(packageDir, copyDir)
+      assert(existsSync(startBat) && existsSync(stopBat), 'Batch launchers missing in the copy')
+      assert(!existsSync(join(copyDir, 'data')), 'Package must not ship a data/ directory')
+      assert(!existsSync(join(copyDir, 'runtime.pid')) && !existsSync(join(copyDir, 'runtime.url')), 'Package must not ship runtime files')
+      return copyDir
+    })
+
+    const repoMtime = await step('2: record the repo DB mtime', () => {
+      assert(existsSync(repoDb), `Repo DB missing: ${repoDb}`)
+      return statSync(repoDb).mtimeMs
+    })
+
+    await step('3: start 启动.bat with WORKBENCH_OPEN_BROWSER=0', () => {
+      launch = spawn('cmd.exe', ['/c', startBat], {
+        cwd: copyDir,
+        env: cleanEnv(),
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      })
+      for (const stream of [launch.stdout, launch.stderr]) {
+        stream?.on('data', (chunk) => { launchOutput = (launchOutput + chunk.toString('utf8')).slice(-8000) })
+      }
+      return { command: `cmd.exe /c ${startBat}`, cwd: copyDir }
+    })
+
+    url = await step('4: wait for runtime.url and /api/health', async () => {
+      const ready = await waitUntil('runtime.url', () => existsSync(urlFile) ? readFileSync(urlFile, 'utf8').trim() || undefined : undefined)
+      assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(ready), `Unexpected runtime.url: ${ready}`)
+      await waitUntil('GET /api/health', () => health(ready))
+      assert(`${readFileSync(pidFile, 'utf8').trim()}`.match(/^\d+$/), 'runtime.pid must contain a PID')
+      return ready
+    })
+
+    await step('5: drive the real UI (create, edit title, Ctrl+Z, reload)', async () => {
+      browser = await chromium.launch({ channel: 'chrome', headless: true })
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+      const page = await context.newPage()
+      const pageErrors = []
+      page.on('pageerror', (error) => pageErrors.push(error.message))
+      await page.goto(url, { waitUntil: 'domcontentloaded' })
+      await expect(page).toHaveTitle('个人任务工作台')
+      await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+
+      const title = '便携冒烟：真实界面创建的任务'
+      const editedTitle = '便携冒烟：改过的标题'
+      await page.getByRole('button', { name: /选择新建任务类型/ }).click()
+      await page.getByRole('menuitem', { name: '新建开发任务' }).click()
+      const dialog = page.getByRole('dialog', { name: '新建开发任务' })
+      await expect(dialog).toBeVisible()
+      await dialog.getByLabel('要做什么？').fill(title)
+      const created = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+      await dialog.getByRole('button', { name: '创建并查看', exact: true }).click()
+      assert((await created).ok(), 'Create command did not succeed')
+      await expect(dialog).toHaveCount(0)
+
+      await page.getByRole('button', { name: '查看任务', exact: true }).click()
+      const editorButton = page.getByRole('button', { name: '打开完整编辑器', exact: true })
+      if (await editorButton.count() === 0) await page.locator('.task-card-more').click()
+      await expect(editorButton).toBeVisible()
+      // The action button lives behind ⋯ and unmounts on the same tick as the click.
+      await editorButton.evaluate((element) => element.click())
+      const titleField = page.getByLabel('任务标题')
+      await expect(titleField).toBeVisible()
+      await titleField.fill(editedTitle)
+      const edited = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+      await page.getByRole('button', { name: '保存修改', exact: true }).click()
+      assert((await edited).ok(), 'Title edit did not succeed')
+      await expect(page.locator('.inspector-action-form')).toHaveCount(0)
+      await waitUntil('edited title in /api/snapshot', async () => {
+        const response = await fetch(`${url}/api/snapshot`, { signal: AbortSignal.timeout(2000) })
+        const snapshot = await response.json()
+        return snapshot.tasks.length === 1 && snapshot.tasks[0].title === editedTitle ? true : undefined
+      }, 15_000)
+
+      await page.locator('.view-heading h2').focus()
+      const undone = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+      await page.keyboard.press('Control+z')
+      assert((await undone).ok(), 'Ctrl+Z did not submit an undo command')
+      await waitUntil('Ctrl+Z restores the original title', async () => {
+        const response = await fetch(`${url}/api/snapshot`, { signal: AbortSignal.timeout(2000) })
+        const snapshot = await response.json()
+        return snapshot.tasks.length === 1 && snapshot.tasks[0].title === title ? true : undefined
+      }, 15_000)
+
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await expect(page.locator('.snapshot-summary')).toContainText('共 1 项任务')
+      assert(await httpOk('/api/health'), 'health failed after reload')
+      shotPath = await capture(page, 'portable-smoke-a.png')
+      assert(pageErrors.length === 0, `Page errors: ${pageErrors.join(' | ')}`)
+      return { title, editedTitle, screenshot: shotPath, pageErrors }
+    })
+
+    await step('6: portable DB is real and the repo DB is untouched', () => {
+      const portableDb = join(copyDir, 'data/workbench.db')
+      assert(existsSync(portableDb), `Portable DB not created: ${portableDb}`)
+      const size = statSync(portableDb).size
+      assert(size > 0, 'Portable DB is empty')
+      assert(statSync(repoDb).mtimeMs === repoMtime, `Repo DB mtime changed (before ${repoMtime})`)
+      return { portableDb, size, repoMtime }
+    })
+
+    await step('7: exactly one node.exe; second 启动.bat starts nothing new', async () => {
+      const before = await waitUntil('one portable node.exe', () => {
+        const pids = nodeProcesses()
+        return pids.length === 1 ? pids : undefined
+      }, 15_000)
+      const second = runBatch(startBat, 'second 启动.bat')
+      assert(second.status === 0, `Second 启动.bat exited ${second.status}: ${second.stderr || second.stdout}`)
+      const after = await waitUntil('still one portable node.exe', () => {
+        const pids = nodeProcesses()
+        return pids.length === 1 ? pids : undefined
+      }, 15_000)
+      assert(after[0] === before[0], 'Second launch replaced the running server')
+      await waitUntil('health after second launch', () => health(url), 15_000)
+      return { pids: after, secondExitCode: second.status, secondOutput: second.stdout?.trim() }
+    })
+
+    await step('8: 退出.bat leaves no process, no runtime files, no health', async () => {
+      const stopped = runBatch(stopBat, '退出.bat')
+      assert(stopped.status === 0, `退出.bat exited ${stopped.status}: ${stopped.stderr || stopped.stdout}`)
+      await waitUntil('portable node.exe gone', () => nodeProcesses().length === 0 ? true : undefined, 15_000)
+      assert(!existsSync(pidFile), 'runtime.pid remains')
+      assert(!existsSync(urlFile), 'runtime.url remains')
+      const unreachable = await waitUntil('health unreachable', async () => {
+        try {
+          return (await health(url)) ? undefined : true
+        } catch {
+          return true
+        }
+      }, 15_000)
+      assert(unreachable, 'health still reachable after stop')
+      return { exitCode: stopped.status, output: stopped.stdout?.trim(), url }
+    })
+
+    await step('9: remove the temp copy', () => {
+      rmSync(copyDir, { recursive: true, force: true })
+      assert(!existsSync(copyDir), 'Temp copy was not removed')
+      return { removed: copyDir }
+    })
+  } catch (error) {
+    failure = error
+  } finally {
+    try { await browser?.close() } catch { /* ignore */ }
+    await stopQuietly()
+  }
+
+  const summary = {
+    ok: failure === undefined,
+    packageDir,
+    tempCopy: copyDir,
+    keptCopy: failure === undefined ? undefined : copyDir,
+    url,
+    screenshot: shotPath,
+    steps,
+    ...(failure ? { error: failure instanceof Error ? failure.message : String(failure), launchOutput: launchOutput.slice(-3000) } : {}),
+  }
+  process.stdout.write(`${JSON.stringify(summary)}\n`)
+  if (failure) {
+    log(`FAIL ${failure instanceof Error ? failure.stack : String(failure)}`)
+    log(`Temp copy kept: ${copyDir}`)
+    process.exitCode = 1
+  }
+}
+
+await main()

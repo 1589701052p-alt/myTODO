@@ -35,6 +35,12 @@ function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
 
+/** Windows env variable names are case-insensitive; a plain object is not. */
+function envValue(env, name) {
+  const key = Object.keys(env).find((candidate) => candidate.toLowerCase() === name.toLowerCase())
+  return key === undefined ? undefined : env[key]
+}
+
 /**
  * Node 24's fs.cpSync mangles non-ASCII Windows destination paths (it created a
  * mojibake sibling directory for 个人任务工作台\app). These primitives use wide
@@ -73,9 +79,20 @@ function asciiBat(text) {
 const START_BAT = `@echo off
 setlocal
 cd /d "%~dp0"
+if errorlevel 1 goto nocd
+if not defined SystemRoot goto nosystem
+set "SYSDIR=%SystemRoot%"
+if not exist "%SYSDIR%\\System32\\tasklist.exe" goto sysfallback
+if not exist "%SYSDIR%\\System32\\find.exe" goto sysfallback
+goto toolsready
+:sysfallback
+set "SYSDIR=C:\\Windows"
+if not exist "%SYSDIR%\\System32\\tasklist.exe" goto notools
+if not exist "%SYSDIR%\\System32\\find.exe" goto notools
+:toolsready
 if not exist runtime.pid goto start
 set /p PID=<runtime.pid
-"%SystemRoot%\\System32\\tasklist.exe" /FI "PID eq %PID%" /NH 2>nul | "%SystemRoot%\\System32\\find.exe" /I "node.exe" >nul && goto running
+"%SYSDIR%\\System32\\tasklist.exe" /FI "PID eq %PID%" /NH 2>nul | "%SYSDIR%\\System32\\find.exe" /I "node.exe" >nul && goto running
 del /q runtime.pid runtime.url >nul 2>&1
 goto start
 :running
@@ -89,19 +106,68 @@ if not defined WORKBENCH_OPEN_BROWSER set WORKBENCH_OPEN_BROWSER=1
 set WORKBENCH_PORTABLE=1
 set WORKBENCH_WEB_ROOT=app/web
 "%~dp0node.exe" app\\server.mjs
+goto :eof
+:nocd
+echo ERROR: Cannot change to the program directory. Workbench was not started.
+exit /b 1
+:nosystem
+echo ERROR: SystemRoot is not set; cannot verify whether Workbench is running. Nothing was started or deleted.
+exit /b 1
+:notools
+echo ERROR: Windows system tools are missing; cannot verify whether Workbench is running. Nothing was started or deleted.
+exit /b 1
 `
 
 const STOP_BAT = `@echo off
 setlocal
 cd /d "%~dp0"
+if errorlevel 1 goto nocd
+if not defined SystemRoot goto nosystem
+set "SYSDIR=%SystemRoot%"
+if not exist "%SYSDIR%\\System32\\taskkill.exe" goto sysfallback
+if not exist "%SYSDIR%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" goto sysfallback
+goto toolsready
+:sysfallback
+set "SYSDIR=C:\\Windows"
+if not exist "%SYSDIR%\\System32\\taskkill.exe" goto notools
+if not exist "%SYSDIR%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" goto notools
+:toolsready
 if not exist runtime.pid goto notrunning
 set /p PID=<runtime.pid
-"%SystemRoot%\\System32\\taskkill.exe" /PID %PID% /T /F >nul 2>&1
+set "WORKBENCH_STOP_PID=%PID%"
+set "WORKBENCH_EXE_PATH=%~dp0node.exe"
+"%SYSDIR%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -Command "& { $p = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $env:WORKBENCH_STOP_PID) -ErrorAction SilentlyContinue; if ($p -and $p.ExecutablePath -and $p.ExecutablePath -ieq $env:WORKBENCH_EXE_PATH) { exit 7 } else { exit 8 } }"
+if errorlevel 8 goto stale
+if errorlevel 7 goto verified
+goto verifyfailed
+:verified
+"%SYSDIR%\\System32\\taskkill.exe" /PID %PID% /T /F >nul 2>&1
+if errorlevel 1 goto killfailed
 del /q runtime.pid runtime.url >nul 2>&1
 echo Workbench stopped.
 goto :eof
+:stale
+del /q runtime.pid runtime.url >nul 2>&1
+echo Stale runtime files removed; no Workbench process was killed.
+goto :eof
 :notrunning
 echo Workbench is not running.
+goto :eof
+:verifyfailed
+echo ERROR: Could not verify the running process; runtime files kept.
+exit /b 1
+:killfailed
+echo ERROR: Could not stop the Workbench process; runtime files kept.
+exit /b 1
+:nocd
+echo ERROR: Cannot change to the program directory. Nothing was stopped or deleted.
+exit /b 1
+:nosystem
+echo ERROR: SystemRoot is not set; cannot verify the running process. Nothing was stopped or deleted.
+exit /b 1
+:notools
+echo ERROR: Windows system tools are missing; cannot verify the running process. Nothing was stopped or deleted.
+exit /b 1
 `
 
 const INSTRUCTIONS = `个人任务工作台 · Windows 便携版 使用说明
@@ -284,7 +350,11 @@ function writeLicenses(keys, packages) {
   for (const missing of [...keys].filter((key) => !packages.has(key))) {
     log(`WARNING: production package not found in node_modules: ${missing}`)
   }
-  sections.push(`node.exe — Node.js ${process.version} — MIT — https://nodejs.org`, '')
+  sections.push(
+    'vcruntime140.dll, vcruntime140_1.dll, msvcp140.dll — redistributed Microsoft Visual C++ runtime DLLs — Microsoft Corporation — Microsoft Visual C++ Redistributable License Terms — https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist',
+    `node.exe — Node.js ${process.version} — MIT — https://nodejs.org`,
+    '',
+  )
   writeFileSync(join(appDir, 'THIRD-PARTY-LICENSES.txt'), sections.join('\n'), 'utf8')
   log(`THIRD-PARTY-LICENSES.txt: ${keys.size} production packages, ${withLicense} with LICENSE files`)
 }
@@ -346,13 +416,14 @@ async function main() {
   copyTree(join(root, 'dist/web'), join(appDir, 'web'))
   copyFileSync(process.execPath, nodeExe)
   const dlls = []
+  const systemRoot = envValue(process.env, 'SystemRoot') ?? 'C:\\Windows'
   for (const name of ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll']) {
-    const source = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', name)
-    if (!existsSync(source)) { log(`DLL not available: ${name}`); continue }
+    const source = join(systemRoot, 'System32', name)
+    assert(existsSync(source), `Required VC++ runtime DLL missing on the build machine: ${source}`)
     copyFileSync(source, join(out, name))
     dlls.push(name)
   }
-  log(`VC++ DLLs copied: ${dlls.join(', ') || '(none)'}`)
+  log(`VC++ DLLs copied: ${dlls.join(', ')}`)
 
   // The package's own node.exe must be able to start the bundle and serve the
   // copied web assets before anything is zipped. Port 0 avoids 3210 entirely.

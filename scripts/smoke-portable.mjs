@@ -72,19 +72,40 @@ async function step(name, action) {
   }
 }
 
+/** Windows env names are case-insensitive at the OS level, not on a plain object. */
+function envValue(env, name) {
+  const key = Object.keys(env).find((candidate) => candidate.toLowerCase() === name.toLowerCase())
+  return key === undefined ? undefined : env[key]
+}
+
+const NORMALIZED_ENV_KEYS = new Set(['path', 'systemroot', 'comspec', 'temp', 'tmp', 'workbench_open_browser'])
+const OMITTED_ENV_KEYS = new Set([
+  'workbench_db_path', 'workbench_port', 'workbench_web_root', 'workbench_portable', 'workbench_e2e',
+])
+
 function cleanEnv({ blankSystemRoot = false } = {}) {
-  const env = { ...process.env, WORKBENCH_OPEN_BROWSER: '0' }
-  // A stray inherited variable must never redirect the portable DB into the repo.
-  for (const key of ['WORKBENCH_DB_PATH', 'WORKBENCH_PORT', 'WORKBENCH_WEB_ROOT', 'WORKBENCH_PORTABLE', 'WORKBENCH_E2E']) delete env[key]
-  if (blankSystemRoot) {
-    // Windows drops empty env values, so this really leaves cmd without
-    // SystemRoot (libuv re-adds it when the key is simply absent).
-    for (const key of Object.keys(env)) if (/^systemroot$/i.test(key)) delete env[key]
-    env.SystemRoot = ''
+  const env = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    const lower = key.toLowerCase()
+    if (NORMALIZED_ENV_KEYS.has(lower) || OMITTED_ENV_KEYS.has(lower)) continue
+    env[key] = value
+  }
+  // Set exactly ONE spelling of each system variable: libuv de-duplicates the
+  // child environment case-insensitively, and a leftover `Path` alongside our
+  // `PATH` would make the child lose its search path on standard-cased Windows.
+  for (const name of ['SystemRoot', 'ComSpec', 'TEMP', 'TMP']) {
+    const value = envValue(process.env, name)
+    if (value !== undefined) env[name] = value
   }
   // Behave like the target machine: no installed Node on PATH, so the batch and
   // the launcher can only succeed with the node.exe bundled in the package.
-  env.PATH = (env.PATH ?? '').split(';').filter((entry) => !/nodejs/i.test(entry)).join(';')
+  env.PATH = (envValue(process.env, 'PATH') ?? '').split(';').filter((entry) => !/nodejs/i.test(entry)).join(';')
+  env.WORKBENCH_OPEN_BROWSER = '0'
+  if (blankSystemRoot) {
+    // Windows drops empty env values, so this really leaves cmd without
+    // SystemRoot (libuv re-adds it when the key is simply absent).
+    env.SystemRoot = ''
+  }
   return env
 }
 
@@ -180,7 +201,7 @@ async function stopQuietly() {
   // A failed step can leave a server whose runtime.pid was removed: force any
   // remaining package node.exe to exit so this script's stdio handles close.
   try {
-    const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/taskkill.exe')
+    const taskkill = join(envValue(process.env, 'SystemRoot') ?? 'C:\\Windows', 'System32/taskkill.exe')
     for (const pid of nodeProcesses()) {
       spawnSync(taskkill, ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 10_000 })
     }
@@ -210,16 +231,28 @@ async function main() {
       return statSync(repoDb).mtimeMs
     })
 
-    await step('3: start 启动.bat with WORKBENCH_OPEN_BROWSER=0', () => {
+    await step('3: start 启动.bat with WORKBENCH_OPEN_BROWSER=0', async () => {
       launch = spawn('cmd.exe', ['/c', startBat], {
         cwd: copyDir,
         env: cleanEnv(),
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       })
+      let spawnError
+      launch.on('error', (error) => {
+        spawnError = error
+        launchOutput = (launchOutput + `launch error: ${error.message}\n`).slice(-8000)
+      })
       for (const stream of [launch.stdout, launch.stderr]) {
         stream?.on('data', (chunk) => { launchOutput = (launchOutput + chunk.toString('utf8')).slice(-8000) })
       }
+      // A spawn failure must become a recorded step failure with the JSON summary.
+      await new Promise((done) => {
+        launch.once('spawn', () => done())
+        launch.once('error', () => done())
+        setTimeout(done, 5000)
+      })
+      assert(!spawnError, `Failed to launch 启动.bat: ${spawnError?.message}`)
       return { command: `cmd.exe /c ${startBat}`, cwd: copyDir }
     })
 

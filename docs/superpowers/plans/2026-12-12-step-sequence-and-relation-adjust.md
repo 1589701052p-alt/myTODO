@@ -15,7 +15,8 @@
 - 不改服务端、命令、schema、迁移；只用现有的 `dependency.add`、`dependency.remove`、`task.create`。
 - 不改流程模板、阶段、验收关口、父任务完成规则、继承阻塞规则。
 - 关系调整只动那一条边：不重排步骤顺序链，不改上级，不改别的边。
-- 可见即可改：控件原地展开，不新增独立编辑页或大主按钮；空字段不占位；移动端点击目标 ≥ 44px；样式安静、沿用关系区 token。
+- 可见即可改：控件原地展开，不新增独立编辑页或大主按钮；空字段不占位；样式安静、沿用关系区 token。
+- **不做移动端专用工作**（用户 2026-12-12：「这个应用不用考虑手机，这不是给手机做的」）：新功能不写 390px 旅程、不加 44px 触控目标组；既有移动端样式不动。
 - RED-first。既有 pin 只诚实迁移，expect 计数不得下降。**两处是按用户要求改变行为**：并行组追加步骤的 pin（`tests/guided-create-operations.test.ts`）与 e2e（`e2e/generic-task-workflow.spec.ts`）——必须改成新行为并保持断言强度。
 - 不回归：撤销条挂载作用域、`task`-null 守卫、提示清理、焦点保持、chip 完成入口与 Esc 作用域、父任务自动推进、默认显示已完成、瘦身后的 ⋯、agenda / 图不变量、chunk 拆分、deflake 等待、openCardMenu mount-wait、卡片 620、tokens / 对比度 / 空字段不占位 / mobile 44px、模板选择器、关联任务默认上级、已有任务改上级。
 - `data/workbench.db` 绝不触碰；验收库只读；真实应用自验只用一次性 `data/workbench.e2e.db`（guarded reset，`WORKBENCH_E2E=1`）；Playwright channel 'chrome'。
@@ -207,7 +208,7 @@
 - [ ] **Step 4: 单测与 check 转绿**（含 `tests/task-2-leftovers-pins.test.ts`）
 - [ ] **Step 5: e2e 常设旅程**
 
-`e2e/relation-adjust.spec.ts` 追加：对调方向、改成关联、禁用选项可见、Ctrl+Z 一步还原成原来的边（`/api/snapshot` 断言）、其余关系不变、390x844 下「调整」/ select / 确认 / 取消 / 「＋ 添加关系」高度 ≥ 44 且无横向溢出。向 main 申请 3299；先跑本文件，再跑完整 e2e。报 "e2e done"。
+`e2e/relation-adjust.spec.ts` 追加：对调方向、改成关联、禁用选项可见、Ctrl+Z 一步还原成原来的边（`/api/snapshot` 断言）、其余关系不变。向 main 申请 3299；先跑本文件，再跑完整 e2e。报 "e2e done"。
 
 - [ ] **Step 6: 提交**——`test: pin adjusting an existing relation (RED-first)`，再 `feat: adjust an existing relation from the relations section`。
 - [ ] **Step 7: 报告**——`<workspace>/task-3-report.md`。

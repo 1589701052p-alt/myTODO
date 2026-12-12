@@ -171,12 +171,74 @@ describe('continued decomposition operations', () => {
     expect(created.operations.every((operation) => operation.type !== 'task.create' || operation.input.parentId === 'parent')).toBe(true)
   })
 
-  it('adds direct parallel steps without introducing sequence edges', () => {
+  it('connects new steps after every tail of a parallel group', () => {
+    const snapshot = sequenceSnapshot()
+    snapshot.dependencies = []
+
+    const single = buildAppendGuidedStepsOperations(snapshot, 'parent', input({
+      title: '采购食物',
+    }), ids())
+
+    expect(single.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([
+      { type: 'dependency.add', predecessorId: 'old-a', successorId: 'generated-1', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+      { type: 'dependency.add', predecessorId: 'old-b', successorId: 'generated-1', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+    ])
+    expect(single.operations.filter((operation) => operation.type === 'task.create')).toHaveLength(1)
+
+    const created = buildAppendGuidedStepsOperations(snapshot, 'parent', input({
+      title: '采购食物', steps: [{ id: 'load', title: '装车出发' }],
+    }), ids())
+
+    expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([
+      { type: 'dependency.add', predecessorId: 'old-a', successorId: 'generated-1', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+      { type: 'dependency.add', predecessorId: 'old-b', successorId: 'generated-1', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+      { type: 'dependency.add', predecessorId: 'generated-1', successorId: 'load', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+    ])
+    expect(created.operations.filter((operation) => operation.type === 'task.create')).toHaveLength(2)
+  })
+
+  it('skips archived and discarded tails', () => {
+    const snapshot = sequenceSnapshot()
+    snapshot.tasks = snapshot.tasks.map((task) => {
+      if (task.id === 'old-a') return { ...task, lifecycle: 'archived' as const }
+      if (task.id === 'old-b') return { ...task, lifecycle: 'discarded' as const }
+      return task
+    })
+
+    const created = buildAppendGuidedStepsOperations(snapshot, 'parent', input({
+      title: '采购食物',
+    }), ids())
+
+    expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([])
+    expect(created.operations.filter((operation) => operation.type === 'task.create')).toHaveLength(1)
+  })
+
+  it('keeps a done tail', () => {
+    const snapshot = sequenceSnapshot()
+    snapshot.tasks = snapshot.tasks.map((task) => {
+      if (task.id === 'old-a') return { ...task, order: 1, lifecycle: 'done' as const }
+      if (task.id === 'old-b') return { ...task, order: 0 }
+      return task
+    })
+    snapshot.dependencies = [{
+      id: 'old-sequence', predecessorId: 'old-b', successorId: 'old-a', kind: 'finish-to-start', role: 'sequence', source: 'human-report', revision: 1,
+    }]
+
+    const created = buildAppendGuidedStepsOperations(snapshot, 'parent', input({
+      title: '采购食物',
+    }), ids())
+
+    expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([
+      { type: 'dependency.add', predecessorId: 'old-a', successorId: 'generated-1', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+    ])
+  })
+
+  it('honours sequential: false', () => {
     const snapshot = sequenceSnapshot()
     snapshot.dependencies = []
 
     const created = buildAppendGuidedStepsOperations(snapshot, 'parent', input({
-      title: '采购食物', steps: [{ id: 'load', title: '装车出发' }],
+      title: '采购食物', steps: [{ id: 'load', title: '装车出发' }], sequential: false,
     }), ids())
 
     expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([])
@@ -195,6 +257,28 @@ describe('sequence reorder operations', () => {
         makeTask({ id: 'c', parentId: 'parent', order: 2 }),
       ],
       dependencies: [],
+      progressEntries: [],
+    }
+
+    expect(buildSequenceReorderOperations(snapshot, 'parent', ['b', 'a', 'c'])).toEqual([
+      { type: 'task.move', taskId: 'b', parentId: 'parent', order: 0 },
+      { type: 'task.move', taskId: 'a', parentId: 'parent', order: 1 },
+    ])
+  })
+
+  it('reordering a parallel group with an appended sequential step changes display order only', () => {
+    const snapshot: WorkspaceSnapshot = {
+      revision: 0,
+      tasks: [
+        makeTask({ id: 'parent' }),
+        makeTask({ id: 'a', parentId: 'parent', order: 0 }),
+        makeTask({ id: 'b', parentId: 'parent', order: 1 }),
+        makeTask({ id: 'c', parentId: 'parent', order: 2 }),
+      ],
+      dependencies: [
+        { id: 'sequence-ac', predecessorId: 'a', successorId: 'c', kind: 'finish-to-start', role: 'sequence', source: 'human-report', revision: 0 },
+        { id: 'sequence-bc', predecessorId: 'b', successorId: 'c', kind: 'finish-to-start', role: 'sequence', source: 'human-report', revision: 0 },
+      ],
       progressEntries: [],
     }
 

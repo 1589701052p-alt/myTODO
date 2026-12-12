@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
+import type { Operation } from '../src/shared/commands'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
+import { CardSections } from '../src/web/components/inspector/CardSections'
 import { InspectorRelations } from '../src/web/components/inspector/InspectorRelations'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
 import { makeTask } from './factories'
@@ -228,5 +230,227 @@ describe('on-demand waiting guidance', () => {
     expect(screen.queryByLabelText('等待开始')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('下次跟进')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('等待说明')).not.toBeInTheDocument()
+  })
+})
+
+type ChangeParent = (parentId: string | null, order: number) => Promise<boolean>
+type Submit = (operations: Operation[], reason?: string) => Promise<boolean>
+
+/** Two top-level parents, a child with a sibling and a grandchild chain, and closed candidates. */
+function hierarchy() {
+  const p1 = makeTask({ id: 'p1', title: '上级一' })
+  const p2 = makeTask({ id: 'p2', title: '上级二' })
+  const current = makeTask({ id: 'c', parentId: 'p1', title: '要改上级的任务' })
+  const sibling = makeTask({ id: 'c2', parentId: 'p1', title: '同级任务' })
+  const child = makeTask({ id: 'c3', parentId: 'c', title: '子任务' })
+  const grandchild = makeTask({ id: 'c4', parentId: 'c3', title: '孙任务' })
+  const p2Child = makeTask({ id: 'p2c', parentId: 'p2', title: '上级二的现有子任务' })
+  const done = makeTask({ id: 'd', title: '已完成的候选', lifecycle: 'done' })
+  const archived = makeTask({ id: 'a', title: '已归档的候选', lifecycle: 'archived' })
+  const tasks = [p1, p2, current, sibling, child, grandchild, p2Child, done, archived]
+  return { tasks, current, sibling, snap: snapshot(tasks, [dependency('dep-done-c', 'd', 'c')]) }
+}
+
+function renderRelations(onChangeParent: ChangeParent = vi.fn<ChangeParent>().mockResolvedValue(true)) {
+  const { current, snap } = hierarchy()
+  render(<InspectorRelations
+    snapshot={snap}
+    task={current}
+    onSelectTask={vi.fn()}
+    onCreateRelated={vi.fn()}
+    onRemoveRelation={vi.fn()}
+    onChangeParent={onChangeParent}
+  />)
+  return { onChangeParent }
+}
+
+function renderSections(options: {
+  task?: Task
+  snapshot?: WorkspaceSnapshot
+  submitCommand?: Mock<Submit>
+  onDirtyChange?: (dirty: boolean) => void
+  submitting?: boolean
+} = {}) {
+  const { current, snap } = hierarchy()
+  const submitCommand = options.submitCommand ?? vi.fn<Submit>().mockResolvedValue(true)
+  const onDirtyChange = options.onDirtyChange ?? vi.fn()
+  const props = {
+    task: options.task ?? current,
+    snapshot: options.snapshot ?? snap,
+    entries: [],
+    submitCommand,
+    submitting: options.submitting ?? false,
+    onSelectTask: vi.fn(),
+    onCreateRelated: vi.fn(),
+    onDirtyChange,
+    dynamicsOpen: false,
+    dynamicsPanelId: 'dyn-panel',
+  }
+  const view = render(<CardSections {...props} />)
+  return {
+    ...view,
+    submitCommand,
+    onDirtyChange,
+    rerenderTask: (task: Task) => view.rerender(<CardSections {...props} task={task} />),
+  }
+}
+
+async function openParentForm(user: ReturnType<typeof userEvent.setup>): Promise<HTMLSelectElement> {
+  await user.click(screen.getByRole('button', { name: '更改上级' }))
+  return screen.getByLabelText('上级任务') as HTMLSelectElement
+}
+
+describe('changing an existing task parent from the relations section', () => {
+  it('does not offer 更改上级 without a card submit handler', () => {
+    const { current, snap } = hierarchy()
+    render(<InspectorRelations snapshot={snap} task={current} onSelectTask={vi.fn()} onCreateRelated={vi.fn()} />)
+    expect(screen.getByRole('button', { name: '上级任务：上级一' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '更改上级' })).not.toBeInTheDocument()
+  })
+
+  it('offers 更改上级 next to the current parent', async () => {
+    const { onChangeParent } = renderRelations()
+    const user = userEvent.setup()
+    expect(screen.getByRole('button', { name: '上级任务：上级一' })).toBeInTheDocument()
+    const change = screen.getByRole('button', { name: '更改上级' })
+    expect(change).toHaveClass('secondary-button')
+    const select = await openParentForm(user)
+    expect(select).toHaveValue('p1')
+    expect(document.activeElement).toBe(select)
+    expect(screen.getByText('只改归属，依赖关系不变')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '确认' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '更改上级' })).not.toBeInTheDocument()
+    expect(onChangeParent).not.toHaveBeenCalled()
+  })
+
+  it('excludes the task itself and its descendants and disables closed candidates', async () => {
+    renderRelations()
+    const user = userEvent.setup()
+    const select = await openParentForm(user)
+    const options = Array.from(select.options)
+    expect(options.map((option) => option.value)).toContain('')
+    for (const excluded of ['c', 'c3', 'c4']) {
+      expect(options.map((option) => option.value)).not.toContain(excluded)
+    }
+    const done = options.find((option) => option.value === 'd')
+    expect(done?.disabled).toBe(true)
+    expect(done?.textContent).toContain('需先重开')
+    const archived = options.find((option) => option.value === 'a')
+    expect(archived?.disabled).toBe(true)
+    expect(archived?.textContent).toContain('需先恢复')
+    expect(options.find((option) => option.value === 'p1')?.disabled).toBe(false)
+    expect(select).toHaveValue('p1')
+  })
+
+  it('submits task.move with the target child count as order', async () => {
+    const view = renderSections()
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    let select = await openParentForm(user)
+    await user.selectOptions(select, 'p2')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(view.submitCommand).toHaveBeenCalledWith([
+      { type: 'task.move', taskId: 'c', parentId: 'p2', order: 1 },
+    ], '更改上级任务'))
+    expect(view.submitCommand).toHaveBeenCalledTimes(1)
+    expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '更改上级' }))
+
+    // No-op confirm: an unchanged selection closes the form without any command.
+    select = await openParentForm(user)
+    expect(select).toHaveValue('p1')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    expect(view.submitCommand).toHaveBeenCalledTimes(1)
+    expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
+
+    select = await openParentForm(user)
+    await user.selectOptions(select, '')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(view.submitCommand).toHaveBeenLastCalledWith([
+      { type: 'task.move', taskId: 'c', parentId: null, order: 4 },
+    ], '更改上级任务'))
+    expect(view.submitCommand).toHaveBeenCalledTimes(2)
+    // Only the parent changes: no dependency operation is ever submitted.
+    expect(view.submitCommand.mock.calls.flatMap(([operations]) => operations).every((op) => op.type === 'task.move')).toBe(true)
+  })
+
+  it('cancels without submitting', async () => {
+    const { onChangeParent } = renderRelations()
+    const user = userEvent.setup()
+    const select = await openParentForm(user)
+    await user.selectOptions(select, 'p2')
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
+    expect(onChangeParent).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '更改上级' }))
+    expect(screen.getByRole('button', { name: '上级任务：上级一' })).toBeInTheDocument()
+  })
+
+  it('keeps the selection and stays open when the move is rejected', async () => {
+    const submitCommand = vi.fn<Submit>().mockResolvedValue(false)
+    renderSections({ submitCommand })
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    const select = await openParentForm(user)
+    await user.selectOptions(select, 'p2')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    expect(screen.getByLabelText('上级任务')).toHaveValue('p2')
+    expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: '更改上级' })).not.toBeInTheDocument()
+  })
+
+  it('joins the card dirty union while the selection differs and clears on 取消', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const onClose = vi.fn()
+    const { current, snap } = hierarchy()
+    const user = userEvent.setup()
+    render(<TaskInspector
+      task={current}
+      snapshot={snap}
+      activeAction={null}
+      submitCommand={vi.fn<Submit>().mockResolvedValue(true)}
+      submitting={false}
+      onActionChange={vi.fn()}
+      onClose={onClose}
+      onSelectTask={vi.fn()}
+      onShowHistory={vi.fn()}
+    />)
+    expandCardSection('关系')
+    await openParentForm(user)
+    await user.selectOptions(screen.getByLabelText('上级任务'), 'p2')
+    // The re-parent form is a plain form: Ctrl+S never targets it.
+    expect(document.querySelectorAll('form.card-composer[data-composer-dirty="true"]')).toHaveLength(0)
+    expect(document.querySelector('.inspector-parent-form')).not.toHaveClass('card-composer')
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    confirm.mockClear()
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('resets the open form and dirty report when the card switches tasks', async () => {
+    const onDirtyChange = vi.fn()
+    const view = renderSections({ onDirtyChange })
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    await openParentForm(user)
+    await user.selectOptions(screen.getByLabelText('上级任务'), 'p2')
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+
+    const { current, sibling } = hierarchy()
+    expect(current.id).not.toBe(sibling.id)
+    view.rerenderTask(sibling)
+    expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+    expandCardSection('关系')
+    expect(screen.getByRole('button', { name: '更改上级' })).toBeInTheDocument()
+    const select = await openParentForm(user)
+    expect(select).toHaveValue('p1')
   })
 })

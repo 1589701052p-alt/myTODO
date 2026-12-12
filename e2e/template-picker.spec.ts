@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
-import { chooseCreateTemplate, e2eDatabasePath } from './fixtures'
+import { chooseCreateTemplate, dismissFloatingCard, e2eDatabasePath, revealWorkspaceList } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 /**
@@ -160,6 +160,45 @@ test.describe('create template picker standing journey', () => {
     // A real server round-trip gives any stray command handler time to fire.
     await expect.poll(async () => (await snapshot(request)).revision).toBe(revision)
     expect(commands).toBe(commandsBefore)
+    await expect(picker).toBeVisible()
+    await picker.getByRole('button', { name: '取消' }).click()
+    await expect(trigger).toBeFocused()
+
+    // X1: a backdrop CLICK cancels, but its press must not remove the backdrop
+    // early and leak the click to the interactive surface underneath.
+    await trigger.click()
+    await expect(picker).toBeVisible()
+    const triggerBox = await trigger.boundingBox()
+    expect(triggerBox).not.toBeNull()
+    await page.mouse.click(triggerBox!.x + triggerBox!.width / 2, triggerBox!.y + triggerBox!.height / 2)
+    await expect(picker).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+
+    // Over a real task row: closing must not open that task's card.
+    await dismissFloatingCard(page)
+    await revealWorkspaceList(page)
+    const rowBox = await page.locator('.concise-row').first().boundingBox()
+    expect(rowBox).not.toBeNull()
+    // A DOM click keeps the background scrolled to the row (no auto-scroll);
+    // focus the invoker so the picker's cancel path has a real focus to restore.
+    await trigger.focus()
+    await trigger.evaluate((element) => (element as HTMLElement).click())
+    await expect(picker).toBeVisible()
+    await page.mouse.click(rowBox!.x + rowBox!.width / 2, rowBox!.y + 12)
+    await expect(picker).toHaveCount(0)
+    await expect(page.locator('.task-inspector')).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+
+    // A press that starts inside the dialog and ends over the backdrop is NOT a cancel.
+    await trigger.focus()
+    await trigger.evaluate((element) => (element as HTMLElement).click())
+    await expect(picker).toBeVisible()
+    const headingBox = await picker.locator('.template-picker-heading').boundingBox()
+    expect(headingBox).not.toBeNull()
+    await page.mouse.move(headingBox!.x + headingBox!.width / 2, headingBox!.y + headingBox!.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(rowBox!.x + rowBox!.width / 2, rowBox!.y + 12)
+    await page.mouse.up()
     await expect(picker).toBeVisible()
     await picker.getByRole('button', { name: '取消' }).click()
     await expect(trigger).toBeFocused()

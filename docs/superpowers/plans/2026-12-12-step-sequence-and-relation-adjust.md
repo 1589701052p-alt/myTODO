@@ -219,6 +219,8 @@
 
 ### Task 4: 上级候选的冲突保护（新建弹窗 + 更改上级）
 
+**最终规则（fix wave）：** 两处不再用 `dependencyLinkedTaskIds` / `conflictingParentIds` 的「linked 任务及其后代」集合，而是与另外两个入口共用 `relation-candidates` 的优先图规则 `createsWaitCycle`（`P(after) \ P(before)` 的 post-only 边成环才拦）；详见设计文档「候选规则」。
+
 **Files:**
 - Modify: `src/web/components/create/GuidedCreateDialog.tsx:290-309`（上级 select）、`:168-190`（submit）；`src/web/components/inspector/InspectorRelations.tsx`（`ParentChangeControl` 的候选与确认）
 - Test: `tests/guided-create-dialog.test.tsx`、`tests/create-related-parent-pins.test.tsx`、`tests/inspector-relations.test.tsx`

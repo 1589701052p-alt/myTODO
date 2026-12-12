@@ -1,6 +1,7 @@
-import { useId } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { isClosedLifecycle, type Dependency, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { formatTaskReference, formatTaskTitle } from '../../view-models/task-display'
+import { useComposerDirty } from './composer-dirty'
 import type { CreateRelatedTask } from './types'
 
 export interface InspectorRelationsProps {
@@ -9,7 +10,115 @@ export interface InspectorRelationsProps {
   onSelectTask: (taskId: string) => void
   onCreateRelated?: CreateRelatedTask
   onRemoveRelation?: (dependencyId: string) => void
+  onChangeParent?: (parentId: string | null, order: number) => Promise<boolean>
   submitting?: boolean
+}
+
+/** The task itself and every transitive descendant are dead targets for task.move. */
+function excludedCandidateIds(snapshot: WorkspaceSnapshot, taskId: string): Set<string> {
+  const excluded = new Set<string>([taskId])
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const candidate of snapshot.tasks) {
+      if (candidate.parentId && excluded.has(candidate.parentId) && !excluded.has(candidate.id)) {
+        excluded.add(candidate.id)
+        grew = true
+      }
+    }
+  }
+  return excluded
+}
+
+interface ParentChangeControlProps {
+  snapshot: WorkspaceSnapshot
+  task: Task
+  submitting: boolean
+  onChangeParent: (parentId: string | null, order: number) => Promise<boolean>
+}
+
+/** A quiet inline form that changes only the parent; dependencies are never touched. */
+function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: ParentChangeControlProps) {
+  const currentParentId = task.parentId ?? ''
+  const excluded = excludedCandidateIds(snapshot, task.id)
+  const candidates = snapshot.tasks.filter((candidate) => !excluded.has(candidate.id))
+  const currentSelection = () => candidates.some((candidate) => candidate.id === currentParentId) ? currentParentId : ''
+  const [open, setOpen] = useState(false)
+  const [selection, setSelection] = useState(currentSelection)
+  const [saving, setSaving] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const selectRef = useRef<HTMLSelectElement>(null)
+  const restoreFocus = useRef(false)
+  const disabled = submitting || saving
+
+  useComposerDirty('change-parent', open && selection !== currentParentId)
+  useEffect(() => { if (open) selectRef.current?.focus({ preventScroll: true }) }, [open])
+  useEffect(() => { if (!open) setSelection(currentSelection()) }, [currentParentId, open])
+  useLayoutEffect(() => {
+    if (!open && restoreFocus.current) {
+      restoreFocus.current = false
+      triggerRef.current?.focus({ preventScroll: true })
+    }
+  }, [open])
+
+  const closeWithFocus = () => {
+    setSelection(currentSelection())
+    restoreFocus.current = true
+    setOpen(false)
+  }
+  const confirm = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (disabled) return
+    if (selection === currentParentId) { closeWithFocus(); return }
+    const parentId = selection || null
+    // Append last under the target; the root level uses the top-level count.
+    const order = snapshot.tasks.filter((candidate) => candidate.parentId === parentId).length
+    setSaving(true)
+    try {
+      // Only a successful command closes the form: a rejected move keeps the selection.
+      if (!await onChangeParent(parentId, order)) return
+      closeWithFocus()
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!open) {
+    return (
+      <button
+        ref={triggerRef}
+        type="button"
+        className="secondary-button inspector-parent-change"
+        disabled={submitting}
+        onClick={() => setOpen(true)}
+      >更改上级</button>
+    )
+  }
+  return (
+    <form className="inspector-parent-form" noValidate onSubmit={(event) => { void confirm(event) }}>
+      <select
+        ref={selectRef}
+        aria-label="上级任务"
+        value={selection}
+        disabled={disabled}
+        onChange={(event) => setSelection(event.target.value)}
+      >
+        <option value="">不属于其他任务</option>
+        {candidates.map((candidate) => {
+          const closed = isClosedLifecycle(candidate.lifecycle)
+          const remedy = candidate.lifecycle === 'done' ? '（需先重开）' : closed ? '（需先恢复）' : ''
+          return (
+            <option key={candidate.id} value={candidate.id} disabled={closed}>
+              {formatTaskTitle(candidate)}{remedy}
+            </option>
+          )
+        })}
+      </select>
+      <button type="submit" className="secondary-button" disabled={disabled}>确认</button>
+      <button type="button" className="secondary-button" disabled={disabled} onClick={closeWithFocus}>取消</button>
+      <p className="inspector-field-help inspector-parent-help">只改归属，依赖关系不变</p>
+    </form>
+  )
 }
 
 export function InspectorRelations({
@@ -18,6 +127,7 @@ export function InspectorRelations({
   onSelectTask,
   onCreateRelated,
   onRemoveRelation,
+  onChangeParent,
   submitting = false,
 }: InspectorRelationsProps) {
   const headingId = useId()
@@ -96,11 +206,22 @@ export function InspectorRelations({
       <p className="inspector-field-help">依赖表示完成先后；关联任务只用于互相跳转和参考，不会阻塞。</p>
       <div>
         <h4>上级任务</h4>
-        {task.parentId === null ? <p>暂无上级任务</p> : parent ? (
-          <button type="button" className="inspector-relation-link" onClick={() => onSelectTask(parent.id)}>
-            上级任务：{formatTaskTitle(parent)}
-          </button>
-        ) : <p>上级任务信息不可用：{formatTaskReference(snapshot, task.parentId)}</p>}
+        <div className="inspector-parent-row">
+          {task.parentId === null ? <p>暂无上级任务</p> : parent ? (
+            <button type="button" className="inspector-relation-link" onClick={() => onSelectTask(parent.id)}>
+              上级任务：{formatTaskTitle(parent)}
+            </button>
+          ) : <p>上级任务信息不可用：{formatTaskReference(snapshot, task.parentId)}</p>}
+          {onChangeParent && (
+            <ParentChangeControl
+              key={task.id}
+              snapshot={snapshot}
+              task={task}
+              submitting={submitting}
+              onChangeParent={onChangeParent}
+            />
+          )}
+        </div>
       </div>
       <div>
         <h4>子任务</h4>

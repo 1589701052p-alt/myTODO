@@ -1,5 +1,5 @@
 import {
-  createContext, useCallback, useContext, useEffect, useId, useRef, useState,
+  useCallback, useEffect, useId, useRef, useState,
   type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from 'react'
 import type { Operation } from '../../../shared/commands'
@@ -19,6 +19,7 @@ import {
   localDateTimeInput,
   makeEditorDraft,
 } from './inspector-operations'
+import { ComposerContext, useComposerDirty, type DirtyReporter } from './composer-dirty'
 import { InspectorRelations } from './InspectorRelations'
 import type { CreateRelatedTask } from './types'
 
@@ -44,18 +45,6 @@ export interface CardSectionsProps {
 
 const SECTION_IDS = ['steps', 'waiting', 'acceptance', 'relations'] as const
 type SectionId = (typeof SECTION_IDS)[number]
-
-/** Every inline form reports its own draft so the card's one-confirm broker sees the union. */
-type DirtyReporter = (id: string, dirty: boolean) => void
-const ComposerContext = createContext<DirtyReporter>(() => {})
-
-function useComposerDirty(id: string, dirty: boolean): void {
-  const report = useContext(ComposerContext)
-  useEffect(() => {
-    report(id, dirty)
-    return () => report(id, false)
-  }, [id, dirty, report])
-}
 
 interface CardComposerProps {
   id: string
@@ -724,6 +713,9 @@ export function CardSections({
             onRemoveRelation={(dependencyId) => {
               void submitCommand([{ type: 'dependency.remove', dependencyId }], '移除任务关系')
             }}
+            onChangeParent={(parentId, order) => submitCommand(
+              [{ type: 'task.move', taskId: task.id, parentId, order }], '更改上级任务',
+            )}
           />
         </>
       ),

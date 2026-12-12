@@ -90,12 +90,14 @@ describe('one rule, four entry points', () => {
     const v = makeTask({ id: 'v' })
     const w = makeTask({ id: 'w' })
     const u = makeTask({ id: 'u', parentId: 'w' })
-    const n5 = snap([v, w, u], [dependency('v-w', 'v', 'w')])
+    const n5 = snap([v, w, u, makeTask({ id: 'free' })], [dependency('v-w', 'v', 'w')])
     const half = { parentId: null, dependsOnIds: ['u'], successorIds: [] }
     expect(createCreatesWaitCycle(n5, half)).toBe(false)
     expect(createCreatesWaitCycle(n5, { ...half, successorIds: ['v'] })).toBe(true)
     expect(createRelationConflicts(n5, half, 'successorIds').has('v')).toBe(true)
-    expect(createRelationConflicts(n5, half, 'successorIds').has('w')).toBe(false)
+    // N → w also copies the blocker to w's descendant u (u → N), closing N → u → N.
+    expect(createRelationConflicts(n5, half, 'successorIds').has('w')).toBe(true)
+    expect(createRelationConflicts(n5, half, 'successorIds').has('free')).toBe(false)
   })
 
   it('reparent: refuses the transitive deadlock but keeps a clean candidate', () => {

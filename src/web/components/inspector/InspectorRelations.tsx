@@ -2,7 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } f
 import { isClosedLifecycle, type Dependency, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { formatTaskReference, formatTaskTitle } from '../../view-models/task-display'
 import {
-  conflictingParentIds, dependencyLinkedTaskIds,
+  PARENT_CONFLICT_MESSAGE,
+  conflictingReparentIds,
   relatedTaskIds, relationOptions, type RelationOption, type RelationType,
 } from '../../view-models/relation-candidates'
 import { useComposerDirty } from './composer-dirty'
@@ -25,8 +26,6 @@ const RELATION_TYPE_LABELS: Record<RelationType, string> = {
   blocks: '它依赖于该任务',
   related: '关联（不阻塞）',
 }
-
-const PARENT_CONFLICT_MESSAGE = '上级不能是它依赖或依赖它的任务（含其下级），请换一个上级或移除这条依赖。'
 
 /** The task itself and every transitive descendant are dead targets for task.move. */
 function excludedCandidateIds(snapshot: WorkspaceSnapshot, taskId: string): Set<string> {
@@ -59,7 +58,6 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   const candidateIds = new Set(candidates.map((candidate) => candidate.id))
   // A vanished or dangling parent is never an option: the form starts at the root option.
   const cleanSelection = candidateIds.has(currentParentId) ? currentParentId : ''
-  const conflicting = conflictingParentIds(snapshot, dependencyLinkedTaskIds(snapshot, task.id))
   // Deletions leave order gaps; append after the last sibling, like server createTask.
   const nextOrder = (parentId: string | null) => snapshot.tasks.reduce(
     (order, sibling) => sibling.parentId === parentId ? Math.max(order, sibling.order + 1) : order,
@@ -74,6 +72,8 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   const selectRef = useRef<HTMLSelectElement>(null)
   const restoreFocus = useRef(false)
   const disabled = submitting || saving
+  // One shared precedence rule decides every parent candidate; only while the form is open.
+  const conflicting = open ? conflictingReparentIds(snapshot, task.id) : new Set<string>()
   // A candidate can disappear while the form is open (delete / undo); never
   // display, report or submit that stale id.
   const normalized = selection === '' || candidateIds.has(selection) ? selection : cleanSelection

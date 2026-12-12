@@ -223,7 +223,8 @@ describe('GuidedCreateDialog', () => {
     const v = makeTask({ id: 'n5-v', title: '后续 V' })
     const w = makeTask({ id: 'n5-w', title: '父任务 W' })
     const u = makeTask({ id: 'n5-u', title: '前置 U', parentId: 'n5-w' })
-    const snap = { ...emptySnapshot, tasks: [v, w, u], dependencies: [
+    const free = makeTask({ id: 'n5-free', title: '无关任务' })
+    const snap = { ...emptySnapshot, tasks: [v, w, u, free], dependencies: [
       { id: 'v-w', predecessorId: 'n5-v', successorId: 'n5-w', kind: 'finish-to-start' as const,
         source: 'human-report' as const, revision: 1 },
     ] }
@@ -235,7 +236,9 @@ describe('GuidedCreateDialog', () => {
     const successor = screen.getByLabelText('另一任务依赖于该任务') as HTMLSelectElement
     const unsafe = Array.from(successor.options).find((candidate) => candidate.value === 'n5-v')!
     expect(unsafe.disabled).toBe(true)
-    expect(Array.from(successor.options).find((candidate) => candidate.value === 'n5-w')?.disabled).toBe(false)
+    // N → w copies the blocker to w's descendant u, so w is unsafe too.
+    expect(Array.from(successor.options).find((candidate) => candidate.value === 'n5-w')?.disabled).toBe(true)
+    expect(Array.from(successor.options).find((candidate) => candidate.value === 'n5-free')?.disabled).toBe(false)
 
     // A preset that already holds the unsafe combination is refused at submit.
   })
@@ -675,7 +678,11 @@ describe('guided creation in App', () => {
     expect(store.listChangeSets()).toHaveLength(beforeContinuation + 1)
   })
 
-  it('shows the real task-level cycle error inside the modal and preserves the draft atomically', async () => {
+  // MIGRATED (final fix wave): the shared precedence guard now disables the
+  // successor option that closes a→b→N→a, so the old "server cycle error inside
+  // the modal" journey is no longer reachable through the picker. The submit
+  // guard is still pinned here with a forced selection: no command, draft kept.
+  it('refuses a cycle-forming relation combination in the dialog before any command', async () => {
     const a = makeTask({ id: 'a', title: '确认日期' })
     const b = makeTask({ id: 'b', title: '准备装备' })
     const store = appWith([a, b])
@@ -691,14 +698,15 @@ describe('guided creation in App', () => {
     await user.type(screen.getByLabelText('要做什么？'), '采购食物')
     await user.click(screen.getByRole('button', { name: '连接其他任务' }))
     await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'b')
-    await user.selectOptions(screen.getByLabelText('另一任务依赖于该任务'), 'a')
+    const successor = screen.getByLabelText('另一任务依赖于该任务') as HTMLSelectElement
+    expect(Array.from(successor.options).find((option) => option.value === 'a')?.disabled).toBe(true)
+    // Only disabling options cannot protect every ordering: force the unsafe
+    // combination and confirm submit refuses it in place.
+    fireEvent.change(successor, { target: { value: 'a' } })
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
     const alert = await within(screen.getByRole('dialog', { name: '新建任务' })).findByRole('alert')
-    expect(alert).toHaveTextContent('循环')
-    expect(alert).toHaveTextContent('确认日期')
-    expect(alert).toHaveTextContent('准备装备')
-    expect(alert).toHaveTextContent('移除')
+    expect(alert).toHaveTextContent('上级不能是它依赖或依赖它的任务')
     expect(alert).not.toHaveTextContent('请检查反馈后重试')
     expect(screen.getByLabelText('要做什么？')).toHaveValue('采购食物')
     expect(store.read().tasks).toHaveLength(2)

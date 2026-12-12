@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { isClosedLifecycle, type Task, type WorkflowId, type WorkspaceSnapshot } from '../../../shared/model'
-import { conflictingParentIds } from '../../view-models/relation-candidates'
+import {
+  PARENT_CONFLICT_MESSAGE,
+  createCreatesWaitCycle,
+  createParentConflicts,
+  createRelationConflicts,
+  type CreateRelationSelection,
+} from '../../view-models/relation-candidates'
 import { formatTaskTitle } from '../../view-models/task-display'
 import { acquireScrollLock } from '../../workspace/scroll-lock'
 import type { GuidedCreateInput, GuidedCreateRelations, GuidedCreateStep } from './create-operations'
-
-const PARENT_CONFLICT_MESSAGE = '上级不能是它依赖或依赖它的任务（含其下级），请换一个上级或移除这条依赖。'
 
 export interface GuidedCreateDialogProps {
   snapshot: WorkspaceSnapshot
@@ -34,10 +38,12 @@ interface RelationPickerProps {
   label: string
   tasks: Task[]
   selectedIds: string[]
+  /** Options that would close a wait-for cycle with the current draft. */
+  conflicts: ReadonlySet<string>
   onChange: (ids: string[]) => void
 }
 
-function RelationPicker({ label, tasks, selectedIds, onChange }: RelationPickerProps) {
+function RelationPicker({ label, tasks, selectedIds, conflicts, onChange }: RelationPickerProps) {
   const selected = selectedIds.map((id) => tasks.find((task) => task.id === id)).filter((task): task is Task => Boolean(task))
   return (
     <div className="relation-picker">
@@ -53,7 +59,7 @@ function RelationPicker({ label, tasks, selectedIds, onChange }: RelationPickerP
         >
           <option value="">选择任务…</option>
           {tasks.filter((task) => !selectedIds.includes(task.id)).map((task) => (
-            <option key={task.id} value={task.id}>{formatTaskTitle(task)}</option>
+            <option key={task.id} value={task.id} disabled={conflicts.has(task.id)}>{formatTaskTitle(task)}</option>
           ))}
         </select>
       </label>
@@ -104,7 +110,15 @@ export function GuidedCreateDialog({
   const selectedParent = snapshot.tasks.find((task) => task.id === relations.parentId)
   const appendParent = snapshot.tasks.find((task) => task.id === appendToParentId)
   const effectiveTemplateId = selectedParent?.templateId ?? templateId
-  const conflicting = conflictingParentIds(snapshot, [...relations.dependsOnIds, ...relations.successorIds])
+  // The precedence guard is only computed while the relations form is open.
+  const selection: CreateRelationSelection = {
+    parentId: relations.parentId,
+    dependsOnIds: relations.dependsOnIds,
+    successorIds: relations.successorIds,
+  }
+  const conflicting = showRelations ? createParentConflicts(snapshot, selection) : new Set<string>()
+  const dependsOnConflicts = showRelations ? createRelationConflicts(snapshot, selection, 'dependsOnIds') : new Set<string>()
+  const successorConflicts = showRelations ? createRelationConflicts(snapshot, selection, 'successorIds') : new Set<string>()
   const development = effectiveTemplateId === 'development'
   const titleLabel = appendParent ? `继续拆解：${formatTaskTitle(appendParent)}` : development ? '新建开发任务' : '新建任务'
 
@@ -173,7 +187,7 @@ export function GuidedCreateDialog({
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (saving) return
-    if (relations.parentId && conflicting.has(relations.parentId)) {
+    if (createCreatesWaitCycle(snapshot, selection)) {
       setError(PARENT_CONFLICT_MESSAGE)
       return
     }
@@ -331,9 +345,12 @@ export function GuidedCreateDialog({
                   })}
                 </select>
               </label>
-              <RelationPicker label="该任务依赖于" tasks={snapshot.tasks} selectedIds={relations.dependsOnIds} onChange={(ids) => updateRelations('dependsOnIds', ids)} />
-              <RelationPicker label="另一任务依赖于该任务" tasks={snapshot.tasks} selectedIds={relations.successorIds} onChange={(ids) => updateRelations('successorIds', ids)} />
-              <RelationPicker label="关联任务" tasks={snapshot.tasks} selectedIds={relations.relatedIds} onChange={(ids) => updateRelations('relatedIds', ids)} />
+              <RelationPicker label="该任务依赖于" tasks={snapshot.tasks} selectedIds={relations.dependsOnIds}
+                conflicts={dependsOnConflicts} onChange={(ids) => updateRelations('dependsOnIds', ids)} />
+              <RelationPicker label="另一任务依赖于该任务" tasks={snapshot.tasks} selectedIds={relations.successorIds}
+                conflicts={successorConflicts} onChange={(ids) => updateRelations('successorIds', ids)} />
+              <RelationPicker label="关联任务" tasks={snapshot.tasks} selectedIds={relations.relatedIds}
+                conflicts={new Set()} onChange={(ids) => updateRelations('relatedIds', ids)} />
               <p className="guided-help">依赖有先后方向；关联任务只用于互相参考，不会阻塞。</p>
             </fieldset>
           )}

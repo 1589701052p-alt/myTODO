@@ -1,5 +1,6 @@
 import type { Operation } from '../../../shared/commands'
 import type { WorkflowId, WorkspaceSnapshot } from '../../../shared/model'
+import { appendStepsCreatesWaitCycle } from '../../view-models/relation-candidates'
 
 export type GuidedRelationCreation = 'child' | 'predecessor' | 'successor' | 'related'
 
@@ -130,6 +131,7 @@ export function buildAppendGuidedStepsOperations(
   }))
 
   if (input.sequential) {
+    const newStepIds = newSteps.map((step) => step.id)
     const oldChildren = snapshot.tasks
       .filter((task) => task.parentId === parentId)
       .sort((left, right) => left.order - right.order || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
@@ -145,9 +147,20 @@ export function buildAppendGuidedStepsOperations(
         const successor = siblingsById.get(dependency.successorId)
         return successor !== undefined && successor.lifecycle !== 'archived' && successor.lifecycle !== 'discarded'
       }))
+    // The shared precedence rule decides which tails can be chained. A tail
+    // that would close a wait-for cycle is skipped (like an archived tail); the
+    // other tails keep their edges, and the whole batch is checked once more.
+    const tailsToChain: string[] = []
     for (const tail of tails) {
+      if (appendStepsCreatesWaitCycle(snapshot, parentId, newStepIds, [...tailsToChain, tail.id])) continue
+      tailsToChain.push(tail.id)
+    }
+    if (appendStepsCreatesWaitCycle(snapshot, parentId, newStepIds, tailsToChain)) {
+      throw new Error('新增步骤会与现有依赖形成循环，请先调整相关关系。')
+    }
+    for (const tailId of tailsToChain) {
       operations.push({
-        type: 'dependency.add', predecessorId: tail.id, successorId: newSteps[0].id,
+        type: 'dependency.add', predecessorId: tailId, successorId: newSteps[0].id,
         kind: 'finish-to-start', role: 'sequence', source: 'human-report',
       })
     }

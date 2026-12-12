@@ -21,7 +21,7 @@ import { TaskInspector } from './components/inspector/TaskInspector'
 import { DeleteTaskDialog } from './components/inspector/DeleteTaskDialog'
 import { WORKSPACE_NAV_ITEMS, WorkspaceNav } from './components/WorkspaceNav'
 import { useWorkbench } from './useWorkbench'
-import type { WorkflowId } from '../shared/model'
+import { isClosedLifecycle, type WorkflowId } from '../shared/model'
 import { getTaskDeletionImpact } from '../shared/task-deletion'
 import { GanttView } from './views/GanttView'
 import { WorkspaceView as WorkspacePane } from './views/WorkspaceView'
@@ -570,12 +570,14 @@ function WorkspaceApp() {
     if (!source) return
     creationFromPicker.current = false
     creationFocusTaskId.current = sourceTaskId
+    const parent = source.parentId ? workbench.snapshot?.tasks.find((task) => task.id === source.parentId) : undefined
+    const sameParentId = parent && !isClosedLifecycle(parent.lifecycle) ? parent.id : null
     const preset: Partial<GuidedCreateRelations> = kind === 'child'
       ? { parentId: sourceTaskId }
       : kind === 'predecessor'
-        ? { parentId: source.parentId ?? null, successorIds: [sourceTaskId] }
+        ? { parentId: sameParentId, successorIds: [sourceTaskId] }
         : kind === 'successor'
-          ? { parentId: source.parentId ?? null, dependsOnIds: [sourceTaskId] }
+          ? { parentId: sameParentId, dependsOnIds: [sourceTaskId] }
           : { relatedIds: [sourceTaskId] }
     setCreationNotice(null)
     setCreateRequest({ templateId: source.templateId, preset })

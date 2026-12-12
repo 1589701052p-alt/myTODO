@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { isClosedLifecycle, type Task, type WorkflowId, type WorkspaceSnapshot } from '../../../shared/model'
 import {
   PARENT_CONFLICT_MESSAGE,
@@ -110,15 +110,28 @@ export function GuidedCreateDialog({
   const selectedParent = snapshot.tasks.find((task) => task.id === relations.parentId)
   const appendParent = snapshot.tasks.find((task) => task.id === appendToParentId)
   const effectiveTemplateId = selectedParent?.templateId ?? templateId
-  // The precedence guard is only computed while the relations form is open.
-  const selection: CreateRelationSelection = {
-    parentId: relations.parentId,
-    dependsOnIds: relations.dependsOnIds,
-    successorIds: relations.successorIds,
-  }
-  const conflicting = showRelations ? createParentConflicts(snapshot, selection) : new Set<string>()
-  const dependsOnConflicts = showRelations ? createRelationConflicts(snapshot, selection, 'dependsOnIds') : new Set<string>()
-  const successorConflicts = showRelations ? createRelationConflicts(snapshot, selection, 'successorIds') : new Set<string>()
+  // The precedence sets are computed only while the relations form is open and
+  // only when the snapshot or a relation selection changes (not on every keystroke).
+  const { parentId, dependsOnIds, successorIds } = relations
+  const selection: CreateRelationSelection = { parentId, dependsOnIds, successorIds }
+  const conflicting = useMemo(
+    () => showRelations
+      ? createParentConflicts(snapshot, { parentId, dependsOnIds, successorIds })
+      : new Set<string>(),
+    [showRelations, snapshot, parentId, dependsOnIds, successorIds],
+  )
+  const dependsOnConflicts = useMemo(
+    () => showRelations
+      ? createRelationConflicts(snapshot, { parentId, dependsOnIds, successorIds }, 'dependsOnIds')
+      : new Set<string>(),
+    [showRelations, snapshot, parentId, dependsOnIds, successorIds],
+  )
+  const successorConflicts = useMemo(
+    () => showRelations
+      ? createRelationConflicts(snapshot, { parentId, dependsOnIds, successorIds }, 'successorIds')
+      : new Set<string>(),
+    [showRelations, snapshot, parentId, dependsOnIds, successorIds],
+  )
   const development = effectiveTemplateId === 'development'
   const titleLabel = appendParent ? `继续拆解：${formatTaskTitle(appendParent)}` : development ? '新建开发任务' : '新建任务'
 

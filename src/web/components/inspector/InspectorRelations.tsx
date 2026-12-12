@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { isClosedLifecycle, type Dependency, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { formatTaskReference, formatTaskTitle } from '../../view-models/task-display'
 import {
@@ -72,8 +72,12 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   const selectRef = useRef<HTMLSelectElement>(null)
   const restoreFocus = useRef(false)
   const disabled = submitting || saving
-  // One shared precedence rule decides every parent candidate; only while the form is open.
-  const conflicting = open ? conflictingReparentIds(snapshot, task.id) : new Set<string>()
+  // One shared precedence rule decides every parent candidate; memoised while
+  // the form is open so background refreshes with an unchanged snapshot are free.
+  const conflicting = useMemo(
+    () => open ? conflictingReparentIds(snapshot, task.id) : new Set<string>(),
+    [open, snapshot, task.id],
+  )
   // A candidate can disappear while the form is open (delete / undo); never
   // display, report or submit that stale id.
   const normalized = selection === '' || candidateIds.has(selection) ? selection : cleanSelection

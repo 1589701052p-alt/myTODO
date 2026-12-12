@@ -163,9 +163,9 @@ describe('incremental wait-for guard equals the validated reference', () => {
     expect(cycleInPatch(before, patch, new Map([['a', new Set(['b'])]]))).toBe(false)
   })
 
-  it('dialog parent conflicts: 2500 seeded random snapshots', () => {
+  it('dialog parent conflicts: 3000 seeded random snapshots', () => {
     const rng = prng(0x5eed0001)
-    for (let index = 0; index < 2500; index += 1) {
+    for (let index = 0; index < 3000; index += 1) {
       const snapshot = randomSnapshot(rng)
       const relations: CreateRelationSelection = {
         parentId: rng() < 0.2 ? null : pick(rng, snapshot.tasks).id,
@@ -176,9 +176,9 @@ describe('incremental wait-for guard equals the validated reference', () => {
     }
   })
 
-  it('dialog picker conflicts: 2500 seeded random snapshots (both keys)', () => {
+  it('dialog picker conflicts: 3000 seeded random snapshots (both keys)', () => {
     const rng = prng(0x5eed0002)
-    for (let index = 0; index < 2500; index += 1) {
+    for (let index = 0; index < 3000; index += 1) {
       const snapshot = randomSnapshot(rng)
       const relations: CreateRelationSelection = {
         parentId: rng() < 0.3 ? null : pick(rng, snapshot.tasks).id,
@@ -191,18 +191,18 @@ describe('incremental wait-for guard equals the validated reference', () => {
     }
   })
 
-  it('reparent conflicts: 2500 seeded random snapshots', () => {
+  it('reparent conflicts: 3000 seeded random snapshots', () => {
     const rng = prng(0x5eed0003)
-    for (let index = 0; index < 2500; index += 1) {
+    for (let index = 0; index < 3000; index += 1) {
       const snapshot = randomSnapshot(rng)
       const taskId = pick(rng, snapshot.tasks).id
       sameSet(conflictingReparentIds(snapshot, taskId), reparentReference(snapshot, taskId))
     }
   })
 
-  it('append-step guard: 2500 seeded random snapshots (several tail batches each)', () => {
+  it('append-step guard: 3000 seeded random snapshots (several tail batches each)', () => {
     const rng = prng(0x5eed0004)
-    for (let index = 0; index < 2500; index += 1) {
+    for (let index = 0; index < 3000; index += 1) {
       const snapshot = randomSnapshot(rng)
       const parentId = pick(rng, snapshot.tasks).id
       const newStepIds = rng() < 0.4 ? ['\0n1'] : ['\0n1', '\0n2']

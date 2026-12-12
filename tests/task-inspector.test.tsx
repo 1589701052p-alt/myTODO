@@ -887,6 +887,36 @@ describe('floating task card shell', () => {
     expect(document.activeElement?.classList.contains('task-card-desc')).toBe(false)
   })
 
+  it('does not steal focus when switching to a task with no description while the editor is open', async () => {
+    const first = makeTask({ id: 'focus-a', title: '任务 A', description: '一段描述' })
+    const second = makeTask({ id: 'focus-b', title: '任务 B', description: '' })
+    const fixture = { revision: 0, tasks: [first, second], dependencies: [], progressEntries: [] }
+    const submitCommand = successfulSubmit()
+    const renderWith = (task: Task) => (
+      <TaskInspector
+        task={task} snapshot={fixture} activeAction={null} submitCommand={submitCommand}
+        onActionChange={vi.fn()} onClose={vi.fn()} onSelectTask={vi.fn()} onShowHistory={vi.fn()}
+      />
+    )
+    const view = render(renderWith(first))
+    const user = userEvent.setup()
+    // A's display has focus, then the inline description editor opens from it.
+    descriptionTrigger().focus()
+    fireEvent.keyDown(descriptionTrigger(), { key: 'Enter' })
+    expect(screen.getByLabelText('任务描述')).toBeInTheDocument()
+    const probe = document.createElement('button')
+    probe.textContent = '外部焦点探针'
+    document.body.appendChild(probe)
+    probe.focus()
+
+    await act(async () => { view.rerender(renderWith(second)) })
+    expect(screen.getByRole('button', { name: '添加描述' })).toBeInTheDocument()
+    // The hand-back belongs to A: it must not jump into B's card.
+    expect(document.activeElement?.closest('.task-inspector')).toBeNull()
+    expect(document.activeElement).toBe(probe)
+    probe.remove()
+  })
+
   it('confirms a programmatic action change before dropping a dirty legacy form without a description draft', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const onActionChange = vi.fn()

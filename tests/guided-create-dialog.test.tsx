@@ -236,13 +236,18 @@ describe('GuidedCreateDialog', () => {
     const successor = screen.getByLabelText('另一任务依赖于该任务') as HTMLSelectElement
     const unsafe = Array.from(successor.options).find((candidate) => candidate.value === 'n5-v')!
     expect(unsafe.disabled).toBe(true)
+    expect(unsafe.textContent).toContain('（会形成循环）')
     // N → w copies the blocker to w's descendant u, so w is unsafe too.
-    expect(Array.from(successor.options).find((candidate) => candidate.value === 'n5-w')?.disabled).toBe(true)
+    const inherited = Array.from(successor.options).find((candidate) => candidate.value === 'n5-w')!
+    expect(inherited.disabled).toBe(true)
+    expect(inherited.textContent).toContain('（会形成循环）')
     expect(Array.from(successor.options).find((candidate) => candidate.value === 'n5-free')?.disabled).toBe(false)
 
     // A preset that already holds the unsafe combination is refused at submit.
   })
 
+  // MIGRATED (round 2, W7): a relation-only conflict has no parent to change,
+  // so the refusal now uses the relation copy instead of the parent copy.
   it('N5 refuses to submit a preset that already holds the deadlocking combination', async () => {
     const v = makeTask({ id: 'n5-v', title: '后续 V' })
     const w = makeTask({ id: 'n5-w', title: '父任务 W' })
@@ -260,7 +265,10 @@ describe('GuidedCreateDialog', () => {
     />)
     await user.type(screen.getByLabelText('要做什么？'), '不能创建')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('上级不能是它依赖或依赖它的任务')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('所选的前置任务与后续任务之间已经互相等待')
+    expect(alert).toHaveTextContent('请去掉其中一条关系')
+    expect(alert).not.toHaveTextContent('上级不能是')
     expect(onSubmit).not.toHaveBeenCalled()
   })
 

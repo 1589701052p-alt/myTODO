@@ -867,6 +867,66 @@ describe('adding a relation to an existing task from the relations section', () 
     expect(typeOption('related').disabled).toBe(false)
   })
 
+  it('W6 refuses to submit a different type when the chosen one becomes unavailable', async () => {
+    const a = makeTask({ id: 'stale-a', title: '上级 A' })
+    const b = makeTask({ id: 'stale-b', title: '叶子 B', parentId: 'stale-a' })
+    const x = makeTask({ id: 'stale-x', title: '外部 X' })
+    const onAddRelation = vi.fn<AddRelation>().mockResolvedValue(true)
+    const props = (currentSnapshot: WorkspaceSnapshot) => ({
+      snapshot: currentSnapshot, task: b, onSelectTask: vi.fn(), onAddRelation,
+    })
+    const view = render(<InspectorRelations {...props(snapshot([a, b, x]))} />)
+    const user = userEvent.setup()
+    await user.click(addTrigger())
+    await user.selectOptions(taskSelect(), 'stale-x')
+    await user.selectOptions(typeSelect(), 'depends-on')
+    expect(typeSelect()).toHaveValue('depends-on')
+
+    // The snapshot changes under the open form: "X 依赖于 A" makes depends-on
+    // a wait-for cycle for (B, X). No type may be submitted on the user's behalf.
+    view.rerender(<InspectorRelations {...props(snapshot([a, b, x], [
+      dependency('a-x', 'stale-a', 'stale-x'),
+    ]))} />)
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('之前选择的「该任务依赖于它」已不可用（会形成循环），请重新选择关系类型。')
+    expect(screen.getByRole('button', { name: '确认' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    expect(onAddRelation).not.toHaveBeenCalled()
+
+    // An explicit choice in the type select clears the alert and re-enables 确认.
+    await user.selectOptions(typeSelect(), 'related')
+    await user.selectOptions(typeSelect(), 'blocks')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(onAddRelation).toHaveBeenCalledWith('stale-x', 'blocks'))
+  })
+
+  it('W6 keeps the switch-task convenience (first available type, no alert)', async () => {
+    const a = makeTask({ id: 'switch-a', title: '上级 A' })
+    const b = makeTask({ id: 'switch-b', title: '叶子 B', parentId: 'switch-a' })
+    const x = makeTask({ id: 'switch-x', title: '外部 X' })
+    const onAddRelation = vi.fn<AddRelation>().mockResolvedValue(true)
+    const props = {
+      snapshot: snapshot([a, b, x], [dependency('a-x', 'switch-a', 'switch-x')]),
+      task: b, onSelectTask: vi.fn(), onAddRelation,
+    }
+    render(<InspectorRelations {...props} />)
+    const user = userEvent.setup()
+    await user.click(addTrigger())
+    await user.selectOptions(taskSelect(), 'switch-x')
+    expect(typeSelect()).toHaveValue('blocks')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await user.selectOptions(typeSelect(), 'related')
+    // Switching the task still falls back to the first available type, no alert.
+    await user.selectOptions(taskSelect(), 'switch-a')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(typeSelect()).toHaveValue('related')
+    expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(onAddRelation).toHaveBeenCalledWith('switch-a', 'related'))
+  })
+
   it('keeps the selection and stays open when the server rejects', async () => {
     const onAddRelation = vi.fn<AddRelation>().mockResolvedValue(false)
     renderAddRelation({ onAddRelation })

@@ -267,6 +267,71 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     })
     expect(errors).toEqual([])
   })
+  test('[fixwave2] a stale relation form asks for a new type instead of submitting one', async ({ page, request }, testInfo) => {
+    const errors: string[] = []
+    const posted: Array<{ reason?: string; operations: Operation[] }> = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    page.on('request', (candidate) => {
+      if (candidate.url().endsWith('/api/commands') && candidate.method() === 'POST') {
+        posted.push(candidate.postDataJSON() as { reason?: string; operations: Operation[] })
+      }
+    })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+    const create = (id: string, title: string, parentId: string | null = null) => ({
+      type: 'task.create' as const,
+      input: { id, title, nextAction: `推进${title}`, parentId },
+    })
+    // A › B (leaf), X; no edges at first.
+    await apiCommand(request, [
+      create('stale-a', '陈旧上级 A'), create('stale-x', '陈旧外部 X'),
+      create('stale-b', '陈旧叶子 B', 'stale-a'),
+    ], '准备陈旧关系表单夹具')
+
+    await page.goto('/?selected=stale-b&inspector=1')
+    const card = page.getByRole('complementary', { name: '任务检查器：陈旧叶子 B' })
+    await expect(card).toBeVisible()
+    await openCardSection(page, 'relations')
+    await card.getByRole('button', { name: '＋ 添加关系' }).click()
+    await card.getByLabel('选择任务').selectOption('stale-x')
+    await card.getByLabel('关系类型').selectOption('depends-on')
+    await expect(card.getByLabel('关系类型')).toHaveValue('depends-on')
+
+    // Another window adds "X 依赖于 A" (A → X): depends-on is now a cycle.
+    await apiCommand(request, [
+      { type: 'dependency.add', predecessorId: 'stale-a', successorId: 'stale-x',
+        kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+    ], '另一窗口添加 A→X')
+    await page.waitForTimeout(3500)
+
+    const alert = card.getByRole('alert')
+    await expect(alert).toContainText('之前选择的「该任务依赖于它」已不可用（会形成循环），请重新选择关系类型。')
+    await expect(card.getByRole('button', { name: '确认', exact: true })).toBeDisabled()
+    expect(posted).toEqual([])
+    const shot = await capture(page, 'fixwave2-stale-relation-form.png')
+
+    await card.getByLabel('关系类型').selectOption('blocks')
+    await expect(alert).toHaveCount(0)
+    await expect(card.getByRole('button', { name: '确认', exact: true })).toBeEnabled()
+    const saved = commandResponse(page)
+    await card.getByRole('button', { name: '确认', exact: true }).click()
+    await saved
+    expect(posted).toHaveLength(1)
+    expect(posted[0].reason).toBe('添加任务关系')
+    expect(posted[0].operations).toEqual([{
+      type: 'dependency.add', predecessorId: 'stale-b', successorId: 'stale-x',
+      kind: 'finish-to-start', role: 'manual', source: 'human-report',
+    }])
+    expect((await snapshot(request)).dependencies).toContainEqual(expect.objectContaining({
+      predecessorId: 'stale-b', successorId: 'stale-x', role: 'manual',
+    }))
+    await testInfo.attach('fixwave2-stale-form-evidence', {
+      body: JSON.stringify({ posted, screenshot: shot, pageErrors: errors }, null, 2),
+      contentType: 'application/json',
+    })
+    expect(errors).toEqual([])
+  })
 })
 
 /** Seeds a flip edge, a conversion edge and two stable related edges. */

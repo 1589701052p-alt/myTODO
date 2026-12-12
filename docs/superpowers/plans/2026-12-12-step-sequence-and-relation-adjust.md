@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-12-step-sequence-and-relation-adjust-design.md`
 
+**执行顺序：** Task 1 → Task 2 → Task 5 → Task 3 → Task 4（用户 2026-12-12 要求先做任务描述字段）。Task 5 的设计：`docs/superpowers/specs/2026-12-12-card-description-field-design.md`。
+
 ## Global Constraints
 
 - 不改服务端、命令、schema、迁移；只用现有的 `dependency.add`、`dependency.remove`、`task.create`。
@@ -250,3 +252,58 @@
 - [ ] **Step 5: e2e**——`e2e/generic-task-workflow.spec.ts` 的新建后续任务旅程里断言：上级 select 中来源任务那一项 `disabled`；`e2e/reparent-task.spec.ts` 追加：种子一条「被移动任务依赖的上级候选」依赖边，断言「更改上级」里该候选 `disabled`。向 main 申请 3299；先跑这两个文件，再跑完整 e2e。报 "e2e done"。
 - [ ] **Step 6: 提交**——`test: pin the parent conflict guard (RED-first)`，再 `fix: refuse a parent that conflicts with the task's dependencies`。
 - [ ] **Step 7: 报告**——`<workspace>/task-4-report.md`。
+
+---
+
+### Task 5: 卡片任务描述显示原貌 + 就地编辑（先于 Task 3 执行）
+
+**Files:**
+- Modify: `src/web/components/inspector/TaskInspector.tsx`（描述显示元素、`beginHeroEdit`、hero 描述表单、`CARD_INTERACTIVE_SELECTOR`）、`src/web/styles.css`（`.task-card-desc`、`.task-card-desc-trigger`、`.task-card-desc-form textarea`）
+- Test: `tests/card-description-field.test.tsx`（新建）；迁移 `tests/card-visible-editable.test.tsx`、`tests/task-inspector.test.tsx`
+- E2E: `e2e/description-field.spec.ts`（新建）；迁移 `e2e/inspector-layout.spec.ts`
+
+**Interfaces:**
+- Consumes: hero draft 状态、`beginHeroEdit(field)`、`saveHero` / `cancelHeroEdit`（现有）。
+- Produces: `HeroDraft` 增加可选 `selection?: { start: number; end: number }` 与 `scrollTop?: number`；`beginHeroEdit(field, options?: { selection?: { start: number; end: number }; scrollTop?: number })`；显示元素是 `div.task-card-desc.task-card-desc-trigger`（`role="textbox"`、`aria-readonly="true"`、`aria-multiline="true"`、`tabindex="0"`、`aria-label="任务描述（只读，按 Enter 或点击编辑）"`）；编辑框仍是 `textarea[aria-label="任务描述"]`。
+
+- [ ] **Step 1: 写失败的 pin**
+
+`tests/card-description-field.test.tsx`（真实 `userEvent`；渲染方式沿用 `tests/card-visible-editable.test.tsx` 的 `renderCard`）：
+
+1. `shows the description with its line breaks in a read-only textbox`——`.task-card-desc` 的 `textContent` 与多行描述逐字相等（含 `\n`）；元素是 `role="textbox"`、`aria-readonly="true"`、`aria-multiline="true"`、`tabindex="0"`、`aria-label="任务描述（只读，按 Enter 或点击编辑）"`；不是 `<button>`；`getByLabelText('任务描述')` 在未编辑时查不到元素。
+2. `opens the editor at the clicked position`——mock `document.caretRangeFromPoint` 返回文本节点偏移 5；单击 → 出现 `getByLabelText('任务描述')` 的 textarea，`value` 是显示的那段文本，`selectionStart === 5 && selectionEnd === 5`。
+3. `keeps an existing selection when the user clicks again`——在文本节点上建立真实选区 2–6（jsdom `Selection`），`fireEvent.mouseDown`（`defaultPrevented === true`），再单击 → textarea 的选区是 (2, 6)。
+4. `does not open the editor after a drag selection`——`mouseDown` 时选区为空，随后建立选区 2–6（模拟拖选），`mouseUp` + `click` → 没有 textarea。
+5. `opens with the caret at the end on Enter and on F2`。
+6. `saves with Ctrl+Enter and keeps inner line breaks`——提交恰好 `[{ type: 'task.update', taskId, patch: { description: '第一行\n第二行' } }]`、原因 `编辑任务描述`（首尾空白去掉，内部换行保留）。
+7. `cancels with Escape without submitting`。
+8. `does not start a card drag from the description`——在描述上 `fireEvent.pointerDown` 后卡片没有 `is-dragging` 类。
+9. `grows the editor with its content`——把 textarea 的 `scrollHeight` 设为 300 后打开：`style.height` 为 `302px`；输入更多内容后高度重新计算。
+10. `pins the display CSS`——`styles.css` 里 `.task-card-desc` 含 `white-space: pre-wrap`、`overflow-y: auto`、最大高度声明，且不含 `text-overflow: ellipsis`。
+
+- [ ] **Step 2: 跑 pin 确认 RED**（存 `task-5-red.log`）
+
+- [ ] **Step 3: 实现显示态**
+
+- 显示元素：`div.task-card-desc.task-card-desc-trigger`，内容是 `task.description.trim()` 的单个文本节点；样式 `white-space: pre-wrap; overflow-wrap: anywhere; max-height: min(40vh, 320px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable`，溢出时滚动条可见可拖；悬浮 / 聚焦显示现有虚线边框；文字可选中。
+- `CARD_INTERACTIVE_SELECTOR` 加入 `.task-card-desc`（描述区不拖卡片、双击不复位）。
+- 交互：`mousedown`——若已有非空选区且两端都在描述的文本节点里、且按下位置不在滚动条上（`clientX - rect.left >= clientWidth`），`preventDefault()` 并记下选区；`click`——有记下的选区则带选区进入编辑；否则若当前选区非空（拖选产生）则不进入编辑；否则用 `document.caretRangeFromPoint` 取偏移（取不到则末尾）进入编辑；`keydown` Enter / F2 以末尾进入编辑。
+
+- [ ] **Step 4: 实现编辑态**
+
+- `beginHeroEdit('description', { selection, scrollTop })`：草稿值是显示的文本；打开后（layout effect）先恢复 `scrollTop`，再 `setSelectionRange(start, end)`；选区为空且光标不在可见范围内时把光标滚入视野（Enter / F2 时滚到底）。
+- textarea 随内容长高：`height: auto` → `height: scrollHeight + 2 px`，CSS `max-height` 与 `overflow-y: auto` 封顶；`resize: none`；内边距、边框、字体、行高、滚动条预留与显示态一致。
+- `Ctrl+Enter`（或 `Cmd+Enter`）提交；`Esc` 取消；「保存描述」「取消描述」与未保存确认不变。
+
+- [ ] **Step 5: 迁移既有 pin 并让 check 转绿**
+
+- `tests/card-visible-editable.test.tsx`：CSS pin `white-space: nowrap` → `pre-wrap`。
+- `tests/task-inspector.test.tsx`、`e2e/inspector-layout.spec.ts`：按 `编辑描述：…` 按钮名点击的定位改为点击 `.task-card-desc`（类名保留）；`keeps the hero description black and one-line…` 改为断言 `pre-wrap`、无省略号并改用例名。
+- `npx vitest run tests/card-description-field.test.tsx tests/card-visible-editable.test.tsx tests/task-inspector.test.tsx` 全绿；`npm run check` 全绿。
+
+- [ ] **Step 6: e2e 常设旅程**
+
+新建 `e2e/description-field.spec.ts`（guarded reset、真实 SQLite、1440x900、`pageerror` 为空；截图进 `<workspace>/shots/` 并拷到 `.superpowers/mockups/`）：API 种子一个短多行描述任务和一个约 40 行的长描述任务。打开长描述任务的卡片：`getComputedStyle(.task-card-desc).whiteSpace === 'pre-wrap'`；`scrollHeight > clientHeight`；在描述上滚轮后 `scrollTop > 0`；用真实鼠标拖动滚动条滑块后 `scrollTop` 增大；拖选一段文字后不出现编辑框且选区非空；单击文字中段 → 出现 `getByLabel('任务描述')` 且 `selectionStart > 0`；输入后 Ctrl+Enter → `/api/snapshot` 的描述含新内容且换行仍在；拖选一段后再单击 → 编辑框里 `selectionStart < selectionEnd`；Esc → 编辑框关闭且没有新命令；打开短描述任务的卡片：文字逐字含换行。向 main 申请 3299；go-ahead 后先跑本文件与 `e2e/inspector-layout.spec.ts`，再跑完整 e2e。报 "e2e done"。
+
+- [ ] **Step 7: 提交**——`test: pin the card description field (RED-first)`，再 `feat: show the card description as written and edit it in place`。
+- [ ] **Step 8: 报告**——`<workspace>/task-5-report.md`。

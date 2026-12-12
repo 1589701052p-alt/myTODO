@@ -129,6 +129,12 @@ test.describe('changing an existing task parent on real SQLite', () => {
     const closedOption = select.locator(`option[value="${ids.done}"]`)
     await expect(closedOption).toBeDisabled()
     await expect(closedOption).toContainText('需先重开')
+    // The seeded upstream edge (predecessor → c) makes that candidate an unsafe
+    // parent: c would inherit its predecessor's blocking under its own subtree.
+    const conflictingOption = select.locator(`option[value="${ids.predecessor}"]`)
+    await expect(conflictingOption).toBeDisabled()
+    await expect(conflictingOption).toContainText('（与依赖关系冲突）')
+    await expect(select.locator(`option[value="${ids.p2}"]`)).toBeEnabled()
     await expect(card.getByText('只改归属，依赖关系不变')).toBeVisible()
     await expect(changeButton).toHaveCount(0)
     const formShot = await capture(page, 'reparent-b-inline-form.png')

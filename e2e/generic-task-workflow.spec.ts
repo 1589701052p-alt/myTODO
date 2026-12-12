@@ -188,6 +188,11 @@ test.describe('generic guided tasks on real SQLite', () => {
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '新建后续任务', exact: true }).click()
     dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await expect(dialog.getByLabel('该任务依赖于', { exact: true })).toBeVisible()
+    // The source is a linked dependency: neither it nor its subtree can be the
+    // new successor's parent without deadlocking on inherited blocking.
+    const sourceParentOption = dialog.getByLabel('属于某个上级任务').locator(`option[value="${parent.id}"]`)
+    await expect(sourceParentOption).toBeDisabled()
+    await expect(sourceParentOption).toContainText('（与依赖关系冲突）')
     await dialog.getByLabel('要做什么？').fill('装车出发')
     await submitCommand(page, () => dialog.getByRole('button', { name: '创建并查看' }).click())
     current = await snapshot(request)

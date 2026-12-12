@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { isClosedLifecycle, type Task, type WorkflowId, type WorkspaceSnapshot } from '../../../shared/model'
+import { conflictingParentIds } from '../../view-models/relation-candidates'
 import { formatTaskTitle } from '../../view-models/task-display'
 import { acquireScrollLock } from '../../workspace/scroll-lock'
 import type { GuidedCreateInput, GuidedCreateRelations, GuidedCreateStep } from './create-operations'
+
+const PARENT_CONFLICT_MESSAGE = '上级不能是它依赖或依赖它的任务（含其下级），请换一个上级或移除这条依赖。'
 
 export interface GuidedCreateDialogProps {
   snapshot: WorkspaceSnapshot
@@ -100,6 +103,7 @@ export function GuidedCreateDialog({
   const selectedParent = snapshot.tasks.find((task) => task.id === relations.parentId)
   const appendParent = snapshot.tasks.find((task) => task.id === appendToParentId)
   const effectiveTemplateId = selectedParent?.templateId ?? templateId
+  const conflicting = conflictingParentIds(snapshot, [...relations.dependsOnIds, ...relations.successorIds])
   const development = effectiveTemplateId === 'development'
   const titleLabel = appendParent ? `继续拆解：${formatTaskTitle(appendParent)}` : development ? '新建开发任务' : '新建任务'
 
@@ -168,6 +172,10 @@ export function GuidedCreateDialog({
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (saving) return
+    if (relations.parentId && conflicting.has(relations.parentId)) {
+      setError(PARENT_CONFLICT_MESSAGE)
+      return
+    }
     if (!title.trim()) {
       setError(appendToParentId ? '请输入要追加的步骤' : '请输入要完成的事情')
       return
@@ -298,12 +306,13 @@ export function GuidedCreateDialog({
                   {snapshot.tasks.map((task) => {
                     const closed = isClosedLifecycle(task.lifecycle)
                     const remedy = task.lifecycle === 'done' ? '（需先重开）' : closed ? '（需先恢复）' : ''
+                    const conflict = conflicting.has(task.id)
                     return (
                       <option
                         key={task.id}
                         value={task.id}
-                        disabled={closed}
-                      >{formatTaskTitle(task)}{remedy}</option>
+                        disabled={closed || conflict}
+                      >{formatTaskTitle(task)}{remedy}{conflict ? '（与依赖关系冲突）' : ''}</option>
                     )
                   })}
                 </select>

@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } f
 import { isClosedLifecycle, type Dependency, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { formatTaskReference, formatTaskTitle } from '../../view-models/task-display'
 import {
+  conflictingParentIds, dependencyLinkedTaskIds,
   relatedTaskIds, relationOptions, type RelationOption, type RelationType,
 } from '../../view-models/relation-candidates'
 import { useComposerDirty } from './composer-dirty'
@@ -24,6 +25,8 @@ const RELATION_TYPE_LABELS: Record<RelationType, string> = {
   blocks: '它依赖于该任务',
   related: '关联（不阻塞）',
 }
+
+const PARENT_CONFLICT_MESSAGE = '上级不能是它依赖或依赖它的任务（含其下级），请换一个上级或移除这条依赖。'
 
 /** The task itself and every transitive descendant are dead targets for task.move. */
 function excludedCandidateIds(snapshot: WorkspaceSnapshot, taskId: string): Set<string> {
@@ -56,6 +59,7 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   const candidateIds = new Set(candidates.map((candidate) => candidate.id))
   // A vanished or dangling parent is never an option: the form starts at the root option.
   const cleanSelection = candidateIds.has(currentParentId) ? currentParentId : ''
+  const conflicting = conflictingParentIds(snapshot, dependencyLinkedTaskIds(snapshot, task.id))
   // Deletions leave order gaps; append after the last sibling, like server createTask.
   const nextOrder = (parentId: string | null) => snapshot.tasks.reduce(
     (order, sibling) => sibling.parentId === parentId ? Math.max(order, sibling.order + 1) : order,
@@ -64,6 +68,7 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   const [open, setOpen] = useState(false)
   const [selection, setSelection] = useState(cleanSelection)
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
   const helpId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const selectRef = useRef<HTMLSelectElement>(null)
@@ -85,6 +90,7 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
 
   const closeWithFocus = () => {
     setSelection(cleanSelection)
+    setError('')
     restoreFocus.current = true
     setOpen(false)
   }
@@ -92,6 +98,13 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
     event.preventDefault()
     if (disabled) return
     if (normalized === cleanSelection) { closeWithFocus(); return }
+    // The snapshot can change while the form is open; a conflict discovered
+    // then must refuse the move in place rather than send task.move.
+    if (normalized && conflicting.has(normalized)) {
+      setError(PARENT_CONFLICT_MESSAGE)
+      return
+    }
+    setError('')
     const parentId = normalized || null
     const order = nextOrder(parentId)
     setSaving(true)
@@ -123,21 +136,23 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
         aria-describedby={helpId}
         value={normalized}
         disabled={disabled}
-        onChange={(event) => setSelection(event.target.value)}
+        onChange={(event) => { setSelection(event.target.value); setError('') }}
       >
         <option value="">不属于其他任务</option>
         {candidates.map((candidate) => {
           const closed = isClosedLifecycle(candidate.lifecycle)
           const remedy = candidate.lifecycle === 'done' ? '（需先重开）' : closed ? '（需先恢复）' : ''
+          const conflict = conflicting.has(candidate.id)
           return (
-            <option key={candidate.id} value={candidate.id} disabled={closed}>
-              {formatTaskTitle(candidate)}{remedy}
+            <option key={candidate.id} value={candidate.id} disabled={closed || conflict}>
+              {formatTaskTitle(candidate)}{remedy}{conflict ? '（与依赖关系冲突）' : ''}
             </option>
           )
         })}
       </select>
       <button type="submit" className="secondary-button" disabled={disabled}>确认</button>
       <button type="button" className="secondary-button" disabled={disabled} onClick={closeWithFocus}>取消</button>
+      {error && <p className="field-error" role="alert">{error}</p>}
       <p className="inspector-field-help inspector-parent-help" id={helpId}>只改归属，依赖关系不变</p>
     </form>
   )

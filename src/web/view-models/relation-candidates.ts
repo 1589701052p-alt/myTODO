@@ -79,12 +79,19 @@ function descendantsOf(hierarchy: Hierarchy, taskId: string): ReadonlySet<string
   const cached = hierarchy.descendants.get(taskId)
   if (cached) return cached
   const found = new Set<string>()
+  // The origin counts as seen, so a self-parented task (only direct DB edits
+  // can produce one) terminates instead of looping forever. Acyclic trees
+  // reach every node by exactly one path, so the result is unchanged for them.
+  const seen = new Set<string>([taskId])
   const pending = [taskId]
   while (pending.length > 0) {
     const current = pending.pop()!
-    if (found.has(current)) continue
     if (current !== taskId) found.add(current)
-    for (const child of hierarchy.children.get(current) ?? []) if (!found.has(child)) pending.push(child)
+    for (const child of hierarchy.children.get(current) ?? []) {
+      if (seen.has(child)) continue
+      seen.add(child)
+      pending.push(child)
+    }
   }
   hierarchy.descendants.set(taskId, found)
   return found
@@ -104,6 +111,30 @@ function ancestorsOf(hierarchy: Hierarchy, taskId: string): ReadonlySet<string> 
   }
   hierarchy.ancestors.set(taskId, found)
   return found
+}
+
+/** True when a parentId chain loops; only direct DB edits can produce one. */
+const cyclicHierarchyCache = new WeakMap<object, boolean>()
+
+function hierarchyIsCyclic(tasks: readonly TaskNode[]): boolean {
+  const cached = cyclicHierarchyCache.get(tasks)
+  if (cached !== undefined) return cached
+  const { parentOf } = hierarchyOf(tasks)
+  let cyclic = false
+  for (const task of tasks) {
+    const seen = new Set<string>([task.id])
+    let current = parentOf.get(task.id) ?? null
+    while (current !== null && !seen.has(current)) {
+      seen.add(current)
+      current = parentOf.get(current) ?? null
+    }
+    if (current !== null) {
+      cyclic = true
+      break
+    }
+  }
+  cyclicHierarchyCache.set(tasks, cyclic)
+  return cyclic
 }
 
 function buildGraph(tasks: readonly TaskNode[], edges: readonly Edge[]): PrecedenceGraph {
@@ -603,12 +634,16 @@ function reparentPatch(snapshot: WorkspaceSnapshot, taskId: string, parentId: st
 
 /** Only real parent candidates are evaluated; the component excludes the subtree itself. */
 export function conflictingReparentIds(snapshot: WorkspaceSnapshot, taskId: string): Set<string> {
-  const excluded = new Set<string>([taskId, ...descendantsOf(hierarchyOf(snapshot.tasks), taskId)])
+  const hierarchy = hierarchyOf(snapshot.tasks)
+  const excluded = new Set<string>([taskId, ...descendantsOf(hierarchy, taskId)])
   const before = precedenceGraph(snapshot)
+  // A pre-existing parentId cycle breaks the tree assumptions of the patch, so
+  // the validated reference answers instead (never over-blocks, never misses).
+  const useReference = hierarchyIsCyclic(snapshot.tasks)
   const conflicts = new Set<string>()
   for (const task of snapshot.tasks) {
     if (excluded.has(task.id)) continue
-    const patch = reparentPatch(snapshot, taskId, task.id)
+    const patch = useReference ? null : reparentPatch(snapshot, taskId, task.id)
     const unsafe = patch === null
       ? reparentCreatesWaitCycle(snapshot, taskId, task.id)
       : cycleInPatch(before, patch.added, patch.removed)

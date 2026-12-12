@@ -262,14 +262,17 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
       </select>
       <select
         aria-label="关系类型"
-        value={cleanType}
+        value={needsTypeChoice ? '' : cleanType}
         disabled={disabled || !normalized}
         onChange={(event) => {
           const picked = event.target.value as RelationType
+          if (!picked) return
           setType(picked)
           setChosen({ taskId: normalized, type: picked })
         }}
       >
+        {/* While stale nothing is preselected, so ONE pick of the wanted type fires change. */}
+        {needsTypeChoice && <option value="" disabled>请重新选择…</option>}
         {(Object.keys(RELATION_TYPE_LABELS) as RelationType[]).map((candidate) => {
           const reason = options?.find((option) => option.type === candidate)?.reason ?? ''
           return (

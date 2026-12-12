@@ -21,8 +21,9 @@ export function canonicalSiblingIds(snapshot: WorkspaceSnapshot, parentId: strin
 /**
  * Move a row to another row's position within the SAME sibling set. Both ids
  * must belong to that parentId; a cross-parent drop returns no operations.
- * Nested step reorders reuse the card's sequence helper so generated sequence
- * dependencies stay aligned with the new order; roots only need task.move.
+ * Nested step reorders reuse the card's sequence helper: for a clean sequence
+ * chain it keeps generated dependencies aligned with the new order; otherwise
+ * it changes display order only. Roots only need task.move.
  */
 export function buildListReorderOperations(
   snapshot: WorkspaceSnapshot,

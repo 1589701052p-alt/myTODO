@@ -284,4 +284,30 @@ test.describe('card description field on real SQLite', () => {
     await capture(page, 'description-field-d-short-multiline.png')
     expect(errors).toEqual([])
   })
+
+  test('[fixwave] Ctrl+Z and / work while the read-only description display has focus', async ({ page, request }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+    await seedJourney(request)
+    expect((await snapshot(request)).tasks).toHaveLength(2)
+
+    await page.goto(`/?selected=${ids.short}&inspector=1`)
+    await expect(page.getByRole('complementary', { name: `任务检查器：${titles.short}` })).toBeVisible()
+    const display = page.locator('.task-card-desc')
+    await expect(display).toHaveAttribute('role', 'textbox')
+    await expect(display).toHaveAttribute('aria-readonly', 'true')
+    await display.focus()
+    await expect(display).toBeFocused()
+
+    await page.keyboard.press('/')
+    await expect(page.locator('.workspace-search input[type="search"]')).toBeFocused()
+    expect((await snapshot(request)).tasks).toHaveLength(2)
+
+    await display.focus()
+    const undone = commandResponse(page)
+    await page.keyboard.press('Control+z')
+    await undone
+    await expect.poll(async () => (await snapshot(request)).tasks.length).toBe(0)
+  })
 })

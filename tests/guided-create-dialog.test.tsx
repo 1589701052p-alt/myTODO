@@ -188,6 +188,109 @@ describe('GuidedCreateDialog', () => {
     expect(screen.getByRole('list', { name: '该任务依赖于已选任务' })).toHaveTextContent('祖先 A')
   })
 
+  it('refuses a transitive two-edge parent deadlock', async () => {
+    const p = makeTask({ id: 'p2-p', title: '上级 P' })
+    const z = makeTask({ id: 'p2-z', title: '中间 Z' })
+    const a = makeTask({ id: 'p2-a', title: '前置 A' })
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const user = userEvent.setup()
+    render(<GuidedCreateDialog
+      snapshot={{ ...emptySnapshot, tasks: [p, z, a], dependencies: [
+        { id: 'p-z', predecessorId: 'p2-p', successorId: 'p2-z', kind: 'finish-to-start', source: 'human-report', revision: 1 },
+        { id: 'z-a', predecessorId: 'p2-z', successorId: 'p2-a', kind: 'finish-to-start', source: 'human-report', revision: 1 },
+      ] }}
+      templateId="simple"
+      preset={{}}
+      onSubmit={onSubmit}
+      onClose={vi.fn()}
+    />)
+
+    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), 'p2-p')
+    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'p2-a')
+    const parentSelect = screen.getByLabelText('属于某个上级任务') as HTMLSelectElement
+    const parentOption = Array.from(parentSelect.options).find((candidate) => candidate.value === 'p2-p')!
+    expect(parentOption.disabled).toBe(true)
+    expect(parentOption.textContent).toContain('（与依赖关系冲突）')
+    await user.type(screen.getByLabelText('要做什么？'), '不能创建')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('上级不能是它依赖或依赖它的任务')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('N5 disables the successor that closes a cycle with an inherited dependency', async () => {
+    // edge v → w, u is a child of w: u waits for v through inheritance.
+    // N depends on u and v depends on N gives N → u → v → N.
+    const v = makeTask({ id: 'n5-v', title: '后续 V' })
+    const w = makeTask({ id: 'n5-w', title: '父任务 W' })
+    const u = makeTask({ id: 'n5-u', title: '前置 U', parentId: 'n5-w' })
+    const snap = { ...emptySnapshot, tasks: [v, w, u], dependencies: [
+      { id: 'v-w', predecessorId: 'n5-v', successorId: 'n5-w', kind: 'finish-to-start' as const,
+        source: 'human-report' as const, revision: 1 },
+    ] }
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const user = userEvent.setup()
+    render(<GuidedCreateDialog snapshot={snap} templateId="simple" preset={{}} onSubmit={onSubmit} onClose={vi.fn()} />)
+
+    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'n5-u')
+    const successor = screen.getByLabelText('另一任务依赖于该任务') as HTMLSelectElement
+    const unsafe = Array.from(successor.options).find((candidate) => candidate.value === 'n5-v')!
+    expect(unsafe.disabled).toBe(true)
+    expect(Array.from(successor.options).find((candidate) => candidate.value === 'n5-w')?.disabled).toBe(false)
+
+    // A preset that already holds the unsafe combination is refused at submit.
+  })
+
+  it('N5 refuses to submit a preset that already holds the deadlocking combination', async () => {
+    const v = makeTask({ id: 'n5-v', title: '后续 V' })
+    const w = makeTask({ id: 'n5-w', title: '父任务 W' })
+    const u = makeTask({ id: 'n5-u', title: '前置 U', parentId: 'n5-w' })
+    const snap = { ...emptySnapshot, tasks: [v, w, u], dependencies: [
+      { id: 'v-w', predecessorId: 'n5-v', successorId: 'n5-w', kind: 'finish-to-start' as const,
+        source: 'human-report' as const, revision: 1 },
+    ] }
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const user = userEvent.setup()
+    render(<GuidedCreateDialog
+      snapshot={snap} templateId="simple"
+      preset={{ dependsOnIds: ['n5-u'], successorIds: ['n5-v'] }}
+      onSubmit={onSubmit} onClose={vi.fn()}
+    />)
+    await user.type(screen.getByLabelText('要做什么？'), '不能创建')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('上级不能是它依赖或依赖它的任务')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('clears a stale conflict alert when the parent or a relation chip changes', async () => {
+    const ancestor = makeTask({ id: 'stale-ancestor', title: '祖先 A' })
+    const parent = makeTask({ id: 'stale-parent', parentId: 'stale-ancestor', title: '选中的上级 P' })
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const user = userEvent.setup()
+    render(<GuidedCreateDialog
+      snapshot={{ ...emptySnapshot, tasks: [ancestor, parent] }}
+      templateId="simple"
+      preset={{}}
+      onSubmit={onSubmit}
+      onClose={vi.fn()}
+    />)
+
+    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), 'stale-parent')
+    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'stale-ancestor')
+    await user.type(screen.getByLabelText('要做什么？'), '不能创建')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('上级不能是它依赖或依赖它的任务')
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), '')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), 'stale-parent')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '移除该任务依赖于：祖先 A' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('traps Tab, supports Escape/backdrop dismissal and ignores composing Escape', async () => {
     const onClose = vi.fn()
     const user = userEvent.setup()
@@ -327,6 +430,38 @@ describe('guided creation in App', () => {
     await user.click(screen.getByRole('radio', { name: template }))
     await user.click(screen.getByRole('button', { name: '下一步' }))
   }
+
+  it('refuses a parent whose existing dependency deadlocks the new task (one edge, nothing created)', async () => {
+    // P → A, parent P + 「该任务依赖于」 A gives P → N → A → P.
+    const p = makeTask({ id: 'cycle-p', title: '上级 P' })
+    const a = makeTask({ id: 'cycle-a', title: '前置 A' })
+    const store = appWith([p, a])
+    new CommandService(store).execute(HUMAN_ACTOR, {
+      expectedRevision: 0,
+      operations: [{ type: 'dependency.add', predecessorId: 'cycle-p', successorId: 'cycle-a', kind: 'finish-to-start', source: 'human-report' }],
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：1，共 2 项任务')
+
+    await createThroughPicker(user)
+    await user.type(screen.getByLabelText('要做什么？'), '不能创建')
+    await user.click(screen.getByRole('button', { name: '连接其他任务' }))
+    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), 'cycle-p')
+    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'cycle-a')
+    const parentSelect = screen.getByLabelText('属于某个上级任务') as HTMLSelectElement
+    const parentOption = Array.from(parentSelect.options).find((candidate) => candidate.value === 'cycle-p')!
+    expect(parentOption.disabled).toBe(true)
+    expect(parentOption.textContent).toContain('（与依赖关系冲突）')
+
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+    const alert = await within(screen.getByRole('dialog', { name: '新建任务' })).findByRole('alert')
+    expect(alert).toHaveTextContent('上级不能是它依赖或依赖它的任务')
+    expect(alert).toHaveTextContent('请换一个上级或移除这条依赖')
+    expect(store.read().tasks).toHaveLength(2)
+    expect(store.read().dependencies).toHaveLength(1)
+    expect(screen.getByLabelText('要做什么？')).toHaveValue('不能创建')
+  })
 
   it('creates a general task and reveals its root node in the workspace graph', async () => {
     const store = appWith()

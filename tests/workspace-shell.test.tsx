@@ -7,7 +7,7 @@ import App from '../src/web/App'
 import { executeCommand, getSnapshot } from '../src/web/api'
 import { useWorkspace, WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
 import { WORKSPACE_PREFERENCES_STORAGE_KEY } from '../src/web/workspace/preferences'
-import { resolveWorkspaceShortcut } from '../src/web/workspace/keyboard'
+import { isEditedTarget, resolveWorkspaceShortcut } from '../src/web/workspace/keyboard'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { makeTask } from './factories'
@@ -139,6 +139,27 @@ describe('converged navigation shortcuts', () => {
     for (const key of ['4', '5']) {
       expect(resolveWorkspaceShortcut(new KeyboardEvent('keydown', { key }), context)).toBeNull()
     }
+  })
+})
+
+describe('editable-target boundary for global shortcuts', () => {
+  it('treats a read-only textbox as a shortcut target but keeps editable textboxes protected', () => {
+    const readOnly = document.createElement('div')
+    readOnly.setAttribute('role', 'textbox')
+    readOnly.setAttribute('aria-readonly', 'true')
+    document.body.appendChild(readOnly)
+    const editable = document.createElement('div')
+    editable.setAttribute('role', 'textbox')
+    document.body.appendChild(editable)
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    expect(isEditedTarget(readOnly)).toBe(false)
+    expect(isEditedTarget(editable)).toBe(true)
+    expect(isEditedTarget(input)).toBe(true)
+    expect(isEditedTarget(null)).toBe(false)
+    readOnly.remove()
+    editable.remove()
+    input.remove()
   })
 })
 

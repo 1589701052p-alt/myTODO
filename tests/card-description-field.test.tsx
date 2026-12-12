@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -43,11 +43,17 @@ function cardElement(fixture: CardFixture, submitCommand: ReturnType<typeof succ
   )
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((settle) => { resolve = settle })
+  return { promise, resolve }
+}
+
 /** Same render harness as tests/card-visible-editable.test.tsx (renderCard is not exported). */
 function renderCard(submitCommand = successfulSubmit()) {
   const fixture = multilineCard()
-  render(cardElement(fixture, submitCommand))
-  return { fixture, submitCommand }
+  const view = render(cardElement(fixture, submitCommand))
+  return { fixture, submitCommand, view }
 }
 
 function descriptionElement(): HTMLElement {
@@ -260,6 +266,41 @@ describe('card description field', () => {
     fireEvent.keyDown(editor(), { key: 'Enter', ctrlKey: true })
 
     await waitFor(() => expect(document.activeElement).toBe(descriptionElement()))
+  })
+
+  it('hands focus to ＋ 添加描述 when an edit ends on an empty description', async () => {
+    const submission = deferred<boolean>()
+    const submitCommand = successfulSubmit()
+    submitCommand.mockReturnValue(submission.promise)
+    const { fixture, view } = renderCard(submitCommand)
+    const user = userEvent.setup()
+
+    await user.click(descriptionElement())
+    fireEvent.change(editor(), { target: { value: '' } })
+    fireEvent.keyDown(editor(), { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+
+    // submitCommand refreshes the snapshot BEFORE it resolves (real ordering).
+    const emptied = makeTask({ ...fixture.task, description: '' })
+    const emptyFixture = { task: emptied, snapshot: { revision: 2, tasks: [emptied], dependencies: [], progressEntries: [] } }
+    await act(async () => { view.rerender(cardElement(emptyFixture, submitCommand)) })
+    await act(async () => { submission.resolve(true); await submission.promise })
+
+    expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '添加描述' }))
+  })
+
+  it('hands focus to ＋ 添加描述 when an undo empties a focused description', async () => {
+    const { fixture, submitCommand, view } = renderCard()
+    descriptionElement().focus()
+    expect(document.activeElement).toBe(descriptionElement())
+
+    const emptied = makeTask({ ...fixture.task, description: '' })
+    const emptyFixture = { task: emptied, snapshot: { revision: 2, tasks: [emptied], dependencies: [], progressEntries: [] } }
+    await act(async () => { view.rerender(cardElement(emptyFixture, submitCommand)) })
+
+    expect(screen.queryByRole('textbox', { name: /任务描述/ })).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '添加描述' }))
   })
 
   it('styles the description editor through its real form class', async () => {

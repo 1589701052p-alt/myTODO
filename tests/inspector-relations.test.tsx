@@ -659,6 +659,54 @@ describe('changing an existing task parent from the relations section', () => {
     expect(screen.getByLabelText('上级任务')).toHaveValue('p')
     expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
   })
+
+  it('disables a transitive parent deadlock but keeps the safe candidates', async () => {
+    // X → Y, E → O, O → X with Q under Y and E under T; moving T under Q
+    // makes E wait for X while X → O → E and Y/Q wait for E.
+    const x = makeTask({ id: 'x', title: '候选 X' })
+    const y = makeTask({ id: 'y', title: '候选 Y' })
+    const q = makeTask({ id: 'q', parentId: 'y', title: '候选 Q' })
+    const t = makeTask({ id: 't', title: '被移动任务 T' })
+    const e = makeTask({ id: 'e', parentId: 't', title: '子任务 E' })
+    const o = makeTask({ id: 'o', title: '候选 O' })
+    const free = makeTask({ id: 'free', title: '无关任务' })
+    const pParent = makeTask({ id: 'p-parent', title: '安全候选' })
+    const user = userEvent.setup()
+    render(<InspectorRelations
+      snapshot={snapshot([x, y, q, t, e, o, free, pParent], [
+        dependency('x-y', 'x', 'y'), dependency('e-o', 'e', 'o'), dependency('o-x', 'o', 'x'),
+      ])}
+      task={t}
+      onSelectTask={vi.fn()}
+      onChangeParent={vi.fn<ChangeParent>().mockResolvedValue(true)}
+    />)
+
+    await openParentForm(user)
+    for (const id of ['q', 'x', 'y']) {
+      expect(parentOption(id).disabled, id).toBe(true)
+      expect(parentOption(id).textContent, id).toContain('（与依赖关系冲突）')
+    }
+    for (const id of ['free', 'p-parent']) {
+      expect(parentOption(id).disabled, id).toBe(false)
+      expect(parentOption(id).textContent, id).not.toContain('与依赖关系冲突')
+    }
+  })
+
+  it('does not grey out unrelated parents because of a cycle elsewhere in the snapshot', async () => {
+    const a = makeTask({ id: 'a', title: '环 A' })
+    const b = makeTask({ id: 'b', title: '环 B' })
+    const t = makeTask({ id: 't', title: '被移动任务' })
+    const free = makeTask({ id: 'free', title: '无关任务' })
+    const user = userEvent.setup()
+    render(<InspectorRelations
+      snapshot={snapshot([a, b, t, free], [dependency('a-b', 'a', 'b'), dependency('b-a', 'b', 'a')])}
+      task={t}
+      onSelectTask={vi.fn()}
+      onChangeParent={vi.fn<ChangeParent>().mockResolvedValue(true)}
+    />)
+    await openParentForm(user)
+    expect(parentOption('free').disabled).toBe(false)
+  })
 })
 
 type AddType = 'depends-on' | 'blocks' | 'related'
@@ -1302,6 +1350,29 @@ describe('adjust focus hand-back with a realistic submit ordering', () => {
 })
 
 describe('one adjust form and the missing-edge guard', () => {
+  it('closes the adjust form synchronously when switching to the other endpoint of the edited edge', async () => {
+    const { snap, current } = adjustFixture()
+    const otherEndpoint = snap.tasks.find((task) => task.id === 'before')!
+    const onAdjustRelation = vi.fn<AdjustRelation>().mockResolvedValue(true)
+    const onAddRelation = vi.fn<AddRelation>().mockResolvedValue(true)
+    const props = (task: Task) => ({
+      snapshot: snap, task, onSelectTask: vi.fn(), onRemoveRelation: vi.fn(),
+      onAddRelation, onAdjustRelation,
+    })
+    const view = render(<InspectorRelations {...props(current)} />)
+    const user = userEvent.setup()
+    await openAdjust(user, UP_ADJUST)
+    expect(screen.getAllByLabelText('调整关系类型')).toHaveLength(1)
+    // A stable card control keeps focus while the Inspector switches tasks.
+    const stable = addRelationTrigger()
+    stable.focus()
+    expect(document.activeElement).toBe(stable)
+
+    view.rerender(<InspectorRelations {...props(otherEndpoint)} />)
+    expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(stable)
+  })
+
   it('keeps a single open adjust form', async () => {
     const { snap, current } = adjustFixture()
     const onAdjustRelation = vi.fn<AdjustRelation>().mockResolvedValue(true)

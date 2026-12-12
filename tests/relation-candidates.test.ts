@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
 import {
-  conflictingParentIds,
-  dependencyLinkedTaskIds,
   relatedTaskIds,
   relationOptions,
 } from '../src/web/view-models/relation-candidates'
@@ -168,6 +166,77 @@ describe('relation candidate rules', () => {
     })
     expect(option(ignoringRelated, 'related')).toEqual({ type: 'related', disabled: false, reason: '' })
   })
+  it('G1 refuses a second relation that closes a wait-for cycle through parent completion', () => {
+    // A › B (leaf), X; "X 依赖于 A" is the pre-existing edge A → X.
+    // "B 依赖于 X" would give B → X → A → B (A waits for its leaf B).
+    const a = makeTask({ id: 'a', title: '上级 A' })
+    const b = makeTask({ id: 'b', title: '叶子 B', parentId: 'a' })
+    const x = makeTask({ id: 'x', title: '外部 X' })
+    const snap = snapshot([a, b, x], [dependency('a-x', 'a', 'x')])
+    expect(option(relationOptions(snap, 'b', 'x'), 'depends-on')).toEqual({
+      type: 'depends-on', disabled: true, reason: '会形成循环',
+    })
+    // The reverse edge (B → X) is genuinely safe: B has no blockers, so it can
+    // finish first, then A, then X. The rule must not grey it out.
+    expect(option(relationOptions(snap, 'b', 'x'), 'blocks')).toEqual({
+      type: 'blocks', disabled: false, reason: '',
+    })
+    expect(option(relationOptions(snap, 'b', 'x'), 'related')).toEqual({
+      type: 'related', disabled: false, reason: '',
+    })
+    // The same unsafe edge is unsafe from the other endpoint's point of view too.
+    expect(option(relationOptions(snap, 'x', 'b'), 'blocks')).toEqual({
+      type: 'blocks', disabled: true, reason: '会形成循环',
+    })
+    expect(option(relationOptions(snap, 'x', 'b'), 'depends-on')).toEqual({
+      type: 'depends-on', disabled: false, reason: '',
+    })
+  })
+
+  it('G2 refuses a relation whose INHERITED copy closes a wait-for cycle', () => {
+    // v › d, u; pre-existing edge d → u. "v 依赖于 u" (u → v) also gives
+    // d → u (inherited), while d already waits for u: the whole thing deadlocks.
+    const v = makeTask({ id: 'v', title: '上级 v' })
+    const d = makeTask({ id: 'd', title: '子步骤 d', parentId: 'v' })
+    const u = makeTask({ id: 'u', title: '外部 u' })
+    const snap = snapshot([v, d, u], [dependency('d-u', 'd', 'u')])
+    expect(option(relationOptions(snap, 'v', 'u'), 'depends-on')).toEqual({
+      type: 'depends-on', disabled: true, reason: '会形成循环',
+    })
+    // v → u alone is safe: v can finish after its leaf d, and u after v.
+    expect(option(relationOptions(snap, 'v', 'u'), 'blocks')).toEqual({
+      type: 'blocks', disabled: false, reason: '',
+    })
+    expect(option(relationOptions(snap, 'v', 'u'), 'related')).toEqual({
+      type: 'related', disabled: false, reason: '',
+    })
+    expect(option(relationOptions(snap, 'u', 'v'), 'blocks')).toEqual({
+      type: 'blocks', disabled: true, reason: '会形成循环',
+    })
+    expect(option(relationOptions(snap, 'u', 'v'), 'depends-on')).toEqual({
+      type: 'depends-on', disabled: false, reason: '',
+    })
+  })
+
+  it('does not grey out unrelated candidates because of a cycle elsewhere in the snapshot', () => {
+    // Historical data can hold an explicit cycle; the guard only looks at
+    // post-change-only edges, so a clean pair stays fully selectable.
+    const a = makeTask({ id: 'a', title: '环 A' })
+    const b = makeTask({ id: 'b', title: '环 B' })
+    const t = makeTask({ id: 't', title: '当前任务' })
+    const o = makeTask({ id: 'o', title: '无关任务' })
+    const snap = snapshot([a, b, t, o], [dependency('a-b', 'a', 'b'), dependency('b-a', 'b', 'a')])
+    expect(relationOptions(snap, 't', 'o')).toEqual([
+      { type: 'depends-on', disabled: false, reason: '' },
+      { type: 'blocks', disabled: false, reason: '' },
+      { type: 'related', disabled: false, reason: '' },
+    ])
+    expect(relationOptions(snap, 't', 'a')).toEqual([
+      { type: 'depends-on', disabled: false, reason: '' },
+      { type: 'blocks', disabled: false, reason: '' },
+      { type: 'related', disabled: false, reason: '' },
+    ])
+  })
 })
 
 describe('relation candidate helpers', () => {
@@ -184,32 +253,9 @@ describe('relation candidate helpers', () => {
     ])
     expect(relatedTaskIds(snap, 't')).toEqual(new Set(['up', 'down', 'linked']))
   })
-
-  // Task 4 consumes both helpers to grey out conflicting parent candidates.
-  it('links every task that shares a finish-to-start edge with the task\'s subtree', () => {
-    const t = makeTask({ id: 't', title: '当前任务' })
-    const c = makeTask({ id: 'c', title: '子任务', parentId: 't' })
-    const x = makeTask({ id: 'x', title: '子树外的下游' })
-    const y = makeTask({ id: 'y', title: '子树外的上游' })
-    const z = makeTask({ id: 'z', title: '关联但非依赖', parentId: 'x' })
-    const snap = snapshot([t, c, x, y, z], [
-      dependency('c-x', 'c', 'x'),
-      dependency('y-t', 'y', 't'),
-      dependency('z-t-related', 'z', 't', 'related'),
-    ])
-    expect(dependencyLinkedTaskIds(snap, 't')).toEqual(new Set(['x', 'y']))
-  })
-
-  it('marks each linked task and all its descendants', () => {
-    const x = makeTask({ id: 'x', title: '候选' })
-    const xc = makeTask({ id: 'xc', title: '候选的子任务', parentId: 'x' })
-    const xcc = makeTask({ id: 'xcc', title: '候选的孙任务', parentId: 'xc' })
-    const y = makeTask({ id: 'y', title: '另一个候选' })
-    const v = makeTask({ id: 'v', title: '未关联的任务' })
-    const unrelated = makeTask({ id: 'u', title: '无关任务', parentId: 'v' })
-    const snap = snapshot([x, xc, xcc, y, v, unrelated])
-    // 'u' descends from a NON-linked parent: it must not be marked.
-    const conflicting = conflictingParentIds(snap, ['x', 'y'])
-    expect(conflicting).toEqual(new Set(['x', 'xc', 'xcc', 'y']))
-  })
+  // REMOVED: the two pins on dependencyLinkedTaskIds / conflictingParentIds.
+  // The final precedence guard replaces both helpers (and their call sites), so
+  // those pins pinned a deleted API; the equivalent behaviour is now pinned in
+  // fixwave-precedence-pins.test.ts, the dialog / Inspector suites and the e2e
+  // journeys.
 })

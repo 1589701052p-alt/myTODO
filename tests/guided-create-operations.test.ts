@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { ValidationError } from '../src/server/command-service'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
 import {
   buildGuidedCreateOperations,
@@ -233,6 +232,35 @@ describe('continued decomposition operations', () => {
     ])
   })
 
+  it('skips a tail whose edge would form a wait-for cycle and keeps the safe tails', () => {
+    // P › S, W outside, edges P → W and W → S: appending N and chaining S → N
+    // gives P → N → S → W → P (P waits for its leaf N). The S tail must be
+    // dropped while the unrelated active tail still gets its edge.
+    const parent = makeTask({ id: 'parent', title: '准备露营' })
+    const s = makeTask({ id: 's', parentId: 'parent', title: '步骤 S' })
+    const safe = makeTask({ id: 'safe', parentId: 'parent', order: 1, title: '安全尾端' })
+    const w = makeTask({ id: 'w', title: '外部 W' })
+    const current: WorkspaceSnapshot = {
+      revision: 1,
+      tasks: [parent, s, safe, w],
+      dependencies: [
+        { id: 'p-w', predecessorId: 'parent', successorId: 'w', kind: 'finish-to-start', role: 'manual', source: 'human-report', revision: 1 },
+        { id: 'w-s', predecessorId: 'w', successorId: 's', kind: 'finish-to-start', role: 'manual', source: 'human-report', revision: 1 },
+      ],
+      progressEntries: [],
+    }
+    const created = buildAppendGuidedStepsOperations(current, 'parent', input({ title: '追加步骤' }), ids())
+    expect(created.operations.filter((operation) => operation.type === 'task.create')).toHaveLength(1)
+    expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([
+      { type: 'dependency.add', predecessorId: 'safe', successorId: 'generated-1',
+        kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+    ])
+    expect(created.operations).not.toContainEqual({
+      type: 'dependency.add', predecessorId: 's', successorId: 'generated-1',
+      kind: 'finish-to-start', role: 'sequence', source: 'human-report',
+    })
+  })
+
   it('honours sequential: false', () => {
     const snapshot = sequenceSnapshot()
     snapshot.dependencies = []
@@ -400,7 +428,10 @@ describe('sequence reorder operations', () => {
     expect(operations).not.toContainEqual({ type: 'dependency.remove', dependencyId: 'related' })
   })
 
-  it('rolls back the complete reorder when a manual dependency would form a cycle', () => {
+  // MIGRATED (final fix wave): a manual edge across the chain no longer makes
+  // the reorder fail as a whole. The rewiring is simulated against the server's
+  // rules and, when it would be rejected, only the display-order moves are sent.
+  it('falls back to display order when a manual dependency would make the rewiring fail', () => {
     const parent = makeTask({ id: 'parent', title: '准备露营' })
     const tasks = [
       parent,
@@ -415,10 +446,24 @@ describe('sequence reorder operations', () => {
       { type: 'dependency.add', predecessorId: 'a', successorId: 'c', kind: 'finish-to-start', role: 'manual', source: 'human-report' },
     ])
     const before = harness.store.read()
-    const operations = buildSequenceReorderOperations(before, 'parent', ['c', 'b', 'a'])
 
-    expect(() => harness.execute(operations)).toThrow(ValidationError)
-    expect(harness.store.read()).toEqual(before)
-    expect(harness.store.listChangeSets()).toHaveLength(1)
+    // A→C (manual) would be duplicated by the B,A,C rewiring: moves only.
+    expect(buildSequenceReorderOperations(before, 'parent', ['b', 'a', 'c'])).toEqual([
+      { type: 'task.move', taskId: 'b', parentId: 'parent', order: 0 },
+      { type: 'task.move', taskId: 'a', parentId: 'parent', order: 1 },
+      { type: 'task.move', taskId: 'c', parentId: 'parent', order: 2 },
+    ])
+
+    // C,B,A would make B→A close the explicit cycle A→C→B→A: moves only again,
+    // and the server accepts them (the old pin expected a ValidationError).
+    const operations = buildSequenceReorderOperations(before, 'parent', ['c', 'b', 'a'])
+    expect(operations.every((operation) => operation.type === 'task.move')).toBe(true)
+    expect(() => harness.execute(operations)).not.toThrow()
+    expect(harness.store.read().dependencies).toEqual(before.dependencies)
+    const moved = harness.store.read()
+    for (const [order, id] of ['c', 'b', 'a'].entries()) {
+      expect(moved.tasks.find((task) => task.id === id)?.order).toBe(order)
+    }
+    expect(harness.store.listChangeSets()).toHaveLength(2)
   })
 })

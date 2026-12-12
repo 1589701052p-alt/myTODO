@@ -79,7 +79,7 @@ async function capture(page: Page, name: string): Promise<string> {
   mkdirSync(shotDir, { recursive: true })
   mkdirSync(mockupDir, { recursive: true })
   const path = resolve(shotDir, name)
-  await page.screenshot({ path, fullPage: true })
+  await page.screenshot({ path })
   copyFileSync(path, resolve(mockupDir, name))
   return path
 }
@@ -223,6 +223,46 @@ test.describe('adding a relation from the relations section on real SQLite', () 
         screenshots: [beforeShot, formShot, afterShot, undoShot, lineageShot, mobileShot],
         pageErrors: errors,
       }, null, 2),
+      contentType: 'application/json',
+    })
+    expect(errors).toEqual([])
+  })
+  test('[fixwave] G1 refuses the second relation that closes a wait-for cycle', async ({ page, request }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+    const create = (id: string, title: string, parentId: string | null = null) => ({
+      type: 'task.create' as const,
+      input: { id, title, nextAction: `推进${title}`, parentId },
+    })
+    // A › B (leaf), X, and the already-existing "X 依赖于 A" edge (A → X).
+    await apiCommand(request, [
+      create('g1-a', 'G1 上级 A'), create('g1-x', 'G1 外部 X'), create('g1-b', 'G1 叶子 B', 'g1-a'),
+    ], '准备 G1 夹具：上级、叶子与外部任务')
+    await apiCommand(request, [
+      { type: 'dependency.add', predecessorId: 'g1-a', successorId: 'g1-x',
+        kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+    ], '准备 G1 夹具：X 依赖于 A')
+
+    await page.goto('/?selected=g1-b&inspector=1')
+    const card = page.getByRole('complementary', { name: '任务检查器：G1 叶子 B' })
+    await expect(card).toBeVisible()
+    await openCardSection(page, 'relations')
+    await card.getByRole('button', { name: '＋ 添加关系' }).click()
+    const taskPicker = card.getByLabel('选择任务')
+    const typePicker = card.getByLabel('关系类型')
+    await taskPicker.selectOption('g1-x')
+    const unsafe = typePicker.locator('option[value="depends-on"]')
+    await expect(unsafe).toBeDisabled()
+    await expect(unsafe).toContainText('（会形成循环）')
+    // The genuinely safe direction remains selectable (the rule is not over-conservative).
+    await expect(typePicker.locator('option[value="blocks"]')).toBeEnabled()
+    await expect(typePicker.locator('option[value="related"]')).toBeEnabled()
+    const shot = await capture(page, 'fixwave-g1-second-relation-disabled.png')
+    await testInfo.attach('fixwave-g1-evidence', {
+      body: JSON.stringify({ dependencies: (await snapshot(request)).dependencies.length, screenshot: shot, pageErrors: errors }, null, 2),
       contentType: 'application/json',
     })
     expect(errors).toEqual([])

@@ -61,7 +61,7 @@ async function capture(page: Page, name: string): Promise<string> {
   mkdirSync(shotDir, { recursive: true })
   mkdirSync(mockupDir, { recursive: true })
   const path = resolve(shotDir, name)
-  await page.screenshot({ path, fullPage: true })
+  await page.screenshot({ path })
   copyFileSync(path, resolve(mockupDir, name))
   return path
 }
@@ -207,6 +207,50 @@ test.describe('changing an existing task parent on real SQLite', () => {
         screenshots: [beforeShot, formShot, afterShot, undoShot, mobileShot],
         pageErrors: errors,
       }, null, 2),
+      contentType: 'application/json',
+    })
+    expect(errors).toEqual([])
+  })
+
+  test('[fixwave] 更改上级 disables a transitive parent deadlock', async ({ page, request }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+    await apiCommand(request, [
+      { type: 'task.create', input: { id: 'fw-x', title: '护栏 X' } },
+      { type: 'task.create', input: { id: 'fw-y', title: '护栏 Y' } },
+      { type: 'task.create', input: { id: 'fw-q', title: '护栏 Q', parentId: 'fw-y' } },
+      { type: 'task.create', input: { id: 'fw-t', title: '护栏 T' } },
+      { type: 'task.create', input: { id: 'fw-e', title: '护栏 E', parentId: 'fw-t' } },
+      { type: 'task.create', input: { id: 'fw-o', title: '护栏 O' } },
+      { type: 'task.create', input: { id: 'fw-free', title: '护栏无关任务' } },
+      { type: 'dependency.add', predecessorId: 'fw-x', successorId: 'fw-y',
+        kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+      { type: 'dependency.add', predecessorId: 'fw-e', successorId: 'fw-o',
+        kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+      { type: 'dependency.add', predecessorId: 'fw-o', successorId: 'fw-x',
+        kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+    ], '准备改上级传递性死锁夹具')
+
+    await page.goto('/?selected=fw-t&inspector=1')
+    const card = page.getByRole('complementary', { name: '任务检查器：护栏 T' })
+    await expect(card).toBeVisible()
+    await openCardSection(page, 'relations')
+    await card.getByRole('button', { name: '更改上级', exact: true }).click()
+    const select = card.getByLabel('上级任务')
+    for (const id of ['fw-q', 'fw-x', 'fw-y']) {
+      const option = select.locator(`option[value="${id}"]`)
+      await expect(option).toBeDisabled()
+      await expect(option).toContainText('（与依赖关系冲突）')
+    }
+    const safe = select.locator('option[value="fw-free"]')
+    await expect(safe).toBeEnabled()
+    await expect(safe).not.toContainText('与依赖关系冲突')
+    const shot = await capture(page, 'fixwave-reparent-transitive-disabled.png')
+    await testInfo.attach('fixwave-reparent-evidence', {
+      body: JSON.stringify({ screenshot: shot, pageErrors: errors }, null, 2),
       contentType: 'application/json',
     })
     expect(errors).toEqual([])

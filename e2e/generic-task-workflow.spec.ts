@@ -708,4 +708,89 @@ test.describe('generic guided tasks on real SQLite', () => {
     }))
     expect(await page.evaluate(() => window.scrollY)).toBe(changedOffset)
   })
+
+  test('[fixwave] a pre-existing P→A edge disables the parent and refuses the create', async ({ page, request }) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+    const seeded = await request.post('/api/commands', {
+      data: {
+        expectedRevision: 0,
+        reason: '准备弹窗父级死锁夹具',
+        operations: [
+          { type: 'task.create', input: { id: 'fw-p', title: '护栏上级 P' } },
+          { type: 'task.create', input: { id: 'fw-a', title: '护栏前置 A' } },
+          { type: 'dependency.add', predecessorId: 'fw-p', successorId: 'fw-a',
+            kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+        ],
+      },
+    })
+    expect(seeded.ok(), await seeded.text()).toBe(true)
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：1，共 2 项任务')).toBeVisible()
+
+    await page.getByRole('button', { name: '新建任务', exact: true }).click()
+    await chooseCreateTemplate(page, '简单流程')
+    const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
+    await dialog.getByRole('button', { name: '连接其他任务' }).click()
+    await dialog.getByLabel('属于某个上级任务').selectOption('fw-p')
+    await dialog.getByLabel('该任务依赖于', { exact: true }).selectOption('fw-a')
+    await dialog.getByLabel('要做什么？').fill('不能创建')
+
+    const parentOption = dialog.getByLabel('属于某个上级任务').locator('option[value="fw-p"]')
+    await expect(parentOption).toBeDisabled()
+    await expect(parentOption).toContainText('（与依赖关系冲突）')
+    await dialog.getByRole('button', { name: '创建并查看' }).click()
+    const alert = dialog.getByRole('alert')
+    await expect(alert).toContainText('上级不能是它依赖或依赖它的任务')
+    await expect(dialog).toBeVisible()
+    expect((await snapshot(request)).tasks).toHaveLength(2)
+    expect((await snapshot(request)).dependencies).toHaveLength(1)
+    expect(errors).toEqual([])
+  })
+
+  test('[fixwave] 继续拆解 skips the tail that would close a P→W→S wait-for cycle', async ({ page, request }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+    await createThroughUi(page, '追加守护父任务', ['已有步骤'])
+    await dismissFloatingCard(page)
+
+    let current = await snapshot(request)
+    const parent = taskByTitle(current, '追加守护父任务')
+    const s = taskByTitle(current, '已有步骤')
+    const seeding = await request.post('/api/commands', {
+      data: {
+        expectedRevision: current.revision,
+        reason: '准备 P→W→S 夹具',
+        operations: [
+          { type: 'task.create', input: { id: 'fw-w', title: '护栏外部 W' } },
+          { type: 'dependency.add', predecessorId: parent.id, successorId: 'fw-w',
+            kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+          { type: 'dependency.add', predecessorId: 'fw-w', successorId: s.id,
+            kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+        ],
+      },
+    })
+    expect(seeding.ok(), await seeding.text()).toBe(true)
+    // The 3-second background refresh must bring the new fixture into the client snapshot.
+    await page.waitForTimeout(3500)
+    current = await snapshot(request)
+    expect(current.dependencies).toHaveLength(2)
+
+    await page.getByRole('button', { name: '继续拆解', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: /继续拆解：追加守护父任务/ })
+    await dialog.getByLabel('要做什么？').fill('追加守护新步骤')
+    await submitCommand(page, () => dialog.getByRole('button', { name: '追加步骤', exact: true }).click())
+
+    const after = await snapshot(request)
+    const appended = taskByTitle(after, '追加守护新步骤')
+    expect(appended.parentId).toBe(parent.id)
+    // The S → N tail closes P → N → S → W → P: it is skipped, nothing else changes.
+    expect(after.dependencies).toEqual(current.dependencies)
+    expect(after.dependencies.some((dependency) => dependency.predecessorId === s.id
+      && dependency.successorId === appended.id)).toBe(false)
+  })
 })

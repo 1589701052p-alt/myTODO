@@ -844,6 +844,49 @@ describe('floating task card shell', () => {
     expect(screen.getByLabelText('进展来源')).toBeVisible()
   })
 
+  it('leaves no stale focus hand-back or offset when a description save resolves after its draft was dropped', async () => {
+    const submission = deferred<boolean>()
+    const submitCommand = successfulSubmit()
+    submitCommand.mockReturnValue(submission.promise)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const setter = vi.spyOn(Element.prototype, 'scrollTop', 'set')
+    const fixture = richFixture()
+    const renderWith = (action: WorkspaceAction | null, task: Task = fixture.task) => (
+      <DeepLinkInspector
+        deepLinkAction={action}
+        task={task}
+        snapshot={fixture.snapshot}
+        submitCommand={submitCommand}
+        onActionChange={vi.fn()}
+      />
+    )
+    const view = render(renderWith(null))
+    const user = userEvent.setup()
+
+    await user.click(descriptionTrigger())
+    const editor = screen.getByLabelText('任务描述') as HTMLTextAreaElement
+    Object.defineProperty(editor, 'scrollTop', { configurable: true, writable: true, value: 240 })
+    fireEvent.scroll(editor)
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+
+    // While the command is in flight, open the full editor and accept the discard.
+    await act(async () => { view.rerender(renderWith('details')) })
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('任务标题')).toBeInTheDocument()
+    expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
+
+    await act(async () => { submission.resolve(true); await submission.promise })
+    setter.mockClear()
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    const other = makeTask({ id: 'other-task', title: '另一个任务', description: '另一段描述' })
+    await act(async () => { view.rerender(renderWith('details', other)) })
+
+    // The dropped draft's marker must not fire on the NEXT task's display.
+    expect(setter).not.toHaveBeenCalledWith(240)
+    expect(document.activeElement?.tagName).toBe('BODY')
+  })
+
   it('confirms a programmatic action change before dropping a dirty legacy form without a description draft', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const onActionChange = vi.fn()

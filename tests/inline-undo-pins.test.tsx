@@ -29,10 +29,10 @@ const executeCommandMock = vi.mocked(executeCommand)
 
 type Stage = 'work' | 'acceptance'
 
-function makeSnapshot(revision: number, stage: Stage): WorkspaceSnapshot {
+function makeSnapshot(revision: number, stage: Stage, description = ''): WorkspaceSnapshot {
   return {
     revision,
-    tasks: [makeTask({ id: 'task-1', title: '撤销目标', templateId: 'simple', stageId: stage, revision })],
+    tasks: [makeTask({ id: 'task-1', title: '撤销目标', templateId: 'simple', stageId: stage, revision, description })],
     dependencies: [],
     progressEntries: [],
   }
@@ -57,10 +57,10 @@ const historyChangeSet: ChangeSet = {
 const SERVER_DIAGNOSIS = 'Cannot undo changeset change-stage for task task-1: the entity has changed'
 
 /** A tiny fake server: every successful command returns the real changeSetId. */
-function installServer(options: { undoConflicts?: boolean } = {}) {
+function installServer(options: { undoConflicts?: boolean; description?: string } = {}) {
   let revision = 1
   let stage: Stage = 'work'
-  getSnapshotMock.mockImplementation(async () => makeSnapshot(revision, stage))
+  getSnapshotMock.mockImplementation(async () => makeSnapshot(revision, stage, options.description))
   getChangeSetsMock.mockResolvedValue([historyChangeSet])
   executeCommandMock.mockImplementation(async (envelope: CommandEnvelope): Promise<CommandResponse> => {
     const operation: Operation | undefined = envelope.operations[0]
@@ -69,7 +69,7 @@ function installServer(options: { undoConflicts?: boolean } = {}) {
       stage = 'acceptance'
       return {
         result: { revision, changeSetId: 'change-stage', changedTaskIds: ['task-1'] },
-        snapshot: makeSnapshot(revision, stage),
+        snapshot: makeSnapshot(revision, stage, options.description),
       }
     }
     if (operation?.type === 'changeset.undo') {
@@ -80,7 +80,7 @@ function installServer(options: { undoConflicts?: boolean } = {}) {
       stage = 'work'
       return {
         result: { revision, changeSetId: 'change-undo', changedTaskIds: ['task-1'] },
-        snapshot: makeSnapshot(revision, stage),
+        snapshot: makeSnapshot(revision, stage, options.description),
       }
     }
     throw new Error(`Unexpected command: ${JSON.stringify(envelope.operations)}`)
@@ -221,6 +221,28 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     target.focus()
     ctrlZ(target)
     expect(executeCommandMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('Ctrl+Z and / reach the app while the read-only description display has focus', async () => {
+    installServer({ description: '只读的多行描述\n第二行' })
+    const user = await renderCard()
+    await advanceStage(user)
+    await screen.findByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })
+    const display = document.querySelector<HTMLElement>('.task-card-desc')!
+    expect(display).toHaveAttribute('role', 'textbox')
+    expect(display).toHaveAttribute('aria-readonly', 'true')
+    display.focus()
+
+    // A single-key shortcut resolves to focus-search rather than dying on the textbox.
+    fireEvent.keyDown(display, { key: '/', bubbles: true })
+    expect(document.querySelector<HTMLInputElement>('.workspace-search input[type="search"]')).toHaveFocus()
+    expect(executeCommandMock).toHaveBeenCalledTimes(1)
+
+    display.focus()
+    ctrlZ(display)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+    expect(executeCommandMock.mock.calls[1][0].operations)
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage' }])
   })
 
   it('clears lastUndoable after a successful undo: a second Ctrl+Z submits nothing', async () => {

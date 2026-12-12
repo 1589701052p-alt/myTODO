@@ -186,6 +186,7 @@ test.describe('card description field on real SQLite', () => {
 
     // (4) A fresh click lands the caret at the clicked character.
     await page.evaluate(() => window.getSelection()?.removeAllRanges())
+    await display.evaluate((element) => { element.scrollTop = 0 })
     const clickBox = await geometry(display)
     await page.mouse.click(clickBox.left + 111, clickBox.top + 20)
     const editor = page.getByLabel('任务描述', { exact: true })

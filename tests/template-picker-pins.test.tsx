@@ -292,4 +292,69 @@ describe('create template picker', () => {
     expect(simple).toHaveFocus()
     expect(dialog).toContainElement(document.activeElement as HTMLElement)
   })
+
+  it('cancels only on a real backdrop click whose press started on the backdrop', async () => {
+    installRealServer()
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 0 项任务')
+    await openPicker(user)
+    const backdrop = document.querySelector<HTMLElement>('.template-picker-backdrop')
+    if (!backdrop) throw new Error('Missing picker backdrop')
+
+    // A press alone must not remove the backdrop (that leaks the click underneath).
+    fireEvent.mouseDown(backdrop)
+    expect(screen.getByRole('dialog', { name: '选择流程模板' })).toBeInTheDocument()
+    fireEvent.click(backdrop)
+    expect(screen.queryByRole('dialog', { name: '选择流程模板' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '新建任务' })).toHaveFocus()
+    expect(executeCommandMock).not.toHaveBeenCalled()
+
+    // A press that started inside the dialog and is released over the backdrop is not a cancel.
+    await openPicker(user)
+    const dialog = screen.getByRole('dialog', { name: '选择流程模板' })
+    fireEvent.mouseDown(within(dialog).getByRole('heading', { name: '选择流程模板' }))
+    const nextBackdrop = document.querySelector<HTMLElement>('.template-picker-backdrop')
+    if (!nextBackdrop) throw new Error('Missing reopened picker backdrop')
+    fireEvent.click(nextBackdrop)
+    expect(screen.getByRole('dialog', { name: '选择流程模板' })).toBeInTheDocument()
+  })
+
+  it('obscures the floating card while the picker is open', async () => {
+    installRealServer([makeTask({ id: 'card-task', title: '卡片任务' })])
+    window.history.replaceState(null, '', '/?selected=card-task&inspector=1')
+    const user = userEvent.setup()
+    const view = render(<App />)
+    const card = await screen.findByRole('complementary', { name: '任务检查器：卡片任务' })
+    const stop = (event: Event) => {
+      event.stopPropagation()
+      view.container.removeEventListener('click', stop)
+    }
+    view.container.addEventListener('click', stop)
+    await user.click(screen.getByRole('button', { name: '新建任务' }))
+    expect(screen.getByRole('dialog', { name: '选择流程模板' })).toBeInTheDocument()
+    expect(card).toHaveAttribute('inert')
+    expect(card).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog', { name: '选择流程模板' })).not.toBeInTheDocument()
+    expect(card).not.toHaveAttribute('inert')
+    expect(card).toBeInTheDocument()
+  })
+
+  it('keeps Escape working when focus falls to the dialog header', async () => {
+    installRealServer()
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：0，共 0 项任务')
+    const trigger = screen.getByRole('button', { name: '新建任务' })
+    await openPicker(user)
+    const dialog = screen.getByRole('dialog', { name: '选择流程模板' })
+    expect(dialog).toHaveAttribute('tabindex', '-1')
+    await user.click(within(dialog).getByRole('heading', { name: '选择流程模板' }))
+    expect(document.activeElement).toBe(dialog)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: '选择流程模板' })).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+  })
 })

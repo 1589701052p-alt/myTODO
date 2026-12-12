@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { Operation } from '../src/shared/commands'
@@ -238,15 +238,15 @@ type Submit = (operations: Operation[], reason?: string) => Promise<boolean>
 
 /** Two top-level parents, a child with a sibling and a grandchild chain, and closed candidates. */
 function hierarchy() {
-  const p1 = makeTask({ id: 'p1', title: '上级一' })
-  const p2 = makeTask({ id: 'p2', title: '上级二' })
-  const current = makeTask({ id: 'c', parentId: 'p1', title: '要改上级的任务' })
-  const sibling = makeTask({ id: 'c2', parentId: 'p1', title: '同级任务' })
-  const child = makeTask({ id: 'c3', parentId: 'c', title: '子任务' })
-  const grandchild = makeTask({ id: 'c4', parentId: 'c3', title: '孙任务' })
-  const p2Child = makeTask({ id: 'p2c', parentId: 'p2', title: '上级二的现有子任务' })
-  const done = makeTask({ id: 'd', title: '已完成的候选', lifecycle: 'done' })
-  const archived = makeTask({ id: 'a', title: '已归档的候选', lifecycle: 'archived' })
+  const p1 = makeTask({ id: 'p1', title: '上级一', order: 0 })
+  const p2 = makeTask({ id: 'p2', title: '上级二', order: 3 })
+  const current = makeTask({ id: 'c', parentId: 'p1', title: '要改上级的任务', order: 0 })
+  const sibling = makeTask({ id: 'c2', parentId: 'p1', title: '同级任务', order: 1 })
+  const child = makeTask({ id: 'c3', parentId: 'c', title: '子任务', order: 0 })
+  const grandchild = makeTask({ id: 'c4', parentId: 'c3', title: '孙任务', order: 0 })
+  const p2Child = makeTask({ id: 'p2c', parentId: 'p2', title: '上级二的现有子任务', order: 0 })
+  const done = makeTask({ id: 'd', title: '已完成的候选', lifecycle: 'done', order: 5 })
+  const archived = makeTask({ id: 'a', title: '已归档的候选', lifecycle: 'archived', order: 8 })
   const tasks = [p1, p2, current, sibling, child, grandchild, p2Child, done, archived]
   return { tasks, current, sibling, snap: snapshot(tasks, [dependency('dep-done-c', 'd', 'c')]) }
 }
@@ -292,7 +292,16 @@ function renderSections(options: {
     submitCommand,
     onDirtyChange,
     rerenderTask: (task: Task) => view.rerender(<CardSections {...props} task={task} />),
+    rerenderSnapshot: (snapshot: WorkspaceSnapshot) => view.rerender(<CardSections {...props} snapshot={snapshot} />),
   }
+}
+
+function relationsHead(): HTMLElement {
+  const head = document.querySelector<HTMLElement>(
+    '.task-card-sections > .task-card-section[data-section-id="relations"] .task-card-section-head',
+  )
+  if (!head) throw new Error('Missing relations section head')
+  return head
 }
 
 async function openParentForm(user: ReturnType<typeof userEvent.setup>): Promise<HTMLSelectElement> {
@@ -343,7 +352,7 @@ describe('changing an existing task parent from the relations section', () => {
     expect(select).toHaveValue('p1')
   })
 
-  it('submits task.move with the target child count as order', async () => {
+  it('submits task.move with the target\'s next order', async () => {
     const view = renderSections()
     const user = userEvent.setup()
     expandCardSection('关系')
@@ -368,7 +377,7 @@ describe('changing an existing task parent from the relations section', () => {
     await user.selectOptions(select, '')
     await user.click(screen.getByRole('button', { name: '确认' }))
     await waitFor(() => expect(view.submitCommand).toHaveBeenLastCalledWith([
-      { type: 'task.move', taskId: 'c', parentId: null, order: 4 },
+      { type: 'task.move', taskId: 'c', parentId: null, order: 9 },
     ], '更改上级任务'))
     expect(view.submitCommand).toHaveBeenCalledTimes(2)
     // Only the parent changes: no dependency operation is ever submitted.
@@ -452,5 +461,109 @@ describe('changing an existing task parent from the relations section', () => {
     expect(screen.getByRole('button', { name: '更改上级' })).toBeInTheDocument()
     const select = await openParentForm(user)
     expect(select).toHaveValue('p1')
+  })
+
+  it('keeps a dirty 更改上级 draft mounted when 关系 is collapsed', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const onClose = vi.fn()
+    const { current, snap } = hierarchy()
+    const user = userEvent.setup()
+    render(<TaskInspector
+      task={current}
+      snapshot={snap}
+      activeAction={null}
+      submitCommand={vi.fn<Submit>().mockResolvedValue(true)}
+      submitting={false}
+      onActionChange={vi.fn()}
+      onClose={onClose}
+      onSelectTask={vi.fn()}
+      onShowHistory={vi.fn()}
+    />)
+    expandCardSection('关系')
+    await openParentForm(user)
+    await user.selectOptions(screen.getByLabelText('上级任务'), 'p2')
+
+    fireEvent.click(relationsHead())
+    expect(relationsHead()).toHaveAttribute('aria-expanded', 'false')
+    const hiddenSelect = screen.getByLabelText('上级任务')
+    expect(hiddenSelect).toBeInTheDocument()
+    expect(hiddenSelect).not.toBeVisible()
+    expect(hiddenSelect).toHaveValue('p2')
+    confirm.mockClear()
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(relationsHead())
+    expect(screen.getByLabelText('上级任务')).toHaveValue('p2')
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    fireEvent.click(relationsHead())
+    expect(document.querySelector('.task-card-section[data-section-id="relations"] .inspector-relations')).toBeNull()
+    confirm.mockClear()
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('associates the help text with the parent select', async () => {
+    renderRelations()
+    const user = userEvent.setup()
+    await openParentForm(user)
+    expect(screen.getByLabel('上级任务')).toHaveAccessibleDescription('只改归属，依赖关系不变')
+  })
+
+  it('appends after gapped sibling orders rather than using the child count', async () => {
+    const { snap } = hierarchy()
+    const gap = makeTask({ id: 'p2c2', parentId: 'p2', title: '上级二的另一子任务', order: 5 })
+    const submitCommand = vi.fn<Submit>().mockResolvedValue(true)
+    renderSections({ snapshot: snapshot([...snap.tasks, gap], snap.dependencies), submitCommand })
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    await openParentForm(user)
+    await user.selectOptions(screen.getByLabelText('上级任务'), 'p2')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([
+      { type: 'task.move', taskId: 'c', parentId: 'p2', order: 6 },
+    ], '更改上级任务'))
+  })
+
+  it('drops a dangling parent without reporting dirty or submitting', async () => {
+    const { current, snap } = hierarchy()
+    const ghost = makeTask({ ...current, parentId: 'ghost' })
+    const submitCommand = vi.fn<Submit>().mockResolvedValue(true)
+    const onDirtyChange = vi.fn()
+    renderSections({ task: ghost, submitCommand, onDirtyChange })
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    const select = await openParentForm(user)
+    expect(select).toHaveValue('')
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true)
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
+  })
+
+  it('normalises a stale selection when the chosen parent vanishes', async () => {
+    const { snap } = hierarchy()
+    const submitCommand = vi.fn<Submit>().mockResolvedValue(true)
+    const onDirtyChange = vi.fn()
+    const view = renderSections({ submitCommand, onDirtyChange })
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    await openParentForm(user)
+    await user.selectOptions(screen.getByLabelText('上级任务'), 'p2')
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+
+    const withoutP2 = snapshot(
+      snap.tasks.filter((task) => task.id !== 'p2')
+        .map((task) => task.parentId === 'p2' ? { ...task, parentId: null } : task),
+      snap.dependencies,
+    )
+    view.rerenderSnapshot(withoutP2)
+    expect(screen.getByLabelText('上级任务')).toHaveValue('p1')
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
   })
 })

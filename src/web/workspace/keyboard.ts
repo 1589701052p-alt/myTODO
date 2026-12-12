@@ -25,7 +25,9 @@ const VIEW_KEYS: Record<string, WorkspaceView> = {
 export function isEditedTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
   if (target instanceof HTMLElement && target.isContentEditable) return true
-  return target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [data-workspace-editable]') !== null
+  // The read-only description display is a selection surface, not an editor:
+  // global shortcuts (including Ctrl+Z) must still work while it has focus.
+  return target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]:not([aria-readonly="true"]), [data-workspace-editable]') !== null
 }
 
 export function resolveWorkspaceShortcut(

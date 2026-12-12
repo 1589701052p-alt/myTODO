@@ -41,20 +41,30 @@ export async function chooseCreateTemplate(
   await expect(picker).toBeVisible()
   if (options.preserveWindowScroll) {
     // Native DOM clicks avoid Playwright's auto-scroll in the scroll-offset journey.
+    // Two separate steps with a real assertion between them: the radio change
+    // must have landed before the submit is dispatched.
     await page.evaluate((name) => {
       const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="选择流程模板"]')
       if (!dialog) throw new Error('Missing template picker')
       const radio = dialog.querySelector<HTMLInputElement>(`input[type="radio"][aria-label="${name}"]`)
-      const submit = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')
-      if (!radio || !submit) throw new Error('Missing template picker controls')
+      if (!radio) throw new Error('Missing template picker radio')
       radio.click()
-      submit.click()
     }, templateName)
+    await expect(picker.getByRole('radio', { name: templateName })).toBeChecked()
+    await page.evaluate(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="选择流程模板"]')
+      const submit = dialog?.querySelector<HTMLButtonElement>('button[type="submit"]')
+      if (!submit) throw new Error('Missing template picker submit')
+      submit.click()
+    })
   } else {
     await picker.getByRole('radio', { name: templateName }).check()
     await picker.getByRole('button', { name: '下一步' }).click()
   }
+  // The picker unmounts in the same commit that mounts the create dialog;
+  // waiting for BOTH ensures the helper never returns mid-transition.
   await expect(picker).toHaveCount(0)
+  await expect(page.locator('.guided-create-dialog')).toBeVisible()
 }
 
 /** Opens one of the four always-inline stack sections by its stable data-section-id. */

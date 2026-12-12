@@ -37,11 +37,19 @@ export interface TemplatePickerDialogProps {
 export function TemplatePickerDialog({ onPick, onCancel, onRestoreFocus }: TemplatePickerDialogProps) {
   const dialogRef = useRef<HTMLElement | null>(null)
   const pickedRef = useRef(false)
+  const backdropPressRef = useRef(false)
   const restoreFocusRef = useRef(onRestoreFocus)
   restoreFocusRef.current = onRestoreFocus
   const [previousFocus] = useState<HTMLElement | null>(() =>
     typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null)
   const [selected, setSelected] = useState<WorkflowId>(lastUsedTemplate)
+
+  useEffect(() => {
+    // A click on the non-interactive header would otherwise leave focus on
+    // body, where neither this dialog's nor App's Escape handler sees the key.
+    const dialog = dialogRef.current
+    if (dialog && !dialog.contains(document.activeElement)) dialog.focus({ preventScroll: true })
+  }, [])
 
   useEffect(() => {
     const release = acquireScrollLock({ documentElement: true })
@@ -107,7 +115,19 @@ export function TemplatePickerDialog({ onPick, onCancel, onRestoreFocus }: Templ
     <div
       className="template-picker-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onCancel()
+        // Remember the press origin; cancelling on press removes the backdrop
+        // before mouseup and leaks the click to whatever is underneath.
+        backdropPressRef.current = event.target === event.currentTarget
+      }}
+      onClick={(event) => {
+        const pressStartedOnBackdrop = backdropPressRef.current
+        backdropPressRef.current = false
+        if (!pressStartedOnBackdrop) return
+        // The dialog is a child of the backdrop: only a click landing on the
+        // backdrop itself is a backdrop click (a press inside the dialog that
+        // is released over the backdrop dispatches click on the backdrop too).
+        if (event.target !== event.currentTarget) return
+        onCancel()
       }}
     >
       <section
@@ -116,6 +136,7 @@ export function TemplatePickerDialog({ onPick, onCancel, onRestoreFocus }: Templ
         role="dialog"
         aria-modal="true"
         aria-label="选择流程模板"
+        tabIndex={-1}
         onKeyDown={handleKeyboard}
       >
         <header className="template-picker-heading">

@@ -1123,7 +1123,7 @@ function WorkspaceApp() {
                   skipInspectorFocusRestore.current = reason === 'click-away'
                   selectTask(null)
                 }}
-                obscured={comparisonOpen || createRequest !== null || deleteDialogOpen}
+                obscured={comparisonOpen || createRequest !== null || deleteDialogOpen || templatePickerOpen}
                 onSelectTask={(taskId) => selectTask(taskId, { inspector: true, action: null })}
                 onRequestDelete={requestTaskDeletion}
                 onShowHistory={() => {

@@ -567,3 +567,221 @@ describe('changing an existing task parent from the relations section', () => {
     expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
   })
 })
+
+type AddType = 'depends-on' | 'blocks' | 'related'
+type AddRelation = (otherId: string, type: AddType) => Promise<boolean>
+
+/**
+ * A neutral open candidate, an ancestor/descendant, an effective-cycle candidate,
+ * a closed candidate and tasks that already share an edge with the current task.
+ */
+function addFixture() {
+  const p = makeTask({ id: 'p', title: '上级任务' })
+  const current = makeTask({ id: 'a', title: '当前任务', parentId: 'p' })
+  const child = makeTask({ id: 'child', title: '下级任务', parentId: 'a' })
+  const free = makeTask({ id: 'free', title: '无关系的任务' })
+  const b = makeTask({ id: 'b', title: '中间任务' })
+  const x = makeTask({ id: 'x', title: '成环候选' })
+  const archived = makeTask({ id: 'archived', title: '已归档的任务', lifecycle: 'archived' })
+  const linked = makeTask({ id: 'linked', title: '已关联的任务' })
+  const snap = snapshot([p, current, child, free, b, x, archived, linked], [
+    dependency('a-b', 'a', 'b'),
+    dependency('b-x', 'b', 'x'),
+    dependency('a-linked', 'a', 'linked', 'related'),
+  ])
+  return { current, snap }
+}
+
+function renderAddRelation(options: {
+  onAddRelation?: Mock<AddRelation>
+  submitting?: boolean
+} = {}) {
+  const { current, snap } = addFixture()
+  const onAddRelation = options.onAddRelation ?? vi.fn<AddRelation>().mockResolvedValue(true)
+  const view = render(<InspectorRelations
+    snapshot={snap}
+    task={current}
+    onSelectTask={vi.fn()}
+    onCreateRelated={vi.fn()}
+    onRemoveRelation={vi.fn()}
+    onAddRelation={onAddRelation}
+    submitting={options.submitting ?? false}
+  />)
+  return { ...view, onAddRelation, current, snap }
+}
+
+function renderAddSections(options: {
+  submitCommand?: Mock<Submit>
+  onDirtyChange?: (dirty: boolean) => void
+} = {}) {
+  const { current, snap } = addFixture()
+  return {
+    ...renderSections({
+      task: current,
+      snapshot: snap,
+      submitCommand: options.submitCommand,
+      onDirtyChange: options.onDirtyChange,
+    }),
+    snap, current,
+  }
+}
+
+function taskSelect(): HTMLSelectElement {
+  return screen.getByLabelText('选择任务') as HTMLSelectElement
+}
+
+function typeSelect(): HTMLSelectElement {
+  return screen.getByLabelText('关系类型') as HTMLSelectElement
+}
+
+function typeOption(type: AddType): HTMLOptionElement {
+  const found = Array.from(typeSelect().options).find((option) => option.value === type)
+  if (!found) throw new Error(`Missing relation type option: ${type}`)
+  return found
+}
+
+function addTrigger(): HTMLElement {
+  return screen.getByRole('button', { name: '＋ 添加关系' })
+}
+
+describe('adding a relation to an existing task from the relations section', () => {
+  it('does not offer 添加关系 without onAddRelation', () => {
+    const { current, snap } = addFixture()
+    render(<InspectorRelations snapshot={snap} task={current} onSelectTask={vi.fn()} />)
+    expect(screen.getByRole('heading', { name: '依赖与关联' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '＋ 添加关系' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('选择任务')).not.toBeInTheDocument()
+  })
+
+  it('adds a relation to an existing task', async () => {
+    const submitCommand = vi.fn<Submit>().mockResolvedValue(true)
+    const view = renderSections({ submitCommand })
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    const trigger = addTrigger()
+    expect(trigger).toHaveClass('secondary-button')
+    await user.click(trigger)
+    expect(document.activeElement).toBe(taskSelect())
+    await user.selectOptions(taskSelect(), 'p2')
+    await user.selectOptions(typeSelect(), 'blocks')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(view.submitCommand).toHaveBeenCalledWith([{
+      type: 'dependency.add', predecessorId: 'c', successorId: 'p2',
+      kind: 'finish-to-start', role: 'manual', source: 'human-report',
+    }], '添加任务关系'))
+    expect(view.submitCommand).toHaveBeenCalledTimes(1)
+    expect(screen.queryByLabelText('选择任务')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(addTrigger())
+  })
+
+  it('hides the task itself and already related tasks from the picker', async () => {
+    renderAddRelation()
+    const user = userEvent.setup()
+    await user.click(addTrigger())
+    const values = Array.from(taskSelect().options).map((option) => option.value)
+    expect(values).toContain('')
+    expect(values).toContain('free')
+    expect(values).toContain('x')
+    expect(values).not.toContain('a')
+    expect(values).not.toContain('b')
+    expect(values).not.toContain('linked')
+    expect(taskSelect().options[0].textContent).toMatch(/选择任务/)
+    expect(screen.getByRole('button', { name: '确认' })).toBeDisabled()
+  })
+
+  it('disables a type that would deadlock or cycle and shows the reason', async () => {
+    renderAddRelation()
+    const user = userEvent.setup()
+    await user.click(addTrigger())
+    expect(typeSelect()).toBeDisabled()
+    expect(typeSelect()).toHaveValue('depends-on')
+    expect(typeOption('depends-on').textContent).toContain('该任务依赖于它')
+    expect(screen.getByRole('button', { name: '确认' })).toBeDisabled()
+
+    // A cycle candidate: depends-on is out, blocks is the first enabled type.
+    await user.selectOptions(taskSelect(), 'x')
+    expect(typeSelect()).toBeEnabled()
+    expect(typeOption('depends-on').disabled).toBe(true)
+    expect(typeOption('depends-on').textContent).toContain('（会形成循环）')
+    expect(typeSelect()).toHaveValue('blocks')
+
+    // A lineage candidate: both dependency types are out, related is available.
+    await user.selectOptions(taskSelect(), 'p')
+    expect(typeOption('depends-on').disabled).toBe(true)
+    expect(typeOption('blocks').disabled).toBe(true)
+    expect(typeOption('depends-on').textContent).toContain('（上级与下级之间不能建依赖）')
+    expect(typeOption('blocks').textContent).toContain('（上级与下级之间不能建依赖）')
+    expect(typeOption('related').disabled).toBe(false)
+    expect(typeSelect()).toHaveValue('related')
+
+    await user.selectOptions(taskSelect(), 'child')
+    expect(typeOption('blocks').textContent).toContain('（上级与下级之间不能建依赖）')
+    expect(typeSelect()).toHaveValue('related')
+
+    // An archived predecessor would block forever; blocks stays available.
+    await user.selectOptions(taskSelect(), 'archived')
+    expect(typeOption('depends-on').disabled).toBe(true)
+    expect(typeOption('depends-on').textContent).toContain('（需先恢复）')
+    expect(typeOption('blocks').disabled).toBe(false)
+    expect(typeOption('related').disabled).toBe(false)
+  })
+
+  it('keeps the selection and stays open when the server rejects', async () => {
+    const onAddRelation = vi.fn<AddRelation>().mockResolvedValue(false)
+    renderAddRelation({ onAddRelation })
+    const user = userEvent.setup()
+    await user.click(addTrigger())
+    await user.selectOptions(taskSelect(), 'free')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(onAddRelation).toHaveBeenCalledWith('free', 'depends-on'))
+    expect(onAddRelation).toHaveBeenCalledTimes(1)
+    expect(taskSelect()).toHaveValue('free')
+    expect(typeSelect()).toHaveValue('depends-on')
+    expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: '＋ 添加关系' })).not.toBeInTheDocument()
+  })
+
+  it('joins the dirty union while a task is chosen and clears on 取消', async () => {
+    const onDirtyChange = vi.fn()
+    renderAddSections({ onDirtyChange })
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    await user.click(addTrigger())
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true)
+    await user.selectOptions(taskSelect(), 'free')
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+
+    // A dirty relation: prefix draft stays mounted while 关系 is collapsed.
+    fireEvent.click(relationsHead())
+    expect(relationsHead()).toHaveAttribute('aria-expanded', 'false')
+    expect(taskSelect()).toHaveValue('free')
+    expect(taskSelect()).not.toBeVisible()
+    fireEvent.click(relationsHead())
+
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+    expect(screen.queryByLabelText('选择任务')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(addTrigger())
+  })
+
+  it('normalises a vanished task selection', async () => {
+    const view = renderAddSections()
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    await user.click(addTrigger())
+    await user.selectOptions(taskSelect(), 'free')
+    expect(taskSelect()).toHaveValue('free')
+    expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
+
+    view.rerenderSnapshot(snapshot(
+      view.snap.tasks.filter((task) => task.id !== 'free'),
+      view.snap.dependencies,
+    ))
+    expect(taskSelect()).toHaveValue('')
+    expect(screen.getByRole('button', { name: '确认' })).toBeDisabled()
+    expect(typeSelect()).toBeDisabled()
+    expect(typeSelect()).toHaveValue('depends-on')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    expect(view.submitCommand).not.toHaveBeenCalled()
+  })
+})

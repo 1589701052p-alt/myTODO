@@ -785,6 +785,9 @@ export function TaskInspector({
   // display and returns focus there; on the empty path the ＋ 添加描述 button is
   // the only target. An undo that empties a focused description uses it too.
   useLayoutEffect(() => {
+    // While the description editor itself is mounted there is nothing to hand
+    // focus/offset back to; keep the live offset for the eventual exit.
+    if (heroDraft?.field === 'description') return
     const display = descDisplayRef.current
     const target = display ?? descAddButtonRef.current
     const emptiedWithFocus = !display && descDisplayFocusedRef.current

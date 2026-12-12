@@ -755,12 +755,12 @@ test.describe('generic guided tasks on real SQLite', () => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/')
     await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
-    await createThroughUi(page, '追加守护父任务', ['已有步骤'])
+    await createThroughUi(page, '追加守护父任务', ['已有步骤', '已有后续步骤'])
     await dismissFloatingCard(page)
 
     let current = await snapshot(request)
     const parent = taskByTitle(current, '追加守护父任务')
-    const s = taskByTitle(current, '已有步骤')
+    const s = taskByTitle(current, '已有后续步骤')
     const seeding = await request.post('/api/commands', {
       data: {
         expectedRevision: current.revision,
@@ -778,7 +778,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     // The 3-second background refresh must bring the new fixture into the client snapshot.
     await page.waitForTimeout(3500)
     current = await snapshot(request)
-    expect(current.dependencies).toHaveLength(2)
+    expect(current.dependencies).toHaveLength(3)
 
     await page.getByRole('button', { name: '继续拆解', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: /继续拆解：追加守护父任务/ })

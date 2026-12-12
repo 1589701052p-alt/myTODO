@@ -302,12 +302,23 @@ test.describe('card description field on real SQLite', () => {
 
     await page.keyboard.press('/')
     await expect(page.locator('.workspace-search input[type="search"]')).toBeFocused()
-    expect((await snapshot(request)).tasks).toHaveLength(2)
 
+    // One real UI command gives the session an undo target, and focus lands
+    // back on the read-only display after the save (the X1 bug's exact path).
     await display.focus()
+    await display.click()
+    const editor = page.getByLabel('任务描述', { exact: true })
+    await editor.pressSequentially('【临时补充】')
+    const saved = commandResponse(page)
+    await page.keyboard.press('Control+Enter')
+    await saved
+    await expect(editor).toHaveCount(0)
+    await expect(display).toBeFocused()
+    expect(taskById(await snapshot(request), ids.short).description).toContain('【临时补充】')
+
     const undone = commandResponse(page)
     await page.keyboard.press('Control+z')
     await undone
-    await expect.poll(async () => (await snapshot(request)).tasks.length).toBe(0)
+    await expect.poll(async () => taskById(await snapshot(request), ids.short).description).toBe(shortDescription)
   })
 })

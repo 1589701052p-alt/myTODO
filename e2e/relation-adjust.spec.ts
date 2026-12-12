@@ -323,7 +323,11 @@ test.describe('adjusting an existing relation from the relations section on real
     await undoSaved
     await expect.poll(async () => (await snapshot(request)).dependencies.length).toBe(4)
     const restored = await snapshot(request)
-    expect(restored.dependencies.find((edge) => edge.id === flipEdge.id)).toEqual(flipEdge)
+    // Undo re-inserts the SAME entity id with the newer workspace revision.
+    const restoredFlip = restored.dependencies.find((edge) => edge.id === flipEdge.id)
+    expect(restoredFlip).toBeDefined()
+    expect({ ...restoredFlip, revision: flipEdge.revision }).toEqual(flipEdge)
+    expect(restoredFlip?.revision).toBeGreaterThan(flipEdge.revision)
     expect(restored.dependencies.find((edge) => edge.id === newEdge.id)).toBeUndefined()
     for (const stable of [convertEdge, doneRelated, pairRelated]) {
       expect(restored.dependencies.find((edge) => edge.id === stable.id)).toEqual(stable)
@@ -350,9 +354,11 @@ test.describe('adjusting an existing relation from the relations section on real
     expect(converted.dependencies.find((edge) => edge.id === convertEdge.id)).toBeUndefined()
     const relatedEdge = edgeOf(converted, ids.a, ids.c, 'related')
     expect(relatedEdge.role).toBe('manual')
-    for (const stable of [flipEdge, doneRelated, pairRelated]) {
+    for (const stable of [doneRelated, pairRelated]) {
       expect(converted.dependencies.find((edge) => edge.id === stable.id)).toEqual(stable)
     }
+    const existingFlip = converted.dependencies.find((edge) => edge.id === flipEdge.id)
+    expect({ ...existingFlip, revision: flipEdge.revision }).toEqual(flipEdge)
     await expect(card.getByRole('button', { name: `关联任务：${titles.c}` })).toBeVisible()
     const convertShot = await capture(page, 'relation-adjust-e-after-convert.png')
 
@@ -362,11 +368,16 @@ test.describe('adjusting an existing relation from the relations section on real
     await undo2Saved
     await expect.poll(async () => (await snapshot(request)).dependencies.length).toBe(4)
     const restored2 = await snapshot(request)
-    expect(restored2.dependencies.find((edge) => edge.id === convertEdge.id)).toEqual(convertEdge)
+    const restoredConvert = restored2.dependencies.find((edge) => edge.id === convertEdge.id)
+    expect(restoredConvert).toBeDefined()
+    expect({ ...restoredConvert, revision: convertEdge.revision }).toEqual(convertEdge)
+    expect(restoredConvert?.revision).toBeGreaterThan(convertEdge.revision)
     expect(restored2.dependencies.find((edge) => edge.id === relatedEdge.id)).toBeUndefined()
-    for (const stable of [flipEdge, doneRelated, pairRelated]) {
+    for (const stable of [doneRelated, pairRelated]) {
       expect(restored2.dependencies.find((edge) => edge.id === stable.id)).toEqual(stable)
     }
+    const stillFlipped = restored2.dependencies.find((edge) => edge.id === flipEdge.id)
+    expect({ ...stillFlipped, revision: flipEdge.revision }).toEqual(flipEdge)
 
     await testInfo.attach('relation-adjust-evidence', {
       body: JSON.stringify({

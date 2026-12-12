@@ -64,7 +64,7 @@
 
 - [ ] **Step 3: 实现追加语义**
 
-`buildAppendGuidedStepsOperations`：`if (!input.sequential) return { operations, result }`（只有 creates）。为真时：尾端 = 现有子任务（`parentId === parentId`）中不存在「`kind === 'finish-to-start'` 且 `predecessorId` 为它、`successorId` 也是同级」的出边的那些，排除 `archived` / `discarded`；按 `order` 再按 id 排序。每个尾端连到第一个新步骤（`role: 'sequence'`、`source: 'human-report'`），新步骤之间依次成链。删除 `isSequentialTaskGroup`（先确认无其它调用方）。运行 `npx vitest run tests/guided-create-operations.test.ts`：pin 1–4 转绿，pin 5 仍红。
+`buildAppendGuidedStepsOperations`：`if (!input.sequential) return { operations, result }`（只有 creates）。为真时：尾端 = 现有子任务（`parentId === parentId`）中不存在「`kind === 'finish-to-start'` 且 `source === 'human-report'`、`predecessorId` 为它、`successorId` 是同级且该同级不是 `archived` / `discarded`」的出边的那些，排除 `archived` / `discarded`（已完成的同级仍算）；按 `order` 再按 id 排序。每个尾端连到第一个新步骤（`role: 'sequence'`、`source: 'human-report'`），新步骤之间依次成链。删除 `isSequentialTaskGroup`（先确认无其它调用方）。运行 `npx vitest run tests/guided-create-operations.test.ts`：pin 1–4 转绿，pin 5 仍红。
 
 - [ ] **Step 4: 实现重排前提**
 

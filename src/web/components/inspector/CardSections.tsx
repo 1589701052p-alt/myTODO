@@ -14,6 +14,7 @@ import {
   buildCriterionToggleOperation,
   buildEvidenceOperation,
   buildProgressOperation,
+  buildRelationAdjustOperations,
   buildRelationOperation,
   buildTaskEditOperations,
   localDateInput,
@@ -720,6 +721,11 @@ export function CardSections({
             onAddRelation={(otherId, type) => submitCommand(
               [buildRelationOperation(task.id, otherId, type)], '添加任务关系',
             )}
+            onAdjustRelation={(dependencyId, type) => {
+              const operations = buildRelationAdjustOperations(snapshot, task.id, dependencyId, type)
+              if (operations.length === 0) return Promise.resolve(false)
+              return submitCommand(operations, '调整任务关系')
+            }}
           />
         </>
       ),

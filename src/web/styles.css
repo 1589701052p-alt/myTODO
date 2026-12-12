@@ -534,6 +534,34 @@ button:disabled {
   flex: 1 1 100%;
 }
 
+.inspector-relation-adjust,
+.inspector-relation-adjust-form .secondary-button {
+  min-height: 34px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.inspector-relation-adjust-form {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.inspector-relation-adjust-form select {
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px 8px;
+  color: #183d78;
+  background: #ffffff;
+  border: 1px solid #c7d2e5;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
 .wip-warning {
   margin: 0 0 8px;
   padding: 7px 10px;

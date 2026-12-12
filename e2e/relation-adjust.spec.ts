@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, test, type APIRequestContext, type Page, type Response } from '@playwright/test'
 import type { Operation } from '../src/shared/commands'
-import type { Task, WorkspaceSnapshot } from '../src/shared/model'
+import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { e2eDatabasePath, openCardSection } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
@@ -13,10 +13,12 @@ import { resetE2EDatabase } from './reset-database'
  */
 const ids = {
   a: 'relation-add-a', b: 'relation-add-b', p: 'relation-add-parent', d: 'relation-add-done',
+  c: 'relation-adjust-convert',
 } as const
 const titles = {
   a: '添加关系：当前任务', b: '添加关系：无关系的任务',
   p: '添加关系：上级任务', d: '添加关系：已完成任务',
+  c: '调整关系：转换候选',
 } as const
 const shotDir = resolve('.superpowers/sdd/2026-12-12-step-sequence-and-relation-adjust/shots')
 const mockupDir = resolve('.superpowers/mockups')
@@ -31,6 +33,20 @@ function taskById(current: WorkspaceSnapshot, id: string): Task {
   const task = current.tasks.find((candidate) => candidate.id === id)
   if (!task) throw new Error(`Missing real SQLite task: ${id}`)
   return task
+}
+
+function edgeOf(
+  current: WorkspaceSnapshot,
+  predecessorId: string,
+  successorId: string,
+  kind: Dependency['kind'],
+): Dependency {
+  const edge = current.dependencies.find((dependency) =>
+    dependency.predecessorId === predecessorId
+    && dependency.successorId === successorId
+    && dependency.kind === kind)
+  if (!edge) throw new Error(`Missing real SQLite edge: ${predecessorId} → ${successorId} (${kind})`)
+  return edge
 }
 
 async function apiCommand(request: APIRequestContext, operations: Operation[], reason: string): Promise<void> {
@@ -201,6 +217,163 @@ test.describe('adding a relation from the relations section on real SQLite', () 
         addedEdge: { from: ids.b, to: ids.a },
         dependenciesAfterUndo: (await snapshot(request)).dependencies.length,
         screenshots: [beforeShot, formShot, afterShot, undoShot, lineageShot, mobileShot],
+        pageErrors: errors,
+      }, null, 2),
+      contentType: 'application/json',
+    })
+    expect(errors).toEqual([])
+  })
+})
+
+/** Seeds a flip edge, a conversion edge and two stable related edges. */
+async function seedAdjustJourney(request: APIRequestContext): Promise<void> {
+  const create = (key: keyof typeof titles) => ({
+    type: 'task.create' as const,
+    input: {
+      id: ids[key], title: titles[key],
+      nextAction: `推进${titles[key]}`,
+      parentId: key === 'a' ? ids.p : null,
+    },
+  })
+  await apiCommand(request, [
+    create('p'), create('b'), create('a'), create('d'), create('c'),
+  ], '准备调整关系旅程：当前任务、方向候选、转换候选与上级')
+  await apiCommand(request, [
+    { type: 'dependency.add', predecessorId: ids.b, successorId: ids.a,
+      kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+    { type: 'dependency.add', predecessorId: ids.c, successorId: ids.a,
+      kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+    { type: 'dependency.add', predecessorId: ids.a, successorId: ids.d,
+      kind: 'related', role: 'manual', source: 'human-report' },
+    { type: 'dependency.add', predecessorId: ids.a, successorId: ids.b,
+      kind: 'related', role: 'manual', source: 'human-report' },
+  ], '准备调整关系旅程：两条依赖与两条稳定的关联边')
+}
+
+test.describe('adjusting an existing relation from the relations section on real SQLite', () => {
+  test.use({ timezoneId: 'UTC', actionTimeout: 15_000 })
+  test.setTimeout(300_000)
+
+  test.beforeEach(() => {
+    resetE2EDatabase({ WORKBENCH_E2E: '1', WORKBENCH_DB_PATH: e2eDatabasePath })
+  })
+
+  test('[relation-adjust] 对调方向 → Ctrl+Z → 改成关联 → 禁用选项 → 其余关系不变', async ({ page, request }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+    await seedAdjustJourney(request)
+
+    const seeded = await snapshot(request)
+    expect(seeded.dependencies).toHaveLength(4)
+    const flipEdge = edgeOf(seeded, ids.b, ids.a, 'finish-to-start')
+    const convertEdge = edgeOf(seeded, ids.c, ids.a, 'finish-to-start')
+    const doneRelated = edgeOf(seeded, ids.a, ids.d, 'related')
+    const pairRelated = edgeOf(seeded, ids.a, ids.b, 'related')
+    expect(taskById(seeded, ids.a).parentId).toBe(ids.p)
+
+    await page.goto(`/?selected=${ids.a}&inspector=1`)
+    const card = page.getByRole('complementary', { name: `任务检查器：${titles.a}` })
+    await expect(card).toBeVisible()
+    await openCardSection(page, 'relations')
+    const flipTrigger = card.getByRole('button', { name: `调整关系：该任务依赖于${titles.b}` })
+    await expect(flipTrigger).toBeVisible()
+    const beforeShot = await capture(page, 'relation-adjust-a-rows-before.png')
+
+    // (1) The inline picker preselects the current type and shows the reason
+    //     for an option that is unavailable after the replacement.
+    await flipTrigger.click()
+    const picker = card.getByLabel('调整关系类型')
+    await expect(picker).toHaveValue('depends-on')
+    await expect(picker.locator('option[value="blocks"]')).toBeEnabled()
+    const disabledRelated = picker.locator('option[value="related"]')
+    await expect(disabledRelated).toBeDisabled()
+    await expect(disabledRelated).toContainText('（已有同样的关系）')
+    const formShot = await capture(page, 'relation-adjust-b-inline-disabled.png')
+
+    // (2) One changeset (remove + add) flips the direction in place.
+    await picker.selectOption('blocks')
+    const flipRequest = commandRequest(page)
+    const flipSaved = commandResponse(page)
+    await card.getByRole('button', { name: '确认', exact: true }).click()
+    await flipSaved
+    expect((await flipRequest).reason).toBe('调整任务关系')
+    expect((await flipRequest).operations).toEqual([
+      { type: 'dependency.remove', dependencyId: flipEdge.id },
+      { type: 'dependency.add', predecessorId: ids.a, successorId: ids.b,
+        kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+    ])
+    await expect(card.getByLabel('调整关系类型')).toHaveCount(0)
+    await expect(card.getByRole('button', { name: `${titles.b} 依赖于该任务` })).toBeVisible()
+    const flipped = await snapshot(request)
+    expect(flipped.dependencies.find((edge) => edge.id === flipEdge.id)).toBeUndefined()
+    const newEdge = edgeOf(flipped, ids.a, ids.b, 'finish-to-start')
+    expect(newEdge.role).toBe('manual')
+    for (const stable of [convertEdge, doneRelated, pairRelated]) {
+      expect(flipped.dependencies.find((edge) => edge.id === stable.id)).toEqual(stable)
+    }
+    await expect(card.locator('.task-card-undo-strip')).toContainText('调整任务关系')
+    const flipShot = await capture(page, 'relation-adjust-c-after-flip.png')
+
+    // (3) Ctrl+Z restores the ORIGINAL edge id in one changeset.
+    const undoSaved = commandResponse(page)
+    await page.keyboard.press('Control+z')
+    await undoSaved
+    await expect.poll(async () => (await snapshot(request)).dependencies.length).toBe(4)
+    const restored = await snapshot(request)
+    expect(restored.dependencies.find((edge) => edge.id === flipEdge.id)).toEqual(flipEdge)
+    expect(restored.dependencies.find((edge) => edge.id === newEdge.id)).toBeUndefined()
+    for (const stable of [convertEdge, doneRelated, pairRelated]) {
+      expect(restored.dependencies.find((edge) => edge.id === stable.id)).toEqual(stable)
+    }
+    await expect(card.getByRole('button', { name: `该任务依赖于：${titles.b}` })).toBeVisible()
+    const undoShot = await capture(page, 'relation-adjust-d-after-undo.png')
+
+    // (4) Another row converts a dependency into a non-blocking related link.
+    await card.getByRole('button', { name: `调整关系：该任务依赖于${titles.c}` }).click()
+    const convertPicker = card.getByLabel('调整关系类型')
+    await expect(convertPicker).toHaveValue('depends-on')
+    await convertPicker.selectOption('related')
+    const convertRequest = commandRequest(page)
+    const convertSaved = commandResponse(page)
+    await card.getByRole('button', { name: '确认', exact: true }).click()
+    await convertSaved
+    expect((await convertRequest).reason).toBe('调整任务关系')
+    expect((await convertRequest).operations).toEqual([
+      { type: 'dependency.remove', dependencyId: convertEdge.id },
+      { type: 'dependency.add', predecessorId: ids.a, successorId: ids.c,
+        kind: 'related', role: 'manual', source: 'human-report' },
+    ])
+    const converted = await snapshot(request)
+    expect(converted.dependencies.find((edge) => edge.id === convertEdge.id)).toBeUndefined()
+    const relatedEdge = edgeOf(converted, ids.a, ids.c, 'related')
+    expect(relatedEdge.role).toBe('manual')
+    for (const stable of [flipEdge, doneRelated, pairRelated]) {
+      expect(converted.dependencies.find((edge) => edge.id === stable.id)).toEqual(stable)
+    }
+    await expect(card.getByRole('button', { name: `关联任务：${titles.c}` })).toBeVisible()
+    const convertShot = await capture(page, 'relation-adjust-e-after-convert.png')
+
+    // (5) Undo of the conversion is one step too, and no other edge moved.
+    const undo2Saved = commandResponse(page)
+    await page.keyboard.press('Control+z')
+    await undo2Saved
+    await expect.poll(async () => (await snapshot(request)).dependencies.length).toBe(4)
+    const restored2 = await snapshot(request)
+    expect(restored2.dependencies.find((edge) => edge.id === convertEdge.id)).toEqual(convertEdge)
+    expect(restored2.dependencies.find((edge) => edge.id === relatedEdge.id)).toBeUndefined()
+    for (const stable of [flipEdge, doneRelated, pairRelated]) {
+      expect(restored2.dependencies.find((edge) => edge.id === stable.id)).toEqual(stable)
+    }
+
+    await testInfo.attach('relation-adjust-evidence', {
+      body: JSON.stringify({
+        originalFlipEdgeId: flipEdge.id,
+        restoredFlipEdgeId: (await snapshot(request)).dependencies
+          .find((edge) => edge.predecessorId === ids.b && edge.successorId === ids.a)?.id,
+        screenshots: [beforeShot, formShot, flipShot, undoShot, convertShot],
         pageErrors: errors,
       }, null, 2),
       contentType: 'application/json',

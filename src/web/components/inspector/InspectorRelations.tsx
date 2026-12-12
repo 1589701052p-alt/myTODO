@@ -15,6 +15,7 @@ export interface InspectorRelationsProps {
   onRemoveRelation?: (dependencyId: string) => void
   onChangeParent?: (parentId: string | null, order: number) => Promise<boolean>
   onAddRelation?: (otherId: string, type: RelationType) => Promise<boolean>
+  onAdjustRelation?: (dependencyId: string, type: RelationType) => Promise<boolean>
   submitting?: boolean
 }
 
@@ -251,6 +252,148 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
   )
 }
 
+interface RelationRowProps {
+  snapshot: WorkspaceSnapshot
+  task: Task
+  dependency: Dependency
+  otherId: string
+  kind: 'upstream' | 'downstream' | 'related'
+  onSelectTask: (taskId: string) => void
+  onRemoveRelation?: (dependencyId: string) => void
+  onAdjustRelation?: (dependencyId: string, type: RelationType) => Promise<boolean>
+  submitting: boolean
+  /** A saved adjustment can move the row to another group; focus that row's 调整. */
+  onAdjusted: (otherId: string, type: RelationType) => void
+  onBeginAdjust: () => void
+}
+
+/** A relation row that swaps its link for an inline type picker, in place. */
+function RelationRow({
+  snapshot, task, dependency, otherId, kind, onSelectTask,
+  onRemoveRelation, onAdjustRelation, submitting, onAdjusted, onBeginAdjust,
+}: RelationRowProps) {
+  const currentType: RelationType = kind === 'upstream'
+    ? 'depends-on' : kind === 'downstream' ? 'blocks' : 'related'
+  // Ignoring the row's own edge is what makes a direction flip possible; the
+  // current type stays selectable even when historical edges make it unsafe.
+  const options = relationOptions(snapshot, task.id, otherId, dependency.id)
+    .map((option) => option.type === currentType
+      ? { type: currentType, disabled: false, reason: '' } : option)
+  const [editing, setEditing] = useState(false)
+  const [selected, setSelected] = useState<RelationType>(currentType)
+  const [saving, setSaving] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const selectRef = useRef<HTMLSelectElement>(null)
+  const restoreFocus = useRef(false)
+  const disabled = submitting || saving
+  const enabledTypes = options.filter((option) => !option.disabled).map((option) => option.type)
+  // A type that became unsafe while the form was open falls back to the current one.
+  const cleanType = enabledTypes.includes(selected) ? selected : currentType
+  const chosen = options.find((option) => option.type === cleanType)
+  const hasAlternative = options.some((option) => option.type !== currentType && !option.disabled)
+
+  useComposerDirty(`relation:adjust:${dependency.id}`, editing && cleanType !== currentType)
+  useEffect(() => { if (editing) selectRef.current?.focus({ preventScroll: true }) }, [editing])
+  useLayoutEffect(() => {
+    if (!editing && restoreFocus.current) {
+      restoreFocus.current = false
+      triggerRef.current?.focus({ preventScroll: true })
+    }
+  }, [editing])
+
+  const begin = () => {
+    onBeginAdjust()
+    setSelected(currentType)
+    setEditing(true)
+  }
+  const closeWithFocus = () => {
+    setSelected(currentType)
+    restoreFocus.current = true
+    setEditing(false)
+  }
+  const confirm = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (disabled || !onAdjustRelation || !chosen || chosen.disabled) return
+    if (cleanType === currentType) { closeWithFocus(); return }
+    setSaving(true)
+    try {
+      // Only a successful command closes the form: a rejected change keeps the selection.
+      if (!await onAdjustRelation(dependency.id, cleanType)) return
+      onAdjusted(otherId, cleanType)
+      closeWithFocus()
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const relatedTask = snapshot.tasks.find((candidate) => candidate.id === otherId)
+  if (!relatedTask) return <li className="inspector-relation-row">关系任务不存在</li>
+  const title = formatTaskTitle(relatedTask)
+  const label = kind === 'upstream'
+    ? `该任务依赖于：${title}`
+    : kind === 'downstream' ? `${title} 依赖于该任务` : `关联任务：${title}`
+  const relationText = kind === 'upstream'
+    ? `该任务依赖于${title}`
+    : kind === 'downstream' ? `${title}依赖于该任务` : `关联${title}`
+  const removeLabel = `移除关系：${relationText}`
+  const adjustLabel = `调整关系：${relationText}`
+  const aiSuggested = dependency.source === 'ai-suggested'
+
+  if (editing) {
+    return (
+      <li className="inspector-relation-row">
+        <form className="inspector-relation-adjust-form" noValidate onSubmit={(event) => { void confirm(event) }}>
+          <select
+            ref={selectRef}
+            aria-label="调整关系类型"
+            value={cleanType}
+            disabled={disabled}
+            onChange={(event) => setSelected(event.target.value as RelationType)}
+          >
+            {options.map((option) => (
+              <option key={option.type} value={option.type} disabled={option.disabled}>
+                {RELATION_TYPE_LABELS[option.type]}{option.reason ? `（${option.reason}）` : ''}
+              </option>
+            ))}
+          </select>
+          <button type="submit" className="secondary-button" disabled={disabled || !hasAlternative}>确认</button>
+          <button type="button" className="secondary-button" disabled={disabled} onClick={closeWithFocus}>取消</button>
+        </form>
+        {aiSuggested && <span className="inspector-muted">AI 建议</span>}
+      </li>
+    )
+  }
+  return (
+    <li className="inspector-relation-row">
+      <button type="button" className="inspector-relation-link" aria-label={label} onClick={() => onSelectTask(relatedTask.id)}>
+        {label}
+      </button>
+      {aiSuggested && <span className="inspector-muted">AI 建议</span>}
+      {onAdjustRelation && (
+        <button
+          ref={triggerRef}
+          type="button"
+          className="secondary-button inspector-relation-adjust"
+          aria-label={adjustLabel}
+          data-relation-adjust-other={otherId}
+          data-relation-adjust-type={currentType}
+          disabled={submitting}
+          onClick={begin}
+        >调整</button>
+      )}
+      {onRemoveRelation && (
+        <button
+          type="button"
+          className="secondary-button inspector-relation-remove"
+          aria-label={removeLabel}
+          disabled={submitting}
+          onClick={() => onRemoveRelation(dependency.id)}
+        >移除</button>
+      )}
+    </li>
+  )
+}
+
 export function InspectorRelations({
   snapshot,
   task,
@@ -259,9 +402,31 @@ export function InspectorRelations({
   onRemoveRelation,
   onChangeParent,
   onAddRelation,
+  onAdjustRelation,
   submitting = false,
 }: InspectorRelationsProps) {
   const headingId = useId()
+  const sectionRef = useRef<HTMLElement>(null)
+  // A successful adjustment may replace the row in another group (direction flip).
+  // Focus is restored to the 调整 control of the row that now holds that type.
+  const adjustFocus = useRef<{ otherId: string; type: RelationType } | null>(null)
+  useLayoutEffect(() => {
+    const pending = adjustFocus.current
+    if (!pending) return
+    const triggers = sectionRef.current?.querySelectorAll<HTMLButtonElement>('[data-relation-adjust-other]') ?? []
+    for (const button of triggers) {
+      if (button.dataset.relationAdjustOther === pending.otherId
+        && button.dataset.relationAdjustType === pending.type) {
+        button.focus({ preventScroll: true })
+        adjustFocus.current = null
+        break
+      }
+    }
+  })
+  const requestAdjustFocus = (otherId: string, type: RelationType) => {
+    adjustFocus.current = { otherId, type }
+  }
+  const clearAdjustFocus = () => { adjustFocus.current = null }
   const parent = task.parentId ? snapshot.tasks.find((candidate) => candidate.id === task.parentId) : undefined
   const children = snapshot.tasks.filter((candidate) => candidate.parentId === task.id)
   const dependencies = snapshot.dependencies
@@ -271,34 +436,9 @@ export function InspectorRelations({
   const downstream = dependencies.filter((dependency) => dependency.kind === 'finish-to-start' && dependency.predecessorId === task.id)
   const related = dependencies.filter((dependency) => dependency.kind === 'related')
 
-  const relationButton = (dependency: Dependency, relatedId: string, kind: 'upstream' | 'downstream' | 'related') => {
-    const relatedTask = snapshot.tasks.find((candidate) => candidate.id === relatedId)
-    if (!relatedTask) return <li key={dependency.id}>关系任务不存在</li>
-    const title = formatTaskTitle(relatedTask)
-    const label = kind === 'upstream'
-      ? `该任务依赖于：${title}`
-      : kind === 'downstream' ? `${title} 依赖于该任务` : `关联任务：${title}`
-    const removeLabel = kind === 'upstream'
-      ? `移除关系：该任务依赖于${title}`
-      : kind === 'downstream' ? `移除关系：${title}依赖于该任务` : `移除关系：关联${title}`
-    return (
-      <li key={dependency.id} className="inspector-relation-row">
-        <button type="button" className="inspector-relation-link" aria-label={label} onClick={() => onSelectTask(relatedTask.id)}>
-          {label}
-        </button>
-        {dependency.source === 'ai-suggested' && <span className="inspector-muted">AI 建议</span>}
-        {onRemoveRelation && (
-          <button
-            type="button"
-            className="secondary-button inspector-relation-remove"
-            aria-label={removeLabel}
-            disabled={submitting}
-            onClick={() => onRemoveRelation(dependency.id)}
-          >移除</button>
-        )}
-      </li>
-    )
-  }
+  const otherIdFor = (dependency: Dependency, kind: 'upstream' | 'downstream' | 'related') =>
+    kind === 'upstream' ? dependency.predecessorId : kind === 'downstream' ? dependency.successorId
+      : dependency.predecessorId === task.id ? dependency.successorId : dependency.predecessorId
 
   const renderGroup = (entries: Dependency[], label: string, kind: 'upstream' | 'downstream' | 'related') => {
     if (entries.length === 0) return null
@@ -306,11 +446,21 @@ export function InspectorRelations({
       <div className="inspector-dependency-group">
         <h4>{label}</h4>
         <ul>
-          {entries.map((dependency) => relationButton(
-            dependency,
-            kind === 'upstream' ? dependency.predecessorId : kind === 'downstream' ? dependency.successorId
-              : dependency.predecessorId === task.id ? dependency.successorId : dependency.predecessorId,
-            kind,
+          {entries.map((dependency) => (
+            <RelationRow
+              key={`${task.id}:${dependency.id}`}
+              snapshot={snapshot}
+              task={task}
+              dependency={dependency}
+              otherId={otherIdFor(dependency, kind)}
+              kind={kind}
+              onSelectTask={onSelectTask}
+              onRemoveRelation={onRemoveRelation}
+              onAdjustRelation={onAdjustRelation}
+              submitting={submitting}
+              onAdjusted={requestAdjustFocus}
+              onBeginAdjust={clearAdjustFocus}
+            />
           ))}
         </ul>
       </div>
@@ -318,7 +468,7 @@ export function InspectorRelations({
   }
 
   return (
-    <section className="inspector-section inspector-relations" aria-labelledby={headingId}>
+    <section ref={sectionRef} className="inspector-section inspector-relations" aria-labelledby={headingId}>
       <h3 id={headingId}>任务关系与外部引用</h3>
       {onCreateRelated && (
         <div className="inspector-relation-actions" aria-label="新建相关任务">

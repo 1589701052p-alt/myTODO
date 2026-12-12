@@ -8,6 +8,7 @@ import type {
   ProgressMode,
   Task,
   WorkflowId,
+  WorkspaceSnapshot,
 } from '../../../shared/model'
 
 export interface EditorDraft {
@@ -266,4 +267,24 @@ export function buildRelationOperation(taskId: string, otherId: string, type: Re
     role: 'manual',
     source: 'human-report',
   }
+}
+
+/**
+ * One changeset replacing ONE existing edge: remove it, then add the chosen
+ * relation to the same other endpoint. A vanished edge yields no operations so
+ * the caller can refuse the request without submitting anything.
+ */
+export function buildRelationAdjustOperations(
+  snapshot: WorkspaceSnapshot,
+  taskId: string,
+  dependencyId: string,
+  type: RelationType,
+): Operation[] {
+  const dependency = snapshot.dependencies.find((candidate) => candidate.id === dependencyId)
+  if (!dependency) return []
+  const otherId = dependency.predecessorId === taskId ? dependency.successorId : dependency.predecessorId
+  return [
+    { type: 'dependency.remove', dependencyId },
+    buildRelationOperation(taskId, otherId, type),
+  ]
 }

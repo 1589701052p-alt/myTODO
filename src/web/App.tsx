@@ -124,6 +124,8 @@ function WorkspaceApp() {
   const [deletionNotice, setDeletionNotice] = useState<string | null>(null)
   const [graphReveal, setGraphReveal] = useState<{ taskId: string; nonce: number } | null>(null)
   const creationFocusTaskId = useRef<string | null>(null)
+  /** True while the create dialog was opened by the template picker. */
+  const creationFromPicker = useRef(false)
   const creationRevealTaskId = useRef<string | null>(null)
   /** Only the 创建并查看 submit promises a card; 追加步骤 keeps its selection-only reveal. */
   const creationOpensCardRef = useRef(false)
@@ -466,6 +468,19 @@ function WorkspaceApp() {
     })
   }
 
+  /**
+   * The picker's invoker (新建任务) is always present, so a picker-originated
+   * create dialog must never fall through to restoreCreationFocus: that would
+   * focus the new ROW or a feedback button and steal focus from the clean card
+   * that 创建并查看 opens. The card's own layout effect owns focus on success.
+   */
+  const restorePickerCreationFocus = () => {
+    queueMicrotask(() => {
+      if (document.querySelector('.task-inspector')) return
+      document.querySelector<HTMLElement>('.task-create-menu > .primary-button')?.focus({ preventScroll: true })
+    })
+  }
+
   const requestTaskDeletion = (taskId: string) => {
     deletionAttempt.current += 1
     deletionInvoker.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -553,6 +568,7 @@ function WorkspaceApp() {
   const createRelatedTask = (kind: GuidedRelationCreation, sourceTaskId: string) => {
     const source = workbench.snapshot?.tasks.find((task) => task.id === sourceTaskId)
     if (!source) return
+    creationFromPicker.current = false
     creationFocusTaskId.current = sourceTaskId
     const preset: Partial<GuidedCreateRelations> = kind === 'child'
       ? { parentId: sourceTaskId }
@@ -1046,6 +1062,7 @@ function WorkspaceApp() {
                           }}>在依赖总览中查看</button>
                           <button type="button" className="secondary-button" onClick={() => {
                             const root = workbench.snapshot?.tasks.find((task) => task.id === creationNotice.result.rootTaskId)
+                            creationFromPicker.current = false
                             creationFocusTaskId.current = creationNotice.result.rootTaskId
                             setCreateRequest({
                               templateId: root?.templateId ?? 'simple',
@@ -1137,6 +1154,7 @@ function WorkspaceApp() {
           onCancel={() => setTemplatePickerOpen(false)}
           onRestoreFocus={restoreCreationFocus}
           onPick={(templateId) => {
+            creationFromPicker.current = true
             setTemplatePickerOpen(false)
             creationFocusTaskId.current = null
             setCreationNotice(null)
@@ -1151,8 +1169,11 @@ function WorkspaceApp() {
           preset={createRequest.preset}
           appendToParentId={createRequest.appendToParentId}
           onSubmit={submitGuidedCreate}
-          onClose={() => setCreateRequest(null)}
-          onRestoreFocus={restoreCreationFocus}
+          onClose={() => {
+            creationFromPicker.current = false
+            setCreateRequest(null)
+          }}
+          onRestoreFocus={creationFromPicker.current ? restorePickerCreationFocus : restoreCreationFocus}
         />
       )}
       {comparisonOpen && workbench.snapshot && (

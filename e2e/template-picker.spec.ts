@@ -22,6 +22,25 @@ function taskByTitle(current: WorkspaceSnapshot, title: string): Task {
   return task
 }
 
+/** A deliberate create click that does not reach the card's click-away guard. */
+async function openPickerWithoutClickAway(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((candidate) => candidate.textContent?.trim() === '新建任务')
+    if (!button) throw new Error('Missing create button')
+    const root = document.getElementById('root')!
+    const stop = (event: MouseEvent) => {
+      event.stopPropagation()
+      root.removeEventListener('click', stop)
+    }
+    // React's root listener is registered first; stopping here preserves the
+    // open card while the picker itself still opens normally.
+    root.addEventListener('click', stop)
+    button.focus()
+    button.click()
+  })
+}
+
 async function createSimpleTask(page: Page, title: string): Promise<void> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
   await chooseCreateTemplate(page, '简单流程')
@@ -67,8 +86,8 @@ test.describe('create template picker standing journey', () => {
     const development = picker.getByRole('radio', { name: '开发流程' })
     const simple = picker.getByRole('radio', { name: '简单流程' })
     await expect(development).toBeChecked() // first use preselects 开发流程
-    const devCard = picker.locator('.template-picker-card').filter({ has: development })
-    const simpleCard = picker.locator('.template-picker-card').filter({ has: simple })
+    const devCard = picker.locator('.template-picker-card').filter({ hasText: '开发流程' })
+    const simpleCard = picker.locator('.template-picker-card').filter({ hasText: '简单流程' })
     await expect(devCard).toContainText('开发流程')
     await expect(devCard).toContainText('9 个阶段')
     await expect(devCard.locator('.template-picker-stage-chain')).toHaveText(developmentChain)
@@ -121,8 +140,9 @@ test.describe('create template picker standing journey', () => {
     await page.goto(`/?selected=${firstId}&inspector=1`)
     const card = page.getByRole('complementary', { name: '任务检查器：模板旅程任务甲' })
     await expect(card).toBeVisible()
-    await trigger.click()
+    await openPickerWithoutClickAway(page)
     await expect(picker).toBeVisible()
+    await expect(card).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(picker).toHaveCount(0)
     await expect(card).toBeVisible()

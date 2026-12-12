@@ -457,7 +457,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await expect(page.locator('svg.dependency-graph-canvas')).toHaveAttribute('data-revealed-task', createdId)
   })
 
-  test('continues sequential and parallel decompositions as direct real SQLite steps', async ({ page, request }) => {
+  test('continues a sequential decomposition and chains an appended step after a parallel group as direct real SQLite steps', async ({ page, request }) => {
     await page.goto('/')
     await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
     await createThroughUi(page, '顺序筹备', ['第一步', '第二步'])
@@ -503,7 +503,56 @@ test.describe('generic guided tasks on real SQLite', () => {
     children = current.tasks.filter((task) => task.parentId === parent.id)
     expect(children.map((task) => task.title)).toEqual(['并行甲', '并行乙', '并行丙'])
     const childIds = new Set(children.map((task) => task.id))
-    expect(current.dependencies.filter((dependency) => childIds.has(dependency.predecessorId) && childIds.has(dependency.successorId))).toEqual([])
+    const parallelFirst = taskByTitle(current, '并行甲')
+    const parallelSecond = taskByTitle(current, '并行乙')
+    const parallelAppended = taskByTitle(current, '并行丙')
+    // 继续拆解 is sequential: the new step waits for BOTH tails of the parallel group.
+    expect(current.dependencies.filter((dependency) => childIds.has(dependency.predecessorId) && childIds.has(dependency.successorId))).toEqual([
+      expect.objectContaining({ predecessorId: parallelFirst.id, successorId: parallelAppended.id, kind: 'finish-to-start', role: 'sequence', source: 'human-report' }),
+      expect.objectContaining({ predecessorId: parallelSecond.id, successorId: parallelAppended.id, kind: 'finish-to-start', role: 'sequence', source: 'human-report' }),
+    ])
+    expect(getAvailability(current, parallelAppended.id).status).toBe('blocked')
+  })
+
+  test('appends a step from the card to a parallel group and blocks it on every existing step', async ({ page, request }) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const seeded = await request.post('/api/commands', {
+      data: {
+        expectedRevision: 0,
+        reason: '准备并行步骤组夹具',
+        operations: [
+          { type: 'task.create', input: { id: 'parallel-parent', title: '并行步骤组' } },
+          { type: 'task.create', input: { id: 'parallel-a', title: '已有步骤甲', parentId: 'parallel-parent' } },
+          { type: 'task.create', input: { id: 'parallel-b', title: '已有步骤乙', parentId: 'parallel-parent' } },
+        ],
+      },
+    })
+    expect(seeded.ok(), await seeded.text()).toBe(true)
+    let current = await snapshot(request)
+    const parent = taskByTitle(current, '并行步骤组')
+    const first = taskByTitle(current, '已有步骤甲')
+    const second = taskByTitle(current, '已有步骤乙')
+    expect(current.dependencies).toEqual([])
+
+    await page.goto(`/?selected=${parent.id}&inspector=1`)
+    await expect(page.getByRole('complementary', { name: `任务检查器：${parent.title}` })).toBeVisible()
+    await openCardSection(page, 'steps')
+    const addInput = page.getByLabel('添加步骤')
+    await addInput.fill('卡片追加步骤')
+    await submitCommand(page, () => addInput.press('Enter'))
+    await expect(page.locator('.card-step-row').filter({ hasText: '卡片追加步骤' })).toBeVisible()
+
+    current = await snapshot(request)
+    const appended = taskByTitle(current, '卡片追加步骤')
+    expect(appended.parentId).toBe(parent.id)
+    expect(current.dependencies.filter((dependency) => dependency.successorId === appended.id)).toEqual([
+      expect.objectContaining({ predecessorId: first.id, successorId: appended.id, kind: 'finish-to-start', role: 'sequence', source: 'human-report' }),
+      expect.objectContaining({ predecessorId: second.id, successorId: appended.id, kind: 'finish-to-start', role: 'sequence', source: 'human-report' }),
+    ])
+    expect(getAvailability(current, appended.id).status).toBe('blocked')
+    expect(errors).toEqual([])
   })
 
   test('scrolls a newly created overflow row into the workspace viewport and restores window offset', async ({ page, request }) => {

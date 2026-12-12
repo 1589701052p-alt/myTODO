@@ -299,9 +299,10 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
     await apiCommand(request, [
       { type: 'task.create', input: { id: 'reorder-root', title: '重排父任务' } },
-      // Creation order gives B=0, A=1, C=2: the reorder batch has NO task.move ops.
-      { type: 'task.create', input: { id: 'step-b', title: 'B', parentId: 'reorder-root' } },
+      // Creation order gives A=0, B=1, C=2, so the two sequence edges are the
+      // complete chain of the display order and the reorder does rewire them.
       { type: 'task.create', input: { id: 'step-a', title: 'A', parentId: 'reorder-root' } },
+      { type: 'task.create', input: { id: 'step-b', title: 'B', parentId: 'reorder-root' } },
       { type: 'task.create', input: { id: 'step-c', title: 'C', parentId: 'reorder-root' } },
       {
         type: 'dependency.add', predecessorId: 'step-a', successorId: 'step-b',
@@ -318,13 +319,13 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
       await snapshot(request), 'reorder-root', ['step-b', 'step-a', 'step-c'],
     )
     expect(operations.map((operation) => operation.type)).toEqual([
-      'dependency.remove', 'dependency.remove', 'dependency.add', 'dependency.add',
+      'task.move', 'task.move', 'dependency.remove', 'dependency.remove', 'dependency.add', 'dependency.add',
     ])
     await apiCommand(request, operations, '调整步骤顺序')
 
     await page.goto('/?view=history')
     const entry = page.locator('.history-entry').filter({ hasText: '原因：调整步骤顺序' }).first()
-    await expect(entry.locator('.history-operation-row')).toHaveCount(4)
+    await expect(entry.locator('.history-operation-row')).toHaveCount(6)
     const before = await snapshot(request)
     const historyBefore = await changeSets(request)
 

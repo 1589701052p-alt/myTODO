@@ -65,15 +65,17 @@ async function capture(page: Page, name: string): Promise<string> {
 }
 
 async function seedJourney(request: APIRequestContext): Promise<void> {
+  const create = (key: keyof typeof titles) => ({
+    type: 'task.create' as const,
+    input: {
+      id: ids[key], title: titles[key],
+      nextAction: `推进${titles[key]}`,
+      parentId: key === 'a' ? ids.p : null,
+    },
+  })
   await apiCommand(request, [
-    ...Object.entries(titles).map(([key, title]) => ({
-      type: 'task.create' as const,
-      input: {
-        id: ids[key as keyof typeof ids], title,
-        nextAction: `推进${title}`,
-        parentId: key === 'a' ? ids.p : null,
-      },
-    })),
+    // The parent must exist before the child that names it.
+    create('p'), create('b'), create('a'), create('d'),
     { type: 'task.stage.change', taskId: ids.d, stageId: 'acceptance',
       source: 'human-report', summary: '推进至待验收' },
     { type: 'task.complete', taskId: ids.d },

@@ -342,6 +342,10 @@ export function TaskInspector({
   const formRef = useRef<HTMLFormElement | null>(null)
   const heroFormRef = useRef<HTMLFormElement | null>(null)
   const heroTextareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const descDisplayRef = useRef<HTMLDivElement | null>(null)
+  // The editor's live scroll offset and the one-shot return to the read-only display.
+  const descScrollTopRef = useRef<number | null>(null)
+  const descReturnRef = useRef(false)
   // The description display is a read-only selection surface, not a button:
   // mousedown either keeps a prior selection or starts a drag selection.
   const descSelectionRef = useRef<{ start: number; end: number } | null>(null)
@@ -609,6 +613,8 @@ export function TaskInspector({
     setHeroDraft(null)
     setHeroDirty(false)
     setHeroPending(false)
+    descReturnRef.current = false
+    descScrollTopRef.current = null
   }, [task?.id])
 
   const beginHeroEdit = (field: HeroField, options: BeginHeroEditOptions = {}) => {
@@ -622,6 +628,7 @@ export function TaskInspector({
       : field === 'description' ? task.description.trim()
         : heroDueValue(task, dueField!)
     heroSelectionRestoredRef.current = false
+    if (field === 'description') descScrollTopRef.current = options.scrollTop ?? null
     setHeroDraft({
       field, value, dueField,
       ...(field === 'description' ? { selection: options.selection, scrollTop: options.scrollTop } : {}),
@@ -708,6 +715,7 @@ export function TaskInspector({
   }
 
   const cancelHeroEdit = () => {
+    if (heroDraft?.field === 'description') descReturnRef.current = true
     setHeroDraft(null)
     setHeroDirty(false)
     setHeroPending(false)
@@ -727,6 +735,7 @@ export function TaskInspector({
     const succeeded = await submitWithFocusRestore([{ type: 'task.update', taskId: task.id, patch }], reason)
     setHeroPending(false)
     if (!succeeded) return
+    if (field === 'description') descReturnRef.current = true
     setHeroDraft(null)
     setHeroDirty(false)
   }
@@ -759,7 +768,23 @@ export function TaskInspector({
       // Enter / F2 land at the end; with shared metrics the clicked line stays in view.
       if (start === end && end === length) textarea.scrollTop = textarea.scrollHeight
     }
+    // The browser may clamp the restored offset; keep the value actually in use.
+    descScrollTopRef.current = textarea.scrollTop
   }, [heroDraft?.field, heroDraft?.value])
+
+  // Leaving a description edit hands the editor's scroll offset back to the
+  // display, and returns focus there for keyboard users (title/due unchanged).
+  useLayoutEffect(() => {
+    if (!descReturnRef.current) return
+    descReturnRef.current = false
+    const display = descDisplayRef.current
+    if (!display) return
+    if (descScrollTopRef.current !== null) {
+      display.scrollTop = descScrollTopRef.current
+      descScrollTopRef.current = null
+    }
+    if (!inspectorRef.current?.contains(document.activeElement)) display.focus({ preventScroll: true })
+  }, [heroDraft?.field, task?.id])
 
   useLayoutEffect(() => {
     if (obscured) return
@@ -1082,6 +1107,7 @@ export function TaskInspector({
           disabled={heroPending || submitting}
           value={heroDraft.value}
           onKeyDown={handleDescriptionEditorKeyDown}
+          onScroll={(event) => { descScrollTopRef.current = event.currentTarget.scrollTop }}
           onChange={(event) => setHeroDraft((current) => current && { ...current, value: event.target.value })}
         />
       ) : (
@@ -1158,6 +1184,7 @@ export function TaskInspector({
         {task && (heroDraft?.field === 'description' ? heroEditor : (
           task.description.trim() ? (
             <div
+              ref={descDisplayRef}
               role="textbox"
               aria-readonly="true"
               aria-multiline="true"

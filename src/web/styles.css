@@ -3572,12 +3572,6 @@ details.gantt-critical-summary {
   margin: 0;
 }
 
-.task-card-desc-form {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-}
-
 .task-card-hero-form input:not([type="checkbox"]),
 .task-card-hero-form textarea {
   width: 100%;

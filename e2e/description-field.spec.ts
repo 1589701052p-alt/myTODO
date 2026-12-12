@@ -195,6 +195,8 @@ test.describe('card description field on real SQLite', () => {
       return { start: textarea.selectionStart, end: textarea.selectionEnd }
     })
     expect(caret.start).toBeGreaterThan(0)
+    // A fallback-to-end would also be > 0: the caret must sit inside the first line.
+    expect(caret.start).toBeLessThan(longDescription.split('\n')[0].length)
     expect(caret.start).toBe(caret.end)
 
     // (4b) The editor really is capped and shares the display's text metrics.
@@ -221,7 +223,8 @@ test.describe('card description field on real SQLite', () => {
     await page.mouse.down()
     await page.mouse.move(editorThumbX, editorBox.top + 190, { steps: 10 })
     await page.mouse.up()
-    expect(await editor.evaluate((element) => (element as HTMLTextAreaElement).scrollTop)).toBeGreaterThan(0)
+    const editorScrollTop = await editor.evaluate((element) => (element as HTMLTextAreaElement).scrollTop)
+    expect(editorScrollTop).toBeGreaterThan(0)
     await capture(page, 'description-field-c-click-caret.png')
 
     // (5) Ctrl+Enter saves through the existing task.update command; line breaks stay.
@@ -238,14 +241,21 @@ test.describe('card description field on real SQLite', () => {
     expect(savedDescription).toContain('\n')
     expect(savedDescription.split('\n')).toHaveLength(longDescription.split('\n').length)
     await expect(display).toBeVisible()
+    // Leaving the editor keeps the note where the user was reading it.
+    expect(await display.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+    expect(editorScrollTop).toBeGreaterThan(0)
 
     // (6) Select a range, then click again: the range is carried into the editor.
+    await display.evaluate((element) => { element.scrollTop = 0 })
     const rangeBox = await geometry(display)
     await page.mouse.move(rangeBox.left + 11, rangeBox.top + 20)
     await page.mouse.down()
     await page.mouse.move(rangeBox.left + 191, rangeBox.top + 20, { steps: 10 })
     await page.mouse.up()
-    expect((await selection(page)).collapsed).toBe(false)
+    const draggedRange = await selection(page)
+    expect(draggedRange.collapsed).toBe(false)
+    // Open the editor from a scrolled display so the offset can come back after Esc.
+    await display.evaluate((element) => { element.scrollTop = 240 })
     await page.mouse.click(rangeBox.left + 111, rangeBox.top + 20)
     const editorAgain = page.getByLabel('任务描述', { exact: true })
     await expect(editorAgain).toBeVisible()
@@ -254,10 +264,13 @@ test.describe('card description field on real SQLite', () => {
       return { start: textarea.selectionStart, end: textarea.selectionEnd }
     })
     expect(range.start).toBeLessThan(range.end)
+    expect(range.end - range.start).toBe(draggedRange.text.length)
 
-    // (7) Escape cancels without issuing a command.
+    // (7) Escape cancels without issuing a command, keeps the offset and returns focus.
     await page.keyboard.press('Escape')
     await expect(editorAgain).toHaveCount(0)
+    expect(await display.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+    expect(await page.evaluate(() => document.activeElement?.classList.contains('task-card-desc'))).toBe(true)
     await settleCommandWindow(page)
     expect(commandCount).toBe(1)
     expect(taskById(await snapshot(request), ids.long).description).toBe(savedDescription)

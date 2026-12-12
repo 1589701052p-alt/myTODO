@@ -40,7 +40,7 @@ npm test -- tests/migration-scenario.test.ts
 
 ## Guided task workflow
 
-- **新建任务** asks for what needs to be done first. Notes, decomposition, ordering, and relationships are optional. Use **更多 → 新建开发任务** only for the development workflow.
+- **新建任务** first opens **选择流程模板**: pick **开发流程** (nine stages, from 明确目标与拆分 to 待验收) or **简单流程** (执行 → 待验收). The picker preselects the last used template (开发流程 on first use), supports arrow keys, Escape/取消 and 「下一步」. The chosen template opens the guided create dialog, which asks for what needs to be done first; notes, decomposition, ordering, and relationships are optional.
 - A sequential decomposition creates real child tasks and finish-to-start dependencies in one undoable batch. Related tasks are non-blocking links. A parent remains active until all leaf steps are complete and the owner explicitly confirms it.
 - **继续拆解** appends direct sibling steps. Sequential groups connect the former tail to the new steps; parallel groups remain non-blocking. A completed or archived parent must be explicitly reopened before accepting unfinished work.
 - The Board has **阶段看板** and **依赖总览** modes. In the graph, click a node to trace it, press Enter for details, use the wheel/trackpad, +/−/0, or the toolbar to zoom/fit, drag blank space or use arrow keys to pan, and use the minimap or relation list as equivalent navigation. Explicit creation reveal overrides an offscreen saved transform; ordinary refresh/Back restores it.

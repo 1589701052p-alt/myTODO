@@ -3,6 +3,7 @@ import { AppHeader } from './components/AppHeader'
 import { FilterBar } from './components/FilterBar'
 import { StatusMessage } from './components/StatusMessage'
 import { TaskCreateButton } from './components/TaskCreateButton'
+import { TemplatePickerDialog } from './components/TemplatePickerDialog'
 import { GuidedCreateDialog } from './components/create/GuidedCreateDialog'
 import {
   buildGuidedCreateOperations,
@@ -114,6 +115,7 @@ function WorkspaceApp() {
   } = useWorkspace()
   const online = useOnlineStatus()
   const [comparisonOpen, setComparisonOpen] = useState(false)
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
   const [createRequest, setCreateRequest] = useState<CreateRequest | null>(null)
   const [pendingCreated, setPendingCreated] = useState<GuidedCreateResult | null>(null)
   const [creationNotice, setCreationNotice] = useState<CreationNotice | null>(null)
@@ -458,7 +460,6 @@ function WorkspaceApp() {
       focusWorkspaceDestination([
         taskTarget,
         document.querySelector<HTMLElement>('.creation-feedback-actions button'),
-        document.querySelector<HTMLElement>('.task-create-menu-toggle'),
         document.querySelector<HTMLElement>('.task-create-menu > .primary-button'),
         viewHeadingRef.current,
       ])
@@ -646,7 +647,7 @@ function WorkspaceApp() {
     const handleUndoShortcut = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey
         || event.key.toLowerCase() !== 'z' || event.repeat || event.isComposing) return
-      if (createRequest || deleteDialogOpen || comparisonOpen) return
+      if (createRequest || deleteDialogOpen || comparisonOpen || templatePickerOpen) return
       if (!workbench.lastUndoable || isEditedTarget(event.target)) return
       event.preventDefault()
       event.stopPropagation()
@@ -654,7 +655,7 @@ function WorkspaceApp() {
     }
     document.addEventListener('keydown', handleUndoShortcut, true)
     return () => document.removeEventListener('keydown', handleUndoShortcut, true)
-  }, [comparisonOpen, createRequest, deleteDialogOpen, workbench.lastUndoable, workbench.undoLast])
+  }, [comparisonOpen, createRequest, deleteDialogOpen, templatePickerOpen, workbench.lastUndoable, workbench.undoLast])
 
   // Ctrl/Cmd+Y (no shift, no Ctrl+Shift+Z alias) redoes the most recent undo.
   // Native text redo always wins inside editable controls.
@@ -662,7 +663,7 @@ function WorkspaceApp() {
     const handleRedoShortcut = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey
         || event.key.toLowerCase() !== 'y' || event.repeat || event.isComposing) return
-      if (createRequest || deleteDialogOpen || comparisonOpen) return
+      if (createRequest || deleteDialogOpen || comparisonOpen || templatePickerOpen) return
       if (!workbench.redoTarget || isEditedTarget(event.target)) return
       event.preventDefault()
       event.stopPropagation()
@@ -670,7 +671,7 @@ function WorkspaceApp() {
     }
     document.addEventListener('keydown', handleRedoShortcut, true)
     return () => document.removeEventListener('keydown', handleRedoShortcut, true)
-  }, [comparisonOpen, createRequest, deleteDialogOpen, workbench.redoTarget, workbench.redoLast])
+  }, [comparisonOpen, createRequest, deleteDialogOpen, templatePickerOpen, workbench.redoTarget, workbench.redoLast])
 
   useEffect(() => {
     const trackPrimaryFocus = (event: FocusEvent) => {
@@ -694,7 +695,9 @@ function WorkspaceApp() {
 
   useEffect(() => {
     const handleKeyboard = (event: KeyboardEvent) => {
-      if (createRequest || deleteDialogOpen) return
+      // The template picker is a modal in front of the workspace; global
+      // shortcuts (including inspector-escape) must not see its keys.
+      if (createRequest || deleteDialogOpen || templatePickerOpen) return
       const command = resolveWorkspaceShortcut(event, {
         comparisonOpen,
         inspectorOpen: Boolean(state.inspector),
@@ -827,7 +830,7 @@ function WorkspaceApp() {
     }
     document.addEventListener('keydown', handleKeyboard, true)
     return () => document.removeEventListener('keydown', handleKeyboard, true)
-  }, [changeView, closeComparison, comparisonOpen, createRequest, deleteDialogOpen, focusRegisteredTask, mobileInspectorOpen, openTask, state.activeAction, state.inspector, state.selectedTask, state.view, toggleCompareTask])
+  }, [changeView, closeComparison, comparisonOpen, createRequest, deleteDialogOpen, focusRegisteredTask, mobileInspectorOpen, openTask, state.activeAction, state.inspector, state.selectedTask, state.view, templatePickerOpen, toggleCompareTask])
 
   useLayoutEffect(() => {
     if (createRequest || deleteDialogOpen || !workbench.snapshot || (inspectorOpen && !comparisonOpen) || (!comparisonOpen && wasComparisonOpen.current)) return
@@ -943,7 +946,7 @@ function WorkspaceApp() {
 
   return (
     <div className={`app-shell${inspectorOpen ? ' inspector-open' : ''}`}>
-      <div className="workspace-background" inert={createRequest !== null || comparisonOpen || mobileInspectorOpen || deleteDialogOpen ? true : undefined}>
+      <div className="workspace-background" inert={createRequest !== null || templatePickerOpen || comparisonOpen || mobileInspectorOpen || deleteDialogOpen ? true : undefined}>
         <AppHeader onRefresh={retry} />
         <div className="app-body">
         <WorkspaceNav onBeforeViewChange={captureCurrentViewScroll} />
@@ -959,11 +962,7 @@ function WorkspaceApp() {
                   <div className="view-actions">
                     <TaskCreateButton
                       submitting={workbench.submitting}
-                      onCreate={(templateId) => {
-                        creationFocusTaskId.current = null
-                        setCreationNotice(null)
-                        setCreateRequest({ templateId })
-                      }}
+                      onOpenPicker={() => setTemplatePickerOpen(true)}
                     />
                   </div>
                 )}
@@ -1131,6 +1130,18 @@ function WorkspaceApp() {
           onConfirm={submitTaskDelete}
           onClose={closeTaskDeletion}
           onRestoreFocus={restoreDeletionFocus}
+        />
+      )}
+      {templatePickerOpen && (
+        <TemplatePickerDialog
+          onCancel={() => setTemplatePickerOpen(false)}
+          onRestoreFocus={restoreCreationFocus}
+          onPick={(templateId) => {
+            setTemplatePickerOpen(false)
+            creationFocusTaskId.current = null
+            setCreationNotice(null)
+            setCreateRequest({ templateId })
+          }}
         />
       )}
       {createRequest && workbench.snapshot && (

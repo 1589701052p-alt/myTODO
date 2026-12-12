@@ -31,15 +31,35 @@ function rememberTemplate(templateId: WorkflowId): void {
 export interface TemplatePickerDialogProps {
   onPick: (templateId: WorkflowId) => void
   onCancel: () => void
+  onRestoreFocus?: () => void
 }
 
-export function TemplatePickerDialog({ onPick, onCancel }: TemplatePickerDialogProps) {
+export function TemplatePickerDialog({ onPick, onCancel, onRestoreFocus }: TemplatePickerDialogProps) {
   const dialogRef = useRef<HTMLElement | null>(null)
+  const pickedRef = useRef(false)
+  const restoreFocusRef = useRef(onRestoreFocus)
+  restoreFocusRef.current = onRestoreFocus
+  const [previousFocus] = useState<HTMLElement | null>(() =>
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null)
   const [selected, setSelected] = useState<WorkflowId>(lastUsedTemplate)
 
-  useEffect(() => acquireScrollLock({ documentElement: true }), [])
+  useEffect(() => {
+    const release = acquireScrollLock({ documentElement: true })
+    return () => {
+      release()
+      // On a pick the create dialog takes over focus; only a cancel returns it
+      // to the 「新建任务」 trigger. Cleanup runs after the inert attribute on
+      // .workspace-background was removed for this commit.
+      if (pickedRef.current) return
+      const operable = previousFocus?.isConnected && !previousFocus.matches(':disabled')
+        && !previousFocus.closest('[inert], [hidden], [aria-hidden="true"]')
+      if (operable) previousFocus.focus({ preventScroll: true })
+      else restoreFocusRef.current?.()
+    }
+  }, [previousFocus])
 
   const pick = () => {
+    pickedRef.current = true
     rememberTemplate(selected)
     onPick(selected)
   }
@@ -60,11 +80,14 @@ export function TemplatePickerDialog({ onPick, onCancel }: TemplatePickerDialogP
     if (event.key !== 'Tab') return
     const dialog = dialogRef.current
     if (!dialog) return
-    const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+    // Browsers tab only the CHECKED radio of a group; the trap must use the
+    // actually tabbable set or Shift+Tab from it escapes the aria-modal dialog.
+    const tabbable = Array.from(dialog.querySelectorAll<HTMLElement>(
       'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
     )).filter((element) => !element.closest('[hidden], [inert]'))
-    const first = controls[0]
-    const last = controls[controls.length - 1]
+      .filter((element) => !(element instanceof HTMLInputElement && element.type === 'radio' && !element.checked))
+    const first = tabbable[0]
+    const last = tabbable[tabbable.length - 1]
     if (!first || !last) return
     if (event.shiftKey && document.activeElement === first) {
       event.preventDefault()

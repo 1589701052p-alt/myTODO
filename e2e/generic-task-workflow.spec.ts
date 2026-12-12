@@ -552,6 +552,77 @@ test.describe('generic guided tasks on real SQLite', () => {
       expect.objectContaining({ predecessorId: second.id, successorId: appended.id, kind: 'finish-to-start', role: 'sequence', source: 'human-report' }),
     ])
     expect(getAvailability(current, appended.id).status).toBe('blocked')
+
+    // Inverse invariants: Ctrl+Z removes the step and BOTH edges, Ctrl+Y restores
+    // them, and Ctrl+Z still works after the redo (one changeset each time).
+    const stageChip = page.locator('.task-card-stage-chip')
+    const incoming = () => [
+      expect.objectContaining({ predecessorId: first.id, successorId: appended.id, kind: 'finish-to-start', role: 'sequence', source: 'human-report' }),
+      expect.objectContaining({ predecessorId: second.id, successorId: appended.id, kind: 'finish-to-start', role: 'sequence', source: 'human-report' }),
+    ]
+    await stageChip.focus()
+    await submitCommand(page, () => page.keyboard.press('Control+z'))
+    let undone = await snapshot(request)
+    expect(undone.tasks.some((task) => task.id === appended.id)).toBe(false)
+    expect(undone.dependencies).toEqual([])
+
+    await stageChip.focus()
+    await submitCommand(page, () => page.keyboard.press('Control+y'))
+    let redone = await snapshot(request)
+    expect(redone.tasks.find((task) => task.id === appended.id)?.parentId).toBe(parent.id)
+    expect(redone.dependencies.filter((dependency) => dependency.successorId === appended.id)).toEqual(incoming())
+    expect(getAvailability(redone, appended.id).status).toBe('blocked')
+
+    await stageChip.focus()
+    await submitCommand(page, () => page.keyboard.press('Control+z'))
+    let undoneAgain = await snapshot(request)
+    expect(undoneAgain.tasks.some((task) => task.id === appended.id)).toBe(false)
+    expect(undoneAgain.dependencies).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('appends a step after the active tail when the last step is archived', async ({ page, request }) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const seeded = await request.post('/api/commands', {
+      data: {
+        expectedRevision: 0,
+        reason: '准备已归档尾端夹具',
+        operations: [
+          { type: 'task.create', input: { id: 'archived-tail-parent', title: '已归档尾端步骤组' } },
+          { type: 'task.create', input: { id: 'archived-tail-a', title: '步骤甲', parentId: 'archived-tail-parent' } },
+          { type: 'task.create', input: { id: 'archived-tail-b', title: '步骤乙', parentId: 'archived-tail-parent' } },
+          { type: 'task.create', input: { id: 'archived-tail-c', title: '步骤丙', parentId: 'archived-tail-parent' } },
+          { type: 'dependency.add', predecessorId: 'archived-tail-a', successorId: 'archived-tail-b', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+          { type: 'dependency.add', predecessorId: 'archived-tail-b', successorId: 'archived-tail-c', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+          { type: 'task.archive', taskId: 'archived-tail-c' },
+        ],
+      },
+    })
+    expect(seeded.ok(), await seeded.text()).toBe(true)
+    let current = await snapshot(request)
+    const parent = taskByTitle(current, '已归档尾端步骤组')
+    const middle = taskByTitle(current, '步骤乙')
+    const closed = taskByTitle(current, '步骤丙')
+    expect(closed.lifecycle).toBe('archived')
+
+    await page.goto(`/?selected=${parent.id}&inspector=1`)
+    await expect(page.getByRole('complementary', { name: `任务检查器：${parent.title}` })).toBeVisible()
+    await openCardSection(page, 'steps')
+    const addInput = page.getByLabel('添加步骤')
+    await addInput.fill('归档尾端后追加')
+    await submitCommand(page, () => addInput.press('Enter'))
+    await expect(page.locator('.card-step-row').filter({ hasText: '归档尾端后追加' })).toBeVisible()
+
+    current = await snapshot(request)
+    const appended = taskByTitle(current, '归档尾端后追加')
+    expect(appended.parentId).toBe(parent.id)
+    expect(current.dependencies.filter((dependency) => dependency.successorId === appended.id)).toEqual([
+      expect.objectContaining({ predecessorId: middle.id, successorId: appended.id, kind: 'finish-to-start', role: 'sequence', source: 'human-report' }),
+    ])
+    expect(current.dependencies).toHaveLength(3)
+    expect(getAvailability(current, appended.id).status).toBe('blocked')
     expect(errors).toEqual([])
   })
 

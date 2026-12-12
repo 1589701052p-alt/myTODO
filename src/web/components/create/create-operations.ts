@@ -1,5 +1,5 @@
 import type { Operation } from '../../../shared/commands'
-import type { WorkflowId, WorkspaceSnapshot } from '../../../shared/model'
+import type { Dependency, WorkflowId, WorkspaceSnapshot } from '../../../shared/model'
 import { appendStepsCreatesWaitCycle } from '../../view-models/relation-candidates'
 
 export type GuidedRelationCreation = 'child' | 'predecessor' | 'successor' | 'related'
@@ -178,6 +178,70 @@ function dependencyPair(predecessorId: string, successorId: string): string {
   return `${predecessorId}\0${successorId}`
 }
 
+/** The command path's explicit-cycle check (src/server/invariants.ts), local to the client. */
+function hasExplicitDependencyCycle(dependencies: readonly Dependency[]): boolean {
+  const successors = new Map<string, string[]>()
+  for (const dependency of dependencies) {
+    if (dependency.kind === 'related') continue
+    successors.set(dependency.predecessorId, [...(successors.get(dependency.predecessorId) ?? []), dependency.successorId])
+  }
+  const visiting = new Set<string>()
+  const visited = new Set<string>()
+  const visit = (taskId: string): boolean => {
+    if (visiting.has(taskId)) return true
+    if (visited.has(taskId)) return false
+    visiting.add(taskId)
+    for (const successorId of successors.get(taskId) ?? []) if (visit(successorId)) return true
+    visiting.delete(taskId)
+    visited.add(taskId)
+    return false
+  }
+  for (const taskId of successors.keys()) if (visit(taskId)) return true
+  return false
+}
+
+/**
+ * Replays a reorder's dependency.remove / dependency.add operations (in order)
+ * on a copy of the dependency list with the server's rules: no duplicate
+ * same-kind pair (`related` is symmetric), no self link and no explicit cycle.
+ * A rejected operation would fail the whole batch, so display order alone wins.
+ */
+function reorderBatchIsRejected(operations: readonly Operation[], dependencies: readonly Dependency[]): boolean {
+  const draft = dependencies.map((dependency) => ({ ...dependency }))
+  for (const operation of operations) {
+    if (operation.type === 'dependency.remove') {
+      const index = draft.findIndex((dependency) => dependency.id === operation.dependencyId)
+      if (index < 0) return true
+      draft.splice(index, 1)
+      continue
+    }
+    if (operation.type !== 'dependency.add') continue
+    const kind = operation.kind ?? 'finish-to-start'
+    if (operation.predecessorId === operation.successorId) return true
+    const duplicate = draft.some((dependency) => {
+      if (dependency.kind !== kind) return false
+      if (kind === 'related') {
+        return (dependency.predecessorId === operation.predecessorId && dependency.successorId === operation.successorId)
+          || (dependency.predecessorId === operation.successorId && dependency.successorId === operation.predecessorId)
+      }
+      return dependency.predecessorId === operation.predecessorId
+        && dependency.successorId === operation.successorId
+    })
+    if (duplicate) return true
+    draft.push({
+      id: `\0reorder-${draft.length}`,
+      predecessorId: operation.predecessorId,
+      successorId: operation.successorId,
+      kind,
+      ...(operation.role ? { role: operation.role } : {}),
+      source: operation.source,
+      revision: 0,
+    })
+    if (hasExplicitDependencyCycle(draft)) return true
+  }
+  return false
+}
+
 export function buildSequenceReorderOperations(
   snapshot: WorkspaceSnapshot,
   parentId: string,
@@ -230,6 +294,12 @@ export function buildSequenceReorderOperations(
       type: 'dependency.add', predecessorId, successorId,
       kind: 'finish-to-start', role: 'sequence', source: 'human-report',
     })
+  }
+  // A manual edge across the chain can make the rewiring hit a duplicate or an
+  // explicit cycle. The server would reject the entire batch; change only the
+  // display order instead so the reorder never dead-ends.
+  if (reorderBatchIsRejected(operations, snapshot.dependencies)) {
+    return operations.filter((operation) => operation.type === 'task.move')
   }
   return operations
 }

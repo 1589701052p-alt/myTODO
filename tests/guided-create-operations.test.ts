@@ -451,7 +451,6 @@ describe('sequence reorder operations', () => {
     expect(buildSequenceReorderOperations(before, 'parent', ['b', 'a', 'c'])).toEqual([
       { type: 'task.move', taskId: 'b', parentId: 'parent', order: 0 },
       { type: 'task.move', taskId: 'a', parentId: 'parent', order: 1 },
-      { type: 'task.move', taskId: 'c', parentId: 'parent', order: 2 },
     ])
 
     // C,B,A would make B→A close the explicit cycle A→C→B→A: moves only again,

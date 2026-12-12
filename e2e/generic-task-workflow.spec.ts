@@ -60,10 +60,10 @@ async function leaveDetails(page: Page) {
 }
 
 async function openLeaf(page: Page, title: string) {
-  const row = page.getByRole('article', { name: `简洁项：${title}` })
+  const row = page.getByRole('article', { name: `简洁项：${title}`, exact: true })
   await row.focus()
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('complementary', { name: `任务检查器：${title}` })).toBeVisible()
+  await expect(page.getByRole('complementary', { name: `任务检查器：${title}`, exact: true })).toBeVisible()
   await leaveDetails(page)
 }
 
@@ -161,6 +161,27 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(current.dependencies).toContainEqual(expect.objectContaining({ predecessorId: predecessor.id, successorId: parent.id, role: 'manual' }))
     expect(getAvailability(current, taskByTitle(current, '确认日期').id).status).toBe('blocked')
 
+    // Same default when the source is a child: its predecessor starts under the
+    // child's OWN parent, read back from real SQLite, with the direction intact.
+    await dismissFloatingCard(page)
+    const childSource = taskByTitle(current, '确认日期')
+    expect(childSource.parentId).toBe(parent.id)
+    await openLeaf(page, childSource.title)
+    await openCardSection(page, 'relations')
+    await page.getByRole('complementary', { name: `任务检查器：${childSource.title}` })
+      .getByRole('button', { name: '新建前置任务', exact: true }).click()
+    dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
+    await expect(dialog.getByLabel('属于某个上级任务')).toHaveValue(parent.id)
+    await dialog.getByLabel('要做什么？').fill('确认日期前置')
+    await submitCommand(page, () => dialog.getByRole('button', { name: '创建并查看' }).click())
+    current = await snapshot(request)
+    const childPredecessor = taskByTitle(current, '确认日期前置')
+    expect(childPredecessor.parentId).toBe(childSource.parentId)
+    expect(current.dependencies).toContainEqual(expect.objectContaining({
+      predecessorId: childPredecessor.id, successorId: childSource.id, role: 'manual',
+    }))
+    await dismissFloatingCard(page)
+
     // A successor has the opposite direction and remains blocked until explicit parent completion.
     await openParent(page, parent.title)
     await openCardSection(page, 'relations')
@@ -245,6 +266,9 @@ test.describe('generic guided tasks on real SQLite', () => {
     await page.getByRole('button', { name: '取消操作', exact: true }).click()
     await closeInspector(page)
     await completeLeaf(page, predecessor.title, request)
+    // The added step inherits the parent's upstream edge, so it can only be
+    // completed once 确认假期 is done; keep the parent's all-children handoff intact.
+    await completeLeaf(page, childPredecessor.title, request)
 
     // Record real progress, then complete sequence steps one at a time.
     await openLeaf(page, '确认日期')

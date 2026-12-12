@@ -119,6 +119,75 @@ describe('GuidedCreateDialog', () => {
     }))
   })
 
+  it('disables a parent that the new task depends on or that depends on it, and their descendants', async () => {
+    const ancestor = makeTask({ id: 'ancestor', title: '上级 A' })
+    const successor = makeTask({ id: 'successor', parentId: 'ancestor', title: '后续 S' })
+    const successorChild = makeTask({ id: 'successor-child', parentId: 'successor', title: 'S 的子任务' })
+    const predecessor = makeTask({ id: 'predecessor', title: '前置 D' })
+    const predecessorChild = makeTask({ id: 'predecessor-child', parentId: 'predecessor', title: 'D 的子任务' })
+    const user = userEvent.setup()
+    render(<GuidedCreateDialog
+      snapshot={{ ...emptySnapshot, tasks: [ancestor, successor, successorChild, predecessor, predecessorChild] }}
+      templateId="simple"
+      preset={{ successorIds: [successor.id] }}
+      onSubmit={vi.fn().mockResolvedValue(true)}
+      onClose={vi.fn()}
+    />)
+
+    const parentSelect = screen.getByLabelText('属于某个上级任务') as HTMLSelectElement
+    const option = (id: string) => Array.from(parentSelect.options).find((candidate) => candidate.value === id)
+    expect(option(successor.id)?.disabled).toBe(true)
+    expect(option(successor.id)?.textContent).toContain('（与依赖关系冲突）')
+    expect(option(successorChild.id)?.disabled).toBe(true)
+    expect(option(successorChild.id)?.textContent).toContain('（与依赖关系冲突）')
+    expect(option(ancestor.id)?.disabled).toBe(false)
+    expect(option(ancestor.id)?.textContent).not.toContain('与依赖关系冲突')
+
+    // The other direction is guarded just as strictly, and updates live.
+    await user.selectOptions(screen.getByLabelText('该任务依赖于'), predecessor.id)
+    expect(option(predecessor.id)?.disabled).toBe(true)
+    expect(option(predecessor.id)?.textContent).toContain('（与依赖关系冲突）')
+    expect(option(predecessorChild.id)?.disabled).toBe(true)
+    expect(option(predecessorChild.id)?.textContent).toContain('（与依赖关系冲突）')
+    expect(option(ancestor.id)?.disabled).toBe(false)
+  })
+
+  it('blocks submission with a direct message when the chosen parent conflicts', async () => {
+    // A → P → D: making P the parent and then depending on its ancestor A is the
+    // deadlock (A → N, N inherits A's blocking, A waits for its subtree).
+    const ancestor = makeTask({ id: 'ancestor', title: '祖先 A' })
+    const parent = makeTask({ id: 'parent', parentId: 'ancestor', title: '选中的上级 P' })
+    const descendant = makeTask({ id: 'descendant', parentId: 'parent', title: 'P 的后代' })
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    render(<GuidedCreateDialog
+      snapshot={{ ...emptySnapshot, tasks: [ancestor, parent, descendant] }}
+      templateId="simple"
+      preset={{}}
+      onSubmit={onSubmit}
+      onClose={onClose}
+    />)
+
+    // Choose the parent FIRST, then add a dependency whose conflict set contains
+    // that parent: disabling options alone cannot protect this ordering.
+    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), 'parent')
+    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'ancestor')
+    await user.type(screen.getByLabelText('要做什么？'), '不能创建')
+    await user.click(screen.getByRole('button', { name: '创建并查看' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('上级不能是它依赖或依赖它的任务')
+    expect(alert).toHaveTextContent('请换一个上级或移除这条依赖')
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('要做什么？')).toHaveValue('不能创建')
+    expect(screen.getByLabelText('属于某个上级任务')).toHaveValue('parent')
+    expect(within(screen.getByLabelText('属于某个上级任务')).getByRole('option', { name: '选中的上级 P（与依赖关系冲突）' })).toBeDisabled()
+    expect(within(screen.getByLabelText('属于某个上级任务')).getByRole('option', { name: 'P 的后代（与依赖关系冲突）' })).toBeDisabled()
+    expect(screen.getByRole('list', { name: '该任务依赖于已选任务' })).toHaveTextContent('祖先 A')
+  })
+
   it('traps Tab, supports Escape/backdrop dismissal and ignores composing Escape', async () => {
     const onClose = vi.fn()
     const user = userEvent.setup()
@@ -136,6 +205,39 @@ describe('GuidedCreateDialog', () => {
     await user.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledTimes(1)
     await user.click(document.querySelector('.guided-create-backdrop')!)
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels only on a real backdrop click and keeps Escape alive after a header click', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    dialog(vi.fn().mockResolvedValue(true), onClose)
+    const backdrop = document.querySelector('.guided-create-backdrop')!
+    await user.type(screen.getByLabelText('要做什么？'), '未保存的草稿')
+
+    // A press alone must not remove the backdrop (that leaks the click underneath).
+    fireEvent.mouseDown(backdrop)
+    expect(screen.getByRole('dialog', { name: '新建任务' })).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+
+    // A real backdrop click still cancels, with the existing dirty confirm.
+    fireEvent.click(backdrop)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(confirm).toHaveBeenCalledTimes(1)
+
+    // A press that starts inside the dialog and ends over the backdrop is NOT a cancel.
+    fireEvent.mouseDown(within(screen.getByRole('dialog', { name: '新建任务' })).getByRole('heading', { name: '新建任务' }))
+    fireEvent.click(backdrop)
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    // Escape still reaches the dialog when focus falls on the non-interactive header.
+    const dialogElement = screen.getByRole('dialog', { name: '新建任务' })
+    expect(dialogElement).toHaveAttribute('tabindex', '-1')
+    await user.click(within(dialogElement).getByRole('heading', { name: '新建任务' }))
+    expect(document.activeElement).toBe(dialogElement)
+    await user.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 

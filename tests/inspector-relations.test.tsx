@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { Operation } from '../src/shared/commands'
@@ -567,6 +567,97 @@ describe('changing an existing task parent from the relations section', () => {
     await user.click(screen.getByRole('button', { name: '确认' }))
     expect(submitCommand).not.toHaveBeenCalled()
     expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
+  })
+
+  function parentOption(id: string): HTMLOptionElement {
+    const found = Array.from((screen.getByLabelText('上级任务') as HTMLSelectElement).options)
+      .find((option) => option.value === id)
+    if (!found) throw new Error(`Missing parent option: ${id}`)
+    return found
+  }
+
+  it('disables a parent that the task or one of its descendants depends on', async () => {
+    const a = makeTask({ id: 'a', title: '被移动任务 A' })
+    const aChild = makeTask({ id: 'a-child', parentId: 'a', title: 'A 的子任务' })
+    const b = makeTask({ id: 'b', title: '前置 B' })
+    const bChild = makeTask({ id: 'b-child', parentId: 'b', title: 'B 的子任务' })
+    const c = makeTask({ id: 'c', title: '子任务的前置 C' })
+    const cChild = makeTask({ id: 'c-child', parentId: 'c', title: 'C 的子任务' })
+    const free = makeTask({ id: 'free', title: '无关任务' })
+    const onChangeParent = vi.fn<ChangeParent>().mockResolvedValue(true)
+    const user = userEvent.setup()
+    render(<InspectorRelations
+      snapshot={snapshot([a, aChild, b, bChild, c, cChild, free], [
+        dependency('b-a', 'b', 'a'), dependency('c-a-child', 'c', 'a-child'),
+      ])}
+      task={a}
+      onSelectTask={vi.fn()}
+      onChangeParent={onChangeParent}
+    />)
+
+    const select = await openParentForm(user)
+    for (const id of ['b', 'b-child', 'c', 'c-child']) {
+      expect(parentOption(id).disabled).toBe(true)
+      expect(parentOption(id).textContent).toContain('（与依赖关系冲突）')
+    }
+    expect(parentOption('free').disabled).toBe(false)
+    expect(parentOption('free').textContent).not.toContain('与依赖关系冲突')
+
+    // An unrelated candidate is still selectable and submittable.
+    await user.selectOptions(select, 'free')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(onChangeParent).toHaveBeenCalledWith('free', 0))
+    expect(onChangeParent).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables a parent that depends on the task or one of its descendants', async () => {
+    const a = makeTask({ id: 'a', title: '被移动任务 A' })
+    const c = makeTask({ id: 'c', parentId: 'a', title: 'A 的子任务 C' })
+    const pParent = makeTask({ id: 'p-parent', title: 'P 的上级' })
+    const p = makeTask({ id: 'p', parentId: 'p-parent', title: '依赖 C 的候选 P' })
+    const pChild = makeTask({ id: 'p-child', parentId: 'p', title: 'P 的子任务' })
+    const free = makeTask({ id: 'free', title: '无关任务' })
+    const user = userEvent.setup()
+    render(<InspectorRelations
+      snapshot={snapshot([a, c, pParent, p, pChild, free], [dependency('c-p', 'c', 'p')])}
+      task={a}
+      onSelectTask={vi.fn()}
+      onChangeParent={vi.fn<ChangeParent>().mockResolvedValue(true)}
+    />)
+
+    await openParentForm(user)
+    for (const id of ['p', 'p-child']) {
+      expect(parentOption(id).disabled).toBe(true)
+      expect(parentOption(id).textContent).toContain('（与依赖关系冲突）')
+    }
+    expect(parentOption('p-parent').disabled).toBe(false)
+    expect(parentOption('p-parent').textContent).not.toContain('与依赖关系冲突')
+    expect(parentOption('free').disabled).toBe(false)
+  })
+
+  it('refuses a parent that became conflicting while the form was open', async () => {
+    const a = makeTask({ id: 'a', title: '被移动任务 A' })
+    const p = makeTask({ id: 'p', title: '候选 P' })
+    const tasks = [a, p]
+    const onChangeParent = vi.fn<ChangeParent>().mockResolvedValue(true)
+    const props = (currentSnapshot: WorkspaceSnapshot) => ({
+      snapshot: currentSnapshot, task: a, onSelectTask: vi.fn(), onChangeParent,
+    })
+    const view = render(<InspectorRelations {...props(snapshot(tasks))} />)
+    const user = userEvent.setup()
+    const select = await openParentForm(user)
+    await user.selectOptions(select, 'p')
+    expect(select).toHaveValue('p')
+
+    // The edge appears while the form is open (another tab, undo or a refresh).
+    view.rerender(<InspectorRelations {...props(snapshot(tasks, [dependency('p-a', 'p', 'a')]))} />)
+    await user.click(screen.getByRole('button', { name: '确认' }))
+
+    expect(onChangeParent).not.toHaveBeenCalled()
+    const form = document.querySelector<HTMLElement>('.inspector-parent-form')!
+    expect(within(form).getByRole('alert')).toHaveTextContent('上级不能是它依赖或依赖它的任务')
+    expect(screen.getByLabelText('上级任务')).toHaveValue('p')
+    expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
   })
 })
 

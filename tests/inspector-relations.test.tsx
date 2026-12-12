@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { Operation } from '../src/shared/commands'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
+import { ComposerContext } from '../src/web/components/inspector/composer-dirty'
 import { CardSections } from '../src/web/components/inspector/CardSections'
 import { InspectorRelations } from '../src/web/components/inspector/InspectorRelations'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
@@ -783,5 +784,332 @@ describe('adding a relation to an existing task from the relations section', () 
     expect(typeSelect()).toHaveValue('depends-on')
     await user.click(screen.getByRole('button', { name: '确认' }))
     expect(view.submitCommand).not.toHaveBeenCalled()
+  })
+})
+
+type AdjustType = 'depends-on' | 'blocks' | 'related'
+type AdjustRelation = (dependencyId: string, type: AdjustType) => Promise<boolean>
+
+/** One upstream, one downstream and one related row, all with neutral candidates. */
+function adjustFixture() {
+  const current = makeTask({ id: 'a', title: '当前任务' })
+  const before = makeTask({ id: 'before', title: '确认日期' })
+  const after = makeTask({ id: 'after', title: '采购食物' })
+  const related = makeTask({ id: 'related', title: '露营清单' })
+  const snap = snapshot([current, before, after, related], [
+    dependency('edge-up', 'before', 'a'),
+    dependency('edge-down', 'a', 'after'),
+    dependency('edge-related', 'a', 'related', 'related'),
+  ])
+  return { current, snap }
+}
+
+function sequenceDependency(id: string, predecessorId: string, successorId: string): Dependency {
+  return { ...dependency(id, predecessorId, successorId), role: 'sequence' }
+}
+
+function renderAdjustRows(options: {
+  snapshot?: WorkspaceSnapshot
+  task?: Task
+  onAdjustRelation?: Mock<AdjustRelation>
+  onRemoveRelation?: (dependencyId: string) => void
+} = {}) {
+  const { current, snap } = adjustFixture()
+  const onAdjustRelation = options.onAdjustRelation ?? vi.fn<AdjustRelation>().mockResolvedValue(true)
+  const view = render(<InspectorRelations
+    snapshot={options.snapshot ?? snap}
+    task={options.task ?? current}
+    onSelectTask={vi.fn()}
+    onRemoveRelation={options.onRemoveRelation ?? vi.fn()}
+    onAdjustRelation={onAdjustRelation}
+  />)
+  return { ...view, onAdjustRelation, snap, current }
+}
+
+function renderAdjustSections(options: {
+  submitCommand?: Mock<Submit>
+  onDirtyChange?: (dirty: boolean) => void
+  snapshot?: WorkspaceSnapshot
+} = {}) {
+  const { current, snap } = adjustFixture()
+  return {
+    ...renderSections({
+      task: current,
+      snapshot: options.snapshot ?? snap,
+      submitCommand: options.submitCommand,
+      onDirtyChange: options.onDirtyChange,
+    }),
+    snap, current,
+  }
+}
+
+function adjustTypeSelect(): HTMLSelectElement {
+  return screen.getByLabelText('调整关系类型') as HTMLSelectElement
+}
+
+function adjustOption(type: AdjustType): HTMLOptionElement {
+  const found = Array.from(adjustTypeSelect().options).find((option) => option.value === type)
+  if (!found) throw new Error(`Missing adjust option: ${type}`)
+  return found
+}
+
+function adjustTrigger(label: string): HTMLElement {
+  return screen.getByRole('button', { name: label })
+}
+
+async function openAdjust(
+  user: ReturnType<typeof userEvent.setup>, label: string,
+): Promise<HTMLSelectElement> {
+  await user.click(adjustTrigger(label))
+  return adjustTypeSelect()
+}
+
+const UP_ADJUST = '调整关系：该任务依赖于确认日期'
+const DOWN_ADJUST = '调整关系：确认日期依赖于该任务'
+
+describe('adjusting an existing relation from the relations section', () => {
+  it('adjusts a dependency direction in place', async () => {
+    const submitCommand = vi.fn<Submit>().mockResolvedValue(true)
+    const view = renderAdjustSections({ submitCommand })
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    const select = await openAdjust(user, UP_ADJUST)
+    expect(document.activeElement).toBe(select)
+    expect(select).toHaveValue('depends-on')
+    expect(screen.getByRole('button', { name: '确认' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument()
+
+    await user.selectOptions(select, 'blocks')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(view.submitCommand).toHaveBeenCalledWith([
+      { type: 'dependency.remove', dependencyId: 'edge-up' },
+      { type: 'dependency.add', predecessorId: 'a', successorId: 'before',
+        kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+    ], '调整任务关系'))
+    expect(view.submitCommand).toHaveBeenCalledTimes(1)
+    expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(adjustTrigger(UP_ADJUST))
+
+    // The saved snapshot replaces the row: it now reads the other direction and
+    // focus stays on THAT row's 调整 control.
+    view.rerenderSnapshot(snapshot(view.snap.tasks, [
+      dependency('edge-flipped', 'a', 'before'),
+      dependency('edge-down', 'a', 'after'),
+      dependency('edge-related', 'a', 'related', 'related'),
+    ]))
+    expect(screen.getByRole('button', { name: '确认日期 依赖于该任务' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '该任务依赖于：确认日期' })).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(adjustTrigger(DOWN_ADJUST))
+  })
+
+  it('converts a dependency to a related link', async () => {
+    const submitCommand = vi.fn<Submit>().mockResolvedValue(true)
+    const view = renderAdjustSections({ submitCommand })
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    const select = await openAdjust(user, UP_ADJUST)
+    await user.selectOptions(select, 'related')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(view.submitCommand).toHaveBeenCalledWith([
+      { type: 'dependency.remove', dependencyId: 'edge-up' },
+      { type: 'dependency.add', predecessorId: 'a', successorId: 'before',
+        kind: 'related', role: 'manual', source: 'human-report' },
+    ], '调整任务关系'))
+    expect(view.submitCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not submit when the type is unchanged', async () => {
+    const view = renderAdjustSections()
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    await openAdjust(user, UP_ADJUST)
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    expect(view.submitCommand).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(adjustTrigger(UP_ADJUST))
+
+    // 取消 drops the changed type, submits nothing and restores focus to that row.
+    const select = await openAdjust(user, UP_ADJUST)
+    await user.selectOptions(select, 'blocks')
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(view.submitCommand).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(adjustTrigger(UP_ADJUST))
+    expect(screen.getByRole('button', { name: '该任务依赖于：确认日期' })).toBeInTheDocument()
+  })
+
+  it('disables the types that would deadlock or cycle after the replacement', async () => {
+    const current = makeTask({ id: 'a', title: '当前任务', parentId: 'p' })
+    const parent = makeTask({ id: 'p', title: '上级任务' })
+    const child = makeTask({ id: 'child', title: '下级任务', parentId: 'a' })
+    const archived = makeTask({ id: 'arch', title: '已归档任务', lifecycle: 'archived' })
+    const cycle = makeTask({ id: 'b', title: '成环任务' })
+    const middle = makeTask({ id: 'c', title: '中间任务' })
+    const snap = snapshot([current, parent, child, archived, cycle, middle], [
+      dependency('e-cycle', 'b', 'a'),
+      dependency('b-c', 'b', 'c'),
+      dependency('c-a', 'c', 'a'),
+      dependency('e-parent', 'p', 'a'),
+      dependency('e-child', 'a', 'child'),
+      dependency('e-arch', 'a', 'arch'),
+    ])
+    const { onAdjustRelation } = renderAdjustRows({ snapshot: snap, task: current })
+    const user = userEvent.setup()
+
+    // Flipping b → a to a → b would close the b → c → a cycle.
+    let select = await openAdjust(user, '调整关系：该任务依赖于成环任务')
+    expect(select).toHaveValue('depends-on')
+    expect(adjustOption('depends-on').disabled).toBe(false)
+    expect(adjustOption('blocks').disabled).toBe(true)
+    expect(adjustOption('blocks').textContent).toContain('（会形成循环）')
+    expect(adjustOption('related').disabled).toBe(false)
+    await user.click(screen.getByRole('button', { name: '取消' }))
+
+    // Ancestor and descendant: both dependency types are out, the current one
+    // stays selectable so the row can be left unchanged.
+    select = await openAdjust(user, '调整关系：该任务依赖于上级任务')
+    expect(select).toHaveValue('depends-on')
+    expect(adjustOption('depends-on').disabled).toBe(false)
+    expect(adjustOption('blocks').disabled).toBe(true)
+    expect(adjustOption('blocks').textContent).toContain('（上级与下级之间不能建依赖）')
+    expect(adjustOption('related').disabled).toBe(false)
+    await user.click(screen.getByRole('button', { name: '取消' }))
+
+    select = await openAdjust(user, '调整关系：下级任务依赖于该任务')
+    expect(select).toHaveValue('blocks')
+    expect(adjustOption('blocks').disabled).toBe(false)
+    expect(adjustOption('depends-on').disabled).toBe(true)
+    expect(adjustOption('depends-on').textContent).toContain('（上级与下级之间不能建依赖）')
+    await user.click(screen.getByRole('button', { name: '取消' }))
+
+    // An archived predecessor would block forever; the current direction is fine.
+    select = await openAdjust(user, '调整关系：已归档任务依赖于该任务')
+    expect(select).toHaveValue('blocks')
+    expect(adjustOption('blocks').disabled).toBe(false)
+    expect(adjustOption('depends-on').disabled).toBe(true)
+    expect(adjustOption('depends-on').textContent).toContain('（需先恢复）')
+    expect(onAdjustRelation).not.toHaveBeenCalled()
+  })
+
+  it('keeps the selection and stays open when the server rejects', async () => {
+    const submitCommand = vi.fn<Submit>().mockResolvedValue(false)
+    const view = renderAdjustSections({ submitCommand })
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    const select = await openAdjust(user, UP_ADJUST)
+    await user.selectOptions(select, 'blocks')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(view.submitCommand).toHaveBeenCalledWith([
+      { type: 'dependency.remove', dependencyId: 'edge-up' },
+      { type: 'dependency.add', predecessorId: 'a', successorId: 'before',
+        kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+    ], '调整任务关系'))
+    expect(view.submitCommand).toHaveBeenCalledTimes(1)
+    expect(adjustTypeSelect()).toHaveValue('blocks')
+    expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: UP_ADJUST })).not.toBeInTheDocument()
+  })
+
+  it('replaces a sequence edge with a manual edge', async () => {
+    const current = makeTask({ id: 'a', title: '当前任务' })
+    const step = makeTask({ id: 'step', title: '步骤一', parentId: 'a' })
+    const snap = snapshot([current, step], [sequenceDependency('e-seq', 'a', 'step')])
+    const view = renderAdjustSections({ snapshot: snap })
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    const select = await openAdjust(user, '调整关系：步骤一依赖于该任务')
+    expect(select).toHaveValue('blocks')
+    expect(adjustOption('related').disabled).toBe(false)
+    await user.selectOptions(select, 'related')
+    await user.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => expect(view.submitCommand).toHaveBeenCalledWith([
+      { type: 'dependency.remove', dependencyId: 'e-seq' },
+      { type: 'dependency.add', predecessorId: 'a', successorId: 'step',
+        kind: 'related', role: 'manual', source: 'human-report' },
+    ], '调整任务关系'))
+    expect(view.submitCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('joins the dirty union while the type differs and clears on 取消', async () => {
+    const { snap, current } = adjustFixture()
+    const reports: [string, boolean][] = []
+    render(<ComposerContext.Provider value={(id, dirty) => { reports.push([id, dirty]) }}>
+      <InspectorRelations
+        snapshot={snap}
+        task={current}
+        onSelectTask={vi.fn()}
+        onAdjustRelation={vi.fn<AdjustRelation>().mockResolvedValue(true)}
+      />
+    </ComposerContext.Provider>)
+    const idUser = userEvent.setup()
+    const idSelect = await openAdjust(idUser, UP_ADJUST)
+    await idUser.selectOptions(idSelect, 'blocks')
+    expect(reports).toContainEqual(['relation:adjust:edge-up', true])
+    cleanup()
+
+    const onDirtyChange = vi.fn()
+    renderAdjustSections({ onDirtyChange })
+    const user = userEvent.setup()
+    expandCardSection('关系')
+    const select = await openAdjust(user, UP_ADJUST)
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true)
+    await user.selectOptions(select, 'blocks')
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+
+    fireEvent.click(relationsHead())
+    expect(relationsHead()).toHaveAttribute('aria-expanded', 'false')
+    expect(adjustTypeSelect()).toHaveValue('blocks')
+    expect(adjustTypeSelect()).not.toBeVisible()
+    fireEvent.click(relationsHead())
+    expect(adjustTypeSelect()).toHaveValue('blocks')
+
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+    expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(adjustTrigger(UP_ADJUST))
+  })
+
+  it('does not offer 调整 without onAdjustRelation', async () => {
+    const { current, snap } = adjustFixture()
+    const onRemoveRelation = vi.fn()
+    render(<InspectorRelations
+      snapshot={snap}
+      task={current}
+      onSelectTask={vi.fn()}
+      onRemoveRelation={onRemoveRelation}
+    />)
+    expect(screen.queryAllByRole('button').some((button) => button.textContent === '调整')).toBe(false)
+    expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '移除关系：该任务依赖于确认日期' }))
+    await user.click(screen.getByRole('button', { name: '移除关系：采购食物依赖于该任务' }))
+    await user.click(screen.getByRole('button', { name: '移除关系：关联露营清单' }))
+    expect(onRemoveRelation.mock.calls).toEqual([['edge-up'], ['edge-down'], ['edge-related']])
+  })
+
+  it('disables 确认 when every type is unavailable', async () => {
+    // Historical snapshots can hold both dependency directions plus a related
+    // edge for one pair; after ignoring the row's own edge nothing is left to choose.
+    const current = makeTask({ id: 'a', title: '当前任务' })
+    const other = makeTask({ id: 'b', title: '对方任务' })
+    const snap = snapshot([current, other], [
+      dependency('e-current', 'b', 'a'),
+      dependency('e-other', 'a', 'b'),
+      dependency('e-related', 'a', 'b', 'related'),
+    ])
+    const { onAdjustRelation } = renderAdjustRows({ snapshot: snap, task: current })
+    const user = userEvent.setup()
+    const select = await openAdjust(user, '调整关系：该任务依赖于对方任务')
+    expect(select).toHaveValue('depends-on')
+    expect(adjustOption('depends-on').disabled).toBe(false)
+    expect(adjustOption('blocks').disabled).toBe(true)
+    expect(adjustOption('blocks').textContent).toContain('（已有同样的关系）')
+    expect(adjustOption('related').disabled).toBe(true)
+    expect(adjustOption('related').textContent).toContain('（已有同样的关系）')
+    const confirm = screen.getByRole('button', { name: '确认' })
+    expect(confirm).toBeDisabled()
+    await user.click(confirm)
+    expect(onAdjustRelation).not.toHaveBeenCalled()
+    expect(adjustTypeSelect()).toBeInTheDocument()
   })
 })

@@ -716,7 +716,10 @@ describe('guided creation in App', () => {
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
     const alert = await within(screen.getByRole('dialog', { name: '新建任务' })).findByRole('alert')
-    expect(alert).toHaveTextContent('上级不能是它依赖或依赖它的任务')
+    // MIGRATED (round 2, W7): this draft has no parent, so the refusal uses the
+    // relation-only copy rather than the parent copy.
+    expect(alert).toHaveTextContent('所选的前置任务与后续任务之间已经互相等待')
+    expect(alert).not.toHaveTextContent('上级不能是')
     expect(alert).not.toHaveTextContent('请检查反馈后重试')
     expect(screen.getByLabelText('要做什么？')).toHaveValue('采购食物')
     expect(store.read().tasks).toHaveLength(2)

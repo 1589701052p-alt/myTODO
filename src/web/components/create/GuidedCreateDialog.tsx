@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import { isClosedLifecycle, type Task, type WorkflowId, type WorkspaceSnapshot } from '../../../shared/model'
 import {
   PARENT_CONFLICT_MESSAGE,
+  RELATION_CONFLICT_MESSAGE,
   createCreatesWaitCycle,
   createParentConflicts,
   createRelationConflicts,
@@ -59,7 +60,9 @@ function RelationPicker({ label, tasks, selectedIds, conflicts, onChange }: Rela
         >
           <option value="">选择任务…</option>
           {tasks.filter((task) => !selectedIds.includes(task.id)).map((task) => (
-            <option key={task.id} value={task.id} disabled={conflicts.has(task.id)}>{formatTaskTitle(task)}</option>
+            <option key={task.id} value={task.id} disabled={conflicts.has(task.id)}>
+              {formatTaskTitle(task)}{conflicts.has(task.id) ? '（会形成循环）' : ''}
+            </option>
           ))}
         </select>
       </label>
@@ -202,6 +205,10 @@ export function GuidedCreateDialog({
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (saving) return
+    if (createCreatesWaitCycle(snapshot, { ...selection, parentId: null })) {
+      setError(RELATION_CONFLICT_MESSAGE)
+      return
+    }
     if (createCreatesWaitCycle(snapshot, selection)) {
       setError(PARENT_CONFLICT_MESSAGE)
       return

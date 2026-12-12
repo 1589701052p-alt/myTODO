@@ -348,7 +348,8 @@ export function TaskInspector({
   const descDisplayRef = useRef<HTMLDivElement | null>(null)
   const descAddButtonRef = useRef<HTMLButtonElement | null>(null)
   // The one-shot hand-back must only fire for the edit that is actually ending.
-  const descDisplayFocusedRef = useRef(false)
+  // The task id travels with the flag so a task switch cannot reuse A's focus.
+  const descDisplayFocusRef = useRef<{ taskId: string | null; focused: boolean }>({ taskId: null, focused: false })
   // The editor's live scroll offset and the one-shot return to the read-only display.
   const descScrollTopRef = useRef<number | null>(null)
   const descReturnRef = useRef(false)
@@ -621,6 +622,7 @@ export function TaskInspector({
     setHeroPending(false)
     descReturnRef.current = false
     descScrollTopRef.current = null
+    descDisplayFocusRef.current = { taskId: task?.id ?? null, focused: false }
   }, [task?.id])
 
   const beginHeroEdit = (field: HeroField, options: BeginHeroEditOptions = {}) => {
@@ -790,7 +792,8 @@ export function TaskInspector({
     if (heroDraft?.field === 'description') return
     const display = descDisplayRef.current
     const target = display ?? descAddButtonRef.current
-    const emptiedWithFocus = !display && descDisplayFocusedRef.current
+    const emptiedWithFocus = !display && descDisplayFocusRef.current.focused
+      && descDisplayFocusRef.current.taskId === task?.id
     if (!descReturnRef.current && !emptiedWithFocus) return
     descReturnRef.current = false
     if (display) {
@@ -801,7 +804,7 @@ export function TaskInspector({
     } else {
       // No display exists any more: a stale offset must never be replayed later.
       descScrollTopRef.current = null
-      descDisplayFocusedRef.current = false
+      descDisplayFocusRef.current.focused = false
     }
     if (!target) return
     if (!inspectorRef.current?.contains(document.activeElement)) target.focus({ preventScroll: true })
@@ -1218,8 +1221,8 @@ export function TaskInspector({
               onMouseDown={handleDescriptionMouseDown}
               onClick={handleDescriptionClick}
               onKeyDown={handleDescriptionKeyDown}
-              onFocus={() => { descDisplayFocusedRef.current = true }}
-              onBlur={() => { descDisplayFocusedRef.current = false }}
+              onFocus={() => { descDisplayFocusRef.current = { taskId: task?.id ?? null, focused: true } }}
+              onBlur={() => { descDisplayFocusRef.current.focused = false }}
             >{task.description.trim()}</div>
           ) : (
             // 可见即可改：空字段给出真实入口，而不是伪造的占位文案。

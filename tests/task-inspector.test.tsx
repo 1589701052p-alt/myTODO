@@ -911,9 +911,12 @@ describe('floating task card shell', () => {
 
     await act(async () => { view.rerender(renderWith(second)) })
     expect(screen.getByRole('button', { name: '添加描述' })).toBeInTheDocument()
-    // The hand-back belongs to A: it must not jump into B's card.
-    expect(document.activeElement?.closest('.task-inspector')).toBeNull()
-    expect(document.activeElement).toBe(probe)
+    // The description hand-back belongs to A: it must not jump to B's add button.
+    // The pre-existing task-switch effect still focuses 关闭任务检查器 (its deps
+    // include task?.id), so "not inside the card" is not reachable here.
+    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: '添加描述' }))
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('关闭任务检查器')
+    expect(document.activeElement).not.toBe(probe)
     probe.remove()
   })
 

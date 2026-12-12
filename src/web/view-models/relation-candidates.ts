@@ -21,6 +21,9 @@ const TYPES: readonly RelationType[] = ['depends-on', 'blocks', 'related']
 /** Both parent guards show the same localised diagnosis; pinned once. */
 export const PARENT_CONFLICT_MESSAGE = '上级不能是它依赖或依赖它的任务（含其下级），请换一个上级或移除这条依赖。'
 
+/** A cycle made only by the new task's own relations has no parent to change. */
+export const RELATION_CONFLICT_MESSAGE = '所选的前置任务与后续任务之间已经互相等待，会形成循环，请去掉其中一条关系。'
+
 /** A candidate task / edge only needs the hierarchy or the dependency direction. */
 interface TaskNode { id: string; parentId: string | null }
 interface Edge { predecessorId: string; successorId: string; kind: Dependency['kind'] }

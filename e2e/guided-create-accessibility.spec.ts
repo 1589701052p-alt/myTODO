@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { makeTask } from '../tests/factories'
-import { chooseCreateTemplate } from './fixtures'
+import { chooseCreateTemplate, revealWorkspaceList } from './fixtures'
 
 const snapshot: WorkspaceSnapshot = {
   revision: 1,
@@ -102,4 +102,20 @@ test('guided creation remains scrollable, dismissible and focus-restoring at act
   await expect(page.getByRole('dialog', { name: '新建任务', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '新建任务', exact: true })).toBeFocused()
   await expect.poll(() => page.evaluate(() => visualViewport!.scale)).toBe(2)
+})
+
+test('a create-dialog backdrop click over a task row closes only the dialog', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openCreate(page)
+  await revealWorkspaceList(page)
+  const rowBox = await page.locator('.concise-row').first().boundingBox()
+  expect(rowBox).not.toBeNull()
+  const rowPoint = { x: rowBox!.x + rowBox!.width / 2, y: rowBox!.y + 12 }
+  await page.mouse.click(rowPoint.x, rowPoint.y)
+  await expect(page.getByRole('dialog', { name: '新建任务', exact: true })).toHaveCount(0)
+  // The point must really have been over a task row, or "no card opens" proves nothing.
+  const landedOnRow = await page.evaluate(({ x, y }) =>
+    Boolean(document.elementFromPoint(x, y)?.closest('.concise-row')), rowPoint)
+  expect(landedOnRow).toBe(true)
+  await expect(page.locator('.task-inspector')).toHaveCount(0)
 })

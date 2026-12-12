@@ -86,6 +86,7 @@ export function GuidedCreateDialog({
   onRestoreFocus,
 }: GuidedCreateDialogProps) {
   const dialogRef = useRef<HTMLElement | null>(null)
+  const backdropPressRef = useRef(false)
   const [previousFocus] = useState<HTMLElement | null>(() =>
     typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null)
   const restoreFocusRef = useRef(onRestoreFocus)
@@ -202,7 +203,19 @@ export function GuidedCreateDialog({
     <div
       className="guided-create-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) requestClose()
+        // Remember the press origin; cancelling on press removes the backdrop
+        // before mouseup and leaks the click to whatever is underneath.
+        backdropPressRef.current = event.target === event.currentTarget
+      }}
+      onClick={(event) => {
+        const pressStartedOnBackdrop = backdropPressRef.current
+        backdropPressRef.current = false
+        if (!pressStartedOnBackdrop) return
+        // The dialog is a child of the backdrop: only a click landing on the
+        // backdrop itself is a backdrop click (a press inside the dialog that
+        // is released over the backdrop dispatches click on the backdrop too).
+        if (event.target !== event.currentTarget) return
+        requestClose()
       }}
     >
       <section
@@ -211,6 +224,7 @@ export function GuidedCreateDialog({
         role="dialog"
         aria-modal="true"
         aria-label={titleLabel}
+        tabIndex={-1}
         onKeyDown={handleKeyboard}
       >
         <header className="guided-create-heading">

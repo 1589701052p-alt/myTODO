@@ -870,8 +870,15 @@ const DOWN_ADJUST = '调整关系：确认日期依赖于该任务'
 
 describe('adjusting an existing relation from the relations section', () => {
   it('adjusts a dependency direction in place', async () => {
-    const submitCommand = vi.fn<Submit>().mockResolvedValue(true)
-    const view = renderAdjustSections({ submitCommand })
+    // MIGRATED: the real submitCommand refreshes the snapshot BEFORE resolving,
+    // so the editing row has already unmounted when confirm resumes.
+    const post = flippedSnapshot(adjustFixture().snap)
+    let view: ReturnType<typeof renderAdjustSections>
+    const submitCommand = vi.fn<Submit>().mockImplementation(async () => {
+      view.rerenderSnapshot(post)
+      return true
+    })
+    view = renderAdjustSections({ submitCommand })
     const user = userEvent.setup()
     expandCardSection('关系')
     const select = await openAdjust(user, UP_ADJUST)
@@ -889,17 +896,12 @@ describe('adjusting an existing relation from the relations section', () => {
     ], '调整任务关系'))
     expect(view.submitCommand).toHaveBeenCalledTimes(1)
     expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
-    expect(document.activeElement).toBe(adjustTrigger(UP_ADJUST))
-
-    // The saved snapshot replaces the row: it now reads the other direction and
-    // focus stays on THAT row's 调整 control.
-    view.rerenderSnapshot(snapshot(view.snap.tasks, [
-      dependency('edge-flipped', 'a', 'before'),
-      dependency('edge-down', 'a', 'after'),
-      dependency('edge-related', 'a', 'related', 'related'),
-    ]))
     expect(screen.getByRole('button', { name: '确认日期 依赖于该任务' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '该任务依赖于：确认日期' })).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(adjustTrigger(DOWN_ADJUST))
+
+    // A later render of the same snapshot must not move focus again.
+    view.rerenderSnapshot(post)
     expect(document.activeElement).toBe(adjustTrigger(DOWN_ADJUST))
   })
 
@@ -1199,6 +1201,11 @@ describe('adjust focus hand-back with a realistic submit ordering', () => {
     )
     view.rerenderWith(otherSnap, otherTask)
     expect(adjustTrigger(DOWN_ADJUST)).toBeInTheDocument()
+    expect(document.activeElement).not.toBe(adjustTrigger(DOWN_ADJUST))
+    // The other task's own controls must also survive a later render untouched.
+    addRelationTrigger().focus()
+    expect(document.activeElement).toBe(addRelationTrigger())
+    view.rerenderWith(otherSnap, otherTask)
     expect(document.activeElement).toBe(addRelationTrigger())
   })
 })

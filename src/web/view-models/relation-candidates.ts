@@ -13,6 +13,7 @@ const REASON = {
   lineage: '上级与下级之间不能建依赖',
   cycle: '会形成循环',
   restore: '需先恢复',
+  self: '不能关联自身',
 } as const
 
 const TYPES: readonly RelationType[] = ['depends-on', 'blocks', 'related']
@@ -107,6 +108,11 @@ export function relationOptions(
   otherId: string,
   ignoredDependencyId?: string,
 ): RelationOption[] {
+  // Historical self-loops exist in old data, but the server rejects every
+  // replacement of one: 不能依赖或关联自身. Never offer a selectable type.
+  if (otherId === taskId) {
+    return TYPES.map((type) => ({ type, disabled: true, reason: REASON.self }))
+  }
   const edges = snapshot.dependencies.filter((dependency) => dependency.id !== ignoredDependencyId)
   const duplicate = (type: RelationType): boolean => edges.some((edge: Dependency) => {
     if (type === 'related') {

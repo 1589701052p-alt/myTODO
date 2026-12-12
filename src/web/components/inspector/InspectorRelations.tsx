@@ -262,6 +262,11 @@ interface RelationRowProps {
   onRemoveRelation?: (dependencyId: string) => void
   onAdjustRelation?: (dependencyId: string, type: RelationType) => Promise<boolean>
   submitting: boolean
+  /** The parent owns which row is open so only one form can exist at a time. */
+  editing: boolean
+  triggerDisabled: boolean
+  onBeginEdit: () => void
+  onEndEdit: () => void
   /** A saved adjustment can move the row to another group; focus that row's 调整. */
   onAdjusted: (otherId: string, type: RelationType) => void
   onBeginAdjust: () => void
@@ -270,7 +275,8 @@ interface RelationRowProps {
 /** A relation row that swaps its link for an inline type picker, in place. */
 function RelationRow({
   snapshot, task, dependency, otherId, kind, onSelectTask,
-  onRemoveRelation, onAdjustRelation, submitting, onAdjusted, onBeginAdjust,
+  onRemoveRelation, onAdjustRelation, submitting, editing, triggerDisabled,
+  onBeginEdit, onEndEdit, onAdjusted, onBeginAdjust,
 }: RelationRowProps) {
   const currentType: RelationType = kind === 'upstream'
     ? 'depends-on' : kind === 'downstream' ? 'blocks' : 'related'
@@ -279,7 +285,6 @@ function RelationRow({
   const options = relationOptions(snapshot, task.id, otherId, dependency.id)
     .map((option) => option.type === currentType
       ? { type: currentType, disabled: false, reason: '' } : option)
-  const [editing, setEditing] = useState(false)
   const [selected, setSelected] = useState<RelationType>(currentType)
   const [saving, setSaving] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -304,12 +309,13 @@ function RelationRow({
   const begin = () => {
     onBeginAdjust()
     setSelected(currentType)
-    setEditing(true)
+    onBeginEdit()
   }
   const closeWithFocus = () => {
     setSelected(currentType)
     restoreFocus.current = true
-    setEditing(false)
+    // The parent state survives the row unmounting on a successful adjustment.
+    onEndEdit()
   }
   const confirm = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -377,7 +383,7 @@ function RelationRow({
           aria-label={adjustLabel}
           data-relation-adjust-other={otherId}
           data-relation-adjust-type={currentType}
-          disabled={submitting}
+          disabled={submitting || triggerDisabled}
           onClick={begin}
         >调整</button>
       )}
@@ -408,25 +414,36 @@ export function InspectorRelations({
   const headingId = useId()
   const sectionRef = useRef<HTMLElement>(null)
   // A successful adjustment may replace the row in another group (direction flip).
-  // Focus is restored to the 调整 control of the row that now holds that type.
-  const adjustFocus = useRef<{ otherId: string; type: RelationType } | null>(null)
+  // Focus is a STATE, not a ref: submitCommand refreshes the snapshot before it
+  // resolves, so the editing row has already unmounted when confirm resumes and
+  // only a parent state update can re-render the still-mounted section.
+  const [adjustFocus, setAdjustFocus] = useState<
+    { taskId: string; otherId: string; type: RelationType } | null
+  >(null)
+  const [editingDependencyId, setEditingDependencyId] = useState<string | null>(null)
   useLayoutEffect(() => {
-    const pending = adjustFocus.current
-    if (!pending) return
-    const triggers = sectionRef.current?.querySelectorAll<HTMLButtonElement>('[data-relation-adjust-other]') ?? []
-    for (const button of triggers) {
-      if (button.dataset.relationAdjustOther === pending.otherId
-        && button.dataset.relationAdjustType === pending.type) {
-        button.focus({ preventScroll: true })
-        adjustFocus.current = null
-        break
+    if (!adjustFocus) return
+    if (adjustFocus.taskId === task.id) {
+      const triggers = sectionRef.current?.querySelectorAll<HTMLButtonElement>('[data-relation-adjust-other]') ?? []
+      for (const button of triggers) {
+        if (button.dataset.relationAdjustOther === adjustFocus.otherId
+          && button.dataset.relationAdjustType === adjustFocus.type) {
+          button.focus({ preventScroll: true })
+          break
+        }
       }
     }
-  })
+    // Always clear: a lingering request must never steal focus on a later render.
+    setAdjustFocus(null)
+  }, [adjustFocus, snapshot, task.id])
   const requestAdjustFocus = (otherId: string, type: RelationType) => {
-    adjustFocus.current = { otherId, type }
+    setAdjustFocus({ taskId: task.id, otherId, type })
   }
-  const clearAdjustFocus = () => { adjustFocus.current = null }
+  const clearAdjustFocus = () => { setAdjustFocus(null) }
+  useEffect(() => {
+    setAdjustFocus(null)
+    setEditingDependencyId(null)
+  }, [task.id])
   const parent = task.parentId ? snapshot.tasks.find((candidate) => candidate.id === task.parentId) : undefined
   const children = snapshot.tasks.filter((candidate) => candidate.parentId === task.id)
   const dependencies = snapshot.dependencies
@@ -435,6 +452,13 @@ export function InspectorRelations({
   const upstream = dependencies.filter((dependency) => dependency.kind === 'finish-to-start' && dependency.successorId === task.id)
   const downstream = dependencies.filter((dependency) => dependency.kind === 'finish-to-start' && dependency.predecessorId === task.id)
   const related = dependencies.filter((dependency) => dependency.kind === 'related')
+  // An undo can remove the edge being edited; a stale id must not disable every
+  // other row's 调整 trigger forever.
+  const editingId = editingDependencyId && dependencies.some((entry) => entry.id === editingDependencyId)
+    ? editingDependencyId : null
+  useEffect(() => {
+    if (editingDependencyId && !editingId) setEditingDependencyId(null)
+  }, [editingDependencyId, editingId])
 
   const otherIdFor = (dependency: Dependency, kind: 'upstream' | 'downstream' | 'related') =>
     kind === 'upstream' ? dependency.predecessorId : kind === 'downstream' ? dependency.successorId
@@ -458,6 +482,10 @@ export function InspectorRelations({
               onRemoveRelation={onRemoveRelation}
               onAdjustRelation={onAdjustRelation}
               submitting={submitting}
+              editing={editingId === dependency.id}
+              triggerDisabled={editingId !== null && editingId !== dependency.id}
+              onBeginEdit={() => setEditingDependencyId(dependency.id)}
+              onEndEdit={() => setEditingDependencyId(null)}
               onAdjusted={requestAdjustFocus}
               onBeginAdjust={clearAdjustFocus}
             />

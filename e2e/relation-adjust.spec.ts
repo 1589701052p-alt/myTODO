@@ -64,6 +64,10 @@ function commandResponse(page: Page): Promise<Response> {
     && response.ok())
 }
 
+function activeLabel(page: Page): Promise<string | null> {
+  return page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null)
+}
+
 function commandRequest(page: Page): Promise<{ reason?: string; operations: Operation[] }> {
   return page.waitForRequest((request) =>
     request.url().endsWith('/api/commands') && request.method() === 'POST')
@@ -280,6 +284,7 @@ test.describe('adjusting an existing relation from the relations section on real
     await openCardSection(page, 'relations')
     const flipTrigger = card.getByRole('button', { name: `调整关系：该任务依赖于${titles.b}` })
     await expect(flipTrigger).toBeVisible()
+    await card.locator('.inspector-relation-group').scrollIntoViewIfNeeded()
     const beforeShot = await capture(page, 'relation-adjust-a-rows-before.png')
 
     // (1) The inline picker preselects the current type and shows the reason
@@ -307,6 +312,9 @@ test.describe('adjusting an existing relation from the relations section on real
     ])
     await expect(card.getByLabel('调整关系类型')).toHaveCount(0)
     await expect(card.getByRole('button', { name: `${titles.b} 依赖于该任务` })).toBeVisible()
+    // The saved snapshot arrived before submitCommand resolved: focus must still
+    // land on the replacement row's 调整 control.
+    await expect.poll(() => activeLabel(page)).toBe(`调整关系：${titles.b}依赖于该任务`)
     const flipped = await snapshot(request)
     expect(flipped.dependencies.find((edge) => edge.id === flipEdge.id)).toBeUndefined()
     const newEdge = edgeOf(flipped, ids.a, ids.b, 'finish-to-start')
@@ -360,6 +368,7 @@ test.describe('adjusting an existing relation from the relations section on real
     const existingFlip = converted.dependencies.find((edge) => edge.id === flipEdge.id)
     expect({ ...existingFlip, revision: flipEdge.revision }).toEqual(flipEdge)
     await expect(card.getByRole('button', { name: `关联任务：${titles.c}` })).toBeVisible()
+    await expect.poll(() => activeLabel(page)).toBe(`调整关系：关联${titles.c}`)
     const convertShot = await capture(page, 'relation-adjust-e-after-convert.png')
 
     // (5) Undo of the conversion is one step too, and no other edge moved.
@@ -378,6 +387,14 @@ test.describe('adjusting an existing relation from the relations section on real
     }
     const stillFlipped = restored2.dependencies.find((edge) => edge.id === flipEdge.id)
     expect({ ...stillFlipped, revision: flipEdge.revision }).toEqual(flipEdge)
+
+    // (6) No lingering focus request: opening 添加关系 and letting the 3-second
+    //     background refresh land must not steal focus from the task select.
+    await card.getByRole('button', { name: '＋ 添加关系' }).click()
+    await expect(card.getByLabel('选择任务')).toBeVisible()
+    await expect.poll(() => activeLabel(page)).toBe('选择任务')
+    await page.waitForTimeout(3500)
+    expect(await activeLabel(page)).toBe('选择任务')
 
     await testInfo.attach('relation-adjust-evidence', {
       body: JSON.stringify({

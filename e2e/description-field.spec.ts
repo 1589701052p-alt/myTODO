@@ -81,7 +81,7 @@ async function capture(page: Page, name: string): Promise<string> {
   mkdirSync(shotDir, { recursive: true })
   mkdirSync(mockupDir, { recursive: true })
   const path = resolve(shotDir, name)
-  await page.screenshot({ path, fullPage: true })
+  await page.screenshot({ path })
   copyFileSync(path, resolve(mockupDir, name))
   return path
 }

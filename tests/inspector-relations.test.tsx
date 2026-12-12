@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { Operation } from '../src/shared/commands'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { ComposerContext } from '../src/web/components/inspector/composer-dirty'
+import { buildRelationAdjustOperations } from '../src/web/components/inspector/inspector-operations'
 import { CardSections } from '../src/web/components/inspector/CardSections'
 import { InspectorRelations } from '../src/web/components/inspector/InspectorRelations'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
@@ -1111,5 +1112,145 @@ describe('adjusting an existing relation from the relations section', () => {
     await user.click(confirm)
     expect(onAdjustRelation).not.toHaveBeenCalled()
     expect(adjustTypeSelect()).toBeInTheDocument()
+  })
+})
+
+/** The post-adjust snapshot from a realistic `submitCommand` (old edge, new direction). */
+function flippedSnapshot(snap: WorkspaceSnapshot): WorkspaceSnapshot {
+  return snapshot(snap.tasks, [
+    dependency('edge-flipped', 'a', 'before'),
+    dependency('edge-down', 'a', 'after'),
+    dependency('edge-related', 'a', 'related', 'related'),
+  ])
+}
+
+/**
+ * `useWorkbench.submitCommand` refreshes the snapshot BEFORE resolving true, so
+ * the editing row unmounts while the confirm promise is still pending. This
+ * harness reproduces that ordering rather than resolving immediately.
+ */
+function renderRealisticAdjust(postSnapshot: WorkspaceSnapshot) {
+  const { snap, current } = adjustFixture()
+  const onAddRelation = vi.fn<AddRelation>().mockResolvedValue(true)
+  const props = (currentSnapshot: WorkspaceSnapshot, task: Task) => ({
+    snapshot: currentSnapshot,
+    task,
+    onSelectTask: vi.fn(),
+    onRemoveRelation: vi.fn(),
+    onAddRelation,
+  })
+  let view: ReturnType<typeof render>
+  const onAdjustRelation = vi.fn<AdjustRelation>().mockImplementation(async () => {
+    view.rerender(<InspectorRelations {...props(postSnapshot, current)} onAdjustRelation={onAdjustRelation} />)
+    return true
+  })
+  view = render(<InspectorRelations {...props(snap, current)} onAdjustRelation={onAdjustRelation} />)
+  return {
+    ...view,
+    onAdjustRelation,
+    snap,
+    current,
+    postSnapshot,
+    rerenderWith: (currentSnapshot: WorkspaceSnapshot, task: Task = current) =>
+      view.rerender(<InspectorRelations {...props(currentSnapshot, task)} onAdjustRelation={onAdjustRelation} />),
+  }
+}
+
+function addRelationTrigger(): HTMLElement {
+  return screen.getByRole('button', { name: '＋ 添加关系' })
+}
+
+async function realisticallyFlip(user: ReturnType<typeof userEvent.setup>, onAdjustRelation: Mock<AdjustRelation>) {
+  const select = await openAdjust(user, UP_ADJUST)
+  await user.selectOptions(select, 'blocks')
+  await user.click(screen.getByRole('button', { name: '确认' }))
+  await waitFor(() => expect(onAdjustRelation).toHaveBeenCalledWith('edge-up', 'blocks'))
+}
+
+describe('adjust focus hand-back with a realistic submit ordering', () => {
+  it('returns focus to the flipped row when the snapshot arrives before the command resolves', async () => {
+    const view = renderRealisticAdjust(flippedSnapshot(adjustFixture().snap))
+    const user = userEvent.setup()
+    await realisticallyFlip(user, view.onAdjustRelation)
+    expect(screen.getByRole('button', { name: '确认日期 依赖于该任务' })).toBeInTheDocument()
+    await waitFor(() => expect(document.activeElement).toBe(adjustTrigger(DOWN_ADJUST)))
+  })
+
+  it('does not steal focus later after a successful adjustment', async () => {
+    const view = renderRealisticAdjust(flippedSnapshot(adjustFixture().snap))
+    const user = userEvent.setup()
+    await realisticallyFlip(user, view.onAdjustRelation)
+    addRelationTrigger().focus()
+    expect(document.activeElement).toBe(addRelationTrigger())
+    // A later render (e.g. the 3-second background refresh) must not move focus.
+    view.rerenderWith(view.postSnapshot)
+    expect(document.activeElement).toBe(addRelationTrigger())
+  })
+
+  it('drops a pending focus that belongs to another task', async () => {
+    const view = renderRealisticAdjust(flippedSnapshot(adjustFixture().snap))
+    const user = userEvent.setup()
+    await realisticallyFlip(user, view.onAdjustRelation)
+    addRelationTrigger().focus()
+    const otherTask = makeTask({ id: 'other', title: '另一个任务' })
+    const otherSnap = snapshot(
+      [...view.snap.tasks, otherTask],
+      [dependency('other-before', 'other', 'before')],
+    )
+    view.rerenderWith(otherSnap, otherTask)
+    expect(adjustTrigger(DOWN_ADJUST)).toBeInTheDocument()
+    expect(document.activeElement).toBe(addRelationTrigger())
+  })
+})
+
+describe('one adjust form and the missing-edge guard', () => {
+  it('keeps a single open adjust form', async () => {
+    const { snap, current } = adjustFixture()
+    const onAdjustRelation = vi.fn<AdjustRelation>().mockResolvedValue(true)
+    const props = (currentSnapshot: WorkspaceSnapshot) => ({
+      snapshot: currentSnapshot,
+      task: current,
+      onSelectTask: vi.fn(),
+      onRemoveRelation: vi.fn(),
+      onAdjustRelation,
+    })
+    const view = render(<InspectorRelations {...props(snap)} />)
+    const user = userEvent.setup()
+    const second = '调整关系：采购食物依赖于该任务'
+    const third = '调整关系：关联露营清单'
+    await openAdjust(user, UP_ADJUST)
+    expect(screen.getAllByLabelText('调整关系类型')).toHaveLength(1)
+    expect(adjustTrigger(second)).toBeDisabled()
+    expect(adjustTrigger(third)).toBeDisabled()
+    expect(screen.getAllByRole('button', { name: '确认' })).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
+    expect(adjustTrigger(second)).toBeEnabled()
+    expect(adjustTrigger(third)).toBeEnabled()
+
+    // An undo that removes the edge being adjusted cannot leave every trigger disabled.
+    await openAdjust(user, UP_ADJUST)
+    view.rerender(<InspectorRelations {...props(snapshot(snap.tasks, [
+      dependency('edge-down', 'a', 'after'),
+      dependency('edge-related', 'a', 'related', 'related'),
+    ]))} />)
+    expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
+    expect(adjustTrigger(second)).toBeEnabled()
+    await user.click(adjustTrigger(second))
+    expect(adjustTypeSelect()).toHaveValue('blocks')
+    expect(screen.getAllByLabelText('调整关系类型')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(adjustTrigger(second))
+  })
+
+  it('returns no operations for a dependency that is no longer in the snapshot', () => {
+    const { snap } = adjustFixture()
+    expect(buildRelationAdjustOperations(snap, 'a', 'ghost-edge', 'blocks')).toEqual([])
+    expect(buildRelationAdjustOperations(snap, 'a', 'edge-up', 'blocks')).toEqual([
+      { type: 'dependency.remove', dependencyId: 'edge-up' },
+      { type: 'dependency.add', predecessorId: 'a', successorId: 'before',
+        kind: 'finish-to-start', role: 'manual', source: 'human-report' },
+    ])
   })
 })

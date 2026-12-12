@@ -132,6 +132,19 @@ describe('relation candidate rules', () => {
     expect(option(options, 'related')).toEqual({ type: 'related', disabled: false, reason: '' })
   })
 
+  // Historical self-loops cannot be replaced: the server rejects every type.
+  it('disables every type for a historical self-loop', () => {
+    const current = makeTask({ id: 't', title: '当前任务' })
+    const snap = snapshot([current], [dependency('self', 't', 't')])
+    const blocked = [
+      { type: 'depends-on', disabled: true, reason: '不能关联自身' },
+      { type: 'blocks', disabled: true, reason: '不能关联自身' },
+      { type: 'related', disabled: true, reason: '不能关联自身' },
+    ]
+    expect(relationOptions(snap, 't', 't')).toEqual(blocked)
+    expect(relationOptions(snap, 't', 't', 'self')).toEqual(blocked)
+  })
+
   it('disables a type that already exists between the pair after ignoring one edge', () => {
     const a = makeTask({ id: 'a', title: '甲' })
     const b = makeTask({ id: 'b', title: '乙' })

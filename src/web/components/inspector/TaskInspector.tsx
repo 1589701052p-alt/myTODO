@@ -105,23 +105,6 @@ function descriptionScrollbarHit(element: HTMLElement, clientX: number): boolean
   return clientX - rect.left >= left
 }
 
-/** Keep a collapsed caret visible without scrolling a restored scroll offset away. */
-function revealCaret(textarea: HTMLTextAreaElement, selection?: { start: number; end: number }): void {
-  if (!selection || selection.start !== selection.end) return
-  const style = window.getComputedStyle(textarea)
-  const lineHeight = Number.parseFloat(style.lineHeight)
-  const clientHeight = textarea.clientHeight
-  // jsdom has no layout; with no real metrics there is nothing to scroll.
-  if (!Number.isFinite(lineHeight) || lineHeight <= 0 || clientHeight <= 0) return
-  const paddingTop = Number.parseFloat(style.paddingTop) || 0
-  const line = textarea.value.slice(0, selection.start).split('\n').length - 1
-  const caretTop = paddingTop + line * lineHeight
-  const caretBottom = caretTop + lineHeight
-  const top = textarea.scrollTop
-  if (caretTop < top) textarea.scrollTop = Math.max(0, caretTop - paddingTop)
-  else if (caretBottom > top + clientHeight) textarea.scrollTop = caretBottom - clientHeight
-}
-
 const CARD_POSITION_KEY = 'local-workbench.card.pos'
 
 /** The quiet suffix LISTS the distinct operation labels (first 3, then 等). */
@@ -365,9 +348,6 @@ export function TaskInspector({
   const descCollapsedAtPressRef = useRef(false)
   const descScrollbarPressRef = useRef(false)
   const heroSelectionRestoredRef = useRef(false)
-  // The card lives in a fixed full-viewport portal host, where Chromium does not
-  // hand native custom-scrollbar thumb drags to descendants; drive that one gesture.
-  const descScrollbarDragRef = useRef<{ startY: number; scrollTop: number; ratio: number; movedByUs: boolean } | null>(null)
   const inspectorRef = useRef<HTMLElement | null>(null)
   // A hero drag may synthesize a click; a deliberate single click edits, a drag does not.
   const dragMovedRef = useRef(false)
@@ -708,48 +688,11 @@ export function TaskInspector({
     if (event.nativeEvent.isComposing) return
     event.preventDefault()
     const value = task?.description.trim() ?? ''
-    // Caret at the end; restoring the display offset plus caret reveal lands at the bottom.
+    // Caret at the end; the open effect scrolls it to the bottom after layout.
     beginHeroEdit('description', {
       selection: { start: value.length, end: value.length },
       scrollTop: event.currentTarget.scrollTop,
     })
-  }
-
-  const handleDescriptionPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return
-    const element = event.currentTarget
-    if (!descriptionScrollbarHit(element, event.clientX)) return
-    const thumb = Math.max(20, element.clientHeight * element.clientHeight / element.scrollHeight)
-    const travel = Math.max(1, element.clientHeight - thumb)
-    descScrollbarDragRef.current = {
-      startY: event.clientY,
-      scrollTop: element.scrollTop,
-      ratio: (element.scrollHeight - element.clientHeight) / travel,
-      movedByUs: false,
-    }
-    // Without native thumb dragging Chromium would turn this vertical gesture
-    // into a text selection; suppress it only while the thumb is held.
-    element.style.userSelect = 'none'
-    try { element.setPointerCapture(event.pointerId) } catch { /* inactive pointer or jsdom */ }
-  }
-
-  const handleDescriptionPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = descScrollbarDragRef.current
-    if (!drag) return
-    const element = event.currentTarget
-    // If Chromium itself moved the thumb, its native drag owns the gesture.
-    if (!drag.movedByUs && element.scrollTop !== drag.scrollTop) {
-      descScrollbarDragRef.current = null
-      return
-    }
-    const maximum = element.scrollHeight - element.clientHeight
-    element.scrollTop = Math.min(Math.max(drag.scrollTop + (event.clientY - drag.startY) * drag.ratio, 0), maximum)
-    drag.movedByUs = true
-  }
-
-  const handleDescriptionPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
-    descScrollbarDragRef.current = null
-    event.currentTarget.style.userSelect = ''
   }
 
   const handleDescriptionEditorKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -813,7 +756,8 @@ export function TaskInspector({
       const start = Math.min(Math.max(heroDraft.selection.start, 0), length)
       const end = Math.min(Math.max(heroDraft.selection.end, 0), length)
       textarea.setSelectionRange(start, end)
-      revealCaret(textarea, { start, end })
+      // Enter / F2 land at the end; with shared metrics the clicked line stays in view.
+      if (start === end && end === length) textarea.scrollTop = textarea.scrollHeight
     }
   }, [heroDraft?.field, heroDraft?.value])
 
@@ -1222,10 +1166,6 @@ export function TaskInspector({
               className="task-card-desc task-card-desc-trigger"
               title="点击编辑描述"
               onMouseDown={handleDescriptionMouseDown}
-              onPointerDown={handleDescriptionPointerDown}
-              onPointerMove={handleDescriptionPointerMove}
-              onPointerUp={handleDescriptionPointerUp}
-              onPointerCancel={handleDescriptionPointerUp}
               onClick={handleDescriptionClick}
               onKeyDown={handleDescriptionKeyDown}
             >{task.description.trim()}</div>

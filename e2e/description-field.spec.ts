@@ -143,6 +143,10 @@ test.describe('card description field on real SQLite', () => {
     expect(await display.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe('pre-wrap')
     const initial = await geometry(display)
     expect(initial.scrollHeight).toBeGreaterThan(initial.clientHeight)
+    const displayStyle = await display.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { fontSize: style.fontSize, lineHeight: style.lineHeight }
+    })
     await capture(page, 'description-field-a-long-display.png')
 
     // (1) Wheel scrolls inside the description; overscroll-behavior contains it.
@@ -192,6 +196,32 @@ test.describe('card description field on real SQLite', () => {
     })
     expect(caret.start).toBeGreaterThan(0)
     expect(caret.start).toBe(caret.end)
+
+    // (4b) The editor really is capped and shares the display's text metrics.
+    const editorBox = await editor.evaluate((element) => {
+      const textarea = element as HTMLTextAreaElement
+      const style = getComputedStyle(textarea)
+      const rect = textarea.getBoundingClientRect()
+      return {
+        maxHeight: style.maxHeight, fontSize: style.fontSize, lineHeight: style.lineHeight,
+        clientHeight: textarea.clientHeight, scrollHeight: textarea.scrollHeight,
+        right: rect.right, top: rect.top,
+      }
+    })
+    expect(editorBox.maxHeight).not.toBe('none')
+    expect(editorBox.clientHeight).toBeLessThanOrEqual(321)
+    expect(editorBox.fontSize).toBe(displayStyle.fontSize)
+    expect(editorBox.lineHeight).toBe(displayStyle.lineHeight)
+    expect(editorBox.scrollHeight).toBeGreaterThan(editorBox.clientHeight)
+
+    // (4c) A real mouse drag on the textarea's native thumb scrolls it.
+    await editor.evaluate((element) => { (element as HTMLTextAreaElement).scrollTop = 0 })
+    const editorThumbX = editorBox.right - 6
+    await page.mouse.move(editorThumbX, editorBox.top + 40)
+    await page.mouse.down()
+    await page.mouse.move(editorThumbX, editorBox.top + 190, { steps: 10 })
+    await page.mouse.up()
+    expect(await editor.evaluate((element) => (element as HTMLTextAreaElement).scrollTop)).toBeGreaterThan(0)
     await capture(page, 'description-field-c-click-caret.png')
 
     // (5) Ctrl+Enter saves through the existing task.update command; line breaks stay.

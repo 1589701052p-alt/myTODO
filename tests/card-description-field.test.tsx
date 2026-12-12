@@ -199,32 +199,6 @@ describe('card description field', () => {
     expect(document.querySelector('.task-card')).not.toHaveClass('is-dragging')
   })
 
-  it('drags the display scrollbar without opening the editor', () => {
-    renderCard()
-    const display = descriptionElement()
-    // Real Chrome paints the 10px custom thumb over the rightmost pixels of the
-    // card's fixed portal-host descendant; jsdom has no layout, so stub metrics.
-    for (const [key, value] of [
-      ['clientWidth', 576], ['offsetWidth', 578], ['scrollHeight', 880], ['clientHeight', 318],
-    ] as const) Object.defineProperty(display, key, { configurable: true, value })
-    vi.spyOn(display, 'getBoundingClientRect').mockReturnValue({
-      left: 817, right: 1395, top: 246, bottom: 566, width: 578, height: 320,
-      x: 817, y: 246, toJSON: () => ({}),
-    } as DOMRect)
-    display.scrollTop = 0
-
-    const down = createEvent.mouseDown(display, { clientX: 1389, clientY: 286 })
-    fireEvent.pointerDown(display, { clientX: 1389, clientY: 286, pointerId: 1, pointerType: 'mouse', button: 0 })
-    fireEvent(display, down)
-    expect(down.defaultPrevented).toBe(false)
-    fireEvent.pointerMove(display, { clientY: 436, pointerId: 1, pointerType: 'mouse' })
-    fireEvent.pointerUp(display, { pointerId: 1, pointerType: 'mouse' })
-    fireEvent.click(display, { clientX: 1389, clientY: 436 })
-
-    expect(display.scrollTop).toBeGreaterThan(0)
-    expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
-  })
-
   it('grows the editor with its content', async () => {
     const user = userEvent.setup()
     const scrollHeight = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(300)

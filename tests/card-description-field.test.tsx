@@ -212,6 +212,56 @@ describe('card description field', () => {
     expect(editor().style.height).toBe('422px')
   })
 
+  it('restores the display scroll position after saving', async () => {
+    const setter = vi.spyOn(Element.prototype, 'scrollTop', 'set')
+    const user = userEvent.setup()
+    renderCard()
+
+    await user.click(descriptionElement())
+    const textarea = editor()
+    Object.defineProperty(textarea, 'scrollTop', { configurable: true, writable: true, value: 240 })
+    fireEvent.scroll(textarea)
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+
+    await waitFor(() => expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument())
+    expect(setter).toHaveBeenCalledWith(240)
+  })
+
+  it('restores the display scroll position after cancelling', async () => {
+    const setter = vi.spyOn(Element.prototype, 'scrollTop', 'set')
+    const user = userEvent.setup()
+    renderCard()
+
+    await user.click(descriptionElement())
+    const textarea = editor()
+    Object.defineProperty(textarea, 'scrollTop', { configurable: true, writable: true, value: 240 })
+    fireEvent.scroll(textarea)
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
+    expect(setter).toHaveBeenCalledWith(240)
+  })
+
+  it('returns focus to the description after Escape', async () => {
+    const user = userEvent.setup()
+    renderCard()
+
+    await user.click(descriptionElement())
+    await user.keyboard('{Escape}')
+
+    expect(document.activeElement).toBe(descriptionElement())
+  })
+
+  it('returns focus to the description after saving', async () => {
+    const user = userEvent.setup()
+    renderCard()
+
+    await user.click(descriptionElement())
+    fireEvent.keyDown(editor(), { key: 'Enter', ctrlKey: true })
+
+    await waitFor(() => expect(document.activeElement).toBe(descriptionElement()))
+  })
+
   it('styles the description editor through its real form class', async () => {
     const css = readFileSync('src/web/styles.css', 'utf8')
     const block = css.match(/\.task-card-description-form textarea\s*\{([^}]*)\}/)?.[1] ?? ''

@@ -284,13 +284,15 @@ describe('GuidedCreateDialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('上级不能是它依赖或依赖它的任务')
     expect(onSubmit).not.toHaveBeenCalled()
 
-    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), '')
+    // Removing a relation chip fixes the draft: the red message must go away.
+    await user.click(screen.getByRole('button', { name: '移除该任务依赖于：祖先 A' }))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
-    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), 'stale-parent')
+    // Re-create the conflict, then fix it through the parent select instead.
+    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'stale-ancestor')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
     expect(await screen.findByRole('alert')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '移除该任务依赖于：祖先 A' }))
+    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), '')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 

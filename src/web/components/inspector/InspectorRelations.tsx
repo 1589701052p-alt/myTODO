@@ -435,7 +435,7 @@ export function InspectorRelations({
   const [adjustFocus, setAdjustFocus] = useState<
     { taskId: string; otherId: string; type: RelationType } | null
   >(null)
-  const [editingDependencyId, setEditingDependencyId] = useState<string | null>(null)
+  const [editing, setEditing] = useState<{ taskId: string; dependencyId: string } | null>(null)
   useLayoutEffect(() => {
     if (!adjustFocus) return
     if (adjustFocus.taskId === task.id) {
@@ -457,7 +457,7 @@ export function InspectorRelations({
   const clearAdjustFocus = () => { setAdjustFocus(null) }
   useEffect(() => {
     setAdjustFocus(null)
-    setEditingDependencyId(null)
+    setEditing(null)
   }, [task.id])
   const parent = task.parentId ? snapshot.tasks.find((candidate) => candidate.id === task.parentId) : undefined
   const children = snapshot.tasks.filter((candidate) => candidate.parentId === task.id)
@@ -467,13 +467,10 @@ export function InspectorRelations({
   const upstream = dependencies.filter((dependency) => dependency.kind === 'finish-to-start' && dependency.successorId === task.id)
   const downstream = dependencies.filter((dependency) => dependency.kind === 'finish-to-start' && dependency.predecessorId === task.id)
   const related = dependencies.filter((dependency) => dependency.kind === 'related')
-  // An undo can remove the edge being edited; a stale id must not disable every
-  // other row's 调整 trigger forever.
-  const editingId = editingDependencyId && dependencies.some((entry) => entry.id === editingDependencyId)
-    ? editingDependencyId : null
-  useEffect(() => {
-    if (editingDependencyId && !editingId) setEditingDependencyId(null)
-  }, [editingDependencyId, editingId])
+  // Derive synchronously: the row belongs to the task that opened it AND its
+  // edge must still exist. A task switch can never render a stray adjust form.
+  const editingId = editing?.taskId === task.id && dependencies.some((entry) => entry.id === editing.dependencyId)
+    ? editing.dependencyId : null
 
   const otherIdFor = (dependency: Dependency, kind: 'upstream' | 'downstream' | 'related') =>
     kind === 'upstream' ? dependency.predecessorId : kind === 'downstream' ? dependency.successorId
@@ -499,8 +496,8 @@ export function InspectorRelations({
               submitting={submitting}
               editing={editingId === dependency.id}
               triggerDisabled={editingId !== null && editingId !== dependency.id}
-              onBeginEdit={() => setEditingDependencyId(dependency.id)}
-              onEndEdit={() => setEditingDependencyId(null)}
+              onBeginEdit={() => setEditing({ taskId: task.id, dependencyId: dependency.id })}
+              onEndEdit={() => setEditing(null)}
               onAdjusted={requestAdjustFocus}
               onBeginAdjust={clearAdjustFocus}
             />

@@ -279,6 +279,9 @@ export function TaskInspector({
   const [heroDraft, setHeroDraft] = useState<HeroDraft | null>(null)
   const [heroDirty, setHeroDirty] = useState(false)
   const [heroPending, setHeroPending] = useState(false)
+  // A deferred save must only hand focus/offset back if ITS draft is still open.
+  const heroDraftRef = useRef<HeroDraft | null>(heroDraft)
+  heroDraftRef.current = heroDraft
   // A session-global Ctrl+Z target is NOT a strip on every card: capture the
   // target present at THIS card's mount and only offer the strip for a target
   // that changed while this card was mounted (and only for a live task).
@@ -343,6 +346,9 @@ export function TaskInspector({
   const heroFormRef = useRef<HTMLFormElement | null>(null)
   const heroTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const descDisplayRef = useRef<HTMLDivElement | null>(null)
+  const descAddButtonRef = useRef<HTMLButtonElement | null>(null)
+  // The one-shot hand-back must only fire for the edit that is actually ending.
+  const descDisplayFocusedRef = useRef(false)
   // The editor's live scroll offset and the one-shot return to the read-only display.
   const descScrollTopRef = useRef<number | null>(null)
   const descReturnRef = useRef(false)
@@ -723,7 +729,8 @@ export function TaskInspector({
 
   const saveHero = async () => {
     if (!task || heroDraft === null || heroPending) return
-    const { field, value, dueField } = heroDraft
+    const submittedDraft = heroDraft
+    const { field, value, dueField } = submittedDraft
     const trimmed = value.trim()
     const patch: TaskPatch = field === 'title' ? { title: trimmed }
       : field === 'description' ? { description: trimmed }
@@ -734,7 +741,9 @@ export function TaskInspector({
     setHeroPending(true)
     const succeeded = await submitWithFocusRestore([{ type: 'task.update', taskId: task.id, patch }], reason)
     setHeroPending(false)
-    if (!succeeded) return
+    // The draft can be dropped while the command is in flight (full-editor
+    // discard, task switch); its one-shot focus/offset hand-back is not ours.
+    if (!succeeded || heroDraftRef.current !== submittedDraft) return
     if (field === 'description') descReturnRef.current = true
     setHeroDraft(null)
     setHeroDirty(false)
@@ -773,18 +782,27 @@ export function TaskInspector({
   }, [heroDraft?.field, heroDraft?.value])
 
   // Leaving a description edit hands the editor's scroll offset back to the
-  // display, and returns focus there for keyboard users (title/due unchanged).
+  // display and returns focus there; on the empty path the ＋ 添加描述 button is
+  // the only target. An undo that empties a focused description uses it too.
   useLayoutEffect(() => {
-    if (!descReturnRef.current) return
-    descReturnRef.current = false
     const display = descDisplayRef.current
-    if (!display) return
-    if (descScrollTopRef.current !== null) {
-      display.scrollTop = descScrollTopRef.current
+    const target = display ?? descAddButtonRef.current
+    const emptiedWithFocus = !display && descDisplayFocusedRef.current
+    if (!descReturnRef.current && !emptiedWithFocus) return
+    descReturnRef.current = false
+    if (display) {
+      if (descScrollTopRef.current !== null) {
+        display.scrollTop = descScrollTopRef.current
+        descScrollTopRef.current = null
+      }
+    } else {
+      // No display exists any more: a stale offset must never be replayed later.
       descScrollTopRef.current = null
+      descDisplayFocusedRef.current = false
     }
-    if (!inspectorRef.current?.contains(document.activeElement)) display.focus({ preventScroll: true })
-  }, [heroDraft?.field, task?.id])
+    if (!target) return
+    if (!inspectorRef.current?.contains(document.activeElement)) target.focus({ preventScroll: true })
+  }, [heroDraft?.field, task?.id, task?.description])
 
   useLayoutEffect(() => {
     if (obscured) return
@@ -825,6 +843,8 @@ export function TaskInspector({
     setHeroPending(false)
     setHeroDirty(false)
     setSectionsDirty(false)
+    descReturnRef.current = false
+    descScrollTopRef.current = null
   }
 
   const confirmDiscard = () => !hasDirtyDraft()
@@ -1195,10 +1215,13 @@ export function TaskInspector({
               onMouseDown={handleDescriptionMouseDown}
               onClick={handleDescriptionClick}
               onKeyDown={handleDescriptionKeyDown}
+              onFocus={() => { descDisplayFocusedRef.current = true }}
+              onBlur={() => { descDisplayFocusedRef.current = false }}
             >{task.description.trim()}</div>
           ) : (
             // 可见即可改：空字段给出真实入口，而不是伪造的占位文案。
             <button
+              ref={descAddButtonRef}
               type="button"
               className="task-card-desc-add"
               aria-label="添加描述"

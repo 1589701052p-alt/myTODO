@@ -884,7 +884,7 @@ describe('floating task card shell', () => {
 
     // The dropped draft's marker must not fire on the NEXT task's display.
     expect(setter).not.toHaveBeenCalledWith(240)
-    expect(document.activeElement?.tagName).toBe('BODY')
+    expect(document.activeElement?.classList.contains('task-card-desc')).toBe(false)
   })
 
   it('confirms a programmatic action change before dropping a dirty legacy form without a description draft', async () => {

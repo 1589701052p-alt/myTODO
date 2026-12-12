@@ -1363,14 +1363,17 @@ describe('one adjust form and the missing-edge guard', () => {
     const user = userEvent.setup()
     await openAdjust(user, UP_ADJUST)
     expect(screen.getAllByLabelText('调整关系类型')).toHaveLength(1)
-    // A stable card control keeps focus while the Inspector switches tasks.
-    const stable = addRelationTrigger()
+    // A probe outside the keyed subtree keeps focus while the Inspector switches.
+    const stable = document.createElement('button')
+    stable.textContent = '外部焦点探针'
+    document.body.appendChild(stable)
     stable.focus()
     expect(document.activeElement).toBe(stable)
 
     view.rerender(<InspectorRelations {...props(otherEndpoint)} />)
     expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(stable)
+    stable.remove()
   })
 
   it('keeps a single open adjust form', async () => {

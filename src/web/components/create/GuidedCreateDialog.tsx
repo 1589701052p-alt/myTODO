@@ -182,6 +182,8 @@ export function GuidedCreateDialog({
   }
   const updateRelations = (key: keyof Omit<GuidedCreateRelations, 'parentId'>, ids: string[]) => {
     setRelations((current) => ({ ...current, [key]: ids }))
+    // A fixed draft must not keep a stale conflict alert above it.
+    setError('')
   }
 
   const submit = async (event: FormEvent) => {
@@ -328,7 +330,10 @@ export function GuidedCreateDialog({
                 <select
                   aria-label="属于某个上级任务"
                   value={relations.parentId ?? ''}
-                  onChange={(event) => setRelations((current) => ({ ...current, parentId: event.target.value || null }))}
+                  onChange={(event) => {
+                    setRelations((current) => ({ ...current, parentId: event.target.value || null }))
+                    setError('')
+                  }}
                 >
                   <option value="">不属于其他任务</option>
                   {snapshot.tasks.map((task) => {

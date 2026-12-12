@@ -244,6 +244,84 @@ describe('continued decomposition operations', () => {
     expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([])
     expect(created.operations.filter((operation) => operation.type === 'task.create')).toHaveLength(2)
   })
+  const stepSnapshot = (
+    steps: Array<{ id: string; lifecycle?: Task['lifecycle'] }>,
+    dependencies: Dependency[],
+  ): WorkspaceSnapshot => ({
+    revision: 1,
+    tasks: [
+      makeTask({ id: 'parent', title: '准备露营' }),
+      ...steps.map((step, index) => makeTask({
+        id: step.id, parentId: 'parent', order: index, lifecycle: step.lifecycle ?? 'active',
+      })),
+    ],
+    dependencies,
+    progressEntries: [],
+  })
+
+  const edge = (
+    id: string, predecessorId: string, successorId: string,
+    source: Dependency['source'] = 'human-report',
+  ): Dependency => ({
+    id, predecessorId, successorId, kind: 'finish-to-start', role: 'sequence', source, revision: 1,
+  })
+
+  it('keeps an active step a tail when its only successor sibling is archived', () => {
+    const snapshot = stepSnapshot([
+      { id: 'a' }, { id: 'b' }, { id: 'c', lifecycle: 'archived' },
+    ], [edge('sequence-ab', 'a', 'b'), edge('sequence-bc', 'b', 'c')])
+
+    const created = buildAppendGuidedStepsOperations(snapshot, 'parent', input({
+      title: '采购食物',
+    }), ids())
+
+    expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([
+      { type: 'dependency.add', predecessorId: 'b', successorId: 'generated-1', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+    ])
+  })
+
+  it('keeps an active step a tail when its only successor sibling is discarded', () => {
+    const snapshot = stepSnapshot([
+      { id: 'a' }, { id: 'z', lifecycle: 'discarded' },
+    ], [edge('sequence-az', 'a', 'z')])
+
+    const created = buildAppendGuidedStepsOperations(snapshot, 'parent', input({
+      title: '采购食物',
+    }), ids())
+
+    expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([
+      { type: 'dependency.add', predecessorId: 'a', successorId: 'generated-1', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+    ])
+  })
+
+  it('ignores an ai-suggested sibling edge', () => {
+    const snapshot = stepSnapshot([
+      { id: 'a' }, { id: 'b' },
+    ], [edge('suggested-ab', 'a', 'b', 'ai-suggested')])
+
+    const created = buildAppendGuidedStepsOperations(snapshot, 'parent', input({
+      title: '采购食物',
+    }), ids())
+
+    expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([
+      { type: 'dependency.add', predecessorId: 'a', successorId: 'generated-1', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+      { type: 'dependency.add', predecessorId: 'b', successorId: 'generated-1', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+    ])
+  })
+
+  it('still chains after a done tail', () => {
+    const snapshot = stepSnapshot([
+      { id: 'a' }, { id: 'b', lifecycle: 'done' },
+    ], [edge('sequence-ab', 'a', 'b')])
+
+    const created = buildAppendGuidedStepsOperations(snapshot, 'parent', input({
+      title: '采购食物',
+    }), ids())
+
+    expect(created.operations.filter((operation) => operation.type === 'dependency.add')).toEqual([
+      { type: 'dependency.add', predecessorId: 'b', successorId: 'generated-1', kind: 'finish-to-start', role: 'sequence', source: 'human-report' },
+    ])
+  })
 })
 
 describe('sequence reorder operations', () => {

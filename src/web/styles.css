@@ -482,6 +482,42 @@ button:disabled {
   min-width: 0;
 }
 
+.inspector-relation-heading,
+.inspector-relation-add-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.inspector-relation-heading {
+  justify-content: space-between;
+}
+
+.inspector-relation-add-form {
+  flex: 1 1 100%;
+}
+
+.inspector-relation-add-trigger,
+.inspector-relation-add-form .secondary-button {
+  min-height: 34px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.inspector-relation-add-form select {
+  flex: 1 1 160px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px 8px;
+  color: #183d78;
+  background: #ffffff;
+  border: 1px solid #c7d2e5;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
 .inspector-parent-form select {
   flex: 1 1 180px;
   min-width: 0;
@@ -4527,6 +4563,9 @@ details.gantt-critical-summary {
   .inspector-parent-change,
   .inspector-parent-form select,
   .inspector-parent-form .secondary-button,
+  .inspector-relation-add-trigger,
+  .inspector-relation-add-form select,
+  .inspector-relation-add-form .secondary-button,
   .completion-panel button,
   .section-editor fieldset > .secondary-button,
   .history-operation-undo-button,

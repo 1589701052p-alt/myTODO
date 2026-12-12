@@ -14,6 +14,7 @@ import {
   buildCriterionToggleOperation,
   buildEvidenceOperation,
   buildProgressOperation,
+  buildRelationOperation,
   buildTaskEditOperations,
   localDateInput,
   localDateTimeInput,
@@ -716,6 +717,9 @@ export function CardSections({
             onChangeParent={(parentId, order) => submitCommand(
               [{ type: 'task.move', taskId: task.id, parentId, order }], '更改上级任务',
             )}
+            onAddRelation={(otherId, type) => submitCommand(
+              [buildRelationOperation(task.id, otherId, type)], '添加任务关系',
+            )}
           />
         </>
       ),
@@ -752,8 +756,10 @@ export function CardSections({
                 {item.badge && <span className="task-card-section-badge" title={item.badge}>{item.badge}</span>}
               </button>
               <div id={bodyId} className="task-card-section-body" hidden={!isOpen}>
-                {/* A dirty 更改上级 draft stays mounted (hidden) so collapsing 关系 cannot drop it. */}
-                {item.lazy && !isOpen && !dirtyForms['change-parent'] ? null : item.body}
+                {/* A dirty relation: draft stays mounted (hidden) so collapsing 关系 cannot drop it. */}
+                {item.lazy && !isOpen && !Object.keys(dirtyForms).some(
+                  (id) => id.startsWith('relation:') && dirtyForms[id],
+                ) ? null : item.body}
               </div>
             </section>
           )

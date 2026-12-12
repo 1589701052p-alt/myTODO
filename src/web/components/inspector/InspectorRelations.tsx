@@ -1,6 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { isClosedLifecycle, type Dependency, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { formatTaskReference, formatTaskTitle } from '../../view-models/task-display'
+import {
+  relatedTaskIds, relationOptions, type RelationOption, type RelationType,
+} from '../../view-models/relation-candidates'
 import { useComposerDirty } from './composer-dirty'
 import type { CreateRelatedTask } from './types'
 
@@ -11,7 +14,14 @@ export interface InspectorRelationsProps {
   onCreateRelated?: CreateRelatedTask
   onRemoveRelation?: (dependencyId: string) => void
   onChangeParent?: (parentId: string | null, order: number) => Promise<boolean>
+  onAddRelation?: (otherId: string, type: RelationType) => Promise<boolean>
   submitting?: boolean
+}
+
+const RELATION_TYPE_LABELS: Record<RelationType, string> = {
+  'depends-on': '该任务依赖于它',
+  blocks: '它依赖于该任务',
+  related: '关联（不阻塞）',
 }
 
 /** The task itself and every transitive descendant are dead targets for task.move. */
@@ -62,7 +72,7 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   // display, report or submit that stale id.
   const normalized = selection === '' || candidateIds.has(selection) ? selection : cleanSelection
 
-  useComposerDirty('change-parent', open && normalized !== cleanSelection)
+  useComposerDirty('relation:change-parent', open && normalized !== cleanSelection)
   useEffect(() => { if (open) selectRef.current?.focus({ preventScroll: true }) }, [open])
   useEffect(() => { if (!open) setSelection(cleanSelection) }, [cleanSelection, open])
   useLayoutEffect(() => {
@@ -132,6 +142,115 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   )
 }
 
+interface RelationAddControlProps {
+  snapshot: WorkspaceSnapshot
+  task: Task
+  submitting: boolean
+  onAddRelation: (otherId: string, type: RelationType) => Promise<boolean>
+}
+
+/** A quiet inline form that links an EXISTING task; unsafe types are greyed out with a reason. */
+function RelationAddControl({ snapshot, task, submitting, onAddRelation }: RelationAddControlProps) {
+  const excluded = relatedTaskIds(snapshot, task.id)
+  excluded.add(task.id)
+  // Static picker: all tasks except the task itself and tasks already linked to it.
+  const candidates = snapshot.tasks.filter((candidate) => !excluded.has(candidate.id))
+  const candidateIds = new Set(candidates.map((candidate) => candidate.id))
+  const [open, setOpen] = useState(false)
+  const [selection, setSelection] = useState('')
+  const [type, setType] = useState<RelationType>('depends-on')
+  const [saving, setSaving] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const selectRef = useRef<HTMLSelectElement>(null)
+  const restoreFocus = useRef(false)
+  const disabled = submitting || saving
+  // A selected task can disappear while the form is open (delete / undo); never
+  // display, report or submit that stale id.
+  const normalized = candidateIds.has(selection) ? selection : ''
+  const options: RelationOption[] | null = normalized
+    ? relationOptions(snapshot, task.id, normalized)
+    : null
+  const firstEnabled = options?.find((option) => !option.disabled)?.type ?? 'depends-on'
+  // Switching tasks falls back to the first available type when the old one is unsafe.
+  const cleanType = options?.some((option) => option.type === type && !option.disabled)
+    ? type : firstEnabled
+
+  useComposerDirty('relation:add', open && Boolean(normalized))
+  useEffect(() => { if (open) selectRef.current?.focus({ preventScroll: true }) }, [open])
+  useLayoutEffect(() => {
+    if (!open && restoreFocus.current) {
+      restoreFocus.current = false
+      triggerRef.current?.focus({ preventScroll: true })
+    }
+  }, [open])
+
+  const closeWithFocus = () => {
+    setSelection('')
+    setType('depends-on')
+    restoreFocus.current = true
+    setOpen(false)
+  }
+  const confirm = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (disabled || !normalized || !options) return
+    const chosen = options.find((option) => option.type === cleanType)
+    if (!chosen || chosen.disabled) return
+    setSaving(true)
+    try {
+      // Only a successful command closes the form: a rejected link keeps the selection.
+      if (!await onAddRelation(normalized, cleanType)) return
+      closeWithFocus()
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!open) {
+    return (
+      <button
+        ref={triggerRef}
+        type="button"
+        className="secondary-button inspector-relation-add-trigger"
+        disabled={submitting}
+        onClick={() => setOpen(true)}
+      >＋ 添加关系</button>
+    )
+  }
+  return (
+    <form className="inspector-relation-add-form" noValidate onSubmit={(event) => { void confirm(event) }}>
+      <select
+        ref={selectRef}
+        aria-label="选择任务"
+        value={normalized}
+        disabled={disabled}
+        onChange={(event) => setSelection(event.target.value)}
+      >
+        <option value="">选择任务…</option>
+        {candidates.map((candidate) => (
+          <option key={candidate.id} value={candidate.id}>{formatTaskTitle(candidate)}</option>
+        ))}
+      </select>
+      <select
+        aria-label="关系类型"
+        value={cleanType}
+        disabled={disabled || !normalized}
+        onChange={(event) => setType(event.target.value as RelationType)}
+      >
+        {(Object.keys(RELATION_TYPE_LABELS) as RelationType[]).map((candidate) => {
+          const reason = options?.find((option) => option.type === candidate)?.reason ?? ''
+          return (
+            <option key={candidate} value={candidate} disabled={reason !== ''}>
+              {RELATION_TYPE_LABELS[candidate]}{reason ? `（${reason}）` : ''}
+            </option>
+          )
+        })}
+      </select>
+      <button type="submit" className="secondary-button" disabled={disabled || !normalized}>确认</button>
+      <button type="button" className="secondary-button" disabled={disabled} onClick={closeWithFocus}>取消</button>
+    </form>
+  )
+}
+
 export function InspectorRelations({
   snapshot,
   task,
@@ -139,6 +258,7 @@ export function InspectorRelations({
   onCreateRelated,
   onRemoveRelation,
   onChangeParent,
+  onAddRelation,
   submitting = false,
 }: InspectorRelationsProps) {
   const headingId = useId()
@@ -248,8 +368,19 @@ export function InspectorRelations({
           </ul>
         )}
       </div>
-      <div>
-        <h4>依赖与关联</h4>
+      <div className="inspector-relation-group">
+        <div className="inspector-relation-heading">
+          <h4>依赖与关联</h4>
+          {onAddRelation && (
+            <RelationAddControl
+              key={task.id}
+              snapshot={snapshot}
+              task={task}
+              submitting={submitting}
+              onAddRelation={onAddRelation}
+            />
+          )}
+        </div>
         {dependencies.length === 0 && <p>暂无依赖关系</p>}
         {renderGroup(upstream, '该任务依赖于', 'upstream')}
         {renderGroup(downstream, '依赖于该任务', 'downstream')}

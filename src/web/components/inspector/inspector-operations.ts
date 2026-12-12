@@ -1,4 +1,5 @@
 import type { Operation, TaskCreateInput, TaskPatch } from '../../../shared/commands'
+import type { RelationType } from '../../view-models/relation-candidates'
 import type {
   ChecklistItem,
   CompletionCriterion,
@@ -250,5 +251,19 @@ export function buildCompletionOperation(
     type: 'task.complete',
     taskId,
     ...(needsOverride ? { overrideReason: overrideReason.trim() } : {}),
+  }
+}
+
+/** One dependency.add: the only command used to link two existing tasks. */
+export function buildRelationOperation(taskId: string, otherId: string, type: RelationType): Operation {
+  const predecessorId = type === 'depends-on' ? otherId : taskId
+  const successorId = type === 'depends-on' ? taskId : otherId
+  return {
+    type: 'dependency.add',
+    predecessorId,
+    successorId,
+    kind: type === 'related' ? 'related' : 'finish-to-start',
+    role: 'manual',
+    source: 'human-report',
   }
 }

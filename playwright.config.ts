@@ -14,7 +14,7 @@ export default defineConfig({
   webServer: {
     command: 'npm run build && tsx e2e/start-server.ts',
     url: `${workbenchBaseUrl}/api/health`,
-    env: { WORKBENCH_E2E: '1', WORKBENCH_DB_PATH: e2eDatabasePath },
+    env: { WORKBENCH_E2E: '1', WORKBENCH_DB_PATH: e2eDatabasePath, WORKBENCH_PORT: new URL(workbenchBaseUrl).port },
     reuseExistingServer: false,
     timeout: 60_000,
   },

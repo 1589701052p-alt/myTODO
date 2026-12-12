@@ -2,7 +2,10 @@ import { resolve } from 'node:path'
 import { expect, type Page } from '@playwright/test'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 
-export const workbenchBaseUrl = 'http://127.0.0.1:3210'
+// Default 3210. WORKBENCH_E2E_PORT lets the suite run on another port while
+// 3210 is legitimately occupied (e.g. the user's own portable app); the server
+// validates the value. Plain `npm run e2e` is unchanged.
+export const workbenchBaseUrl = `http://127.0.0.1:${process.env.WORKBENCH_E2E_PORT ?? '3210'}`
 export const e2eDatabasePath = resolve('data', 'workbench.e2e.db')
 
 /** Fresh fetch of the same route-backed /api/snapshot response the app reads. */

@@ -372,7 +372,7 @@ describe('visible-is-editable hero', () => {
   it('renders a black description token and compact in-place add affordances for empty fields', async () => {
     const css = readFileSync('src/web/styles.css', 'utf8')
     expect(css).toMatch(/\.task-card-desc\s*\{[^}]*color:\s*var\(--text\)/)
-    expect(css).toMatch(/\.task-card-desc\s*\{[^}]*white-space:\s*nowrap/)
+    expect(css).toMatch(/\.task-card-desc\s*\{[^}]*white-space:\s*pre-wrap/)
 
     const user = userEvent.setup()
     const empty = makeTask({ id: 'empty-desc', title: '空描述任务' })

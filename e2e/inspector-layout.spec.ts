@@ -871,14 +871,15 @@ test('edits the hero description inline through the real command path', async ({
     })
   })
 
-  await page.getByRole('button', { name: /编辑描述/ }).click()
-  const editor = page.getByLabel('任务描述')
+  await page.locator('.task-card-desc').click()
+  const editor = page.getByLabel('任务描述', { exact: true })
   await expect(editor).toBeVisible()
   await editor.fill('真实浏览器内联描述')
   const saved = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
   await page.getByRole('button', { name: '保存描述' }).click()
   expect((await saved).ok()).toBe(true)
-  await expect(page.getByRole('button', { name: /编辑描述：真实浏览器内联描述/ })).toBeVisible()
+  await expect(page.locator('.task-card-desc')).toBeVisible()
+  await expect(page.locator('.task-card-desc')).toHaveText('真实浏览器内联描述')
   expect(pageErrors).toEqual([])
 })
 
@@ -1406,7 +1407,7 @@ test('gives the desktop hero touch-action none and leaves the mobile sheet scrol
   expect(mobile).toBe('auto')
 })
 
-test('keeps the hero description black and one-line alongside the ⋯ stage editor', async ({ page }) => {
+test('keeps the hero description black and multiline without ellipsis alongside the ⋯ stage editor', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
@@ -1414,8 +1415,8 @@ test('keeps the hero description black and one-line alongside the ⋯ stage edit
   const description = page.locator('.task-card-desc')
   await expect(description).toBeVisible()
   expect(await description.evaluate((element) => getComputedStyle(element).color)).toBe('rgb(31, 41, 55)')
-  expect(await description.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe('nowrap')
-  expect(await description.evaluate((element) => getComputedStyle(element).textOverflow)).toBe('ellipsis')
+  expect(await description.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe('pre-wrap')
+  expect(await description.evaluate((element) => getComputedStyle(element).textOverflow)).toBe('clip')
   await expect(page.locator('.task-card-hero .task-card-next')).toHaveCount(0)
   await expect(page.locator('.task-card-actions')).toHaveCount(0)
   await expect(page.locator('.task-card-desc-add')).toHaveCount(0)
@@ -1444,7 +1445,7 @@ test('pins single relative time, hidden empty description and an inline empty-wa
   await expect(addDescription).toBeVisible()
   await expect(addDescription).toHaveText('＋ 添加描述')
   await addDescription.click()
-  await expect(page.getByLabel('任务描述')).toBeVisible()
+  await expect(page.getByLabel('任务描述', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '取消描述' }).click()
   await expect(addDescription).toBeVisible()
   await expect(page.locator('.task-card-section[data-section-id="waiting"] .task-card-section-badge'))
@@ -1574,7 +1575,7 @@ test.describe('mobile sheet tap-to-edit', () => {
     await expect(page.locator('.task-card-title')).toBeVisible()
 
     await page.locator('.task-card-desc-add').tap()
-    await expect(page.getByLabel('任务描述')).toBeVisible()
+    await expect(page.getByLabel('任务描述', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: '取消描述' }).click()
     await expect(page.locator('.task-card-desc-add')).toBeVisible()
 
@@ -1599,19 +1600,19 @@ test('protects an unsaved hero description draft with one confirm when another h
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
   const confirmCalls = () => page.evaluate(() => (window as unknown as { heroConfirmCalls: number }).heroConfirmCalls)
   await page.locator('.task-card-desc-trigger').click()
-  await page.getByLabel('任务描述').fill('未保存的描述草稿')
+  await page.getByLabel('任务描述', { exact: true }).fill('未保存的描述草稿')
 
   // layout-goal has no due date, so ＋ 截止 is the other hero field.
   await page.locator('.task-card-due-add').click()
   expect(await confirmCalls()).toBe(1)
-  await expect(page.getByLabel('任务描述')).toHaveValue('未保存的描述草稿')
+  await expect(page.getByLabel('任务描述', { exact: true })).toHaveValue('未保存的描述草稿')
   await expect(page.getByLabel('截止日期')).toHaveCount(0)
 
   await page.evaluate(() => { (window as unknown as { heroConfirmAccept: boolean }).heroConfirmAccept = true })
   await page.locator('.task-card-due-add').click()
   expect(await confirmCalls()).toBe(2)
   await expect(page.getByLabel('截止日期')).toBeVisible()
-  await expect(page.getByLabel('任务描述')).toHaveCount(0)
+  await expect(page.getByLabel('任务描述', { exact: true })).toHaveCount(0)
   await expect(page.getByLabel('截止日期')).toHaveValue('')
 })
 

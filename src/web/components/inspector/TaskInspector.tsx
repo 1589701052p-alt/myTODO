@@ -55,6 +55,71 @@ interface HeroDraft {
   value: string
   /** The exact date field the hero was displaying; null for title/description. */
   dueField: HeroDueField | null
+  /** Caret/selection to restore when the description textarea mounts. */
+  selection?: { start: number; end: number }
+  /** Scroll offset of the description display when editing began. */
+  scrollTop?: number
+}
+
+interface BeginHeroEditOptions {
+  selection?: { start: number; end: number }
+  scrollTop?: number
+}
+
+type CaretDocument = Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null }
+
+/** A non-empty Selection whose both ends sit in the description's single text node. */
+function descriptionSelection(selection: Selection | null, text: Node | null): { start: number; end: number } | null {
+  if (!selection || selection.isCollapsed || !text) return null
+  if (selection.anchorNode !== text || selection.focusNode !== text) return null
+  const start = Math.min(selection.anchorOffset, selection.focusOffset)
+  const end = Math.max(selection.anchorOffset, selection.focusOffset)
+  return start === end ? null : { start, end }
+}
+
+function caretOffsetFromPoint(
+  event: ReactMouseEvent<HTMLElement>,
+  text: Node | null,
+  value: string,
+): number {
+  // Chromium-only: a browser without it (or a press outside the text) falls back to the end.
+  const caret = (document as CaretDocument).caretRangeFromPoint
+  if (!caret || !text) return value.length
+  try {
+    const range = caret.call(document, event.clientX, event.clientY)
+    if (range?.startContainer === text) return Math.min(Math.max(range.startOffset, 0), value.length)
+  } catch { /* stale coordinates or a browser-specific Range implementation */ }
+  return value.length
+}
+
+/**
+ * A press on the description's scrollbar. Classic scrollbars take layout width,
+ * so clientWidth is their left edge; overlay scrollbars paint over the rightmost
+ * DESC_SCROLLBAR_WIDTH pixels instead. jsdom has no layout: never claim a hit.
+ */
+function descriptionScrollbarHit(element: HTMLElement, clientX: number): boolean {
+  if (element.clientWidth <= 0 || element.scrollHeight <= element.clientHeight) return false
+  const rect = element.getBoundingClientRect()
+  const classic = element.offsetWidth - element.clientWidth > 2
+  const left = classic ? element.clientWidth : rect.width - DESC_SCROLLBAR_WIDTH - 1
+  return clientX - rect.left >= left
+}
+
+/** Keep a collapsed caret visible without scrolling a restored scroll offset away. */
+function revealCaret(textarea: HTMLTextAreaElement, selection?: { start: number; end: number }): void {
+  if (!selection || selection.start !== selection.end) return
+  const style = window.getComputedStyle(textarea)
+  const lineHeight = Number.parseFloat(style.lineHeight)
+  const clientHeight = textarea.clientHeight
+  // jsdom has no layout; with no real metrics there is nothing to scroll.
+  if (!Number.isFinite(lineHeight) || lineHeight <= 0 || clientHeight <= 0) return
+  const paddingTop = Number.parseFloat(style.paddingTop) || 0
+  const line = textarea.value.slice(0, selection.start).split('\n').length - 1
+  const caretTop = paddingTop + line * lineHeight
+  const caretBottom = caretTop + lineHeight
+  const top = textarea.scrollTop
+  if (caretTop < top) textarea.scrollTop = Math.max(0, caretTop - paddingTop)
+  else if (caretBottom > top + clientHeight) textarea.scrollTop = caretBottom - clientHeight
 }
 
 const CARD_POSITION_KEY = 'local-workbench.card.pos'
@@ -67,7 +132,9 @@ function stripSuffix(target: UndoTarget): string {
   return `含 ${count} 条操作：${labels.slice(0, 3).join('、')}${labels.length > 3 ? ' 等' : ''}`
 }
 const CARD_EDGE_MARGIN = 8
-const CARD_INTERACTIVE_SELECTOR = 'button, input, textarea, select, a, [contenteditable="true"]'
+const CARD_INTERACTIVE_SELECTOR = 'button, input, textarea, select, a, [contenteditable="true"], .task-card-desc'
+/** Matches the custom ::-webkit-scrollbar width on the description display/editor. */
+const DESC_SCROLLBAR_WIDTH = 10
 const CARD_GRIP_SELECTOR = '.task-card-grip'
 const CARD_ARROW_STEPS: Record<string, readonly [number, number]> = {
   ArrowLeft: [-1, 0],
@@ -291,6 +358,16 @@ export function TaskInspector({
   const [visualViewportStyle, setVisualViewportStyle] = useState<CSSProperties>({})
   const formRef = useRef<HTMLFormElement | null>(null)
   const heroFormRef = useRef<HTMLFormElement | null>(null)
+  const heroTextareaRef = useRef<HTMLTextAreaElement | null>(null)
+  // The description display is a read-only selection surface, not a button:
+  // mousedown either keeps a prior selection or starts a drag selection.
+  const descSelectionRef = useRef<{ start: number; end: number } | null>(null)
+  const descCollapsedAtPressRef = useRef(false)
+  const descScrollbarPressRef = useRef(false)
+  const heroSelectionRestoredRef = useRef(false)
+  // The card lives in a fixed full-viewport portal host, where Chromium does not
+  // hand native custom-scrollbar thumb drags to descendants; drive that one gesture.
+  const descScrollbarDragRef = useRef<{ startY: number; scrollTop: number; ratio: number; movedByUs: boolean } | null>(null)
   const inspectorRef = useRef<HTMLElement | null>(null)
   // A hero drag may synthesize a click; a deliberate single click edits, a drag does not.
   const dragMovedRef = useRef(false)
@@ -554,17 +631,137 @@ export function TaskInspector({
     setHeroPending(false)
   }, [task?.id])
 
-  const beginHeroEdit = (field: HeroField) => {
+  const beginHeroEdit = (field: HeroField, options: BeginHeroEditOptions = {}) => {
     if (!task || submitting) return
     // One shared hero draft slot: switching fields must not silently drop a dirty
     // draft. The existing one-confirm broker protects it (cancel keeps field + text).
     if (heroDraft && heroDirty && heroDraft.field !== field && !confirmDiscard()) return
     const dueField = field === 'due' ? heroDueField(task, dueLine(task, new Date())) : null
     const value = field === 'title' ? task.title
-      : field === 'description' ? task.description
+      // The draft is exactly the displayed text, so click offsets map 1:1.
+      : field === 'description' ? task.description.trim()
         : heroDueValue(task, dueField!)
-    setHeroDraft({ field, value, dueField })
+    heroSelectionRestoredRef.current = false
+    setHeroDraft({
+      field, value, dueField,
+      ...(field === 'description' ? { selection: options.selection, scrollTop: options.scrollTop } : {}),
+    })
     setHeroDirty(true)
+  }
+
+  const handleDescriptionMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const element = event.currentTarget
+    // A press on the (classic or overlay) scrollbar must neither keep a selection
+    // nor open the editor; clientWidth excludes a classic scrollbar's gutter.
+    const onScrollbar = descriptionScrollbarHit(element, event.clientX)
+    descScrollbarPressRef.current = onScrollbar
+    descSelectionRef.current = null
+    // A thumb drag is not a text gesture: never leave a selection behind for
+    // the next deliberate click to mistake for 「先选中一段再单击」.
+    if (onScrollbar) {
+      window.getSelection()?.removeAllRanges()
+      descCollapsedAtPressRef.current = false
+      return
+    }
+    const text = element.firstChild?.nodeType === Node.TEXT_NODE ? element.firstChild : null
+    const selected = descriptionSelection(window.getSelection(), text)
+    descCollapsedAtPressRef.current = !onScrollbar && !selected && Boolean(text)
+    if (onScrollbar || !selected) return
+    event.preventDefault()
+    descSelectionRef.current = selected
+  }
+
+  const handleDescriptionClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (descScrollbarPressRef.current) {
+      descScrollbarPressRef.current = false
+      return
+    }
+    const element = event.currentTarget
+    const text = element.firstChild?.nodeType === Node.TEXT_NODE ? element.firstChild : null
+    const value = task?.description.trim() ?? ''
+    const scrollTop = element.scrollTop
+    const selection = window.getSelection()
+    const nonEmpty = Boolean(selection && !selection.isCollapsed)
+    const inside = descriptionSelection(selection, text)
+    // A drag may end outside the element, so one end in the description counts too.
+    const touches = Boolean(inside || (selection && (
+      (selection.anchorNode && element.contains(selection.anchorNode))
+      || (selection.focusNode && element.contains(selection.focusNode))
+    )))
+    const kept = descSelectionRef.current
+    descSelectionRef.current = null
+    const collapsedAtPress = descCollapsedAtPressRef.current
+    descCollapsedAtPressRef.current = false
+    if (kept) {
+      beginHeroEdit('description', { selection: kept, scrollTop })
+      return
+    }
+    // A selection dragged out since mousedown is for copying, not for editing;
+    // a selection elsewhere in the document must not block a deliberate click.
+    if (nonEmpty && (collapsedAtPress ? touches : Boolean(inside))) return
+    const offset = caretOffsetFromPoint(event, text, value)
+    beginHeroEdit('description', { selection: { start: offset, end: offset }, scrollTop })
+  }
+
+  const handleDescriptionKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Enter' && event.key !== 'F2') return
+    if (event.nativeEvent.isComposing) return
+    event.preventDefault()
+    const value = task?.description.trim() ?? ''
+    // Caret at the end; restoring the display offset plus caret reveal lands at the bottom.
+    beginHeroEdit('description', {
+      selection: { start: value.length, end: value.length },
+      scrollTop: event.currentTarget.scrollTop,
+    })
+  }
+
+  const handleDescriptionPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    const element = event.currentTarget
+    if (!descriptionScrollbarHit(element, event.clientX)) return
+    const thumb = Math.max(20, element.clientHeight * element.clientHeight / element.scrollHeight)
+    const travel = Math.max(1, element.clientHeight - thumb)
+    descScrollbarDragRef.current = {
+      startY: event.clientY,
+      scrollTop: element.scrollTop,
+      ratio: (element.scrollHeight - element.clientHeight) / travel,
+      movedByUs: false,
+    }
+    // Without native thumb dragging Chromium would turn this vertical gesture
+    // into a text selection; suppress it only while the thumb is held.
+    element.style.userSelect = 'none'
+    try { element.setPointerCapture(event.pointerId) } catch { /* inactive pointer or jsdom */ }
+  }
+
+  const handleDescriptionPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = descScrollbarDragRef.current
+    if (!drag) return
+    const element = event.currentTarget
+    // If Chromium itself moved the thumb, its native drag owns the gesture.
+    if (!drag.movedByUs && element.scrollTop !== drag.scrollTop) {
+      descScrollbarDragRef.current = null
+      return
+    }
+    const maximum = element.scrollHeight - element.clientHeight
+    element.scrollTop = Math.min(Math.max(drag.scrollTop + (event.clientY - drag.startY) * drag.ratio, 0), maximum)
+    drag.movedByUs = true
+  }
+
+  const handleDescriptionPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    descScrollbarDragRef.current = null
+    event.currentTarget.style.userSelect = ''
+  }
+
+  const handleDescriptionEditorKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing) return
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault()
+      void saveHero()
+    } else if (event.key === 'Escape' || event.key === 'Esc') {
+      event.preventDefault()
+      event.stopPropagation()
+      cancelHeroEdit()
+    }
   }
 
   const cancelHeroEdit = () => {
@@ -595,6 +792,30 @@ export function TaskInspector({
     event.preventDefault()
     void saveHero()
   }
+
+  // Auto-grow on open and on every value change; on the first commit of the
+  // editor only, restore the display's scroll offset and the requested selection.
+  useLayoutEffect(() => {
+    if (!heroDraft) {
+      heroSelectionRestoredRef.current = false
+      return
+    }
+    if (heroDraft.field !== 'description') return
+    const textarea = heroTextareaRef.current
+    if (!textarea) return
+    textarea.style.height = 'auto'
+    textarea.style.height = `${textarea.scrollHeight + 2}px`
+    if (heroSelectionRestoredRef.current) return
+    heroSelectionRestoredRef.current = true
+    if (heroDraft.scrollTop !== undefined) textarea.scrollTop = heroDraft.scrollTop
+    if (heroDraft.selection) {
+      const length = textarea.value.length
+      const start = Math.min(Math.max(heroDraft.selection.start, 0), length)
+      const end = Math.min(Math.max(heroDraft.selection.end, 0), length)
+      textarea.setSelectionRange(start, end)
+      revealCaret(textarea, { start, end })
+    }
+  }, [heroDraft?.field, heroDraft?.value])
 
   useLayoutEffect(() => {
     if (obscured) return
@@ -911,10 +1132,12 @@ export function TaskInspector({
     >
       {heroDraft.field === 'description' ? (
         <textarea
+          ref={(element) => { heroTextareaRef.current = element }}
           aria-label={heroLabels.description.input}
           autoFocus
           disabled={heroPending || submitting}
           value={heroDraft.value}
+          onKeyDown={handleDescriptionEditorKeyDown}
           onChange={(event) => setHeroDraft((current) => current && { ...current, value: event.target.value })}
         />
       ) : (
@@ -990,13 +1213,22 @@ export function TaskInspector({
         )) : <h2 className="task-card-title">所选任务不可用</h2>}
         {task && (heroDraft?.field === 'description' ? heroEditor : (
           task.description.trim() ? (
-            <button
-              type="button"
+            <div
+              role="textbox"
+              aria-readonly="true"
+              aria-multiline="true"
+              aria-label="任务描述（只读，按 Enter 或点击编辑）"
+              tabIndex={0}
               className="task-card-desc task-card-desc-trigger"
-              aria-label={`编辑描述：${task.description.trim()}`}
               title="点击编辑描述"
-              onClick={() => beginHeroEdit('description')}
-            >{task.description.trim()}</button>
+              onMouseDown={handleDescriptionMouseDown}
+              onPointerDown={handleDescriptionPointerDown}
+              onPointerMove={handleDescriptionPointerMove}
+              onPointerUp={handleDescriptionPointerUp}
+              onPointerCancel={handleDescriptionPointerUp}
+              onClick={handleDescriptionClick}
+              onKeyDown={handleDescriptionKeyDown}
+            >{task.description.trim()}</div>
           ) : (
             // 可见即可改：空字段给出真实入口，而不是伪造的占位文案。
             <button

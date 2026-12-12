@@ -123,6 +123,13 @@ function desktopCardWidth(): number {
   return Number(match[1])
 }
 
+/** 可见即可改：描述显示区保留类名，点击它就进入就地编辑。 */
+function descriptionTrigger(): HTMLElement {
+  const element = document.querySelector<HTMLElement>('.task-card-desc')
+  if (!element) throw new Error('Missing .task-card-desc')
+  return element
+}
+
 /** jsdom has no layout: give the floating card a realistic rect whose origin follows its inline position. */
 function stubCardGeometry(options: CardGeometryStub = {}) {
   // jsdom has no layout: collapse the auto-open section so every drag/clamp pin
@@ -754,7 +761,7 @@ describe('floating task card shell', () => {
     const user = userEvent.setup()
     const { fixture } = renderInspector({ submitCommand })
 
-    await user.click(screen.getByRole('button', { name: /编辑描述：联调真实鉴权链路/ }))
+    await user.click(descriptionTrigger())
     const editor = screen.getByLabelText('任务描述')
     expect(editor).toHaveValue('联调真实鉴权链路')
     await user.clear(editor)
@@ -774,7 +781,7 @@ describe('floating task card shell', () => {
     const user = userEvent.setup()
     renderInspector({ onClose })
 
-    await user.click(screen.getByRole('button', { name: /编辑描述/ }))
+    await user.click(descriptionTrigger())
     await user.type(screen.getByLabelText('任务描述'), '未保存草稿')
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
     expect(confirm).toHaveBeenCalledTimes(1)
@@ -789,7 +796,7 @@ describe('floating task card shell', () => {
     const user = userEvent.setup()
     renderInspector({ action: 'details', submitCommand, onActionChange })
 
-    await user.click(screen.getByRole('button', { name: /编辑描述/ }))
+    await user.click(descriptionTrigger())
     await user.type(screen.getByLabelText('任务描述'), '未保存的描述草稿')
     await user.type(screen.getByLabelText('任务标题'), '刚改好的标题')
     await user.click(screen.getByRole('button', { name: '保存修改' }))
@@ -818,7 +825,7 @@ describe('floating task card shell', () => {
     )
     const view = render(renderWithDeepLink(null))
 
-    await user.click(screen.getByRole('button', { name: /编辑描述/ }))
+    await user.click(descriptionTrigger())
     await user.type(screen.getByLabelText('任务描述'), '深链草稿')
     const rerenderWithAction = async (action: WorkspaceAction | null) => {
       await act(async () => { view.rerender(renderWithDeepLink(action)) })
@@ -916,7 +923,7 @@ describe('floating task card shell', () => {
 
     const summary = screen.getByLabelText('汇报说明')
     await user.type(summary, '未保存的进展草稿')
-    await user.click(screen.getByRole('button', { name: /编辑描述/ }))
+    await user.click(descriptionTrigger())
     await user.click(screen.getByRole('button', { name: '取消描述' }))
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
 
@@ -940,7 +947,7 @@ describe('floating task card shell', () => {
 
     const summary = screen.getByLabelText('汇报说明')
     await user.type(summary, '未保存的进展草稿')
-    await user.click(screen.getByRole('button', { name: /编辑描述/ }))
+    await user.click(descriptionTrigger())
     const descriptionEditor = screen.getByLabelText('任务描述')
     await user.clear(descriptionEditor)
     await user.type(descriptionEditor, '键盘保存的描述')
@@ -2857,7 +2864,7 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     const note = screen.getByLabelText('记进展')
     await user.type(note, '未保存的进展')
 
-    await user.click(screen.getByRole('button', { name: /编辑描述/ }))
+    await user.click(descriptionTrigger())
     await user.click(screen.getByRole('button', { name: '取消描述' }))
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
     expect(confirm).toHaveBeenCalledTimes(1)
@@ -3178,7 +3185,7 @@ describe('draggable floating card', () => {
     {
       name: 'textarea',
       target: () => {
-        fireEvent.click(screen.getByRole('button', { name: /编辑描述/ }))
+        fireEvent.click(descriptionTrigger())
         return screen.getByLabelText('任务描述')
       },
     },

@@ -3480,31 +3480,29 @@ details.gantt-critical-summary {
   box-shadow: 0 0 0 1px var(--border);
 }
 
-/* 可见即可改：描述用黑色主文本、一行摘要，空值不占位。 */
+/* 可见即可改：描述按写入的原貌显示（换行/空行/缩进），过长时区域内滚动。 */
 .task-card-desc {
   margin: 0 0 6px;
+  padding: 8px 10px;
   color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  max-height: min(40vh, 320px);
+  border: 1px dashed transparent;
+  border-radius: 6px;
   font-size: 13.5px;
-  line-height: 1.55;
+  line-height: 1.6;
+  user-select: text;
 }
 
 .task-card-desc-trigger {
   display: block;
   width: 100%;
   min-height: 44px;
-  padding: 6px 8px;
   text-align: left;
   background: transparent;
-  border: 1px dashed transparent;
-  border-radius: 6px;
-  font: inherit;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: text;
 }
 
@@ -3512,6 +3510,31 @@ details.gantt-critical-summary {
 .task-card-desc-trigger:focus-visible {
   border-color: var(--border);
   background: var(--surface);
+}
+
+/* A visible thumb makes the overflow obvious and the scrollbar draggable. */
+.task-card-desc::-webkit-scrollbar,
+.task-card-desc-form textarea::-webkit-scrollbar {
+  width: 10px;
+}
+
+.task-card-desc::-webkit-scrollbar-track,
+.task-card-desc-form textarea::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.task-card-desc::-webkit-scrollbar-thumb,
+.task-card-desc-form textarea::-webkit-scrollbar-thumb {
+  background: var(--text-3);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 6px;
+}
+
+.task-card-desc::-webkit-scrollbar-thumb:hover,
+.task-card-desc-form textarea::-webkit-scrollbar-thumb:hover {
+  background: var(--text-2);
+  background-clip: padding-box;
 }
 
 /* 可见即可改：空字段给出紧凑的真实入口（按钮），绝不渲染伪造占位文案。 */
@@ -3570,14 +3593,20 @@ details.gantt-critical-summary {
 
 .task-card-desc-form textarea {
   width: 100%;
-  min-height: 72px;
   padding: 8px 10px;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 6px;
-  font: inherit;
-  resize: vertical;
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  max-height: min(40vh, 320px);
+  resize: none;
 }
 
 .task-card-desc-form-actions {

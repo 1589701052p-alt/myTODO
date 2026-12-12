@@ -238,6 +238,19 @@ describe('card description field', () => {
     expect(editor().style.height).toBe('422px')
   })
 
+  it('styles the description editor through its real form class', async () => {
+    const css = readFileSync('src/web/styles.css', 'utf8')
+    const block = css.match(/\.task-card-description-form textarea\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(block).toMatch(/max-height:\s*min\(40vh,\s*320px\)/)
+    expect(block).toMatch(/resize:\s*none/)
+    expect(css).not.toContain('.task-card-desc-form textarea')
+
+    const user = userEvent.setup()
+    renderCard()
+    await user.click(descriptionElement())
+    expect(document.querySelector('form.task-card-description-form textarea')).toBe(editor())
+  })
+
   it('pins the display CSS', () => {
     const css = readFileSync('src/web/styles.css', 'utf8')
     const block = css.match(/\.task-card-desc\s*\{([^}]*)\}/)?.[1] ?? ''

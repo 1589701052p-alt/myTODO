@@ -3514,17 +3514,17 @@ details.gantt-critical-summary {
 
 /* A visible thumb makes the overflow obvious and the scrollbar draggable. */
 .task-card-desc::-webkit-scrollbar,
-.task-card-desc-form textarea::-webkit-scrollbar {
+.task-card-description-form textarea::-webkit-scrollbar {
   width: 10px;
 }
 
 .task-card-desc::-webkit-scrollbar-track,
-.task-card-desc-form textarea::-webkit-scrollbar-track {
+.task-card-description-form textarea::-webkit-scrollbar-track {
   background: transparent;
 }
 
 .task-card-desc::-webkit-scrollbar-thumb,
-.task-card-desc-form textarea::-webkit-scrollbar-thumb {
+.task-card-description-form textarea::-webkit-scrollbar-thumb {
   background: var(--text-3);
   background-clip: padding-box;
   border: 2px solid transparent;
@@ -3532,7 +3532,7 @@ details.gantt-critical-summary {
 }
 
 .task-card-desc::-webkit-scrollbar-thumb:hover,
-.task-card-desc-form textarea::-webkit-scrollbar-thumb:hover {
+.task-card-description-form textarea::-webkit-scrollbar-thumb:hover {
   background: var(--text-2);
   background-clip: padding-box;
 }
@@ -3591,7 +3591,7 @@ details.gantt-critical-summary {
   font-size: 14px;
 }
 
-.task-card-desc-form textarea {
+.task-card-description-form textarea {
   width: 100%;
   padding: 8px 10px;
   color: var(--text);

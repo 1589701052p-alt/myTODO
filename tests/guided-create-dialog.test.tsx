@@ -218,6 +218,14 @@ describe('guided creation in App', () => {
     return store
   }
 
+  // MIGRATED: 新建任务 now opens the template picker first; the chosen card
+  // decides which GuidedCreateDialog the workspace opens.
+  async function createThroughPicker(user: ReturnType<typeof userEvent.setup>, template = '简单流程') {
+    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await user.click(screen.getByRole('radio', { name: template }))
+    await user.click(screen.getByRole('button', { name: '下一步' }))
+  }
+
   it('creates a general task and reveals its root node in the workspace graph', async () => {
     const store = appWith()
     const user = userEvent.setup()
@@ -226,7 +234,7 @@ describe('guided creation in App', () => {
     await screen.findByText('当前快照版本：0，共 0 项任务')
     const initialHeight = actions?.getBoundingClientRect().height
 
-    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await createThroughPicker(user)
     await user.type(screen.getByLabelText('要做什么？'), '买牛奶')
     expect(actions?.getBoundingClientRect().height).toBe(initialHeight)
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
@@ -250,7 +258,7 @@ describe('guided creation in App', () => {
     render(<App />)
     await screen.findByText('当前快照版本：0，共 0 项任务')
 
-    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await createThroughPicker(user)
     await user.type(screen.getByLabelText('要做什么？'), '买牛奶')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
@@ -285,7 +293,7 @@ describe('guided creation in App', () => {
     render(<App />)
     await screen.findByText('当前快照版本：0，共 0 项任务')
 
-    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await createThroughPicker(user)
     await user.type(screen.getByLabelText('要做什么？'), '筛选后新建')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
@@ -323,8 +331,7 @@ describe('guided creation in App', () => {
     render(<App />)
     await screen.findByText('当前快照版本：0，共 0 项任务')
 
-    await user.click(screen.getByRole('button', { name: /选择新建任务类型/ }))
-    await user.click(screen.getByRole('menuitem', { name: '新建开发任务' }))
+    await createThroughPicker(user, '开发流程')
     await user.type(screen.getByLabelText('要做什么？'), '准备周末露营')
     await user.click(screen.getByRole('button', { name: '拆解这个任务' }))
     await user.type(screen.getByLabelText('第 1 步内容'), '确认日期')
@@ -357,7 +364,7 @@ describe('guided creation in App', () => {
     const workflow = screen.getByRole('combobox', { name: '按工作流' })
     await user.selectOptions(workflow, 'development')
 
-    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await createThroughPicker(user)
     await user.type(screen.getByLabelText('要做什么？'), '普通生活任务')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
@@ -382,7 +389,7 @@ describe('guided creation in App', () => {
     const goalFilter = screen.getByRole('combobox', { name: '所属目标' })
     await user.selectOptions(goalFilter, 'goal')
 
-    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await createThroughPicker(user)
     await user.type(screen.getByLabelText('要做什么？'), '目标外任务')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
@@ -399,7 +406,7 @@ describe('guided creation in App', () => {
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：0，共 0 项任务')
-    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await createThroughPicker(user)
     await user.type(screen.getByLabelText('要做什么？'), '准备周末露营')
     await user.click(screen.getByRole('button', { name: '拆解这个任务' }))
     await user.type(screen.getByLabelText('第 1 步内容'), '确认日期')
@@ -443,7 +450,7 @@ describe('guided creation in App', () => {
     render(<App />)
     await screen.findByText('当前快照版本：1，共 2 项任务')
 
-    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await createThroughPicker(user)
     await user.type(screen.getByLabelText('要做什么？'), '采购食物')
     await user.click(screen.getByRole('button', { name: '连接其他任务' }))
     await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'b')
@@ -461,19 +468,18 @@ describe('guided creation in App', () => {
     expect(store.read().dependencies).toHaveLength(1)
   })
 
-  it('restores the stable menu toggle after cancelling a development-menu creation', async () => {
+  it('restores the stable create trigger after cancelling a development-template creation', async () => {
     appWith()
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：0，共 0 项任务')
-    const toggle = screen.getByRole('button', { name: /选择新建任务类型/ })
+    const trigger = screen.getByRole('button', { name: /^新建任务$/ })
 
-    await user.click(toggle)
-    await user.click(screen.getByRole('menuitem', { name: '新建开发任务' }))
+    await createThroughPicker(user, '开发流程')
     await user.keyboard('{Escape}')
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(toggle).toHaveFocus()
+    expect(trigger).toHaveFocus()
   })
 
   it('returns to the logical parent when a continued-decomposition invoker disappears', async () => {
@@ -481,7 +487,7 @@ describe('guided creation in App', () => {
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：0，共 0 项任务')
-    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await createThroughPicker(user)
     await user.type(screen.getByLabelText('要做什么？'), '焦点父任务')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
     await screen.findByText(/已创建“焦点父任务”/)
@@ -532,7 +538,7 @@ describe('guided creation in App', () => {
     render(<App />)
     await screen.findByText('当前快照版本：0，共 1 项任务')
 
-    await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    await createThroughPicker(user)
     await user.type(screen.getByLabelText('要做什么？'), '新任务')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
@@ -565,6 +571,10 @@ describe('guided creation in App', () => {
       }
       view.container.addEventListener('click', stop)
       fireEvent.click(screen.getByRole('button', { name: /^新建任务$/ }))
+      // MIGRATED: pick 简单流程 inside the dialog (dialog clicks are exempt from
+      // the desktop click-away guard), then continue to the create dialog.
+      fireEvent.click(screen.getByRole('radio', { name: '简单流程' }))
+      fireEvent.click(screen.getByRole('button', { name: '下一步' }))
     }
 
     openCreate()

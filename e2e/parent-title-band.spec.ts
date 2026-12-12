@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { expect, test, type APIRequestContext, type Page, type Response, type TestInfo } from '@playwright/test'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { buildDependencyGraph } from '../src/web/view-models/dependency-graph'
-import { e2eDatabasePath, openCardSection } from './fixtures'
+import { chooseCreateTemplate, e2eDatabasePath, openCardSection } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 // Mandatory real-app self-verify for the parent-title-band wave. All data lives
@@ -38,6 +38,7 @@ async function closeInspector(page: Page): Promise<void> {
 
 async function createGoalWithChildren(page: Page, goalTitle: string, childTitles: string[]): Promise<void> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(goalTitle)

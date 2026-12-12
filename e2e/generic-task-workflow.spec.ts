@@ -3,7 +3,7 @@ import { getAvailability } from '../src/shared/availability'
 import type { ChangeSet, CommandResult } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
-import { dismissFloatingCard, e2eDatabasePath, openCardAction, openCardMenu, openCardSection, openStageForm } from './fixtures'
+import { chooseCreateTemplate, dismissFloatingCard, e2eDatabasePath, openCardAction, openCardMenu, openCardSection, openStageForm } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 async function snapshot(request: APIRequestContext): Promise<WorkspaceSnapshot> {
@@ -35,6 +35,8 @@ async function createThroughUi(
   const trigger = page.getByRole('button', { name: '新建任务', exact: true })
   if (options.preserveWindowScroll) await trigger.evaluate((element) => (element as HTMLElement).click())
   else await trigger.click()
+  // MIGRATED: the picker stands between the trigger and the create dialog.
+  await chooseCreateTemplate(page, '简单流程', options)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(title)
@@ -404,6 +406,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(current.dependencies).toHaveLength(3)
 
     await page.getByRole('button', { name: '新建任务', exact: true }).click()
+    await chooseCreateTemplate(page)
     dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await dialog.getByLabel('要做什么？').fill('并行筹备')
     await dialog.getByRole('button', { name: '拆解这个任务' }).click()

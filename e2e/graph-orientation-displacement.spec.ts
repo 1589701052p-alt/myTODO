@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, test, type APIRequestContext, type Page, type Response, type TestInfo } from '@playwright/test'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
-import { e2eDatabasePath } from './fixtures'
+import { chooseCreateTemplate, e2eDatabasePath } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 // Mandatory real-app self-verify for O1/O2 on the DISPOSABLE e2e SQLite DB
@@ -39,6 +39,7 @@ function commandResponse(page: Page): Promise<Response> {
 /** Guided create: 按顺序执行 makes role=sequence links; 可以并行 makes none. */
 async function createGoal(page: Page, title: string, steps: string[], sequential: boolean): Promise<void> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(title)
@@ -59,6 +60,7 @@ async function createGoal(page: Page, title: string, steps: string[], sequential
 
 async function createRoot(page: Page, title: string): Promise<void> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(title)

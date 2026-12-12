@@ -5,7 +5,7 @@ import type { CommandResponse } from '../src/web/api'
 import { getAvailability } from '../src/shared/availability'
 import { summarizeTaskProgress } from '../src/shared/progress-summary'
 import { formatAvailabilityReasons } from '../src/web/view-models/task-display'
-import { e2eDatabasePath, openCardAction, openCardMenu, openCardSection, openDynamicsPanel } from './fixtures'
+import { chooseCreateTemplate, e2eDatabasePath, openCardAction, openCardMenu, openCardSection, openDynamicsPanel } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 const parentTitle = '开发者并行工作台：鉴权、批量查询与发布验收的真实交付目标'
@@ -50,8 +50,8 @@ async function createThroughUi(page: Page, input: {
   plannedStart: string
   plannedEnd: string
 }): Promise<void> {
-  await page.getByRole('button', { name: /选择新建任务类型/ }).click()
-  await page.getByRole('menuitem', { name: '新建开发任务' }).click()
+  await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page, '开发流程')
   const dialog = page.getByRole('dialog', { name: '新建开发任务' })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(input.title)

@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, type APIRequestContext, type Page, type Response } from '@playwright/test'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
+import { chooseCreateTemplate } from './fixtures'
 
 // Shared real-app helpers for the fix-wave e2e pins. All data lives on the
 // disposable e2e SQLite DB; screenshots land in the SDD fix-wave shots folder.
@@ -54,6 +55,7 @@ export async function createGoalWithChildren(
   sequential = true,
 ): Promise<void> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(title)
@@ -74,6 +76,7 @@ export async function createGoalWithChildren(
 /** Plain root task (no children) — a leaf node in the graph. */
 export async function createRoot(page: Page, title: string): Promise<void> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(title)

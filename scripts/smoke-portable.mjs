@@ -557,8 +557,12 @@ async function main() {
 
       const title = '便携冒烟：真实界面创建的任务'
       const editedTitle = '便携冒烟：改过的标题'
-      await page.getByRole('button', { name: /选择新建任务类型/ }).click()
-      await page.getByRole('menuitem', { name: '新建开发任务' }).click()
+      await page.getByRole('button', { name: '新建任务', exact: true }).click()
+      // MIGRATED: 新建任务 → 选择流程模板 → 开发流程 → 下一步.
+      const picker = page.getByRole('dialog', { name: '选择流程模板' })
+      await expect(picker).toBeVisible()
+      await picker.getByRole('radio', { name: '开发流程' }).check()
+      await picker.getByRole('button', { name: '下一步' }).click()
       const dialog = page.getByRole('dialog', { name: '新建开发任务' })
       await expect(dialog).toBeVisible()
       await dialog.getByLabel('要做什么？').fill(title)

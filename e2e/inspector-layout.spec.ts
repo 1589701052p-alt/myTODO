@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { openStageForm, openCardAction, openCardMenu, openCardSection, openDynamicsPanel, closeDynamicsPanel, openConciseInspector, revealWorkspaceList } from './fixtures'
+import { chooseCreateTemplate, openStageForm, openCardAction, openCardMenu, openCardSection, openDynamicsPanel, closeDynamicsPanel, openConciseInspector, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
 async function openWorkspace(
@@ -220,6 +220,9 @@ async function openCreateDialogWithoutClickAway(page: Page) {
     root.addEventListener('click', stop)
     button.click()
   })
+  // MIGRATED: 新建任务 opens the template picker; dialog clicks are exempt
+  // from the click-away guard that the deliberate trigger click above avoids.
+  await chooseCreateTemplate(page)
   await expect(page.getByRole('dialog', { name: '新建任务', exact: true })).toBeVisible()
 }
 

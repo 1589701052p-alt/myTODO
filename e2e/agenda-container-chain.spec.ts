@@ -4,7 +4,7 @@ import { expect, test, type APIRequestContext, type Page, type Response } from '
 import { buildAgenda } from '../src/shared/agenda'
 import { getAvailability } from '../src/shared/availability'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
-import { e2eDatabasePath, openCardAction, openCardSection } from './fixtures'
+import { chooseCreateTemplate, e2eDatabasePath, openCardAction, openCardSection } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 const goalTitle = '容器链父目标'
@@ -36,6 +36,7 @@ function commandResponse(page: Page): Promise<Response> {
 /** One goal G with exactly one child C and no intra-goal sequence edge. */
 async function createGoalWithOneStep(page: Page): Promise<void> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(goalTitle)

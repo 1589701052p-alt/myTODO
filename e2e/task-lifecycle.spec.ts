@@ -3,7 +3,7 @@ import { getAvailability } from '../src/shared/availability'
 import type { ChangeSet, CommandResult } from '../src/shared/commands'
 import { HUMAN_ACTOR, type Dependency, type ProgressEntry, type Task, type WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
-import { e2eDatabasePath, openCardAction, openCardMenu, openCardSection, openStageForm } from './fixtures'
+import { chooseCreateTemplate, e2eDatabasePath, openCardAction, openCardMenu, openCardSection, openStageForm } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 const rootTitle = '生命周期闭环目标'
@@ -54,6 +54,7 @@ async function createThroughUi(
   steps: string[] = [],
 ): Promise<CommandResult> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(title)

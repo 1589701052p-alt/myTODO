@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { expect, test, type APIRequestContext, type Page, type Response, type TestInfo } from '@playwright/test'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
-import { e2eDatabasePath } from './fixtures'
+import { chooseCreateTemplate, e2eDatabasePath } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 // Mandatory real-app self-verify for the tidy-layout wave, on the DISPOSABLE
@@ -30,6 +30,7 @@ function commandResponse(page: Page): Promise<Response> {
 /** Guided 按顺序执行 create: one goal with three canonical sibling steps. */
 async function createGoalWithSiblings(page: Page, goalTitle: string, stepTitles: string[]): Promise<void> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(goalTitle)

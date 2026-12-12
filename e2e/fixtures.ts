@@ -27,6 +27,36 @@ export async function openCardMenu(page: Page): Promise<void> {
   await expect(more).toHaveAttribute('aria-expanded', 'true')
 }
 
+/**
+ * MIGRATED: 新建任务 now opens the template picker first. Choosing a card is
+ * the only path to the existing guided-create dialog, so every standing
+ * creation journey must pass through here (no weakened assertions).
+ */
+export async function chooseCreateTemplate(
+  page: Page,
+  templateName: '开发流程' | '简单流程' = '简单流程',
+  options: { preserveWindowScroll?: boolean } = {},
+): Promise<void> {
+  const picker = page.getByRole('dialog', { name: '选择流程模板' })
+  await expect(picker).toBeVisible()
+  if (options.preserveWindowScroll) {
+    // Native DOM clicks avoid Playwright's auto-scroll in the scroll-offset journey.
+    await page.evaluate((name) => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="选择流程模板"]')
+      if (!dialog) throw new Error('Missing template picker')
+      const radio = dialog.querySelector<HTMLInputElement>(`input[type="radio"][aria-label="${name}"]`)
+      const submit = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')
+      if (!radio || !submit) throw new Error('Missing template picker controls')
+      radio.click()
+      submit.click()
+    }, templateName)
+  } else {
+    await picker.getByRole('radio', { name: templateName }).check()
+    await picker.getByRole('button', { name: '下一步' }).click()
+  }
+  await expect(picker).toHaveCount(0)
+}
+
 /** Opens one of the four always-inline stack sections by its stable data-section-id. */
 export async function openCardSection(page: Page, id: string): Promise<void> {
   const head = page.locator(`.task-card-sections > .task-card-section[data-section-id="${id}"] .task-card-section-head`)

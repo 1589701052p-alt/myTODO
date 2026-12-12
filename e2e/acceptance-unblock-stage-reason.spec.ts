@@ -7,7 +7,7 @@ import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { buildExecutionRow } from '../src/web/view-models/execution-row'
 import { getSnapshotPerformanceSelectors } from '../src/web/view-models/performance-selectors'
 import { formatAvailabilityReasons } from '../src/web/view-models/task-display'
-import { e2eDatabasePath, openCardAction, openCardMenu, openCardSection } from './fixtures'
+import { chooseCreateTemplate, e2eDatabasePath, openCardAction, openCardMenu, openCardSection } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 const goalTitle = '验收交接目标'
@@ -35,6 +35,7 @@ function commandResponse(page: Page): Promise<Response> {
 /** Guided create still auto-sequences its two steps; card-added steps are untouched. */
 async function createGoalWithTwoSteps(page: Page): Promise<void> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(goalTitle)

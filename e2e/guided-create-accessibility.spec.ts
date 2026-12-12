@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { makeTask } from '../tests/factories'
+import { chooseCreateTemplate } from './fixtures'
 
 const snapshot: WorkspaceSnapshot = {
   revision: 1,
@@ -16,6 +17,7 @@ async function openCreate(page: Page) {
   await page.goto('/')
   await expect(page.getByText('当前快照版本：1，共 1 项任务')).toBeVisible()
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   await expect(page.getByRole('dialog', { name: '新建任务', exact: true })).toBeVisible()
 }
 

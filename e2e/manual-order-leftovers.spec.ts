@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page, type TestInfo } from '@playwright/test'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
-import { e2eDatabasePath, revealWorkspaceList } from './fixtures'
+import { chooseCreateTemplate, e2eDatabasePath, revealWorkspaceList } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 function grip(page: Page, taskId: string) {
@@ -112,6 +112,7 @@ test.describe('final manual-order leftovers on real SQLite', () => {
     })
 
     await page.getByRole('button', { name: '新建任务', exact: true }).click()
+    await chooseCreateTemplate(page)
     const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await expect(dialog).toBeVisible()
     await dialog.getByLabel('要做什么？').fill('末尾新任务')

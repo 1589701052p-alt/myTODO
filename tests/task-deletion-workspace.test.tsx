@@ -364,6 +364,9 @@ describe('task deletion in App', () => {
     render(<App />)
     await screen.findByText('当前快照版本：0，共 0 项任务')
     await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    // MIGRATED: 新建任务 opens the template picker first.
+    await user.click(screen.getByRole('radio', { name: '简单流程' }))
+    await user.click(screen.getByRole('button', { name: '下一步' }))
     await user.type(screen.getByLabelText('要做什么？'), '创建后删除的父任务')
     await user.click(screen.getByRole('button', { name: '拆解这个任务' }))
     await user.type(screen.getByLabelText('第 1 步内容'), '创建后删除的子任务')
@@ -385,6 +388,9 @@ describe('task deletion in App', () => {
     render(<App />)
     await screen.findByText('当前快照版本：0，共 1 项任务')
     await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    // MIGRATED: 新建任务 opens the template picker first.
+    await user.click(screen.getByRole('radio', { name: '简单流程' }))
+    await user.click(screen.getByRole('button', { name: '下一步' }))
     await user.type(screen.getByLabelText('要做什么？'), '待删除图节点')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
     await screen.findByText('已创建“待删除图节点”，已在任务工作台中定位')

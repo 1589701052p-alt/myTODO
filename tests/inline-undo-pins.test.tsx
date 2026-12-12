@@ -368,6 +368,9 @@ describe('final fix wave: mount scope, stale notices and focus', () => {
     await screen.findByText('当前快照版本：0，共 0 项任务')
 
     await user.click(screen.getByRole('button', { name: /^新建任务$/ }))
+    // MIGRATED: 新建任务 opens the template picker first.
+    await user.click(screen.getByRole('radio', { name: '简单流程' }))
+    await user.click(screen.getByRole('button', { name: '下一步' }))
     await user.type(screen.getByLabelText('要做什么？'), '临时新建')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
     expect(await screen.findByRole('complementary', { name: '任务检查器：临时新建' })).toBeInTheDocument()

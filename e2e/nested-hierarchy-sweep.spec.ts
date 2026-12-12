@@ -3,7 +3,7 @@ import { expect, test, type APIRequestContext, type Page, type Response, type Te
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { getAvailability } from '../src/shared/availability'
 import { buildDependencyGraph } from '../src/web/view-models/dependency-graph'
-import { e2eDatabasePath, openCardAction, openCardSection, revealWorkspaceList } from './fixtures'
+import { chooseCreateTemplate, e2eDatabasePath, openCardAction, openCardSection, revealWorkspaceList } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 import {
   contains as fixwaveContains,
@@ -46,6 +46,7 @@ function commandResponse(page: Page): Promise<Response> {
 
 async function createGoalWithChildren(page: Page, goalTitle: string, childTitles: string[], sequential = true): Promise<void> {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(goalTitle)
@@ -815,6 +816,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     // reveal, so the new boxes must be re-framed or their grips are clipped.
     const goalTitle = '抓握验收目标'
     await page.getByRole('button', { name: '新建任务', exact: true }).click()
+    await chooseCreateTemplate(page)
     const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await expect(dialog).toBeVisible()
     await dialog.getByLabel('要做什么？').fill(goalTitle)

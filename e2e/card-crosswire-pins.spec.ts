@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
-import { openCardMenu, openCardSection, openConciseInspector, revealWorkspaceList } from './fixtures'
+import { chooseCreateTemplate, openCardMenu, openCardSection, openConciseInspector, revealWorkspaceList } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 
 // Standing cross-wire pins. R1–R6 were written BEFORE the production fix and
@@ -325,6 +325,7 @@ test('R6 operation journey never cross-wires the legacy wall or ⋯ menu', async
   // click toggled off instead of opening — the button's promise was broken.
   const creationSaved = commandResponse(page)
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await dialog.getByLabel('要做什么？').fill('旅程新建任务')
   await dialog.getByRole('button', { name: '创建并查看', exact: true }).click()
@@ -377,6 +378,7 @@ test('R8 hidden-filter 清除筛选并查看 opens the CLEAN card (deferred 查�
 
   const saved = commandResponse(page)
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await chooseCreateTemplate(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await dialog.getByLabel('要做什么？').fill('筛选后新建')
   await dialog.getByRole('button', { name: '创建并查看', exact: true }).click()

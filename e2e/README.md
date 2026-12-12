@@ -18,6 +18,12 @@ npm run e2e:check                                              # support registr
 
 Use `--output <directory>` to choose a different artifact root. Do not add `--workers=2`: the stateful acceptance suite intentionally uses one worker and one isolated server/database.
 
+`WORKBENCH_E2E_PORT` moves the Playwright base URL and the harness's web-server port together; it defaults to `3210` (plain `npm run e2e` is unchanged). Set it when 3210 is legitimately occupied — e.g. by the user's own portable instance — so the suite runs on another port without attaching to that server:
+
+```sh
+WORKBENCH_E2E_PORT=3299 npm run e2e
+```
+
 ## Real SQLite boundary
 
 `playwright.config.ts` starts `e2e/start-server.ts` with:

@@ -179,6 +179,8 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
   const [open, setOpen] = useState(false)
   const [selection, setSelection] = useState('')
   const [type, setType] = useState<RelationType>('depends-on')
+  /** Explicitly chosen type for the currently selected task. */
+  const [chosen, setChosen] = useState<{ taskId: string; type: RelationType } | null>(null)
   const [saving, setSaving] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const selectRef = useRef<HTMLSelectElement>(null)
@@ -194,6 +196,13 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
   // Switching tasks falls back to the first available type when the old one is unsafe.
   const cleanType = options?.some((option) => option.type === type && !option.disabled)
     ? type : firstEnabled
+  // A snapshot change can make an EXPLICITLY chosen type unavailable. Only the
+  // user switching tasks resets that choice; the form must never submit a
+  // substitute type on its own.
+  const staleOption = chosen?.taskId === normalized
+    ? options?.find((option) => option.type === chosen.type)
+    : undefined
+  const needsTypeChoice = Boolean(staleOption?.disabled)
 
   useComposerDirty('relation:add', open && Boolean(normalized))
   useEffect(() => { if (open) selectRef.current?.focus({ preventScroll: true }) }, [open])
@@ -207,12 +216,13 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
   const closeWithFocus = () => {
     setSelection('')
     setType('depends-on')
+    setChosen(null)
     restoreFocus.current = true
     setOpen(false)
   }
   const confirm = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (disabled || !normalized || !options) return
+    if (disabled || !normalized || !options || needsTypeChoice) return
     const chosen = options.find((option) => option.type === cleanType)
     if (!chosen || chosen.disabled) return
     setSaving(true)
@@ -243,7 +253,7 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
         aria-label="选择任务"
         value={normalized}
         disabled={disabled}
-        onChange={(event) => setSelection(event.target.value)}
+        onChange={(event) => { setSelection(event.target.value); setChosen(null) }}
       >
         <option value="">选择任务…</option>
         {candidates.map((candidate) => (
@@ -254,7 +264,11 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
         aria-label="关系类型"
         value={cleanType}
         disabled={disabled || !normalized}
-        onChange={(event) => setType(event.target.value as RelationType)}
+        onChange={(event) => {
+          const picked = event.target.value as RelationType
+          setType(picked)
+          setChosen({ taskId: normalized, type: picked })
+        }}
       >
         {(Object.keys(RELATION_TYPE_LABELS) as RelationType[]).map((candidate) => {
           const reason = options?.find((option) => option.type === candidate)?.reason ?? ''
@@ -265,8 +279,13 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
           )
         })}
       </select>
-      <button type="submit" className="secondary-button" disabled={disabled || !normalized}>确认</button>
+      <button type="submit" className="secondary-button" disabled={disabled || !normalized || needsTypeChoice}>确认</button>
       <button type="button" className="secondary-button" disabled={disabled} onClick={closeWithFocus}>取消</button>
+      {needsTypeChoice && (
+        <p className="field-error" role="alert">
+          {`之前选择的「${RELATION_TYPE_LABELS[chosen!.type]}」已不可用（${staleOption!.reason}），请重新选择关系类型。`}
+        </p>
+      )}
     </form>
   )
 }

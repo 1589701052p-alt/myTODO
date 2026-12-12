@@ -893,8 +893,10 @@ describe('adding a relation to an existing task from the relations section', () 
     await user.click(screen.getByRole('button', { name: '确认' }))
     expect(onAddRelation).not.toHaveBeenCalled()
 
-    // An explicit choice in the type select clears the alert and re-enables 确认.
-    await user.selectOptions(typeSelect(), 'related')
+    // While stale the select shows a placeholder, so ONE pick of the type the
+    // user wants — even the first available one — clears the alert.
+    expect(typeSelect()).toHaveValue('')
+    expect(typeSelect().querySelector('option[value=""]')).toHaveTextContent('请重新选择…')
     await user.selectOptions(typeSelect(), 'blocks')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()

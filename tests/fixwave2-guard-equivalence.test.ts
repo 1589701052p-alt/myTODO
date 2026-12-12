@@ -200,6 +200,41 @@ describe('incremental wait-for guard equals the validated reference', () => {
     }
   })
 
+  it('reparent conflicts with a pre-existing parentId cycle fall back to the reference', () => {
+    const rng = prng(0x5eed0005)
+    let mismatches = 0
+    for (let index = 0; index < 3000; index += 1) {
+      const snapshot = randomSnapshot(rng)
+      // Two tasks adopt each other as parent: only direct DB edits can produce this.
+      const first = snapshot.tasks[0]!
+      const second = snapshot.tasks[1]!
+      snapshot.tasks = snapshot.tasks.map((task) => task.id === first.id
+        ? { ...task, parentId: second.id }
+        : task.id === second.id ? { ...task, parentId: first.id } : task)
+      const taskId = pick(rng, snapshot.tasks).id
+      try {
+        sameSet(conflictingReparentIds(snapshot, taskId), reparentReference(snapshot, taskId))
+      } catch {
+        mismatches += 1
+      }
+    }
+    expect(mismatches).toBe(0)
+  })
+
+  it('terminates on a self-parented task (only direct DB edits can produce one)', () => {
+    const snapshot = randomSnapshot(prng(0x5eed0006))
+    const task = snapshot.tasks[1]!
+    const other = snapshot.tasks[0]!
+    snapshot.tasks = snapshot.tasks.map((candidate) => candidate.id === task.id
+      ? { ...candidate, parentId: task.id } : candidate)
+    snapshot.dependencies = [...snapshot.dependencies, {
+      id: 'self-parent', predecessorId: other.id, successorId: task.id,
+      kind: 'finish-to-start', source: 'human-report', revision: 1,
+    }]
+    const graph = precedenceGraph(snapshot)
+    expect(graph.waitsFor.get(task.id)?.has(other.id)).toBe(true)
+  })
+
   it('append-step guard: 3000 seeded random snapshots (several tail batches each)', () => {
     const rng = prng(0x5eed0004)
     for (let index = 0; index < 3000; index += 1) {

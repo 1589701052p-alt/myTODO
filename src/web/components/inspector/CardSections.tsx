@@ -602,7 +602,7 @@ interface CardSection {
   name: string
   badge: string | null
   body: ReactNode
-  /** Read-only relation facts are only mounted when expanded (空字段不占位). */
+  /** Read-only relation facts are only mounted when expanded (空字段不占位), unless a dirty draft needs to survive a collapse. */
   lazy?: boolean
 }
 
@@ -752,7 +752,8 @@ export function CardSections({
                 {item.badge && <span className="task-card-section-badge" title={item.badge}>{item.badge}</span>}
               </button>
               <div id={bodyId} className="task-card-section-body" hidden={!isOpen}>
-                {item.lazy && !isOpen ? null : item.body}
+                {/* A dirty 更改上级 draft stays mounted (hidden) so collapsing 关系 cannot drop it. */}
+                {item.lazy && !isOpen && !dirtyForms['change-parent'] ? null : item.body}
               </div>
             </section>
           )

@@ -42,18 +42,29 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   const currentParentId = task.parentId ?? ''
   const excluded = excludedCandidateIds(snapshot, task.id)
   const candidates = snapshot.tasks.filter((candidate) => !excluded.has(candidate.id))
-  const currentSelection = () => candidates.some((candidate) => candidate.id === currentParentId) ? currentParentId : ''
+  const candidateIds = new Set(candidates.map((candidate) => candidate.id))
+  // A vanished or dangling parent is never an option: the form starts at the root option.
+  const cleanSelection = candidateIds.has(currentParentId) ? currentParentId : ''
+  // Deletions leave order gaps; append after the last sibling, like server createTask.
+  const nextOrder = (parentId: string | null) => snapshot.tasks.reduce(
+    (order, sibling) => sibling.parentId === parentId ? Math.max(order, sibling.order + 1) : order,
+    0,
+  )
   const [open, setOpen] = useState(false)
-  const [selection, setSelection] = useState(currentSelection)
+  const [selection, setSelection] = useState(cleanSelection)
   const [saving, setSaving] = useState(false)
+  const helpId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const selectRef = useRef<HTMLSelectElement>(null)
   const restoreFocus = useRef(false)
   const disabled = submitting || saving
+  // A candidate can disappear while the form is open (delete / undo); never
+  // display, report or submit that stale id.
+  const normalized = selection === '' || candidateIds.has(selection) ? selection : cleanSelection
 
-  useComposerDirty('change-parent', open && selection !== currentParentId)
+  useComposerDirty('change-parent', open && normalized !== cleanSelection)
   useEffect(() => { if (open) selectRef.current?.focus({ preventScroll: true }) }, [open])
-  useEffect(() => { if (!open) setSelection(currentSelection()) }, [currentParentId, open])
+  useEffect(() => { if (!open) setSelection(cleanSelection) }, [cleanSelection, open])
   useLayoutEffect(() => {
     if (!open && restoreFocus.current) {
       restoreFocus.current = false
@@ -62,17 +73,16 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   }, [open])
 
   const closeWithFocus = () => {
-    setSelection(currentSelection())
+    setSelection(cleanSelection)
     restoreFocus.current = true
     setOpen(false)
   }
   const confirm = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (disabled) return
-    if (selection === currentParentId) { closeWithFocus(); return }
-    const parentId = selection || null
-    // Append last under the target; the root level uses the top-level count.
-    const order = snapshot.tasks.filter((candidate) => candidate.parentId === parentId).length
+    if (normalized === cleanSelection) { closeWithFocus(); return }
+    const parentId = normalized || null
+    const order = nextOrder(parentId)
     setSaving(true)
     try {
       // Only a successful command closes the form: a rejected move keeps the selection.
@@ -99,7 +109,8 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
       <select
         ref={selectRef}
         aria-label="上级任务"
-        value={selection}
+        aria-describedby={helpId}
+        value={normalized}
         disabled={disabled}
         onChange={(event) => setSelection(event.target.value)}
       >
@@ -116,7 +127,7 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
       </select>
       <button type="submit" className="secondary-button" disabled={disabled}>确认</button>
       <button type="button" className="secondary-button" disabled={disabled} onClick={closeWithFocus}>取消</button>
-      <p className="inspector-field-help inspector-parent-help">只改归属，依赖关系不变</p>
+      <p className="inspector-field-help inspector-parent-help" id={helpId}>只改归属，依赖关系不变</p>
     </form>
   )
 }

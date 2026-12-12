@@ -509,7 +509,7 @@ describe('changing an existing task parent from the relations section', () => {
     renderRelations()
     const user = userEvent.setup()
     await openParentForm(user)
-    expect(screen.getByLabel('上级任务')).toHaveAccessibleDescription('只改归属，依赖关系不变')
+    expect(screen.getByLabelText('上级任务')).toHaveAccessibleDescription('只改归属，依赖关系不变')
   })
 
   it('appends after gapped sibling orders rather than using the child count', async () => {

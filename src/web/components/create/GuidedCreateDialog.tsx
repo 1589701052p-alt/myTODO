@@ -254,7 +254,7 @@ export function GuidedCreateDialog({
             <fieldset className="guided-create-section">
               <legend>{appendParent ? '继续添加后续步骤（可选）' : '把它拆成可以分别完成的步骤'}</legend>
               <p className="guided-help">{appendParent
-                ? '这里填写第一个新步骤之后的同级步骤；顺序或并行方式沿用原任务组。'
+                ? '新步骤会接在现有步骤之后依次执行。'
                 : '每一步只写一件可以完成的事；步骤名称就是它的初始行动。'}</p>
               <ol className="guided-step-list">
                 {steps.map((step, index) => (

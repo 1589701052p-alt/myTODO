@@ -100,14 +100,6 @@ export function buildGuidedCreateOperations(
   return { operations, result: { rootTaskId, hasChildren: steps.length > 0 } }
 }
 
-export function isSequentialTaskGroup(snapshot: WorkspaceSnapshot, parentId: string): boolean {
-  const children = snapshot.tasks.filter((task) => task.parentId === parentId)
-  if (children.length <= 1) return true
-  const childIds = new Set(children.map((task) => task.id))
-  return snapshot.dependencies.some((dependency) => dependency.kind === 'finish-to-start'
-    && dependency.role === 'sequence' && childIds.has(dependency.predecessorId) && childIds.has(dependency.successorId))
-}
-
 export function buildAppendGuidedStepsOperations(
   snapshot: WorkspaceSnapshot,
   parentId: string,
@@ -137,17 +129,26 @@ export function buildAppendGuidedStepsOperations(
     },
   }))
 
-  if (isSequentialTaskGroup(snapshot, parentId)) {
-    const oldChildren = snapshot.tasks
-      .filter((task) => task.parentId === parentId)
-      .sort((left, right) => left.order - right.order || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
-    const chain = [...(oldChildren.length > 0 ? [oldChildren[oldChildren.length - 1].id] : []), ...newSteps.map((step) => step.id)]
-    for (let index = 1; index < chain.length; index += 1) {
-      operations.push({
-        type: 'dependency.add', predecessorId: chain[index - 1], successorId: chain[index],
-        kind: 'finish-to-start', role: 'sequence', source: 'human-report',
-      })
-    }
+  if (!input.sequential) return { operations, result: { rootTaskId: firstStep.id, hasChildren: false } }
+
+  const oldChildren = snapshot.tasks
+    .filter((task) => task.parentId === parentId)
+    .sort((left, right) => left.order - right.order || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+  const siblingIds = new Set(oldChildren.map((task) => task.id))
+  const tails = oldChildren.filter((task) => (task.lifecycle !== 'archived' && task.lifecycle !== 'discarded')
+    && !snapshot.dependencies.some((dependency) => dependency.kind === 'finish-to-start'
+      && dependency.predecessorId === task.id && siblingIds.has(dependency.successorId)))
+  for (const tail of tails) {
+    operations.push({
+      type: 'dependency.add', predecessorId: tail.id, successorId: newSteps[0].id,
+      kind: 'finish-to-start', role: 'sequence', source: 'human-report',
+    })
+  }
+  for (let index = 1; index < newSteps.length; index += 1) {
+    operations.push({
+      type: 'dependency.add', predecessorId: newSteps[index - 1].id, successorId: newSteps[index].id,
+      kind: 'finish-to-start', role: 'sequence', source: 'human-report',
+    })
   }
   return { operations, result: { rootTaskId: firstStep.id, hasChildren: false } }
 }
@@ -179,16 +180,23 @@ export function buildSequenceReorderOperations(
   const sequenceEdges = snapshot.dependencies.filter((dependency) =>
     dependency.kind === 'finish-to-start' && dependency.role === 'sequence'
     && childIds.has(dependency.predecessorId) && childIds.has(dependency.successorId))
-  // A parallel decomposition has no execution chain to rewire. Reordering its
-  // children changes display order only, never readiness.
-  if (sequenceEdges.length === 0) return operations
+  const existingPairs = new Set(sequenceEdges.map((dependency) =>
+    dependencyPair(dependency.predecessorId, dependency.successorId)))
+  const currentOrder = [...children]
+    .sort((left, right) => left.order - right.order || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+    .map((task) => task.id)
+  // Only rewire when the existing sequence edges are exactly the complete
+  // chain of the current display order. A sequential step appended to a
+  // parallel group has several incoming edges; reordering must only change
+  // display order, never chain the parallel siblings.
+  const formsChain = sequenceEdges.length === currentOrder.length - 1
+    && currentOrder.slice(1).every((taskId, index) => existingPairs.has(dependencyPair(currentOrder[index], taskId)))
+  if (!formsChain) return operations
 
   const desiredPairs = new Set(orderedChildIds.slice(1).map((taskId, index) =>
     dependencyPair(orderedChildIds[index], taskId)))
-  const existingPairs = new Set<string>()
   for (const dependency of sequenceEdges) {
     const pair = dependencyPair(dependency.predecessorId, dependency.successorId)
-    existingPairs.add(pair)
     if (!desiredPairs.has(pair)) {
       operations.push({ type: 'dependency.remove', dependencyId: dependency.id })
     }

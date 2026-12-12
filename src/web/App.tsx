@@ -573,9 +573,9 @@ function WorkspaceApp() {
     const preset: Partial<GuidedCreateRelations> = kind === 'child'
       ? { parentId: sourceTaskId }
       : kind === 'predecessor'
-        ? { successorIds: [sourceTaskId] }
+        ? { parentId: source.parentId ?? null, successorIds: [sourceTaskId] }
         : kind === 'successor'
-          ? { dependsOnIds: [sourceTaskId] }
+          ? { parentId: source.parentId ?? null, dependsOnIds: [sourceTaskId] }
           : { relatedIds: [sourceTaskId] }
     setCreationNotice(null)
     setCreateRequest({ templateId: source.templateId, preset })

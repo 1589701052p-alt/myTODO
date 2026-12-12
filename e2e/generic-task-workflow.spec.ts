@@ -265,9 +265,12 @@ test.describe('generic guided tasks on real SQLite', () => {
     page.once('dialog', (confirmation) => confirmation.accept())
     await page.getByRole('button', { name: '取消操作', exact: true }).click()
     await closeInspector(page)
+    // The added step inherits the parent's upstream edge (确认假期 → 父目标):
+    // pin both halves of that rationale instead of only describing it.
+    expect(getAvailability(await snapshot(request), childPredecessor.id).status).toBe('blocked')
     await completeLeaf(page, predecessor.title, request)
-    // The added step inherits the parent's upstream edge, so it can only be
-    // completed once 确认假期 is done; keep the parent's all-children handoff intact.
+    expect(getAvailability(await snapshot(request), childPredecessor.id).status).toBe('ready')
+    // Now it can be completed; keep the parent's all-children handoff intact.
     await completeLeaf(page, childPredecessor.title, request)
 
     // Record real progress, then complete sequence steps one at a time.
@@ -311,6 +314,56 @@ test.describe('generic guided tasks on real SQLite', () => {
     expect(taskByTitle(current, parent.title).lifecycle).toBe('done')
     expect(getAvailability(current, successor.id).status).toBe('ready')
     await capture(page, testInfo, 'generic-parent-complete-1440x900.png')
+    expect(errors).toEqual([])
+  })
+
+  test('an active child of an archived parent creates a top-level predecessor', async ({ page, request }) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    // task.archive imposes no descendant check, so an ACTIVE child under a
+    // closed parent is a real reachable state. task.create rejects a closed parent.
+    const seeded = await request.post('/api/commands', {
+      data: {
+        expectedRevision: 0,
+        reason: '准备已归档父任务夹具',
+        operations: [
+          { type: 'task.create', input: { id: 'closed-parent', title: '已归档父任务' } },
+          { type: 'task.create', input: { id: 'active-child', title: '仍可推进的子步骤', parentId: 'closed-parent' } },
+          { type: 'task.create', input: { id: 'other-task', title: '另一个顶层任务' } },
+          { type: 'task.archive', taskId: 'closed-parent' },
+        ],
+      },
+    })
+    expect(seeded.ok(), await seeded.text()).toBe(true)
+    let current = await snapshot(request)
+    const parent = taskByTitle(current, '已归档父任务')
+    const child = taskByTitle(current, '仍可推进的子步骤')
+    expect(parent.lifecycle).toBe('archived')
+    expect(child.lifecycle).toBe('active')
+    expect(child.parentId).toBe(parent.id)
+
+    // A closed parent hides its subtree from the default list; a deep link opens
+    // the active child's card so the 关系 creation entry stays reachable.
+    await page.goto(`/?selected=${child.id}&inspector=1`)
+    const card = page.getByRole('complementary', { name: `任务检查器：${child.title}` })
+    await expect(card).toBeVisible()
+    await openCardSection(page, 'relations')
+    await card.getByRole('button', { name: '新建前置任务', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
+    await expect(dialog.getByLabel('属于某个上级任务')).toHaveValue('')
+    await expect(dialog.getByRole('option', { name: `${parent.title}（需先恢复）` })).toBeDisabled()
+    await expect(dialog.getByText('另一任务依赖于该任务')).toBeVisible()
+    await dialog.getByLabel('要做什么？').fill('归档父级下的新前置')
+    await submitCommand(page, () => dialog.getByRole('button', { name: '创建并查看' }).click())
+    await expect(dialog).toHaveCount(0)
+
+    current = await snapshot(request)
+    const created = taskByTitle(current, '归档父级下的新前置')
+    expect(created.parentId).toBeNull()
+    expect(current.dependencies).toContainEqual(expect.objectContaining({
+      predecessorId: created.id, successorId: child.id, role: 'manual', kind: 'finish-to-start',
+    }))
     expect(errors).toEqual([])
   })
 

@@ -37,8 +37,8 @@ const hierarchy: Task[] = [
 type User = ReturnType<typeof userEvent.setup>
 
 /** Real App + real CommandService/MemoryStore; only the HTTP layer is stubbed. */
-function installApp() {
-  const store = new MemoryStore(hierarchy)
+function installApp(tasks: Task[] = hierarchy) {
+  const store = new MemoryStore(tasks)
   const service = new CommandService(store)
   getSnapshotMock.mockImplementation(async () => store.read())
   getChangeSetsMock.mockImplementation(async () => store.listChangeSets())
@@ -58,16 +58,17 @@ async function renderAppCard(sourceId: string, name: string): Promise<User> {
 }
 
 /** Opens a relation-creation dialog from the REAL card's 关系 section. */
-async function openRelatedDialog(user: User, name: string, buttonName: string) {
-  const inspector = screen.getByRole('complementary', { name: `任务检查器：${name}` })
+async function openRelatedDialog(user: User, name: string, buttonName: string, dialogName = '新建任务') {
   // The card's mount effect can reset open sections once; retry the real toggle
   // until the lazy 关系 body is genuinely expanded instead of clicking a ghost.
   await waitFor(() => {
     expandCardSection('关系')
+    const inspector = screen.getByRole('complementary', { name: `任务检查器：${name}` })
     expect(within(inspector).getByRole('button', { name: buttonName })).toBeInTheDocument()
   })
+  const inspector = screen.getByRole('complementary', { name: `任务检查器：${name}` })
   await user.click(within(inspector).getByRole('button', { name: buttonName }))
-  return screen.findByRole('dialog', { name: '新建任务' })
+  return screen.findByRole('dialog', { name: dialogName })
 }
 
 async function submitTitle(user: User, title: string) {
@@ -187,5 +188,77 @@ describe('related-task parent defaults in the real App', () => {
       type: 'dependency.add', predecessorId: newTaskId, successorId: CHILD_ID,
       kind: 'finish-to-start', role: 'manual', source: 'human-report',
     })
+  })
+
+  it("keeps no parent preset when the source's parent is closed", async () => {
+    const closedParents: Array<{ lifecycle: Task['lifecycle']; remedy: string; tag: string }> = [
+      { lifecycle: 'archived', remedy: '需先恢复', tag: '归档' },
+      { lifecycle: 'discarded', remedy: '需先恢复', tag: '废弃' },
+      { lifecycle: 'done', remedy: '需先重开', tag: '完成' },
+    ]
+    for (const closedParent of closedParents) {
+      for (const direction of ['predecessor', 'successor'] as const) {
+        cleanup()
+        installApp([
+          makeTask({
+            id: PARENT_ID, title: PARENT_NAME, lifecycle: closedParent.lifecycle,
+            stageId: closedParent.lifecycle === 'done' ? 'acceptance' : 'work',
+          }),
+          makeTask({ id: CHILD_ID, parentId: PARENT_ID, title: CHILD_NAME }),
+          makeTask({ id: ROOT_ID, title: ROOT_NAME }),
+        ])
+        const buttonName = direction === 'predecessor' ? '新建前置任务' : '新建后续任务'
+        const user = await renderAppCard(CHILD_ID, CHILD_NAME)
+        await openRelatedDialog(user, CHILD_NAME, buttonName)
+
+        const parentSelect = screen.getByLabelText('属于某个上级任务')
+        expect(parentSelect).toHaveValue('')
+        const option = within(parentSelect).getByRole('option', { name: `${PARENT_NAME}（${closedParent.remedy}）` })
+        expect(option).toBeDisabled()
+        expect(option).toHaveTextContent(closedParent.remedy)
+
+        const title = `${closedParent.tag}${direction === 'predecessor' ? '前置' : '后续'}`
+        await submitTitle(user, title)
+        const operations = submittedOperations(title)
+        const newTaskId = createdId(operations, title)
+        expectCreateUnderParent(operations, null)
+        expect(operations).toContainEqual({
+          type: 'dependency.add',
+          predecessorId: direction === 'predecessor' ? newTaskId : CHILD_ID,
+          successorId: direction === 'predecessor' ? CHILD_ID : newTaskId,
+          kind: 'finish-to-start', role: 'manual', source: 'human-report',
+        })
+      }
+    }
+  })
+
+  it("follows the parent's workflow when the preset parent differs from the source's template", async () => {
+    const mixed = [
+      makeTask({ id: PARENT_ID, title: PARENT_NAME, templateId: 'development', stageId: 'clarify' }),
+      makeTask({ id: CHILD_ID, parentId: PARENT_ID, title: CHILD_NAME, templateId: 'simple' }),
+      makeTask({ id: ROOT_ID, title: ROOT_NAME }),
+    ]
+    installApp(mixed)
+    let user = await renderAppCard(CHILD_ID, CHILD_NAME)
+    await openRelatedDialog(user, CHILD_NAME, '新建前置任务', '新建开发任务')
+    expect(screen.getByRole('dialog', { name: '新建开发任务' })).toBeInTheDocument()
+    expect(screen.getByText(/使用开发工作流/)).toBeInTheDocument()
+    expect(screen.getByLabelText('属于某个上级任务')).toHaveValue(PARENT_ID)
+    await submitTitle(user, '开发前置')
+    expect(submittedOperations('开发前置')).toContainEqual(expect.objectContaining({
+      type: 'task.create', input: expect.objectContaining({ templateId: 'development', parentId: PARENT_ID }),
+    }))
+
+    // Clearing the inherited parent returns to the source's own (simple) template.
+    cleanup()
+    installApp(mixed)
+    user = await renderAppCard(CHILD_ID, CHILD_NAME)
+    await openRelatedDialog(user, CHILD_NAME, '新建前置任务', '新建开发任务')
+    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), '')
+    expect(screen.getByRole('dialog', { name: '新建任务' })).toBeInTheDocument()
+    await submitTitle(user, '简单前置')
+    expect(submittedOperations('简单前置')).toContainEqual(expect.objectContaining({
+      type: 'task.create', input: expect.objectContaining({ templateId: 'simple', parentId: null }),
+    }))
   })
 })

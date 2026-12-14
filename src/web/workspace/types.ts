@@ -25,7 +25,6 @@ export interface WorkspaceViewState {
   search: string
   filter: FilterState
   selectedTask: string | null
-  compareSet: string[]
   inspector: boolean
   activeAction: WorkspaceAction | null
   appliedFilterId: string | null
@@ -62,7 +61,6 @@ export const DEFAULT_WORKSPACE_VIEW_STATE: WorkspaceViewState = Object.freeze({
   search: '',
   filter: DEFAULT_FILTER_STATE,
   selectedTask: null,
-  compareSet: [],
   inspector: false,
   activeAction: null,
   appliedFilterId: null,

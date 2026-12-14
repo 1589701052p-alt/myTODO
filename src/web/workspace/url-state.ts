@@ -12,26 +12,11 @@ import {
 const URL_ORIGIN = 'http://workspace.local'
 
 function defaultState(): WorkspaceViewState {
-  return { ...DEFAULT_WORKSPACE_VIEW_STATE, filter: { ...DEFAULT_FILTER_STATE }, compareSet: [] }
+  return { ...DEFAULT_WORKSPACE_VIEW_STATE, filter: { ...DEFAULT_FILTER_STATE } }
 }
 
 function asUrl(input: string | URL): URL {
   return input instanceof URL ? new URL(input) : new URL(input, URL_ORIGIN)
-}
-
-function normalizedIds(values: unknown, maximum = Number.POSITIVE_INFINITY): string[] {
-  if (!Array.isArray(values)) return []
-  const result: string[] = []
-  const seen = new Set<string>()
-  for (const value of values) {
-    if (typeof value !== 'string') continue
-    const id = value.trim()
-    if (!id || seen.has(id)) continue
-    seen.add(id)
-    result.push(id)
-    if (result.length === maximum) break
-  }
-  return result
 }
 
 function validAction(value: unknown): WorkspaceAction | null {
@@ -64,7 +49,6 @@ export function parseWorkspaceUrl(input: string | URL): WorkspaceViewState {
   const parsedEvidence = evidenceValue === null ? null : Number(evidenceValue)
   const selectedTask = params.get('selected')?.trim() || null
   const activeAction = selectedTask ? validAction(params.get('action')) : null
-  const compareSet = normalizedIds(params.getAll('compare'), 4)
 
   return {
     view: validView(params.get('view')),
@@ -81,7 +65,6 @@ export function parseWorkspaceUrl(input: string | URL): WorkspaceViewState {
       templateId: params.get('workflow'),
     }),
     selectedTask,
-    compareSet: compareSet.length >= 2 ? compareSet : [],
     inspector: selectedTask !== null && (activeAction !== null || params.get('inspector') === '1'),
     activeAction,
     appliedFilterId: params.get('saved')?.trim() || null,
@@ -96,7 +79,6 @@ export function serializeWorkspaceUrl(
   const wasAbsolute = base instanceof URL || /^[a-z][a-z\d+.-]*:/i.test(base)
   const selectedTask = typeof state.selectedTask === 'string' ? state.selectedTask.trim() || null : null
   const activeAction = selectedTask ? validAction(state.activeAction) : null
-  const compareSet = normalizedIds(state.compareSet, 4)
   const filter = normalizeFilterState(state.filter)
   const params = new URLSearchParams()
   const view = validView(state.view)
@@ -113,9 +95,6 @@ export function serializeWorkspaceUrl(
   if (filter.waitingOverdue) params.set('waitingOverdue', '1')
   if (!filter.includeCompleted) params.set('completed', '0')
   if (selectedTask) params.set('selected', selectedTask)
-  if (compareSet.length >= 2) {
-    for (const taskId of compareSet) params.append('compare', taskId)
-  }
   if (selectedTask && (state.inspector === true || activeAction !== null)) params.set('inspector', '1')
   if (activeAction) params.set('action', activeAction)
   if (typeof state.appliedFilterId === 'string' && state.appliedFilterId.trim()) {

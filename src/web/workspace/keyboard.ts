@@ -1,7 +1,6 @@
 import type { WorkspaceAction, WorkspaceView } from './types'
 
 export interface WorkspaceShortcutContext {
-  comparisonOpen: boolean
   inspectorOpen: boolean
   activeAction: WorkspaceAction | null
 }
@@ -10,10 +9,8 @@ export type WorkspaceShortcut =
   | { type: 'focus-search' }
   | { type: 'move-focus'; direction: 'next' | 'previous' }
   | { type: 'open-inspector' }
-  | { type: 'toggle-compare' }
   | { type: 'switch-view'; view: WorkspaceView }
   | { type: 'save-section' }
-  | { type: 'close-comparison' }
   | { type: 'inspector-escape' }
 
 const VIEW_KEYS: Record<string, WorkspaceView> = {
@@ -37,11 +34,9 @@ export function resolveWorkspaceShortcut(
   const key = event.key
   if (event.isComposing) return null
   if ((key === 'Escape' || key === 'Esc') && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    if (context.comparisonOpen) return { type: 'close-comparison' }
     if (context.inspectorOpen) return { type: 'inspector-escape' }
     return null
   }
-  if (context.comparisonOpen) return null
   if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 's' && !event.altKey) {
     return context.inspectorOpen && context.activeAction
       ? { type: 'save-section' }
@@ -53,7 +48,6 @@ export function resolveWorkspaceShortcut(
   if (view) return { type: 'switch-view', view }
   if (key === 'j') return { type: 'move-focus', direction: 'next' }
   if (key === 'k') return { type: 'move-focus', direction: 'previous' }
-  if (key === 'x') return { type: 'toggle-compare' }
   if (key === 'Enter') return { type: 'open-inspector' }
   return null
 }
@@ -61,7 +55,7 @@ export function resolveWorkspaceShortcut(
 function isVisiblePrimaryTarget(element: HTMLElement): boolean {
   if (element.closest('[hidden], [aria-hidden="true"]')) return false
   if (element.closest('details:not([open])')) return false
-  if (element.closest('.task-inspector, .comparison-view')) return false
+  if (element.closest('.task-inspector')) return false
   if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
     const style = window.getComputedStyle(element)
     if (style.display === 'none' || style.visibility === 'hidden') return false

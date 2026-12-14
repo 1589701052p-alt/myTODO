@@ -9,7 +9,9 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react'
+import type { Task } from '../../../shared/model'
 import { formatAvailabilityStatus } from '../../view-models/task-display'
+import { taskOptionLabel, taskOptions } from '../../view-models/task-options'
 import {
   traceDependencyGraph,
   type DependencyGraphEdge,
@@ -34,6 +36,8 @@ export type DependencyGraphTraceMode = 'direct' | 'all'
 
 export interface DependencyGraphProps {
   model: DependencyGraphModel
+  /** Every task of the workspace; the trace dropdown needs the hierarchy behind the visible ones. */
+  tasks: readonly Task[]
   /** Null is an explicit controlled clear; undefined allows local fallback. */
   selectedTaskId?: string | null
   onSelectTask?: (taskId: string) => void
@@ -342,6 +346,7 @@ export function graphLayoutFits(
 
 export function DependencyGraph({
   model,
+  tasks,
   selectedTaskId,
   onSelectTask,
   onDeselectTask,
@@ -386,6 +391,14 @@ export function DependencyGraph({
     for (const group of layout.groups) targets.set(group.taskId, group)
     return targets
   }, [layout.groups, layout.nodes])
+  /** The trace dropdown lists the visible tasks in tree order with their level. */
+  const traceOptions = useMemo(() => {
+    const visible = new Set(layout.taskIds)
+    const hidden = new Set(tasks.filter((task) => !visible.has(task.id)).map((task) => task.id))
+    return taskOptions(tasks, hidden)
+      .map(({ task, depth }) => ({ taskId: task.id, depth }))
+      .filter(({ taskId }) => targetById.has(taskId))
+  }, [layout.taskIds, targetById, tasks])
   /** Parent targets use their whole box center; leaves use their node center. */
   const targetRectById = useMemo(() => {
     const targets = new Map<string, DependencyGraphRect>()
@@ -864,9 +877,9 @@ export function DependencyGraph({
         <label>选择追溯任务
           <select aria-label="选择追溯任务" value={effectiveSelected ?? ''} onChange={(event) => event.target.value && select(event.target.value)}>
             <option value="">未选择</option>
-            {layout.taskIds.map((taskId) => {
-              const target = targetById.get(taskId)
-              return target ? <option key={taskId} value={taskId}>{target.title}</option> : null
+            {traceOptions.map(({ taskId, depth }) => {
+              const target = targetById.get(taskId)!
+              return <option key={taskId} value={taskId} aria-label={target.title}>{taskOptionLabel(target.title, depth)}</option>
             })}
           </select>
         </label>

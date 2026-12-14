@@ -14,8 +14,6 @@ import {
   type GuidedRelationCreation,
 } from './components/create/create-operations'
 import { HistoryPanel } from './components/HistoryPanel'
-import { CompareTray } from './components/CompareTray'
-import { ComparisonView } from './components/ComparisonView'
 import { saveDependencyGraphScene } from './components/board/dependency-graph-storage'
 import { TaskInspector } from './components/inspector/TaskInspector'
 import { DeleteTaskDialog } from './components/inspector/DeleteTaskDialog'
@@ -106,7 +104,6 @@ function WorkspaceApp() {
     clearFilters,
     updateState,
     setView,
-    toggleCompareTask,
     registerSelectionGuard,
     consumeConfirmedActionChange,
     markConfirmedActionChange,
@@ -114,7 +111,6 @@ function WorkspaceApp() {
     removeDeletedTasksFromWorkspace,
   } = useWorkspace()
   const online = useOnlineStatus()
-  const [comparisonOpen, setComparisonOpen] = useState(false)
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
   const [createRequest, setCreateRequest] = useState<CreateRequest | null>(null)
   const [pendingCreated, setPendingCreated] = useState<GuidedCreateResult | null>(null)
@@ -133,8 +129,6 @@ function WorkspaceApp() {
   const deletionInvoker = useRef<HTMLElement | null>(null)
   const deletionAttempt = useRef(0)
   const appMounted = useRef(false)
-  const comparisonInvoker = useRef<HTMLElement | null>(null)
-  const wasComparisonOpen = useRef(false)
   const keyboardTaskByView = useRef<Partial<Record<string, string>>>({})
   const taskNavigation = useRef<LogicalTaskNavigation | null>(null)
   const navigationSequence = useRef(0)
@@ -632,13 +626,6 @@ function WorkspaceApp() {
     selectTask(taskId, { inspector: true, action: 'details' })
   }, [selectTask])
 
-  const openComparison = useCallback(() => {
-    comparisonInvoker.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setComparisonOpen(true)
-  }, [])
-
-  const closeComparison = useCallback(() => setComparisonOpen(false), [])
-
   // A successful session undo can invalidate earlier 已创建/已删除 workspace
   // notices; keep the status area truthful instead of stacking stale claims.
   useEffect(() => {
@@ -665,7 +652,7 @@ function WorkspaceApp() {
     const handleUndoShortcut = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey
         || event.key.toLowerCase() !== 'z' || event.repeat || event.isComposing) return
-      if (createRequest || deleteDialogOpen || comparisonOpen || templatePickerOpen) return
+      if (createRequest || deleteDialogOpen || templatePickerOpen) return
       if (!workbench.lastUndoable || isEditedTarget(event.target)) return
       event.preventDefault()
       event.stopPropagation()
@@ -673,7 +660,7 @@ function WorkspaceApp() {
     }
     document.addEventListener('keydown', handleUndoShortcut, true)
     return () => document.removeEventListener('keydown', handleUndoShortcut, true)
-  }, [comparisonOpen, createRequest, deleteDialogOpen, templatePickerOpen, workbench.lastUndoable, workbench.undoLast])
+  }, [createRequest, deleteDialogOpen, templatePickerOpen, workbench.lastUndoable, workbench.undoLast])
 
   // Ctrl/Cmd+Y (no shift, no Ctrl+Shift+Z alias) redoes the most recent undo.
   // Native text redo always wins inside editable controls.
@@ -681,7 +668,7 @@ function WorkspaceApp() {
     const handleRedoShortcut = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey
         || event.key.toLowerCase() !== 'y' || event.repeat || event.isComposing) return
-      if (createRequest || deleteDialogOpen || comparisonOpen || templatePickerOpen) return
+      if (createRequest || deleteDialogOpen || templatePickerOpen) return
       if (!workbench.redoTarget || isEditedTarget(event.target)) return
       event.preventDefault()
       event.stopPropagation()
@@ -689,7 +676,7 @@ function WorkspaceApp() {
     }
     document.addEventListener('keydown', handleRedoShortcut, true)
     return () => document.removeEventListener('keydown', handleRedoShortcut, true)
-  }, [comparisonOpen, createRequest, deleteDialogOpen, templatePickerOpen, workbench.redoTarget, workbench.redoLast])
+  }, [createRequest, deleteDialogOpen, templatePickerOpen, workbench.redoTarget, workbench.redoLast])
 
   useEffect(() => {
     const trackPrimaryFocus = (event: FocusEvent) => {
@@ -717,12 +704,11 @@ function WorkspaceApp() {
       // shortcuts (including inspector-escape) must not see its keys.
       if (createRequest || deleteDialogOpen || templatePickerOpen) return
       const command = resolveWorkspaceShortcut(event, {
-        comparisonOpen,
         inspectorOpen: Boolean(state.inspector),
         activeAction: state.activeAction,
       })
       if (!command) return
-      if (mobileInspectorOpen && ['switch-view', 'focus-search', 'move-focus', 'toggle-compare'].includes(command.type)) {
+      if (mobileInspectorOpen && ['switch-view', 'focus-search', 'move-focus'].includes(command.type)) {
         event.preventDefault()
         event.stopPropagation()
         return
@@ -736,12 +722,6 @@ function WorkspaceApp() {
         }
         pendingKeyboardViewFocus.current = true
         changeView(command.view)
-        return
-      }
-      if (command.type === 'close-comparison') {
-        event.preventDefault()
-        event.stopPropagation()
-        closeComparison()
         return
       }
       if (command.type === 'inspector-escape') {
@@ -827,13 +807,12 @@ function WorkspaceApp() {
       const target = activePrimaryTaskTarget()
       const taskId = pendingReveal?.taskId ?? target?.dataset.primaryTask
       if (!taskId) return
-      if (command.type !== 'toggle-compare' && command.type !== 'open-inspector') return
-      if (command.type === 'open-inspector' && !pendingReveal && isNativeInteractiveTarget(event.target)) return
+      if (command.type !== 'open-inspector') return
+      if (!pendingReveal && isNativeInteractiveTarget(event.target)) return
       event.preventDefault()
       event.stopPropagation()
       const runCommand = () => {
-        if (command.type === 'toggle-compare') toggleCompareTask(taskId)
-        else openTask(taskId)
+        openTask(taskId)
       }
       if (!pendingReveal) {
         runCommand()
@@ -848,10 +827,10 @@ function WorkspaceApp() {
     }
     document.addEventListener('keydown', handleKeyboard, true)
     return () => document.removeEventListener('keydown', handleKeyboard, true)
-  }, [changeView, closeComparison, comparisonOpen, createRequest, deleteDialogOpen, focusRegisteredTask, mobileInspectorOpen, openTask, state.activeAction, state.inspector, state.selectedTask, state.view, templatePickerOpen, toggleCompareTask])
+  }, [changeView, createRequest, deleteDialogOpen, focusRegisteredTask, mobileInspectorOpen, openTask, state.activeAction, state.inspector, state.selectedTask, state.view, templatePickerOpen])
 
   useLayoutEffect(() => {
-    if (createRequest || deleteDialogOpen || !workbench.snapshot || (inspectorOpen && !comparisonOpen) || (!comparisonOpen && wasComparisonOpen.current)) return
+    if (createRequest || deleteDialogOpen || !workbench.snapshot || inspectorOpen) return
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const preserveScroll = !pendingKeyboardViewFocus.current
     const shouldRestoreFocus = pendingKeyboardViewFocus.current
@@ -860,10 +839,6 @@ function WorkspaceApp() {
       || !active.isConnected
     if (!shouldRestoreFocus) return
     pendingKeyboardViewFocus.current = false
-    if (comparisonOpen) {
-      document.querySelector<HTMLElement>('.comparison-close')?.focus({ preventScroll: true })
-      return
-    }
     if (state.view === 'history') {
       viewHeadingRef.current?.focus({ preventScroll: true })
       return
@@ -881,31 +856,7 @@ function WorkspaceApp() {
       selectedTaskId: state.selectedTask,
       currentTaskId: keyboardTaskByView.current[state.view],
     })
-  }, [state.view, workbench.snapshot, comparisonOpen, createRequest, deleteDialogOpen, inspectorOpen, state.selectedTask, focusRegisteredTask])
-
-  useEffect(() => {
-    if (comparisonOpen && (state.compareSet.length < 2 || state.compareSet.length > 4)) {
-      setComparisonOpen(false)
-    }
-  }, [comparisonOpen, state.compareSet.length])
-
-  useLayoutEffect(() => {
-    if (comparisonOpen) {
-      wasComparisonOpen.current = true
-      return
-    }
-    if (!wasComparisonOpen.current) return
-    wasComparisonOpen.current = false
-    const invoker = comparisonInvoker.current
-    comparisonInvoker.current = null
-    focusWorkspaceDestination([
-      invoker,
-      document.querySelector<HTMLElement>('.comparison-open'),
-      ...getPrimaryTaskTargets(),
-      viewHeadingRef.current,
-      ...navigationFocusTargets(),
-    ])
-  }, [comparisonOpen])
+  }, [state.view, workbench.snapshot, createRequest, deleteDialogOpen, inspectorOpen, state.selectedTask, focusRegisteredTask])
 
   const retry = () => { void workbench.refresh() }
 
@@ -964,7 +915,7 @@ function WorkspaceApp() {
 
   return (
     <div className={`app-shell${inspectorOpen ? ' inspector-open' : ''}`}>
-      <div className="workspace-background" inert={createRequest !== null || templatePickerOpen || comparisonOpen || mobileInspectorOpen || deleteDialogOpen ? true : undefined}>
+      <div className="workspace-background" inert={createRequest !== null || templatePickerOpen || mobileInspectorOpen || deleteDialogOpen ? true : undefined}>
         <AppHeader onRefresh={retry} />
         <div className="app-body">
         <WorkspaceNav onBeforeViewChange={captureCurrentViewScroll} />
@@ -987,9 +938,6 @@ function WorkspaceApp() {
               </div>
 
               {workbench.snapshot && <FilterBar tasks={workbench.snapshot.tasks} />}
-              {workbench.snapshot && (
-                <CompareTray snapshot={workbench.snapshot} onOpenComparison={openComparison} comparisonOpen={comparisonOpen} />
-              )}
 
               <div className="workspace-statuses">
                 {workbench.submitting && <StatusMessage kind="saving" />}
@@ -1123,7 +1071,7 @@ function WorkspaceApp() {
                   skipInspectorFocusRestore.current = reason === 'click-away'
                   selectTask(null)
                 }}
-                obscured={comparisonOpen || createRequest !== null || deleteDialogOpen || templatePickerOpen}
+                obscured={createRequest !== null || deleteDialogOpen || templatePickerOpen}
                 onSelectTask={(taskId) => selectTask(taskId, { inspector: true, action: null })}
                 onRequestDelete={requestTaskDeletion}
                 onShowHistory={() => {
@@ -1177,9 +1125,6 @@ function WorkspaceApp() {
           }}
           onRestoreFocus={creationFromPicker.current ? restorePickerCreationFocus : restoreCreationFocus}
         />
-      )}
-      {comparisonOpen && workbench.snapshot && (
-        <ComparisonView snapshot={workbench.snapshot} taskIds={state.compareSet} onClose={closeComparison} />
       )}
     </div>
   )

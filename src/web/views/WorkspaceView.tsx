@@ -222,6 +222,7 @@ export function WorkspaceView({
       <section className="workspace-graph view-panel" aria-label="工作台依赖图">
         <DependencyGraph
           model={model}
+          tasks={snapshot.tasks}
           selectedTaskId={selectedId}
           onSelectTask={handleGraphSelect}
           onDeselectTask={deselectNode}
@@ -244,7 +245,6 @@ export function WorkspaceView({
           visibleTaskIds={listTaskIds}
           selectedTaskId={selectedId}
           onSelectTask={handleListSelect}
-          showCompareTray={false}
           relatedOnly={relatedOnly}
           onRelatedOnlyChange={handleRelatedOnlyChange}
           onRegisterTaskNavigation={registerNavigation}

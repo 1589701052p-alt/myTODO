@@ -166,8 +166,6 @@ export interface WorkspaceContextValue {
   clearFilters: () => void
   selectTask: (taskId: string | null, options?: SelectTaskOptions) => void
   closeInspector: () => void
-  setCompareSet: (taskIds: string[]) => void
-  toggleCompareTask: (taskId: string) => void
   setTaskFocused: (taskId: string, focused: boolean) => boolean
   removeDeletedTasksFromWorkspace: (taskIds: readonly string[]) => void
   applySavedFilter: (id: string) => void
@@ -191,7 +189,6 @@ function initialWorkspaceState(): WorkspaceViewState {
     return {
       ...DEFAULT_WORKSPACE_VIEW_STATE,
       filter: { ...DEFAULT_FILTER_STATE },
-      compareSet: [],
     }
   }
   return parseWorkspaceUrl(window.location.href)
@@ -199,19 +196,6 @@ function initialWorkspaceState(): WorkspaceViewState {
 
 function currentRelativeUrl(): string {
   return `${window.location.pathname}${window.location.search}${window.location.hash}`
-}
-
-function normalizeCompareSet(taskIds: string[]): string[] {
-  const result: string[] = []
-  const seen = new Set<string>()
-  for (const candidate of taskIds) {
-    const id = candidate.trim()
-    if (!id || seen.has(id)) continue
-    seen.add(id)
-    result.push(id)
-    if (result.length === 4) break
-  }
-  return result
 }
 
 function createSavedFilterId(): string {
@@ -491,23 +475,6 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     updateState((current) => ({ ...current, inspector: false, activeAction: null }), { replace: true })
   }, [updateState])
 
-  const setCompareSet = useCallback((taskIds: string[]) => {
-    const compareSet = normalizeCompareSet(taskIds)
-    updateState((current) => ({ ...current, compareSet }))
-  }, [updateState])
-
-  const toggleCompareTask = useCallback((taskId: string) => {
-    const id = taskId.trim()
-    if (!id) return
-    updateState((current) => {
-      if (current.compareSet.includes(id)) {
-        return { ...current, compareSet: current.compareSet.filter((candidate) => candidate !== id) }
-      }
-      if (current.compareSet.length >= 4) return current
-      return { ...current, compareSet: [...current.compareSet, id] }
-    })
-  }, [updateState])
-
   const commitPreferences = useCallback((
     mutate: (current: WorkspacePreferences) => WorkspacePreferences,
   ): boolean => {
@@ -534,7 +501,6 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
         selectedTask: selectionDeleted ? null : current.selectedTask,
         inspector: selectionDeleted ? false : current.inspector,
         activeAction: selectionDeleted ? null : current.activeAction,
-        compareSet: current.compareSet.filter((taskId) => !deletedIds.has(taskId)),
         filter: targetFilterDeleted ? { ...current.filter, goalId: null } : current.filter,
         appliedFilterId: targetFilterDeleted ? null : current.appliedFilterId,
       }
@@ -599,8 +565,6 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     clearFilters,
     selectTask,
     closeInspector,
-    setCompareSet,
-    toggleCompareTask,
     setTaskFocused,
     removeDeletedTasksFromWorkspace,
     applySavedFilter,
@@ -624,8 +588,6 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     clearFilters,
     selectTask,
     closeInspector,
-    setCompareSet,
-    toggleCompareTask,
     setTaskFocused,
     removeDeletedTasksFromWorkspace,
     applySavedFilter,

@@ -67,10 +67,9 @@ export function ConciseRow({
   onNudgeTask,
   submitting = false,
 }: ConciseRowProps) {
-  const { state, preferences, selectTask, toggleCompareTask } = useWorkspace()
+  const { state, preferences, selectTask } = useWorkspace()
   const { task } = data.item
   const focused = preferences.focusTaskIds.includes(task.id)
-  const compared = state.compareSet.includes(task.id)
   const isSelected = selected ?? state.selectedTask === task.id
   const nextAction = nextActionDisplayText(data.nextActionLabel, data.nextIsAuto, data.missingNextAction)
   const nextActionClass = `concise-next-action${data.missingNextAction ? ' is-optional' : ''}`
@@ -95,11 +94,6 @@ export function ConciseRow({
       if (event.target !== event.currentTarget || isEditableTarget(event.target)) return
       event.preventDefault()
       open()
-      return
-    }
-    if (event.key.toLowerCase() === 'x' && !isEditableTarget(event.target)) {
-      event.preventDefault()
-      toggleCompareTask(task.id)
     }
   }
 
@@ -113,7 +107,6 @@ export function ConciseRow({
       data-nest-depth={nested ? depth : undefined}
       style={nested ? { '--nest-depth': depth } as CSSProperties : undefined}
       aria-label={`简洁项：${data.title}`}
-      aria-keyshortcuts="x"
       data-attention-band={data.attentionBand}
       tabIndex={0}
       onClick={handleClick}
@@ -161,17 +154,6 @@ export function ConciseRow({
       {data.dueLabel && <span className="concise-due" title={data.dueLabel}>{data.dueLabel}</span>}
       <span className="concise-row-actions">
         <FocusToggle title={data.title} focused={focused} onToggle={() => onToggleFocus(task.id, !focused)} />
-        <button
-          type="button"
-          className="compare-toggle"
-          aria-label={`${compared ? '移出' : '加入'}比较：${data.title}`}
-          aria-pressed={compared}
-          aria-keyshortcuts="x"
-          title="加入或移出比较（在行内按 x）"
-          onClick={() => toggleCompareTask(task.id)}
-        >
-          比较
-        </button>
       </span>
     </article>
   )

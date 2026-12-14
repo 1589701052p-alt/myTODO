@@ -9,6 +9,7 @@ import {
   type CreateRelationSelection,
 } from '../../view-models/relation-candidates'
 import { formatTaskTitle } from '../../view-models/task-display'
+import { taskOptions } from '../../view-models/task-options'
 import { acquireScrollLock } from '../../workspace/scroll-lock'
 import type { GuidedCreateInput, GuidedCreateRelations, GuidedCreateStep } from './create-operations'
 
@@ -46,6 +47,8 @@ interface RelationPickerProps {
 
 function RelationPicker({ label, tasks, selectedIds, conflicts, onChange }: RelationPickerProps) {
   const selected = selectedIds.map((id) => tasks.find((task) => task.id === id)).filter((task): task is Task => Boolean(task))
+  // Tree order with levels; already chosen tasks drop out, their children keep their level.
+  const options = taskOptions(tasks, new Set(selectedIds))
   return (
     <div className="relation-picker">
       <label>
@@ -59,11 +62,14 @@ function RelationPicker({ label, tasks, selectedIds, conflicts, onChange }: Rela
           }}
         >
           <option value="">选择任务…</option>
-          {tasks.filter((task) => !selectedIds.includes(task.id)).map((task) => (
-            <option key={task.id} value={task.id} disabled={conflicts.has(task.id)}>
-              {formatTaskTitle(task)}{conflicts.has(task.id) ? '（会形成循环）' : ''}
-            </option>
-          ))}
+          {options.map(({ task, label: text }) => {
+            const name = `${formatTaskTitle(task)}${conflicts.has(task.id) ? '（会形成循环）' : ''}`
+            return (
+              <option key={task.id} value={task.id} disabled={conflicts.has(task.id)} aria-label={name}>
+                {text}{conflicts.has(task.id) ? '（会形成循环）' : ''}
+              </option>
+            )
+          })}
         </select>
       </label>
       {selected.length > 0 && (
@@ -113,6 +119,8 @@ export function GuidedCreateDialog({
   const selectedParent = snapshot.tasks.find((task) => task.id === relations.parentId)
   const appendParent = snapshot.tasks.find((task) => task.id === appendToParentId)
   const effectiveTemplateId = selectedParent?.templateId ?? templateId
+  // The parent dropdown lists every task in tree order with its level.
+  const parentOptions = useMemo(() => taskOptions(snapshot.tasks), [snapshot.tasks])
   // The precedence sets are computed only while the relations form is open and
   // only when the snapshot or a relation selection changes (not on every keystroke).
   const { parentId, dependsOnIds, successorIds } = relations
@@ -356,16 +364,18 @@ export function GuidedCreateDialog({
                   }}
                 >
                   <option value="">不属于其他任务</option>
-                  {snapshot.tasks.map((task) => {
+                  {parentOptions.map(({ task, label }) => {
                     const closed = isClosedLifecycle(task.lifecycle)
                     const remedy = task.lifecycle === 'done' ? '（需先重开）' : closed ? '（需先恢复）' : ''
                     const conflict = conflicting.has(task.id)
+                    const name = `${formatTaskTitle(task)}${remedy}${conflict ? '（与依赖关系冲突）' : ''}`
                     return (
                       <option
                         key={task.id}
                         value={task.id}
                         disabled={closed || conflict}
-                      >{formatTaskTitle(task)}{remedy}{conflict ? '（与依赖关系冲突）' : ''}</option>
+                        aria-label={name}
+                      >{label}{remedy}{conflict ? '（与依赖关系冲突）' : ''}</option>
                     )
                   })}
                 </select>

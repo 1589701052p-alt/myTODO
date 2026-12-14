@@ -60,6 +60,10 @@ button {
   padding: 24px 32px;
   color: #f8fafc;
   background: #172033;
+  /* 冻结：页面滚动时顶栏留在视口顶部。 */
+  position: sticky;
+  top: 0;
+  z-index: 10;
 }
 
 .app-header h1,
@@ -98,6 +102,27 @@ button {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* 冻结：左侧导航停在顶栏下方，不随内容滚走。 */
+  position: sticky;
+  top: calc(var(--app-header-height) + 28px);
+  z-index: 9;
+  align-self: start;
+  max-height: calc(100vh - var(--app-header-height) - 28px);
+  overflow-y: auto;
+}
+
+/* 滚动定位时给冻结的顶栏让出位置，聚焦元素不会被它盖住。 */
+html {
+  scroll-padding-top: calc(var(--app-header-height) + 12px);
+}
+
+/* 卡片打开时，顶部的操作与提示让出右侧：顶栏冻结后它们无法再滚到卡片上方，
+   所以直接排在卡片左边，任何滚动位置都点得到。 */
+@media (min-width: 801px) {
+  .app-shell.inspector-open .view-heading,
+  .app-shell.inspector-open .workspace-statuses {
+    padding-right: calc(var(--card-width) + var(--card-inset) + 16px);
+  }
 }
 
 .nav-button,
@@ -572,35 +597,6 @@ button:disabled {
   font-size: 12px;
 }
 
-.compare-tray {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin-bottom: 8px;
-  padding: 7px 10px;
-  color: #33425e;
-  background: #edf3fb;
-  border: 1px solid #c3d4ee;
-  border-radius: 6px;
-  font-size: 12px;
-}
-
-.compare-tray ul {
-  display: flex;
-  flex: 1 1 220px;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-weight: 600;
-}
-
-.compare-tray .secondary-button {
-  padding: 4px 8px;
-}
-
 .execution-list {
   display: block;
 }
@@ -618,8 +614,7 @@ button:disabled {
   min-width: 0;
 }
 
-.focus-toggle,
-.compare-toggle {
+.focus-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -631,12 +626,6 @@ button:disabled {
   color: #183d78;
   background: #dfe9f8;
   border-color: #739dd2;
-}
-
-.compare-toggle[aria-pressed="true"] {
-  color: #245b36;
-  background: #e7f3eb;
-  border-color: #82aa91;
 }
 
 .dependency-link {
@@ -2149,19 +2138,6 @@ details.gantt-critical-summary {
   }
 }
 
-@media (max-width: 1280px) {
-
-  .compare-tray {
-    align-items: flex-start;
-  }
-
-  .compare-tray .secondary-button {
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-}
-
 /* The dependency overview is a read-only projection with its own bounded viewport. */
 
 .dependency-graph {
@@ -3148,213 +3124,6 @@ details.gantt-critical-summary {
   .deletion-feedback {
     align-items: flex-start;
     flex-direction: column;
-  }
-}
-
-/* Read-only aligned comparison. The labeled scroller owns small-screen overflow. */
-.comparison-view {
-  position: fixed;
-  z-index: 120;
-  inset: 24px;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  max-width: 1392px;
-  max-height: calc(100dvh - 48px);
-  margin: auto;
-  overflow: hidden;
-  color: #172033;
-  background: #ffffff;
-  border: 1px solid #9eb5dc;
-  border-radius: 14px;
-  box-shadow: 0 24px 72px rgb(23 32 51 / 28%);
-}
-
-.comparison-header {
-  display: flex;
-  align-items: flex-start;
-  flex: none;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 20px;
-  background: #f4f6fa;
-  border-bottom: 1px solid #dce3ee;
-}
-
-.comparison-header h2,
-.comparison-header p {
-  margin: 0;
-}
-
-.comparison-header p:not(.view-kicker) {
-  max-width: 80ch;
-  margin-top: 6px;
-  color: #52637e;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.comparison-close {
-  flex: none;
-  min-width: 64px;
-  min-height: 44px;
-}
-
-.comparison-mobile-navigation {
-  display: none;
-}
-
-.comparison-scroller {
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-}
-
-.comparison-scroller:focus-visible,
-.comparison-view button:focus-visible {
-  outline: 3px solid #739dd2;
-  outline-offset: -3px;
-}
-
-.comparison-table {
-  width: 100%;
-  min-width: 920px;
-  table-layout: fixed;
-  border-collapse: collapse;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.comparison-table caption {
-  padding: 10px 16px;
-  color: #52637e;
-  text-align: left;
-}
-
-.comparison-table th,
-.comparison-table td {
-  min-width: 0;
-  padding: 12px 14px;
-  vertical-align: top;
-  border-right: 1px solid #e0e5ee;
-  border-bottom: 1px solid #e0e5ee;
-  overflow-wrap: anywhere;
-}
-
-.comparison-table th:last-child,
-.comparison-table td:last-child {
-  border-right: 0;
-}
-
-.comparison-table thead th {
-  position: sticky;
-  z-index: 3;
-  top: 0;
-  color: #183d78;
-  background: #edf3fb;
-  text-align: left;
-}
-
-.comparison-table thead th:first-child,
-.comparison-table tbody th {
-  width: 148px;
-}
-
-.comparison-table thead th:first-child {
-  left: 0;
-  z-index: 4;
-}
-
-.comparison-table tbody th {
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  color: #33425e;
-  background: #f8fafc;
-  background-clip: padding-box;
-  box-shadow: 5px 0 8px rgb(23 32 51 / 8%);
-  text-align: left;
-}
-
-.comparison-table td[data-different="true"] {
-  background: #fff8e7;
-  box-shadow: inset 3px 0 #9b650d;
-}
-
-.comparison-difference {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 1px 5px;
-  color: #75500b;
-  background: #fff3cf;
-  border: 1px solid #d7b34a;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.compare-tray .comparison-open {
-  min-height: 36px;
-  padding: 6px 10px;
-}
-
-@media (max-width: 800px) {
-  .comparison-view {
-    inset: 0;
-    width: 100vw;
-    max-height: 100dvh;
-    border: 0;
-    border-radius: 0;
-  }
-
-  .comparison-header {
-    padding: 12px;
-  }
-
-  .comparison-header h2 {
-    font-size: 20px;
-  }
-
-  .comparison-header p:not(.view-kicker) {
-    font-size: 12px;
-  }
-
-  .comparison-mobile-navigation {
-    display: flex;
-    align-items: center;
-    flex: none;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px 12px;
-    background: #f8fafc;
-    border-bottom: 1px solid #dce3ee;
-  }
-
-  .comparison-mobile-navigation button {
-    min-width: 44px;
-    min-height: 44px;
-    padding: 6px 10px;
-  }
-
-  .comparison-mobile-position {
-    min-width: 88px;
-    color: #183d78;
-    font-size: 13px;
-    font-weight: 700;
-    text-align: center;
-    white-space: nowrap;
-  }
-
-  .compare-tray .comparison-open {
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-  .comparison-table {
-    min-width: 860px;
   }
 }
 
@@ -4961,8 +4730,7 @@ details.gantt-critical-summary {
   margin-left: auto;
 }
 
-.concise-row-actions .focus-toggle,
-.concise-row-actions .compare-toggle {
+.concise-row-actions .focus-toggle {
   padding: 2px 6px;
   color: var(--text-2);
   background: var(--surface);
@@ -4976,12 +4744,6 @@ details.gantt-critical-summary {
   color: #b45309;
   background: #fffbeb;
   border-color: var(--warn);
-}
-
-.concise-row-actions .compare-toggle[aria-pressed="true"] {
-  color: var(--accent);
-  background: #eef2ff;
-  border-color: var(--accent);
 }
 
 @media (max-width: 1400px) {
@@ -5043,7 +4805,8 @@ details.gantt-critical-summary {
 /* Workspace split view: graph and concise list share one scope and selection */
 .workspace-view-layout {
   display: grid;
-  grid-template-columns: minmax(0, 56fr) minmax(0, 44fr);
+  /* 依赖图是主角：图与清单约 7:3。 */
+  grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
   align-items: start;
   gap: 16px;
   min-width: 0;

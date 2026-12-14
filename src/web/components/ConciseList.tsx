@@ -1,7 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import type { Operation } from '../../shared/commands'
 import type { WorkspaceSnapshot } from '../../shared/model'
-import { CompareTray } from './CompareTray'
 import { VirtualTaskList, type VirtualTaskListHandle } from './VirtualTaskList'
 import {
   buildExecutionRows,
@@ -44,9 +43,6 @@ export interface ConciseListProps {
   onSelectTask?: (taskId: string) => void
   onRegisterTaskNavigation?: RegisterTaskNavigation
   getNavigationSequence?: () => number
-  onOpenComparison?: () => void
-  comparisonOpen?: boolean
-  showCompareTray?: boolean
   /** Task 3 owns the neighborhood filter; this placeholder only exposes the toggle state. */
   relatedOnly?: boolean
   onRelatedOnlyChange?: (relatedOnly: boolean) => void
@@ -65,9 +61,6 @@ export function ConciseList({
   onSelectTask,
   onRegisterTaskNavigation,
   getNavigationSequence,
-  onOpenComparison,
-  comparisonOpen = false,
-  showCompareTray = true,
   relatedOnly = false,
   onRelatedOnlyChange,
   trace,
@@ -275,9 +268,6 @@ export function ConciseList({
           </p>
         )}
       </div>
-      {showCompareTray && (
-        <CompareTray snapshot={snapshot} onOpenComparison={onOpenComparison} comparisonOpen={comparisonOpen} />
-      )}
       {reorderError && <p className="concise-reorder-error" role="alert">{reorderError}</p>}
       {displayRows.length > 0
         ? (

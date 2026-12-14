@@ -14,7 +14,7 @@ export function orderedSteps(snapshot: WorkspaceSnapshot, parentId: string): Tas
     .sort((left, right) => left.order - right.order || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
 }
 
-/** The plain-language next-action display shared by the concise list and comparison view. */
+/** The plain-language next-action display used by the concise list. */
 export function nextActionDisplayText(label: string, auto: boolean, missing: boolean): string {
   if (missing) return '下一行动：可选补一句'
   if (!label) return '下一行动：—'

@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { isClosedLifecycle, type Dependency, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { formatTaskReference, formatTaskTitle } from '../../view-models/task-display'
+import { taskOptions } from '../../view-models/task-options'
 import {
   PARENT_CONFLICT_MESSAGE,
   conflictingReparentIds,
@@ -54,8 +55,9 @@ interface ParentChangeControlProps {
 function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: ParentChangeControlProps) {
   const currentParentId = task.parentId ?? ''
   const excluded = excludedCandidateIds(snapshot, task.id)
-  const candidates = snapshot.tasks.filter((candidate) => !excluded.has(candidate.id))
-  const candidateIds = new Set(candidates.map((candidate) => candidate.id))
+  // Tree order with levels, so a long list still shows who belongs to whom.
+  const candidates = taskOptions(snapshot.tasks, excluded)
+  const candidateIds = new Set(candidates.map((option) => option.task.id))
   // A vanished or dangling parent is never an option: the form starts at the root option.
   const cleanSelection = candidateIds.has(currentParentId) ? currentParentId : ''
   // Deletions leave order gaps; append after the last sibling, like server createTask.
@@ -143,13 +145,14 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
         onChange={(event) => { setSelection(event.target.value); setError('') }}
       >
         <option value="">不属于其他任务</option>
-        {candidates.map((candidate) => {
+        {candidates.map(({ task: candidate, label }) => {
           const closed = isClosedLifecycle(candidate.lifecycle)
           const remedy = candidate.lifecycle === 'done' ? '（需先重开）' : closed ? '（需先恢复）' : ''
           const conflict = conflicting.has(candidate.id)
+          const name = `${formatTaskTitle(candidate)}${remedy}${conflict ? '（与依赖关系冲突）' : ''}`
           return (
-            <option key={candidate.id} value={candidate.id} disabled={closed || conflict}>
-              {formatTaskTitle(candidate)}{remedy}{conflict ? '（与依赖关系冲突）' : ''}
+            <option key={candidate.id} value={candidate.id} disabled={closed || conflict} aria-label={name}>
+              {label}{remedy}{conflict ? '（与依赖关系冲突）' : ''}
             </option>
           )
         })}
@@ -173,9 +176,9 @@ interface RelationAddControlProps {
 function RelationAddControl({ snapshot, task, submitting, onAddRelation }: RelationAddControlProps) {
   const excluded = relatedTaskIds(snapshot, task.id)
   excluded.add(task.id)
-  // Static picker: all tasks except the task itself and tasks already linked to it.
-  const candidates = snapshot.tasks.filter((candidate) => !excluded.has(candidate.id))
-  const candidateIds = new Set(candidates.map((candidate) => candidate.id))
+  // Tree order with levels: all tasks except the task itself and tasks already linked to it.
+  const candidates = taskOptions(snapshot.tasks, excluded)
+  const candidateIds = new Set(candidates.map((option) => option.task.id))
   const [open, setOpen] = useState(false)
   const [selection, setSelection] = useState('')
   const [type, setType] = useState<RelationType>('depends-on')
@@ -256,8 +259,8 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
         onChange={(event) => { setSelection(event.target.value); setChosen(null) }}
       >
         <option value="">选择任务…</option>
-        {candidates.map((candidate) => (
-          <option key={candidate.id} value={candidate.id}>{formatTaskTitle(candidate)}</option>
+        {candidates.map(({ task: candidate, label }) => (
+          <option key={candidate.id} value={candidate.id} aria-label={formatTaskTitle(candidate)}>{label}</option>
         ))}
       </select>
       <select

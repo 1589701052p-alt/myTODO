@@ -9,8 +9,9 @@ import {
   type CreateRelationSelection,
 } from '../../view-models/relation-candidates'
 import { formatTaskTitle } from '../../view-models/task-display'
-import { taskOptions } from '../../view-models/task-options'
+import { taskMenuTree } from '../../view-models/task-options'
 import { acquireScrollLock } from '../../workspace/scroll-lock'
+import { TaskMenu } from '../TaskMenu'
 import type { GuidedCreateInput, GuidedCreateRelations, GuidedCreateStep } from './create-operations'
 
 export interface GuidedCreateDialogProps {
@@ -47,30 +48,24 @@ interface RelationPickerProps {
 
 function RelationPicker({ label, tasks, selectedIds, conflicts, onChange }: RelationPickerProps) {
   const selected = selectedIds.map((id) => tasks.find((task) => task.id === id)).filter((task): task is Task => Boolean(task))
-  // Tree order with levels; already chosen tasks drop out, their children keep their level.
-  const options = taskOptions(tasks, new Set(selectedIds))
+  // 分级菜单：已选任务不再出现，它们的下级上提一级；会形成循环的置灰并写明原因。
+  const options = taskMenuTree(tasks, {
+    exclude: new Set(selectedIds),
+    reason: (task) => conflicts.has(task.id) ? '会形成循环' : '',
+  })
   return (
     <div className="relation-picker">
       <label>
         {label}
-        <select
-          aria-label={label}
+        <TaskMenu
+          label={label}
           value=""
-          onChange={(event) => {
-            const id = event.target.value
-            if (id && !selectedIds.includes(id)) onChange([...selectedIds, id])
+          placeholder="选择任务…"
+          options={options}
+          onSelect={(taskId) => {
+            if (taskId && !selectedIds.includes(taskId)) onChange([...selectedIds, taskId])
           }}
-        >
-          <option value="">选择任务…</option>
-          {options.map(({ task, label: text }) => {
-            const name = `${formatTaskTitle(task)}${conflicts.has(task.id) ? '（会形成循环）' : ''}`
-            return (
-              <option key={task.id} value={task.id} disabled={conflicts.has(task.id)} aria-label={name}>
-                {text}{conflicts.has(task.id) ? '（会形成循环）' : ''}
-              </option>
-            )
-          })}
-        </select>
+        />
       </label>
       {selected.length > 0 && (
         <ul className="relation-chip-list" aria-label={`${label}已选任务`}>
@@ -119,8 +114,6 @@ export function GuidedCreateDialog({
   const selectedParent = snapshot.tasks.find((task) => task.id === relations.parentId)
   const appendParent = snapshot.tasks.find((task) => task.id === appendToParentId)
   const effectiveTemplateId = selectedParent?.templateId ?? templateId
-  // The parent dropdown lists every task in tree order with its level.
-  const parentOptions = useMemo(() => taskOptions(snapshot.tasks), [snapshot.tasks])
   // The precedence sets are computed only while the relations form is open and
   // only when the snapshot or a relation selection changes (not on every keystroke).
   const { parentId, dependsOnIds, successorIds } = relations
@@ -131,6 +124,14 @@ export function GuidedCreateDialog({
       : new Set<string>(),
     [showRelations, snapshot, parentId, dependsOnIds, successorIds],
   )
+  // 分级菜单：顶级任务先列出，鼠标移上去才展开下级；不可选的置灰并写明原因。
+  const parentOptions = useMemo(() => taskMenuTree(snapshot.tasks, {
+    reason: (task) => task.lifecycle === 'done'
+      ? '需先重开'
+      : isClosedLifecycle(task.lifecycle)
+        ? '需先恢复'
+        : conflicting.has(task.id) ? '与依赖关系冲突' : '',
+  }), [snapshot.tasks, conflicting])
   const dependsOnConflicts = useMemo(
     () => showRelations
       ? createRelationConflicts(snapshot, { parentId, dependsOnIds, successorIds }, 'dependsOnIds')
@@ -355,30 +356,18 @@ export function GuidedCreateDialog({
               <legend>连接其他任务（可选）</legend>
               <label className="guided-parent-picker">
                 属于某个上级任务
-                <select
-                  aria-label="属于某个上级任务"
+                <TaskMenu
+                  label="属于某个上级任务"
                   value={relations.parentId ?? ''}
-                  onChange={(event) => {
-                    setRelations((current) => ({ ...current, parentId: event.target.value || null }))
+                  placeholder="不属于其他任务"
+                  clearLabel="不属于其他任务"
+                  selectedLabel={selectedParent ? formatTaskTitle(selectedParent) : undefined}
+                  options={parentOptions}
+                  onSelect={(taskId) => {
+                    setRelations((current) => ({ ...current, parentId: taskId || null }))
                     setError('')
                   }}
-                >
-                  <option value="">不属于其他任务</option>
-                  {parentOptions.map(({ task, label }) => {
-                    const closed = isClosedLifecycle(task.lifecycle)
-                    const remedy = task.lifecycle === 'done' ? '（需先重开）' : closed ? '（需先恢复）' : ''
-                    const conflict = conflicting.has(task.id)
-                    const name = `${formatTaskTitle(task)}${remedy}${conflict ? '（与依赖关系冲突）' : ''}`
-                    return (
-                      <option
-                        key={task.id}
-                        value={task.id}
-                        disabled={closed || conflict}
-                        aria-label={name}
-                      >{label}{remedy}{conflict ? '（与依赖关系冲突）' : ''}</option>
-                    )
-                  })}
-                </select>
+                />
               </label>
               <RelationPicker label="依赖于" tasks={snapshot.tasks} selectedIds={relations.dependsOnIds}
                 conflicts={dependsOnConflicts} onChange={(ids) => updateRelations('dependsOnIds', ids)} />

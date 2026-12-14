@@ -16,6 +16,7 @@ import { applyTaskFilter } from '../src/web/workspace/filter-tasks'
 import { DEFAULT_FILTER_STATE } from '../src/web/workspace/types'
 import { WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
 import { makeTask } from './factories'
+import { revealTask, taskTrigger } from './task-menu-actions'
 
 const now = new Date('2026-11-19T12:00:00.000Z')
 
@@ -175,14 +176,18 @@ describe('discarded inspector and creation projections', () => {
     />)
 
     await user.click(screen.getByRole('button', { name: '连接其他任务' }))
-    const picker = screen.getByLabelText('属于某个上级任务')
-    expect(within(picker).getByRole('option', { name: '废弃目标（需先恢复）' })).toBeDisabled()
-    const archivedOption = within(picker).getByRole('option', { name: /归档目标/ })
-    expect(archivedOption).toBeDisabled()
+    await user.click(taskTrigger('属于某个上级任务'))
+    const discarded = await revealTask(user, 'discarded-parent')
+    expect(discarded).toHaveAttribute('aria-disabled', 'true')
+    expect(discarded).toHaveTextContent('废弃目标（需先恢复）')
+    const archivedOption = await revealTask(user, 'archived-parent')
+    expect(archivedOption).toHaveAttribute('aria-disabled', 'true')
     expect(archivedOption).toHaveTextContent('归档目标（需先恢复）')
     expect(archivedOption).not.toHaveTextContent('重开')
-    expect(within(picker).getByRole('option', { name: '完成目标（需先重开）' })).toBeDisabled()
-    expect(within(picker).getByRole('option', { name: '活动目标' })).toBeEnabled()
+    const doneOption = await revealTask(user, 'done-parent')
+    expect(doneOption).toHaveAttribute('aria-disabled', 'true')
+    expect(doneOption).toHaveTextContent('完成目标（需先重开）')
+    expect(await revealTask(user, 'active-parent')).not.toHaveAttribute('aria-disabled')
   })
 
   it('labels the hide-closed filter with the discarded state', async () => {

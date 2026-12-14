@@ -1,21 +1,19 @@
 import type { Task } from '../../shared/model'
 import { formatTaskTitle } from './task-display'
 
-/** Ideographic space: a native <option> never collapses it, so levels stay visible. */
-const LEVEL = '　'
-const BRANCH = '└ '
-
-export interface TaskOption {
-  task: Task
-  /** 0 for a top-level task, one more for every ancestor. */
-  depth: number
-  /** Visible option text: indentation by level, then the title. */
-  label: string
+export interface TaskMenuOption {
+  id: string
+  title: string
+  /** Why the task cannot be chosen (closed lifecycle, conflict); '' when it can. */
+  reason: string
+  children: TaskMenuOption[]
 }
 
-/** The visible text of one option; the accessible name stays the plain title. */
-export function taskOptionLabel(title: string, depth: number): string {
-  return depth <= 0 ? title : `${LEVEL.repeat(depth)}${BRANCH}${title}`
+export interface TaskMenuTreeOptions {
+  /** Tasks that are not offered; their children move up one level so they stay reachable. */
+  exclude?: ReadonlySet<string>
+  /** Why a task cannot be chosen; '' or undefined keeps it selectable. */
+  reason?: (task: Task) => string
 }
 
 function bySiblingOrder(left: Task, right: Task): number {
@@ -23,14 +21,14 @@ function bySiblingOrder(left: Task, right: Task): number {
 }
 
 /**
- * Every task in tree order (a parent before its children, siblings by order)
- * with its level, so a task dropdown shows the hierarchy instead of a flat list.
+ * The task tree as nested menu options: each level is the children of one task.
  *
- * `exclude` removes tasks without flattening their children: a child of an
- * excluded or missing parent keeps its level. Malformed hierarchies (a task
- * that is its own parent, a parent cycle) are listed once and cannot loop.
+ * A cascading menu shows only the top level until an option is hovered, so the
+ * shape here is what the menu expands level by level. Excluded tasks drop out
+ * and their children move up one level. Malformed hierarchies (a task that is
+ * its own parent, a parent cycle) list every task once and cannot loop.
  */
-export function taskOptions(tasks: readonly Task[], exclude?: ReadonlySet<string>): TaskOption[] {
+export function taskMenuTree(tasks: readonly Task[], options: TaskMenuTreeOptions = {}): TaskMenuOption[] {
   const byId = new Map(tasks.map((task) => [task.id, task]))
   const children = new Map<string, Task[]>()
   const roots: Task[] = []
@@ -46,18 +44,24 @@ export function taskOptions(tasks: readonly Task[], exclude?: ReadonlySet<string
   for (const siblings of children.values()) siblings.sort(bySiblingOrder)
   roots.sort(bySiblingOrder)
 
-  const options: TaskOption[] = []
   const visited = new Set<string>()
-  const walk = (task: Task, depth: number): void => {
-    if (visited.has(task.id)) return
+  const collect = (task: Task): TaskMenuOption[] => {
+    if (visited.has(task.id)) return []
     visited.add(task.id)
-    if (!exclude?.has(task.id)) {
-      options.push({ task, depth, label: taskOptionLabel(formatTaskTitle(task), depth) })
-    }
-    for (const child of children.get(task.id) ?? []) walk(child, depth + 1)
+    const descendants: TaskMenuOption[] = []
+    for (const child of children.get(task.id) ?? []) descendants.push(...collect(child))
+    if (options.exclude?.has(task.id)) return descendants
+    return [{
+      id: task.id,
+      title: formatTaskTitle(task),
+      reason: options.reason?.(task) ?? '',
+      children: descendants,
+    }]
   }
-  for (const root of roots) walk(root, 0)
+
+  const tree: TaskMenuOption[] = []
+  for (const root of roots) tree.push(...collect(root))
   // A parent cycle has no root; every member still gets listed once.
-  for (const task of [...tasks].sort(bySiblingOrder)) walk(task, 0)
-  return options
+  for (const task of [...tasks].sort(bySiblingOrder)) tree.push(...collect(task))
+  return tree
 }

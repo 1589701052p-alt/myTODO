@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { isClosedLifecycle, type Dependency, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { formatTaskReference, formatTaskTitle } from '../../view-models/task-display'
-import { taskOptions } from '../../view-models/task-options'
+import { taskMenuTree } from '../../view-models/task-options'
+import { TaskMenu } from '../TaskMenu'
 import {
   PARENT_CONFLICT_MESSAGE,
   conflictingReparentIds,
@@ -55,9 +56,8 @@ interface ParentChangeControlProps {
 function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: ParentChangeControlProps) {
   const currentParentId = task.parentId ?? ''
   const excluded = excludedCandidateIds(snapshot, task.id)
-  // Tree order with levels, so a long list still shows who belongs to whom.
-  const candidates = taskOptions(snapshot.tasks, excluded)
-  const candidateIds = new Set(candidates.map((option) => option.task.id))
+  const candidates = snapshot.tasks.filter((candidate) => !excluded.has(candidate.id))
+  const candidateIds = new Set(candidates.map((candidate) => candidate.id))
   // A vanished or dangling parent is never an option: the form starts at the root option.
   const cleanSelection = candidateIds.has(currentParentId) ? currentParentId : ''
   // Deletions leave order gaps; append after the last sibling, like server createTask.
@@ -71,7 +71,7 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   const [error, setError] = useState('')
   const helpId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const selectRef = useRef<HTMLSelectElement>(null)
+  const selectRef = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
   const disabled = submitting || saving
   // One shared precedence rule decides every parent candidate; memoised while
@@ -80,9 +80,19 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
     () => open ? conflictingReparentIds(snapshot, task.id) : new Set<string>(),
     [open, snapshot, task.id],
   )
+  // 分级菜单：顶级任务先列出，鼠标移上去才展开下级；不可选的置灰并写明原因。
+  const menuOptions = useMemo(() => taskMenuTree(snapshot.tasks, {
+    exclude: excluded,
+    reason: (candidate) => candidate.lifecycle === 'done'
+      ? '需先重开'
+      : isClosedLifecycle(candidate.lifecycle)
+        ? '需先恢复'
+        : conflicting.has(candidate.id) ? '与依赖关系冲突' : '',
+  }), [snapshot.tasks, excluded, conflicting])
   // A candidate can disappear while the form is open (delete / undo); never
   // display, report or submit that stale id.
   const normalized = selection === '' || candidateIds.has(selection) ? selection : cleanSelection
+  const selectedCandidate = snapshot.tasks.find((candidate) => candidate.id === normalized)
 
   useComposerDirty('relation:change-parent', open && normalized !== cleanSelection)
   useEffect(() => { if (open) selectRef.current?.focus({ preventScroll: true }) }, [open])
@@ -136,27 +146,18 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   }
   return (
     <form className="inspector-parent-form" noValidate onSubmit={(event) => { void confirm(event) }}>
-      <select
+      <TaskMenu
         ref={selectRef}
-        aria-label="上级任务"
-        aria-describedby={helpId}
+        label="上级任务"
+        describedBy={helpId}
         value={normalized}
+        placeholder="不属于其他任务"
+        clearLabel="不属于其他任务"
+        selectedLabel={selectedCandidate ? formatTaskTitle(selectedCandidate) : undefined}
+        options={menuOptions}
         disabled={disabled}
-        onChange={(event) => { setSelection(event.target.value); setError('') }}
-      >
-        <option value="">不属于其他任务</option>
-        {candidates.map(({ task: candidate, label }) => {
-          const closed = isClosedLifecycle(candidate.lifecycle)
-          const remedy = candidate.lifecycle === 'done' ? '（需先重开）' : closed ? '（需先恢复）' : ''
-          const conflict = conflicting.has(candidate.id)
-          const name = `${formatTaskTitle(candidate)}${remedy}${conflict ? '（与依赖关系冲突）' : ''}`
-          return (
-            <option key={candidate.id} value={candidate.id} disabled={closed || conflict} aria-label={name}>
-              {label}{remedy}{conflict ? '（与依赖关系冲突）' : ''}
-            </option>
-          )
-        })}
-      </select>
+        onSelect={(taskId) => { setSelection(taskId); setError('') }}
+      />
       <button type="submit" className="secondary-button" disabled={disabled}>确认</button>
       <button type="button" className="secondary-button" disabled={disabled} onClick={closeWithFocus}>取消</button>
       {error && <p className="field-error" role="alert">{error}</p>}
@@ -176,9 +177,10 @@ interface RelationAddControlProps {
 function RelationAddControl({ snapshot, task, submitting, onAddRelation }: RelationAddControlProps) {
   const excluded = relatedTaskIds(snapshot, task.id)
   excluded.add(task.id)
-  // Tree order with levels: all tasks except the task itself and tasks already linked to it.
-  const candidates = taskOptions(snapshot.tasks, excluded)
-  const candidateIds = new Set(candidates.map((option) => option.task.id))
+  // 分级菜单：除自身和已有关系的任务外全部可选；被排除任务的下级上提一级。
+  const candidates = snapshot.tasks.filter((candidate) => !excluded.has(candidate.id))
+  const candidateIds = new Set(candidates.map((candidate) => candidate.id))
+  const menuOptions = taskMenuTree(snapshot.tasks, { exclude: excluded })
   const [open, setOpen] = useState(false)
   const [selection, setSelection] = useState('')
   const [type, setType] = useState<RelationType>('depends-on')
@@ -186,7 +188,7 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
   const [chosen, setChosen] = useState<{ taskId: string; type: RelationType } | null>(null)
   const [saving, setSaving] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const selectRef = useRef<HTMLSelectElement>(null)
+  const selectRef = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
   const disabled = submitting || saving
   // A selected task can disappear while the form is open (delete / undo); never
@@ -251,18 +253,16 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
   }
   return (
     <form className="inspector-relation-add-form" noValidate onSubmit={(event) => { void confirm(event) }}>
-      <select
+      <TaskMenu
         ref={selectRef}
-        aria-label="选择任务"
+        label="选择任务"
         value={normalized}
+        placeholder="选择任务…"
+        selectedLabel={normalized ? formatTaskReference(snapshot, normalized) : undefined}
+        options={menuOptions}
         disabled={disabled}
-        onChange={(event) => { setSelection(event.target.value); setChosen(null) }}
-      >
-        <option value="">选择任务…</option>
-        {candidates.map(({ task: candidate, label }) => (
-          <option key={candidate.id} value={candidate.id} aria-label={formatTaskTitle(candidate)}>{label}</option>
-        ))}
-      </select>
+        onSelect={(taskId) => { setSelection(taskId); setChosen(null) }}
+      />
       <select
         aria-label="关系类型"
         value={needsTypeChoice ? '' : cleanType}

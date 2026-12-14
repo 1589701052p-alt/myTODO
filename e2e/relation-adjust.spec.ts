@@ -5,6 +5,7 @@ import type { Operation } from '../src/shared/commands'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { e2eDatabasePath, openCardSection } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
+import { menuIds, pickTask, taskTrigger } from './task-menu'
 
 /**
  * Standing journey for 「关系里可以添加已有任务」: the card's 关系 section links
@@ -133,11 +134,12 @@ test.describe('adding a relation from the relations section on real SQLite', () 
 
     // (1) The inline form links an EXISTING task through exactly one dependency.add.
     await trigger.click()
-    const taskPicker = card.getByLabel('选择任务')
+    const taskPicker = taskTrigger(card, '选择任务')
     const typePicker = card.getByLabel('关系类型')
-    await expect(taskPicker.locator(`option[value="${ids.a}"]`)).toHaveCount(0)
+    await taskPicker.click()
+    expect(await menuIds(page)).not.toContain(ids.a)
     await expect(typePicker).toBeDisabled()
-    await taskPicker.selectOption(ids.b)
+    await pickTask(page, taskPicker, ids.b)
     await typePicker.selectOption('depends-on')
     await expect(typePicker.locator('option[value="depends-on"]')).toContainText('依赖于')
     const formShot = await capture(page, 'relation-add-b-inline-form.png')
@@ -151,7 +153,7 @@ test.describe('adding a relation from the relations section on real SQLite', () 
       type: 'dependency.add', predecessorId: ids.b, successorId: ids.a,
       kind: 'finish-to-start', role: 'manual', source: 'human-report',
     }])
-    await expect(card.getByLabel('选择任务')).toHaveCount(0)
+    await expect(taskTrigger(card, '选择任务')).toHaveCount(0)
     const added = await snapshot(request)
     expect(added.dependencies).toContainEqual(expect.objectContaining({
       predecessorId: ids.b, successorId: ids.a, kind: 'finish-to-start', role: 'manual',
@@ -172,7 +174,7 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     // (3) Unsafe options are never offered: an ancestor is lineage-blocked,
     //     a done predecessor is entirely fine.
     await trigger.click()
-    await taskPicker.selectOption(ids.p)
+    await pickTask(page, taskPicker, ids.p)
     for (const type of ['depends-on', 'blocks']) {
       const option = typePicker.locator(`option[value="${type}"]`)
       await expect(option).toBeDisabled()
@@ -182,12 +184,12 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     await expect(typePicker).toHaveValue('related')
     const lineageShot = await capture(page, 'relation-add-e-lineage-disabled.png')
 
-    await taskPicker.selectOption(ids.d)
+    await pickTask(page, taskPicker, ids.d)
     for (const type of ['depends-on', 'blocks', 'related']) {
       await expect(typePicker.locator(`option[value="${type}"]`)).toBeEnabled()
     }
     await card.getByRole('button', { name: '取消', exact: true }).click()
-    await expect(card.getByLabel('选择任务')).toHaveCount(0)
+    await expect(taskTrigger(card, '选择任务')).toHaveCount(0)
 
     // (4) The 390px journey keeps every new control at >=44px without overflow.
     await page.setViewportSize({ width: 390, height: 844 })
@@ -200,7 +202,7 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     expect((await mobileTrigger.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
     await mobileTrigger.click()
     for (const control of [
-      mobileCard.getByLabel('选择任务'),
+      taskTrigger(mobileCard, '选择任务'),
       mobileCard.getByLabel('关系类型'),
       mobileCard.getByRole('button', { name: '确认', exact: true }),
       mobileCard.getByRole('button', { name: '取消', exact: true }),
@@ -251,9 +253,9 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     await expect(card).toBeVisible()
     await openCardSection(page, 'relations')
     await card.getByRole('button', { name: '＋ 添加关系' }).click()
-    const taskPicker = card.getByLabel('选择任务')
+    const taskPicker = taskTrigger(card, '选择任务')
     const typePicker = card.getByLabel('关系类型')
-    await taskPicker.selectOption('g1-x')
+    await pickTask(page, taskPicker, 'g1-x')
     const unsafe = typePicker.locator('option[value="depends-on"]')
     await expect(unsafe).toBeDisabled()
     await expect(unsafe).toContainText('（会形成循环）')
@@ -294,7 +296,7 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     await expect(card).toBeVisible()
     await openCardSection(page, 'relations')
     await card.getByRole('button', { name: '＋ 添加关系' }).click()
-    await card.getByLabel('选择任务').selectOption('stale-x')
+    await pickTask(page, taskTrigger(card, '选择任务'), 'stale-x')
     await card.getByLabel('关系类型').selectOption('depends-on')
     await expect(card.getByLabel('关系类型')).toHaveValue('depends-on')
 
@@ -496,10 +498,10 @@ test.describe('adjusting an existing relation from the relations section on real
     // (6) No lingering focus request: opening 添加关系 and letting the 3-second
     //     background refresh land must not steal focus from the task select.
     await card.getByRole('button', { name: '＋ 添加关系' }).click()
-    await expect(card.getByLabel('选择任务')).toBeVisible()
-    await expect.poll(() => activeLabel(page)).toBe('选择任务')
+    await expect(taskTrigger(card, '选择任务')).toBeVisible()
+    await expect.poll(() => activeLabel(page)).toMatch(/^选择任务：/)
     await page.waitForTimeout(3500)
-    expect(await activeLabel(page)).toBe('选择任务')
+    expect(await activeLabel(page)).toMatch(/^选择任务：/)
 
     await testInfo.attach('relation-adjust-evidence', {
       body: JSON.stringify({

@@ -11,6 +11,7 @@ import { buildDependencyGraph } from '../src/web/view-models/dependency-graph'
 import { WorkspaceView } from '../src/web/views/WorkspaceView'
 import { WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
 import { makeTask } from './factories'
+import { menuItems, pickTask, taskTrigger } from './task-menu-actions'
 
 function fixture(): WorkspaceSnapshot {
   const tasks = [
@@ -340,7 +341,7 @@ describe('workspace dependency graph', () => {
     expect(within(list).getByRole('button', { name: '全部上游任务：确认日期' })).toBeInTheDocument()
     expect(within(list).getByRole('button', { name: '全部下游任务：采购食物' })).toBeInTheDocument()
     expect(within(list).getByRole('button', { name: '全部下游任务：装车出发' })).toBeInTheDocument()
-    await user.selectOptions(screen.getByLabelText('选择追溯任务'), 'c')
+    await pickTask(user, '选择追溯任务', 'c')
     expect(onSelectTask).toHaveBeenLastCalledWith('c')
   })
 
@@ -663,8 +664,9 @@ describe('box-anchored edge rendering', () => {
   })
 })
 
-describe('trace task dropdown', () => {
-  it('lists the visible tasks in tree order with their level', () => {
+describe('trace task menu', () => {
+  it('lists the visible tasks level by level', async () => {
+    const user = userEvent.setup()
     const tasks = [
       makeTask({ id: 'root', title: '根任务', order: 0 }),
       makeTask({ id: 'root-b', title: '根任务 B', order: 1 }),
@@ -672,13 +674,14 @@ describe('trace task dropdown', () => {
       makeTask({ id: 'sub', title: '子步骤', parentId: 'step', order: 0 }),
     ]
     renderWorkspace({ snapshot: { revision: 0, tasks, dependencies: [], progressEntries: [] } })
-    const select = screen.getByLabelText('选择追溯任务') as HTMLSelectElement
-    expect(Array.from(select.options).map((option) => [option.value, option.textContent])).toEqual([
-      ['', '未选择'],
-      ['root', '根任务'],
-      ['step', '　└ 步骤'],
-      ['sub', '　　└ 子步骤'],
-      ['root-b', '根任务 B'],
-    ])
+    await user.click(taskTrigger('选择追溯任务'))
+    const ids = (level: number) => menuItems(level).map((item) => item.dataset.taskId)
+    expect(ids(0)).toEqual(['', 'root', 'root-b'])
+    await user.hover(menuItems(0)[1])
+    expect(ids(1)).toEqual(['step'])
+    await user.hover(menuItems(1)[0])
+    expect(ids(2)).toEqual(['sub'])
+    await user.click(menuItems(2)[0])
+    expect(taskTrigger('选择追溯任务')).toHaveTextContent('子步骤')
   })
 })

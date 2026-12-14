@@ -531,7 +531,8 @@ button:disabled {
   font-size: 12px;
 }
 
-.inspector-relation-add-form select {
+.inspector-relation-add-form select,
+.inspector-relation-add-form .task-menu-trigger {
   flex: 1 1 160px;
   min-width: 0;
   min-height: 34px;
@@ -543,7 +544,8 @@ button:disabled {
   font-size: 13px;
 }
 
-.inspector-parent-form select {
+.inspector-parent-form select,
+.inspector-parent-form .task-menu-trigger {
   flex: 1 1 180px;
   min-width: 0;
   min-height: 34px;
@@ -2166,7 +2168,8 @@ details.gantt-critical-summary {
   font-size: 12px;
 }
 
-.dependency-graph-toolbar select {
+.dependency-graph-toolbar select,
+.dependency-graph-toolbar .task-menu-trigger {
   max-width: 190px;
   min-height: 36px;
   padding: 5px 7px;
@@ -2648,13 +2651,15 @@ details.gantt-critical-summary {
     flex-direction: column;
   }
 
-  .dependency-graph-toolbar select {
+  .dependency-graph-toolbar select,
+  .dependency-graph-toolbar .task-menu-trigger {
     width: 100%;
     max-width: none;
   }
 
   .dependency-graph-toolbar button,
   .dependency-graph-toolbar select,
+  .dependency-graph-toolbar .task-menu-trigger,
   .dependency-graph-list button {
     min-width: 44px;
     min-height: 44px;
@@ -2915,6 +2920,7 @@ details.gantt-critical-summary {
 
 .guided-create-dialog input:not([type="radio"]),
 .guided-create-dialog select,
+.guided-create-dialog .task-menu-trigger,
 .guided-create-dialog textarea {
   width: 100%;
   min-width: 0;
@@ -3097,6 +3103,7 @@ details.gantt-critical-summary {
   .guided-create-dialog button,
   .guided-create-dialog input:not([type="radio"]),
   .guided-create-dialog select,
+  .guided-create-dialog .task-menu-trigger,
   .guided-create-dialog textarea,
   .guided-sequence-choice label {
     min-height: 44px;
@@ -4382,9 +4389,11 @@ details.gantt-critical-summary {
   .inspector-relation-link,
   .inspector-parent-change,
   .inspector-parent-form select,
+  .inspector-parent-form .task-menu-trigger,
   .inspector-parent-form .secondary-button,
   .inspector-relation-add-trigger,
   .inspector-relation-add-form select,
+  .inspector-relation-add-form .task-menu-trigger,
   .inspector-relation-add-form .secondary-button,
   .completion-panel button,
   .section-editor fieldset > .secondary-button,
@@ -4883,4 +4892,106 @@ details.gantt-critical-summary {
   .workspace-view-layout {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* 分级任务菜单：触发器像下拉框；每一级是浮层，鼠标移到任务上才展开它的下级。 */
+.task-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  max-width: 100%;
+  padding: 7px 10px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task-menu-trigger:disabled {
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+
+.task-menu-trigger-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-menu-trigger-arrow,
+.task-menu-arrow {
+  flex: none;
+  color: var(--text-3);
+}
+
+/* The layer swallows the click that dismisses the menu, so a click outside
+   never also presses whatever sits underneath. */
+.task-menu-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+}
+
+.task-menu {
+  position: fixed;
+  z-index: 201;
+  min-width: 180px;
+  max-width: 320px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgb(31 41 55 / 18%);
+  pointer-events: auto;
+}
+
+.task-menu li {
+  margin: 0;
+}
+
+.task-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task-menu-item:hover,
+.task-menu-item:focus-visible,
+.task-menu-item[aria-expanded="true"] {
+  background: #eef2ff;
+  outline: none;
+}
+
+.task-menu-item[aria-disabled="true"] {
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+
+.task-menu-title {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-menu-reason {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
 }

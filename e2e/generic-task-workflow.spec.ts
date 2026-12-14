@@ -5,6 +5,7 @@ import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import type { CommandResponse } from '../src/web/api'
 import { chooseCreateTemplate, dismissFloatingCard, e2eDatabasePath, openCardAction, openCardMenu, openCardSection, openStageForm } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
+import { expectTaskValue, pickTask, revealTask, taskTrigger } from './task-menu'
 
 async function snapshot(request: APIRequestContext): Promise<WorkspaceSnapshot> {
   const response = await request.get('/api/snapshot')
@@ -134,7 +135,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await dismissFloatingCard(page)
     await page.getByRole('button', { name: '在依赖总览中查看', exact: true }).click()
     await expect(page.getByRole('region', { name: '工作台依赖图' })).toBeVisible()
-    await expect(page.getByLabel('选择追溯任务')).toHaveValue(parent.id)
+    await expectTaskValue(taskTrigger(page, '选择追溯任务'), parent.id)
     await expect(page.locator('[data-graph-target]')).toHaveCount(4)
     await expect(page.locator('svg.dependency-graph-canvas')).toHaveAttribute('data-revealed-task', parent.id)
     const revealedGeometry = await page.evaluate(() => {
@@ -171,7 +172,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await page.getByRole('complementary', { name: `任务检查器：${childSource.title}` })
       .getByRole('button', { name: '新建前置任务', exact: true }).click()
     dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
-    await expect(dialog.getByLabel('属于某个上级任务')).toHaveValue(parent.id)
+    await expectTaskValue(taskTrigger(dialog, '属于某个上级任务'), parent.id)
     await dialog.getByLabel('要做什么？').fill('确认日期前置')
     await submitCommand(page, () => dialog.getByRole('button', { name: '创建并查看' }).click())
     current = await snapshot(request)
@@ -187,12 +188,14 @@ test.describe('generic guided tasks on real SQLite', () => {
     await openCardSection(page, 'relations')
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '新建后续任务', exact: true }).click()
     dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
-    await expect(dialog.getByLabel('依赖于', { exact: true })).toBeVisible()
+    await expect(taskTrigger(dialog, '依赖于')).toBeVisible()
     // The source is a linked dependency: neither it nor its subtree can be the
     // new successor's parent without deadlocking on inherited blocking.
-    const sourceParentOption = dialog.getByLabel('属于某个上级任务').locator(`option[value="${parent.id}"]`)
-    await expect(sourceParentOption).toBeDisabled()
+    await taskTrigger(dialog, '属于某个上级任务').click()
+    const sourceParentOption = (await revealTask(page, parent.id))!
+    await expect(sourceParentOption).toHaveAttribute('aria-disabled', 'true')
     await expect(sourceParentOption).toContainText('（与依赖关系冲突）')
+    await page.keyboard.press('Escape')
     await dialog.getByLabel('要做什么？').fill('装车出发')
     await submitCommand(page, () => dialog.getByRole('button', { name: '创建并查看' }).click())
     current = await snapshot(request)
@@ -226,7 +229,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await closeInspector(page)
 
     // Graph arrows and the readable list agree with the persisted directions.
-    await page.getByLabel('选择追溯任务').selectOption(parent.id)
+    await pickTask(page, taskTrigger(page, '选择追溯任务'), parent.id)
     const graphList = page.getByRole('region', { name: '依赖关系列表' })
     await expect(graphList.getByRole('button', { name: '依赖于：确认假期' })).toBeVisible()
     await expect(graphList.getByRole('button', { name: '被依赖：装车出发' })).toBeVisible()
@@ -236,7 +239,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await capture(page, testInfo, 'generic-relations-trace-1440x900.png')
 
     // A leaf graph selection clears the parent goal focus so related tasks return to the concise list.
-    await page.getByLabel('选择追溯任务').selectOption(related.id)
+    await pickTask(page, taskTrigger(page, '选择追溯任务'), related.id)
     await expect(page.getByRole('article', { name: `简洁项：${related.title}` })).toBeVisible()
 
     // Waiting is external-only, starts today, can be followed up and cleared.
@@ -356,8 +359,12 @@ test.describe('generic guided tasks on real SQLite', () => {
     await openCardSection(page, 'relations')
     await card.getByRole('button', { name: '新建前置任务', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
-    await expect(dialog.getByLabel('属于某个上级任务')).toHaveValue('')
-    await expect(dialog.getByRole('option', { name: `${parent.title}（需先恢复）` })).toBeDisabled()
+    await expectTaskValue(taskTrigger(dialog, '属于某个上级任务'), '')
+    await taskTrigger(dialog, '属于某个上级任务').click()
+    const closedParent = (await revealTask(page, parent.id))!
+    await expect(closedParent).toHaveAttribute('aria-disabled', 'true')
+    await expect(closedParent).toContainText(`${parent.title}（需先恢复）`)
+    await page.keyboard.press('Escape')
     await expect(dialog.getByText('被依赖')).toBeVisible()
     await dialog.getByLabel('要做什么？').fill('归档父级下的新前置')
     await submitCommand(page, () => dialog.getByRole('button', { name: '创建并查看' }).click())
@@ -740,13 +747,15 @@ test.describe('generic guided tasks on real SQLite', () => {
     await chooseCreateTemplate(page, '简单流程')
     const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await dialog.getByRole('button', { name: '连接其他任务' }).click()
-    await dialog.getByLabel('属于某个上级任务').selectOption('fw-p')
-    await dialog.getByLabel('依赖于', { exact: true }).selectOption('fw-a')
+    await pickTask(page, taskTrigger(dialog, '属于某个上级任务'), 'fw-p')
+    await pickTask(page, taskTrigger(dialog, '依赖于'), 'fw-a')
     await dialog.getByLabel('要做什么？').fill('不能创建')
 
-    const parentOption = dialog.getByLabel('属于某个上级任务').locator('option[value="fw-p"]')
-    await expect(parentOption).toBeDisabled()
+    await taskTrigger(dialog, '属于某个上级任务').click()
+    const parentOption = (await revealTask(page, 'fw-p'))!
+    await expect(parentOption).toHaveAttribute('aria-disabled', 'true')
     await expect(parentOption).toContainText('（与依赖关系冲突）')
+    await page.keyboard.press('Escape')
     await dialog.getByRole('button', { name: '创建并查看' }).click()
     const alert = dialog.getByRole('alert')
     await expect(alert).toContainText('上级不能是它依赖或依赖它的任务')

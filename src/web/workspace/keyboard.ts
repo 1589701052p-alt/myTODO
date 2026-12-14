@@ -120,3 +120,11 @@ export function focusPrimaryTask(
 export function isNativeInteractiveTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('button, a, input, textarea, select, summary, [role="button"], [contenteditable]:not([contenteditable="false"])') !== null
 }
+
+/** While a task menu is open its keys (Esc, arrows, Ctrl+Z) belong to the menu, not to the workspace. */
+export function isMenuTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  if (target.closest('.task-menu') !== null) return true
+  // A closed trigger is an ordinary button: workspace shortcuts work on it again.
+  return target.closest('.task-menu-trigger[aria-expanded="true"]') !== null
+}

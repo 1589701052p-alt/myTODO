@@ -12,6 +12,7 @@ import { InspectorRelations } from '../src/web/components/inspector/InspectorRel
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
 import { makeTask } from './factories'
 import { expandCardSection } from './card-actions'
+import { clearTask, menuItems, pickTask, queryTaskTrigger, revealTask, taskTrigger, taskValue } from './task-menu-actions'
 
 function snapshot(tasks: Task[], dependencies: Dependency[] = []): WorkspaceSnapshot {
   return { revision: 0, tasks, dependencies, progressEntries: [] }
@@ -306,9 +307,9 @@ function relationsHead(): HTMLElement {
   return head
 }
 
-async function openParentForm(user: ReturnType<typeof userEvent.setup>): Promise<HTMLSelectElement> {
+async function openParentForm(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
   await user.click(screen.getByRole('button', { name: '更改上级' }))
-  return screen.getByLabelText('上级任务') as HTMLSelectElement
+  return taskTrigger('上级任务')
 }
 
 describe('changing an existing task parent from the relations section', () => {
@@ -325,9 +326,9 @@ describe('changing an existing task parent from the relations section', () => {
     expect(screen.getByRole('button', { name: '上级任务：上级一' })).toBeInTheDocument()
     const change = screen.getByRole('button', { name: '更改上级' })
     expect(change).toHaveClass('secondary-button')
-    const select = await openParentForm(user)
-    expect(select).toHaveValue('p1')
-    expect(document.activeElement).toBe(select)
+    await openParentForm(user)
+    expect(taskValue('上级任务')).toBe('p1')
+    expect(document.activeElement).toBe(taskTrigger('上级任务'))
     expect(screen.getByText('只改归属，依赖关系不变')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '确认' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument()
@@ -338,45 +339,45 @@ describe('changing an existing task parent from the relations section', () => {
   it('excludes the task itself and its descendants and disables closed candidates', async () => {
     renderRelations()
     const user = userEvent.setup()
-    const select = await openParentForm(user)
-    const options = Array.from(select.options)
-    expect(options.map((option) => option.value)).toContain('')
-    for (const excluded of ['c', 'c3', 'c4']) {
-      expect(options.map((option) => option.value)).not.toContain(excluded)
-    }
-    const done = options.find((option) => option.value === 'd')
-    expect(done?.disabled).toBe(true)
-    expect(done?.textContent).toContain('需先重开')
-    const archived = options.find((option) => option.value === 'a')
-    expect(archived?.disabled).toBe(true)
-    expect(archived?.textContent).toContain('需先恢复')
-    expect(options.find((option) => option.value === 'p1')?.disabled).toBe(false)
-    expect(select).toHaveValue('p1')
+    await openParentForm(user)
+    await user.click(taskTrigger('上级任务'))
+    // The task and its descendants are not offered anywhere in the menu.
+    expect(menuItems(0).map((item) => item.dataset.taskId)).toEqual(['', 'p1', 'p2', 'd', 'a'])
+    await user.hover(menuItems(0)[1])
+    expect(menuItems(1).map((item) => item.dataset.taskId)).toEqual(['c2'])
+    const done = await revealTask(user, 'd')
+    expect(done).toHaveAttribute('aria-disabled', 'true')
+    expect(done).toHaveTextContent('需先重开')
+    const archived = await revealTask(user, 'a')
+    expect(archived).toHaveAttribute('aria-disabled', 'true')
+    expect(archived).toHaveTextContent('需先恢复')
+    expect(await revealTask(user, 'p1')).not.toHaveAttribute('aria-disabled')
+    expect(taskValue('上级任务')).toBe('p1')
   })
 
   it('submits task.move with the target\'s next order', async () => {
     const view = renderSections()
     const user = userEvent.setup()
     expandCardSection('关系')
-    let select = await openParentForm(user)
-    await user.selectOptions(select, 'p2')
+    await openParentForm(user)
+    await pickTask(user, '上级任务', 'p2')
     await user.click(screen.getByRole('button', { name: '确认' }))
     await waitFor(() => expect(view.submitCommand).toHaveBeenCalledWith([
       { type: 'task.move', taskId: 'c', parentId: 'p2', order: 1 },
     ], '更改上级任务'))
     expect(view.submitCommand).toHaveBeenCalledTimes(1)
-    expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
+    expect(queryTaskTrigger('上级任务')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '更改上级' }))
 
     // No-op confirm: an unchanged selection closes the form without any command.
-    select = await openParentForm(user)
-    expect(select).toHaveValue('p1')
+    await openParentForm(user)
+    expect(taskValue('上级任务')).toBe('p1')
     await user.click(screen.getByRole('button', { name: '确认' }))
     expect(view.submitCommand).toHaveBeenCalledTimes(1)
-    expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
+    expect(queryTaskTrigger('上级任务')).not.toBeInTheDocument()
 
-    select = await openParentForm(user)
-    await user.selectOptions(select, '')
+    await openParentForm(user)
+    await clearTask(user, '上级任务')
     await user.click(screen.getByRole('button', { name: '确认' }))
     await waitFor(() => expect(view.submitCommand).toHaveBeenLastCalledWith([
       { type: 'task.move', taskId: 'c', parentId: null, order: 9 },
@@ -389,10 +390,10 @@ describe('changing an existing task parent from the relations section', () => {
   it('cancels without submitting', async () => {
     const { onChangeParent } = renderRelations()
     const user = userEvent.setup()
-    const select = await openParentForm(user)
-    await user.selectOptions(select, 'p2')
+    await openParentForm(user)
+    await pickTask(user, '上级任务', 'p2')
     await user.click(screen.getByRole('button', { name: '取消' }))
-    expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
+    expect(queryTaskTrigger('上级任务')).not.toBeInTheDocument()
     expect(onChangeParent).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '更改上级' }))
     expect(screen.getByRole('button', { name: '上级任务：上级一' })).toBeInTheDocument()
@@ -403,11 +404,11 @@ describe('changing an existing task parent from the relations section', () => {
     renderSections({ submitCommand })
     const user = userEvent.setup()
     expandCardSection('关系')
-    const select = await openParentForm(user)
-    await user.selectOptions(select, 'p2')
+    await openParentForm(user)
+    await pickTask(user, '上级任务', 'p2')
     await user.click(screen.getByRole('button', { name: '确认' }))
     await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
-    expect(screen.getByLabelText('上级任务')).toHaveValue('p2')
+    expect(taskValue('上级任务')).toBe('p2')
     expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: '更改上级' })).not.toBeInTheDocument()
   })
@@ -430,7 +431,7 @@ describe('changing an existing task parent from the relations section', () => {
     />)
     expandCardSection('关系')
     await openParentForm(user)
-    await user.selectOptions(screen.getByLabelText('上级任务'), 'p2')
+    await pickTask(user, '上级任务', 'p2')
     // The re-parent form is a plain form: Ctrl+S never targets it.
     expect(document.querySelectorAll('form.card-composer[data-composer-dirty="true"]')).toHaveLength(0)
     expect(document.querySelector('.inspector-parent-form')).not.toHaveClass('card-composer')
@@ -451,18 +452,19 @@ describe('changing an existing task parent from the relations section', () => {
     const user = userEvent.setup()
     expandCardSection('关系')
     await openParentForm(user)
-    await user.selectOptions(screen.getByLabelText('上级任务'), 'p2')
+    await pickTask(user, '上级任务', 'p2')
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
 
     const { current, sibling } = hierarchy()
     expect(current.id).not.toBe(sibling.id)
     view.rerenderTask(sibling)
-    expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
+    expect(queryTaskTrigger('上级任务')).not.toBeInTheDocument()
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
     expandCardSection('关系')
     expect(screen.getByRole('button', { name: '更改上级' })).toBeInTheDocument()
     const select = await openParentForm(user)
-    expect(select).toHaveValue('p1')
+    expect(select).toBe(taskTrigger('上级任务'))
+    expect(taskValue('上级任务')).toBe('p1')
   })
 
   it('keeps a dirty 更改上级 draft mounted when 关系 is collapsed', async () => {
@@ -483,21 +485,21 @@ describe('changing an existing task parent from the relations section', () => {
     />)
     expandCardSection('关系')
     await openParentForm(user)
-    await user.selectOptions(screen.getByLabelText('上级任务'), 'p2')
+    await pickTask(user, '上级任务', 'p2')
 
     fireEvent.click(relationsHead())
     expect(relationsHead()).toHaveAttribute('aria-expanded', 'false')
-    const hiddenSelect = screen.getByLabelText('上级任务')
+    const hiddenSelect = taskTrigger('上级任务')
     expect(hiddenSelect).toBeInTheDocument()
     expect(hiddenSelect).not.toBeVisible()
-    expect(hiddenSelect).toHaveValue('p2')
+    expect(taskValue('上级任务')).toBe('p2')
     confirm.mockClear()
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(onClose).not.toHaveBeenCalled()
 
     fireEvent.click(relationsHead())
-    expect(screen.getByLabelText('上级任务')).toHaveValue('p2')
+    expect(taskValue('上级任务')).toBe('p2')
     await user.click(screen.getByRole('button', { name: '取消' }))
     fireEvent.click(relationsHead())
     expect(document.querySelector('.task-card-section[data-section-id="relations"] .inspector-relations')).toBeNull()
@@ -511,7 +513,7 @@ describe('changing an existing task parent from the relations section', () => {
     renderRelations()
     const user = userEvent.setup()
     await openParentForm(user)
-    expect(screen.getByLabelText('上级任务')).toHaveAccessibleDescription('只改归属，依赖关系不变')
+    expect(taskTrigger('上级任务')).toHaveAccessibleDescription('只改归属，依赖关系不变')
   })
 
   it('appends after gapped sibling orders rather than using the child count', async () => {
@@ -522,7 +524,7 @@ describe('changing an existing task parent from the relations section', () => {
     const user = userEvent.setup()
     expandCardSection('关系')
     await openParentForm(user)
-    await user.selectOptions(screen.getByLabelText('上级任务'), 'p2')
+    await pickTask(user, '上级任务', 'p2')
     await user.click(screen.getByRole('button', { name: '确认' }))
     await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([
       { type: 'task.move', taskId: 'c', parentId: 'p2', order: 6 },
@@ -537,12 +539,12 @@ describe('changing an existing task parent from the relations section', () => {
     renderSections({ task: ghost, submitCommand, onDirtyChange })
     const user = userEvent.setup()
     expandCardSection('关系')
-    const select = await openParentForm(user)
-    expect(select).toHaveValue('')
+    await openParentForm(user)
+    expect(taskValue('上级任务')).toBe('')
     expect(onDirtyChange).not.toHaveBeenCalledWith(true)
     await user.click(screen.getByRole('button', { name: '确认' }))
     expect(submitCommand).not.toHaveBeenCalled()
-    expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
+    expect(queryTaskTrigger('上级任务')).not.toBeInTheDocument()
   })
 
   it('normalises a stale selection when the chosen parent vanishes', async () => {
@@ -553,7 +555,7 @@ describe('changing an existing task parent from the relations section', () => {
     const user = userEvent.setup()
     expandCardSection('关系')
     await openParentForm(user)
-    await user.selectOptions(screen.getByLabelText('上级任务'), 'p2')
+    await pickTask(user, '上级任务', 'p2')
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
 
     const withoutP2 = snapshot(
@@ -562,16 +564,18 @@ describe('changing an existing task parent from the relations section', () => {
       snap.dependencies,
     )
     view.rerenderSnapshot(withoutP2)
-    expect(screen.getByLabelText('上级任务')).toHaveValue('p1')
+    expect(taskValue('上级任务')).toBe('p1')
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
     await user.click(screen.getByRole('button', { name: '确认' }))
     expect(submitCommand).not.toHaveBeenCalled()
-    expect(screen.queryByLabelText('上级任务')).not.toBeInTheDocument()
+    expect(queryTaskTrigger('上级任务')).not.toBeInTheDocument()
   })
 
-  function parentOption(id: string): HTMLOptionElement {
-    const found = Array.from((screen.getByLabelText('上级任务') as HTMLSelectElement).options)
-      .find((option) => option.value === id)
+  async function parentItem(user: ReturnType<typeof userEvent.setup>, id: string): Promise<HTMLElement> {
+    if (taskTrigger('上级任务').getAttribute('aria-expanded') !== 'true') {
+      await user.click(taskTrigger('上级任务'))
+    }
+    const found = await revealTask(user, id)
     if (!found) throw new Error(`Missing parent option: ${id}`)
     return found
   }
@@ -595,16 +599,16 @@ describe('changing an existing task parent from the relations section', () => {
       onChangeParent={onChangeParent}
     />)
 
-    const select = await openParentForm(user)
+    await openParentForm(user)
     for (const id of ['b', 'b-child', 'c', 'c-child']) {
-      expect(parentOption(id).disabled).toBe(true)
-      expect(parentOption(id).textContent).toContain('（与依赖关系冲突）')
+      expect(await parentItem(user, id)).toHaveAttribute('aria-disabled', 'true')
+      expect(await parentItem(user, id)).toHaveTextContent('（与依赖关系冲突）')
     }
-    expect(parentOption('free').disabled).toBe(false)
-    expect(parentOption('free').textContent).not.toContain('与依赖关系冲突')
+    expect(await parentItem(user, 'free')).not.toHaveAttribute('aria-disabled')
+    expect(await parentItem(user, 'free')).not.toHaveTextContent('与依赖关系冲突')
 
     // An unrelated candidate is still selectable and submittable.
-    await user.selectOptions(select, 'free')
+    await pickTask(user, '上级任务', 'free')
     await user.click(screen.getByRole('button', { name: '确认' }))
     await waitFor(() => expect(onChangeParent).toHaveBeenCalledWith('free', 0))
     expect(onChangeParent).toHaveBeenCalledTimes(1)
@@ -627,12 +631,12 @@ describe('changing an existing task parent from the relations section', () => {
 
     await openParentForm(user)
     for (const id of ['p', 'p-child']) {
-      expect(parentOption(id).disabled).toBe(true)
-      expect(parentOption(id).textContent).toContain('（与依赖关系冲突）')
+      expect(await parentItem(user, id)).toHaveAttribute('aria-disabled', 'true')
+      expect(await parentItem(user, id)).toHaveTextContent('（与依赖关系冲突）')
     }
-    expect(parentOption('p-parent').disabled).toBe(false)
-    expect(parentOption('p-parent').textContent).not.toContain('与依赖关系冲突')
-    expect(parentOption('free').disabled).toBe(false)
+    expect(await parentItem(user, 'p-parent')).not.toHaveAttribute('aria-disabled')
+    expect(await parentItem(user, 'p-parent')).not.toHaveTextContent('与依赖关系冲突')
+    expect(await parentItem(user, 'free')).not.toHaveAttribute('aria-disabled')
   })
 
   it('refuses a parent that became conflicting while the form was open', async () => {
@@ -645,9 +649,9 @@ describe('changing an existing task parent from the relations section', () => {
     })
     const view = render(<InspectorRelations {...props(snapshot(tasks))} />)
     const user = userEvent.setup()
-    const select = await openParentForm(user)
-    await user.selectOptions(select, 'p')
-    expect(select).toHaveValue('p')
+    await openParentForm(user)
+    await pickTask(user, '上级任务', 'p')
+    expect(taskValue('上级任务')).toBe('p')
 
     // The edge appears while the form is open (another tab, undo or a refresh).
     view.rerender(<InspectorRelations {...props(snapshot(tasks, [dependency('p-a', 'p', 'a')]))} />)
@@ -656,7 +660,7 @@ describe('changing an existing task parent from the relations section', () => {
     expect(onChangeParent).not.toHaveBeenCalled()
     const form = document.querySelector<HTMLElement>('.inspector-parent-form')!
     expect(within(form).getByRole('alert')).toHaveTextContent('上级不能是它依赖或依赖它的任务')
-    expect(screen.getByLabelText('上级任务')).toHaveValue('p')
+    expect(taskValue('上级任务')).toBe('p')
     expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
   })
 
@@ -683,12 +687,12 @@ describe('changing an existing task parent from the relations section', () => {
 
     await openParentForm(user)
     for (const id of ['q', 'x', 'y']) {
-      expect(parentOption(id).disabled, id).toBe(true)
-      expect(parentOption(id).textContent, id).toContain('（与依赖关系冲突）')
+      expect(await parentItem(user, id), id).toHaveAttribute('aria-disabled', 'true')
+      expect(await parentItem(user, id), id).toHaveTextContent('（与依赖关系冲突）')
     }
     for (const id of ['free', 'p-parent']) {
-      expect(parentOption(id).disabled, id).toBe(false)
-      expect(parentOption(id).textContent, id).not.toContain('与依赖关系冲突')
+      expect(await parentItem(user, id), id).not.toHaveAttribute('aria-disabled')
+      expect(await parentItem(user, id), id).not.toHaveTextContent('与依赖关系冲突')
     }
   })
 
@@ -705,7 +709,7 @@ describe('changing an existing task parent from the relations section', () => {
       onChangeParent={vi.fn<ChangeParent>().mockResolvedValue(true)}
     />)
     await openParentForm(user)
-    expect(parentOption('free').disabled).toBe(false)
+    expect(await parentItem(user, 'free')).not.toHaveAttribute('aria-disabled')
   })
 })
 
@@ -767,8 +771,8 @@ function renderAddSections(options: {
   }
 }
 
-function taskSelect(): HTMLSelectElement {
-  return screen.getByLabelText('选择任务') as HTMLSelectElement
+function taskSelect(): HTMLElement {
+  return taskTrigger('选择任务')
 }
 
 function typeSelect(): HTMLSelectElement {
@@ -791,7 +795,7 @@ describe('adding a relation to an existing task from the relations section', () 
     render(<InspectorRelations snapshot={snap} task={current} onSelectTask={vi.fn()} />)
     expect(screen.getByRole('heading', { name: '依赖与关联' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '＋ 添加关系' })).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('选择任务')).not.toBeInTheDocument()
+    expect(queryTaskTrigger('选择任务')).not.toBeInTheDocument()
   })
 
   it('adds a relation to an existing task', async () => {
@@ -802,8 +806,8 @@ describe('adding a relation to an existing task from the relations section', () 
     const trigger = addTrigger()
     expect(trigger).toHaveClass('secondary-button')
     await user.click(trigger)
-    expect(document.activeElement).toBe(taskSelect())
-    await user.selectOptions(taskSelect(), 'p2')
+    expect(document.activeElement).toBe(taskTrigger('选择任务'))
+    await pickTask(user, '选择任务', 'p2')
     await user.selectOptions(typeSelect(), 'blocks')
     await user.click(screen.getByRole('button', { name: '确认' }))
     await waitFor(() => expect(view.submitCommand).toHaveBeenCalledWith([{
@@ -811,7 +815,7 @@ describe('adding a relation to an existing task from the relations section', () 
       kind: 'finish-to-start', role: 'manual', source: 'human-report',
     }], '添加任务关系'))
     expect(view.submitCommand).toHaveBeenCalledTimes(1)
-    expect(screen.queryByLabelText('选择任务')).not.toBeInTheDocument()
+    expect(queryTaskTrigger('选择任务')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(addTrigger())
   })
 
@@ -819,14 +823,14 @@ describe('adding a relation to an existing task from the relations section', () 
     renderAddRelation()
     const user = userEvent.setup()
     await user.click(addTrigger())
-    const values = Array.from(taskSelect().options).map((option) => option.value)
-    expect(values).toContain('')
+    await user.click(taskTrigger('选择任务'))
+    const values = menuItems(0).map((item) => item.dataset.taskId)
     expect(values).toContain('free')
     expect(values).toContain('x')
     expect(values).not.toContain('a')
     expect(values).not.toContain('b')
     expect(values).not.toContain('linked')
-    expect(taskSelect().options[0].textContent).toMatch(/选择任务/)
+    expect(taskTrigger('选择任务')).toHaveTextContent('选择任务…')
     expect(screen.getByRole('button', { name: '确认' })).toBeDisabled()
   })
 
@@ -843,14 +847,14 @@ describe('adding a relation to an existing task from the relations section', () 
     expect(screen.getByRole('button', { name: '确认' })).toBeDisabled()
 
     // A cycle candidate: depends-on is out, blocks is the first enabled type.
-    await user.selectOptions(taskSelect(), 'x')
+    await pickTask(user, '选择任务', 'x')
     expect(typeSelect()).toBeEnabled()
     expect(typeOption('depends-on').disabled).toBe(true)
     expect(typeOption('depends-on').textContent).toBe('依赖于（会形成循环）')
     expect(typeSelect()).toHaveValue('blocks')
 
     // A lineage candidate: both dependency types are out, related is available.
-    await user.selectOptions(taskSelect(), 'p')
+    await pickTask(user, '选择任务', 'p')
     expect(typeOption('depends-on').disabled).toBe(true)
     expect(typeOption('blocks').disabled).toBe(true)
     expect(typeOption('depends-on').textContent).toBe('依赖于（上级与下级之间不能建依赖）')
@@ -858,12 +862,12 @@ describe('adding a relation to an existing task from the relations section', () 
     expect(typeOption('related').disabled).toBe(false)
     expect(typeSelect()).toHaveValue('related')
 
-    await user.selectOptions(taskSelect(), 'child')
+    await pickTask(user, '选择任务', 'child')
     expect(typeOption('blocks').textContent).toBe('被依赖（上级与下级之间不能建依赖）')
     expect(typeSelect()).toHaveValue('related')
 
     // An archived predecessor would block forever; blocks stays available.
-    await user.selectOptions(taskSelect(), 'archived')
+    await pickTask(user, '选择任务', 'archived')
     expect(typeOption('depends-on').disabled).toBe(true)
     expect(typeOption('depends-on').textContent).toBe('依赖于（需先恢复）')
     expect(typeOption('blocks').disabled).toBe(false)
@@ -881,7 +885,7 @@ describe('adding a relation to an existing task from the relations section', () 
     const view = render(<InspectorRelations {...props(snapshot([a, b, x]))} />)
     const user = userEvent.setup()
     await user.click(addTrigger())
-    await user.selectOptions(taskSelect(), 'stale-x')
+    await pickTask(user, '选择任务', 'stale-x')
     await user.selectOptions(typeSelect(), 'depends-on')
     expect(typeSelect()).toHaveValue('depends-on')
 
@@ -919,12 +923,12 @@ describe('adding a relation to an existing task from the relations section', () 
     render(<InspectorRelations {...props} />)
     const user = userEvent.setup()
     await user.click(addTrigger())
-    await user.selectOptions(taskSelect(), 'switch-x')
+    await pickTask(user, '选择任务', 'switch-x')
     expect(typeSelect()).toHaveValue('blocks')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await user.selectOptions(typeSelect(), 'related')
     // Switching the task still falls back to the first available type, no alert.
-    await user.selectOptions(taskSelect(), 'switch-a')
+    await pickTask(user, '选择任务', 'switch-a')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(typeSelect()).toHaveValue('related')
     expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
@@ -937,11 +941,11 @@ describe('adding a relation to an existing task from the relations section', () 
     renderAddRelation({ onAddRelation })
     const user = userEvent.setup()
     await user.click(addTrigger())
-    await user.selectOptions(taskSelect(), 'free')
+    await pickTask(user, '选择任务', 'free')
     await user.click(screen.getByRole('button', { name: '确认' }))
     await waitFor(() => expect(onAddRelation).toHaveBeenCalledWith('free', 'depends-on'))
     expect(onAddRelation).toHaveBeenCalledTimes(1)
-    expect(taskSelect()).toHaveValue('free')
+    expect(taskValue('选择任务')).toBe('free')
     expect(typeSelect()).toHaveValue('depends-on')
     expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: '＋ 添加关系' })).not.toBeInTheDocument()
@@ -954,19 +958,19 @@ describe('adding a relation to an existing task from the relations section', () 
     expandCardSection('关系')
     await user.click(addTrigger())
     expect(onDirtyChange).not.toHaveBeenCalledWith(true)
-    await user.selectOptions(taskSelect(), 'free')
+    await pickTask(user, '选择任务', 'free')
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
 
     // A dirty relation: prefix draft stays mounted while 关系 is collapsed.
     fireEvent.click(relationsHead())
     expect(relationsHead()).toHaveAttribute('aria-expanded', 'false')
-    expect(taskSelect()).toHaveValue('free')
-    expect(taskSelect()).not.toBeVisible()
+    expect(taskValue('选择任务')).toBe('free')
+    expect(taskTrigger('选择任务')).not.toBeVisible()
     fireEvent.click(relationsHead())
 
     await user.click(screen.getByRole('button', { name: '取消' }))
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
-    expect(screen.queryByLabelText('选择任务')).not.toBeInTheDocument()
+    expect(queryTaskTrigger('选择任务')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(addTrigger())
   })
 
@@ -975,15 +979,15 @@ describe('adding a relation to an existing task from the relations section', () 
     const user = userEvent.setup()
     expandCardSection('关系')
     await user.click(addTrigger())
-    await user.selectOptions(taskSelect(), 'free')
-    expect(taskSelect()).toHaveValue('free')
+    await pickTask(user, '选择任务', 'free')
+    expect(taskValue('选择任务')).toBe('free')
     expect(screen.getByRole('button', { name: '确认' })).toBeEnabled()
 
     view.rerenderSnapshot(snapshot(
       view.snap.tasks.filter((task) => task.id !== 'free'),
       view.snap.dependencies,
     ))
-    expect(taskSelect()).toHaveValue('')
+    expect(taskValue('选择任务')).toBe('')
     expect(screen.getByRole('button', { name: '确认' })).toBeDisabled()
     expect(typeSelect()).toBeDisabled()
     expect(typeSelect()).toHaveValue('depends-on')

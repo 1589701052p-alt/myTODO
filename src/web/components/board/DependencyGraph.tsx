@@ -11,7 +11,8 @@ import {
 } from 'react'
 import type { Task } from '../../../shared/model'
 import { formatAvailabilityStatus } from '../../view-models/task-display'
-import { taskOptionLabel, taskOptions } from '../../view-models/task-options'
+import { taskMenuTree } from '../../view-models/task-options'
+import { TaskMenu } from '../TaskMenu'
 import {
   traceDependencyGraph,
   type DependencyGraphEdge,
@@ -36,7 +37,7 @@ export type DependencyGraphTraceMode = 'direct' | 'all'
 
 export interface DependencyGraphProps {
   model: DependencyGraphModel
-  /** Every task of the workspace; the trace dropdown needs the hierarchy behind the visible ones. */
+  /** Every task of the workspace; the trace menu needs the hierarchy behind the visible ones. */
   tasks: readonly Task[]
   /** Null is an explicit controlled clear; undefined allows local fallback. */
   selectedTaskId?: string | null
@@ -391,14 +392,12 @@ export function DependencyGraph({
     for (const group of layout.groups) targets.set(group.taskId, group)
     return targets
   }, [layout.groups, layout.nodes])
-  /** The trace dropdown lists the visible tasks in tree order with their level. */
-  const traceOptions = useMemo(() => {
+  /** 分级菜单：被筛选隐藏的任务不出现，它们的下级上提一级。 */
+  const traceMenuOptions = useMemo(() => {
     const visible = new Set(layout.taskIds)
     const hidden = new Set(tasks.filter((task) => !visible.has(task.id)).map((task) => task.id))
-    return taskOptions(tasks, hidden)
-      .map(({ task, depth }) => ({ taskId: task.id, depth }))
-      .filter(({ taskId }) => targetById.has(taskId))
-  }, [layout.taskIds, targetById, tasks])
+    return taskMenuTree(tasks, { exclude: hidden })
+  }, [layout.taskIds, tasks])
   /** Parent targets use their whole box center; leaves use their node center. */
   const targetRectById = useMemo(() => {
     const targets = new Map<string, DependencyGraphRect>()
@@ -875,13 +874,15 @@ export function DependencyGraph({
           </select>
         </label>
         <label>选择追溯任务
-          <select aria-label="选择追溯任务" value={effectiveSelected ?? ''} onChange={(event) => event.target.value && select(event.target.value)}>
-            <option value="">未选择</option>
-            {traceOptions.map(({ taskId, depth }) => {
-              const target = targetById.get(taskId)!
-              return <option key={taskId} value={taskId} aria-label={target.title}>{taskOptionLabel(target.title, depth)}</option>
-            })}
-          </select>
+          <TaskMenu
+            label="选择追溯任务"
+            value={effectiveSelected ?? ''}
+            placeholder="未选择"
+            clearLabel="未选择"
+            selectedLabel={effectiveSelected ? targetById.get(effectiveSelected)?.title : undefined}
+            options={traceMenuOptions}
+            onSelect={(taskId) => { if (taskId) select(taskId) }}
+          />
         </label>
       </div>
       <p className="dependency-graph-help">点击节点或父框标题带追溯关系，Enter 打开详情编辑器。画布支持方向键平移、滚轮/触控板或 +/- 缩放、0 适应；关联使用虚线且不表示阻塞，点线表示 AI 建议依赖（不阻塞）。串行依赖横排、并行与无关联任务纵排；拖动框/节点右上角 ⋮ 微调位置并自动记住，非后代任务会被最小位移推开并同样记住（方向键 16px、Shift 48px），双击复位，「重置布局」清空全部微调与推开位移。</p>

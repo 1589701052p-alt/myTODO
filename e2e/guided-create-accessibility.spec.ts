@@ -3,6 +3,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { makeTask } from '../tests/factories'
 import { chooseCreateTemplate, revealWorkspaceList } from './fixtures'
+import { pickTask, taskTrigger } from './task-menu'
 
 const snapshot: WorkspaceSnapshot = {
   revision: 1,
@@ -27,7 +28,7 @@ async function populateDialog(page: Page) {
   await page.getByRole('button', { name: '添加一步', exact: true }).click()
   await page.getByLabel('第 2 步内容').fill('准备装备')
   await page.getByRole('button', { name: '连接其他任务', exact: true }).click()
-  await page.getByLabel('依赖于', { exact: true }).selectOption('existing')
+  await pickTask(page, taskTrigger(page, '依赖于'), 'existing')
 }
 
 async function axe(page: Page, testInfo: TestInfo, name: string) {

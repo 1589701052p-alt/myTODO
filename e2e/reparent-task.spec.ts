@@ -5,6 +5,7 @@ import type { Operation } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { e2eDatabasePath, openCardSection } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
+import { expectTaskValue, menuIds, pickTask, revealTask, taskTrigger } from './task-menu'
 
 /**
  * Standing journey for 「已有的任务可以改上级」: the card's 关系 section moves a
@@ -123,18 +124,20 @@ test.describe('changing an existing task parent on real SQLite', () => {
 
     // (1) The inline form excludes the task itself and disables closed candidates.
     await changeButton.click()
-    const select = card.getByLabel('上级任务')
-    await expect(select).toHaveValue(ids.p1)
-    await expect(select.locator(`option[value="${ids.c}"]`)).toHaveCount(0)
-    const closedOption = select.locator(`option[value="${ids.done}"]`)
-    await expect(closedOption).toBeDisabled()
+    const select = taskTrigger(card, '上级任务')
+    await expectTaskValue(select, ids.p1)
+    await select.click()
+    expect(await menuIds(page)).not.toContain(ids.c)
+    const closedOption = (await revealTask(page, ids.done))!
+    await expect(closedOption).toHaveAttribute('aria-disabled', 'true')
     await expect(closedOption).toContainText('需先重开')
     // The seeded upstream edge (predecessor → c) makes that candidate an unsafe
     // parent: c would inherit its predecessor's blocking under its own subtree.
-    const conflictingOption = select.locator(`option[value="${ids.predecessor}"]`)
-    await expect(conflictingOption).toBeDisabled()
+    const conflictingOption = (await revealTask(page, ids.predecessor))!
+    await expect(conflictingOption).toHaveAttribute('aria-disabled', 'true')
     await expect(conflictingOption).toContainText('（与依赖关系冲突）')
-    await expect(select.locator(`option[value="${ids.p2}"]`)).toBeEnabled()
+    await expect((await revealTask(page, ids.p2))!).not.toHaveAttribute('aria-disabled')
+    await page.keyboard.press('Escape')
     await expect(card.getByText('只改归属，依赖关系不变')).toBeVisible()
     await expect(changeButton).toHaveCount(0)
     const formShot = await capture(page, 'reparent-b-inline-form.png')
@@ -142,14 +145,14 @@ test.describe('changing an existing task parent on real SQLite', () => {
     // (2) Confirming issues exactly one task.move and only changes the parent.
     const moveRequest = commandRequest(page)
     const moveSaved = commandResponse(page)
-    await select.selectOption(ids.p2)
+    await pickTask(page, select, ids.p2)
     await card.getByRole('button', { name: '确认', exact: true }).click()
     await moveSaved
     expect((await moveRequest).reason).toBe('更改上级任务')
     expect((await moveRequest).operations).toEqual([{
       type: 'task.move', taskId: ids.c, parentId: ids.p2, order: 1,
     }])
-    await expect(card.getByLabel('上级任务')).toHaveCount(0)
+    await expect(taskTrigger(card, '上级任务')).toHaveCount(0)
     await expect(card.getByRole('button', { name: `上级任务：${titles.p2}` })).toBeVisible()
     await expect.poll(async () => taskById(await snapshot(request), ids.c).parentId).toBe(ids.p2)
     const moved = await snapshot(request)
@@ -183,7 +186,7 @@ test.describe('changing an existing task parent on real SQLite', () => {
     expect(triggerHeight).toBeGreaterThanOrEqual(44)
     await mobileCard.getByRole('button', { name: '更改上级', exact: true }).click()
     for (const control of [
-      mobileCard.getByLabel('上级任务'),
+      taskTrigger(mobileCard, '上级任务'),
       mobileCard.getByRole('button', { name: '确认', exact: true }),
       mobileCard.getByRole('button', { name: '取消', exact: true }),
     ]) {
@@ -239,14 +242,15 @@ test.describe('changing an existing task parent on real SQLite', () => {
     await expect(card).toBeVisible()
     await openCardSection(page, 'relations')
     await card.getByRole('button', { name: '更改上级', exact: true }).click()
-    const select = card.getByLabel('上级任务')
+    const select = taskTrigger(card, '上级任务')
+    await select.click()
     for (const id of ['fw-q', 'fw-x', 'fw-y']) {
-      const option = select.locator(`option[value="${id}"]`)
-      await expect(option).toBeDisabled()
+      const option = (await revealTask(page, id))!
+      await expect(option).toHaveAttribute('aria-disabled', 'true')
       await expect(option).toContainText('（与依赖关系冲突）')
     }
-    const safe = select.locator('option[value="fw-free"]')
-    await expect(safe).toBeEnabled()
+    const safe = (await revealTask(page, 'fw-free'))!
+    await expect(safe).not.toHaveAttribute('aria-disabled')
     await expect(safe).not.toContainText('与依赖关系冲突')
     const shot = await capture(page, 'fixwave-reparent-transitive-disabled.png')
     await testInfo.attach('fixwave-reparent-evidence', {

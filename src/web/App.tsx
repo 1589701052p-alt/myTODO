@@ -31,6 +31,7 @@ import {
   focusPrimaryTask,
   getPrimaryTaskTargets,
   isEditedTarget,
+  isMenuTarget,
   isNativeInteractiveTarget,
   resolveWorkspaceShortcut,
 } from './workspace/keyboard'
@@ -653,7 +654,7 @@ function WorkspaceApp() {
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey
         || event.key.toLowerCase() !== 'z' || event.repeat || event.isComposing) return
       if (createRequest || deleteDialogOpen || templatePickerOpen) return
-      if (!workbench.lastUndoable || isEditedTarget(event.target)) return
+      if (!workbench.lastUndoable || isEditedTarget(event.target) || isMenuTarget(event.target)) return
       event.preventDefault()
       event.stopPropagation()
       void workbench.undoLast()
@@ -669,7 +670,7 @@ function WorkspaceApp() {
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey
         || event.key.toLowerCase() !== 'y' || event.repeat || event.isComposing) return
       if (createRequest || deleteDialogOpen || templatePickerOpen) return
-      if (!workbench.redoTarget || isEditedTarget(event.target)) return
+      if (!workbench.redoTarget || isEditedTarget(event.target) || isMenuTarget(event.target)) return
       event.preventDefault()
       event.stopPropagation()
       void workbench.redoLast()
@@ -703,6 +704,8 @@ function WorkspaceApp() {
       // The template picker is a modal in front of the workspace; global
       // shortcuts (including inspector-escape) must not see its keys.
       if (createRequest || deleteDialogOpen || templatePickerOpen) return
+      // An open task menu owns Esc and the arrow keys; Esc closes the menu only.
+      if (isMenuTarget(event.target)) return
       const command = resolveWorkspaceShortcut(event, {
         inspectorOpen: Boolean(state.inspector),
         activeAction: state.activeAction,

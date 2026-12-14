@@ -9,6 +9,7 @@ import { CommandService } from '../src/server/command-service'
 import type { CommandEnvelope, Operation } from '../src/shared/commands'
 import { HUMAN_ACTOR, type Task } from '../src/shared/model'
 import { expandCardSection } from './card-actions'
+import { clearTask, revealTask, taskTrigger, taskValue } from './task-menu-actions'
 import { makeTask } from './factories'
 import { MemoryStore } from './harness'
 
@@ -118,7 +119,7 @@ describe('related-task parent defaults in the real App', () => {
     const user = await renderAppCard(CHILD_ID, CHILD_NAME)
     await openRelatedDialog(user, CHILD_NAME, '新建前置任务')
 
-    expect(screen.getByLabelText('属于某个上级任务')).toHaveValue(PARENT_ID)
+    expect(taskValue('属于某个上级任务')).toBe(PARENT_ID)
     expect(screen.getByRole('list', { name: '被依赖已选任务' })).toHaveTextContent(CHILD_NAME)
   })
 
@@ -141,7 +142,7 @@ describe('related-task parent defaults in the real App', () => {
     installApp()
     const user = await renderAppCard(CHILD_ID, CHILD_NAME)
     await openRelatedDialog(user, CHILD_NAME, '新建后续任务')
-    expect(screen.getByLabelText('属于某个上级任务')).toHaveValue(PARENT_ID)
+    expect(taskValue('属于某个上级任务')).toBe(PARENT_ID)
     expect(screen.getByRole('list', { name: '依赖于已选任务' })).toHaveTextContent(CHILD_NAME)
     await submitTitle(user, '新后续')
 
@@ -159,7 +160,7 @@ describe('related-task parent defaults in the real App', () => {
     const rootUser = await renderAppCard(ROOT_ID, ROOT_NAME)
     for (const button of ['新建前置任务', '新建后续任务', '新建关联任务']) {
       await openRelatedDialog(rootUser, ROOT_NAME, button)
-      expect(screen.getByLabelText('属于某个上级任务')).toHaveValue('')
+      expect(taskValue('属于某个上级任务')).toBe('')
       await rootUser.click(screen.getByRole('button', { name: '取消' }))
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     }
@@ -168,7 +169,7 @@ describe('related-task parent defaults in the real App', () => {
     cleanup()
     const childUser = await renderAppCard(CHILD_ID, CHILD_NAME)
     await openRelatedDialog(childUser, CHILD_NAME, '新建关联任务')
-    expect(screen.getByLabelText('属于某个上级任务')).toHaveValue('')
+    expect(taskValue('属于某个上级任务')).toBe('')
     expect(screen.getByRole('list', { name: '关联任务已选任务' })).toHaveTextContent(CHILD_NAME)
   })
 
@@ -176,9 +177,9 @@ describe('related-task parent defaults in the real App', () => {
     installApp()
     const user = await renderAppCard(CHILD_ID, CHILD_NAME)
     await openRelatedDialog(user, CHILD_NAME, '新建前置任务')
-    expect(screen.getByLabelText('属于某个上级任务')).toHaveValue(PARENT_ID)
-    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), '')
-    expect(screen.getByLabelText('属于某个上级任务')).toHaveValue('')
+    expect(taskValue('属于某个上级任务')).toBe(PARENT_ID)
+    await clearTask(user, '属于某个上级任务')
+    expect(taskValue('属于某个上级任务')).toBe('')
     await submitTitle(user, '顶层前置')
 
     const operations = submittedOperations('顶层前置')
@@ -211,11 +212,12 @@ describe('related-task parent defaults in the real App', () => {
         const user = await renderAppCard(CHILD_ID, CHILD_NAME)
         await openRelatedDialog(user, CHILD_NAME, buttonName)
 
-        const parentSelect = screen.getByLabelText('属于某个上级任务')
-        expect(parentSelect).toHaveValue('')
-        const option = within(parentSelect).getByRole('option', { name: `${PARENT_NAME}（${closedParent.remedy}）` })
-        expect(option).toBeDisabled()
-        expect(option).toHaveTextContent(closedParent.remedy)
+        expect(taskValue('属于某个上级任务')).toBe('')
+        await user.click(taskTrigger('属于某个上级任务'))
+        const option = await revealTask(user, PARENT_ID)
+        expect(option).toHaveAttribute('aria-disabled', 'true')
+        expect(option).toHaveTextContent(`${PARENT_NAME}（${closedParent.remedy}）`)
+        await user.keyboard('{Escape}')
 
         const title = `${closedParent.tag}${direction === 'predecessor' ? '前置' : '后续'}`
         await submitTitle(user, title)
@@ -243,7 +245,7 @@ describe('related-task parent defaults in the real App', () => {
     await openRelatedDialog(user, CHILD_NAME, '新建前置任务', '新建开发任务')
     expect(screen.getByRole('dialog', { name: '新建开发任务' })).toBeInTheDocument()
     expect(screen.getByText(/使用开发工作流/)).toBeInTheDocument()
-    expect(screen.getByLabelText('属于某个上级任务')).toHaveValue(PARENT_ID)
+    expect(taskValue('属于某个上级任务')).toBe(PARENT_ID)
     await submitTitle(user, '开发前置')
     expect(submittedOperations('开发前置')).toContainEqual(expect.objectContaining({
       type: 'task.create', input: expect.objectContaining({ templateId: 'development', parentId: PARENT_ID }),
@@ -254,7 +256,7 @@ describe('related-task parent defaults in the real App', () => {
     installApp(mixed)
     user = await renderAppCard(CHILD_ID, CHILD_NAME)
     await openRelatedDialog(user, CHILD_NAME, '新建前置任务', '新建开发任务')
-    await user.selectOptions(screen.getByLabelText('属于某个上级任务'), '')
+    await clearTask(user, '属于某个上级任务')
     expect(screen.getByRole('dialog', { name: '新建任务' })).toBeInTheDocument()
     await submitTitle(user, '简单前置')
     expect(submittedOperations('简单前置')).toContainEqual(expect.objectContaining({

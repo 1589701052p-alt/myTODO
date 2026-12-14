@@ -13,7 +13,6 @@ const curatedViews = [
   { id: 'gantt', path: '/?view=gantt', selector: '.gantt-view' },
   { id: 'history', path: '/?view=history', selector: '.history-panel' },
   { id: 'inspector', path: '/?selected=layout-task-1&inspector=1', selector: '.task-inspector' },
-  { id: 'comparison', path: '/?compare=layout-task-1&compare=layout-task-2&compare=layout-task-3', selector: '#task-comparison' },
 ] as const
 
 function watchErrors(page: Page): { pageErrors: string[]; consoleErrors: string[] } {
@@ -37,10 +36,6 @@ async function routeReadOnly(page: Page, snapshot: WorkspaceSnapshot = visualSna
 
 async function openCurated(page: Page, width: number, height: number, view: typeof curatedViews[number]): Promise<void> {
   await page.goto(view.path)
-  if (view.id === 'comparison') {
-    await expect(page.getByText('当前快照版本：42，共 19 项任务')).toBeVisible()
-    await page.getByRole('button', { name: '打开比较（3 项）', exact: true }).click()
-  }
   await expect(page.locator(view.selector)).toBeVisible()
   const dimensions = await page.evaluate(() => ({
     root: document.documentElement.scrollWidth,
@@ -59,11 +54,8 @@ async function openCurated(page: Page, width: number, height: number, view: type
   if (view.id === 'history') {
     await expect(page.getByText('暂无修改历史。')).toBeVisible()
   }
-  if (view.id === 'comparison') {
-    await expect(page.locator('.comparison-table thead th')).toHaveCount(4)
-  }
   if (width <= 800) {
-    const dialog = view.id === 'comparison' || view.id === 'inspector' ? page.locator(view.selector) : null
+    const dialog = view.id === 'inspector' ? page.locator(view.selector) : null
     if (dialog) await expect(dialog).toHaveAttribute('role', 'dialog')
   }
   await expect(page.locator('body')).not.toContainText('Waiting for')
@@ -84,7 +76,7 @@ test.describe('read-only visual acceptance fixtures', () => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height })
       for (const view of curatedViews) {
         await openCurated(page, viewport.width, viewport.height, view)
-        const fullPage = view.id !== 'comparison' && !(view.id === 'inspector' && viewport.width <= 800)
+        const fullPage = !(view.id === 'inspector' && viewport.width <= 800)
         await capture(page, testInfo, `visual-${view.id}-${viewport.slug}-${viewport.width}x${viewport.height}.png`, fullPage)
       }
       expect(errors.pageErrors).toEqual([])

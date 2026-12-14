@@ -26,7 +26,6 @@ const guardViewState: WorkspaceViewState = {
     templateId: 'all',
   },
   selectedTask: null,
-  compareSet: [],
   inspector: true,
   activeAction: null,
   appliedFilterId: null,

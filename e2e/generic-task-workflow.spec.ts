@@ -681,16 +681,21 @@ test.describe('generic guided tasks on real SQLite', () => {
         top: bounds.top,
         bottom: bounds.bottom,
         fullyVisible: bounds.top >= 0 && bounds.bottom <= window.innerHeight,
+        headerBottom: document.querySelector('.app-header')!.getBoundingClientRect().bottom,
       }
     })
     expect(geometry.fullyVisible).toBe(true)
     // M5: a blank-next task now lands in agenda.ready, so creation reveal scrolls
-    // to the exact offset that keeps the new ready row fully visible (no scene replay later).
-    expect(geometry.scrollY).toBe(549)
+    // to the smallest offset that shows the whole new ready row: bottom-aligned in
+    // the viewport and below the frozen header. Nothing replays a scene over it.
+    expect(geometry.bottom).toBeGreaterThan(900 - 8)
+    expect(geometry.top).toBeGreaterThanOrEqual(geometry.headerBottom)
     expect(geometry.scrollY).toBeGreaterThan(preCreationScrollY)
     expect(geometry.scrollY).toBeGreaterThan(0)
     expect(geometry.top).toBeGreaterThanOrEqual(0)
     expect(geometry.bottom).toBeLessThanOrEqual(900)
+    await page.waitForTimeout(400)
+    expect(await page.evaluate(() => window.scrollY)).toBe(geometry.scrollY)
 
     // A different exact window offset must survive view navigation instead of replaying creation reveal.
     // 创建并查看 leaves the CLEAN card floating over the list, so set the window

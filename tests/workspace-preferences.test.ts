@@ -199,7 +199,6 @@ describe('workspace preferences', () => {
       ...DEFAULT_WORKSPACE_VIEW_STATE,
       view: 'workspace' as const,
       selectedTask: 'task-9',
-      compareSet: ['task-8', 'task-9'],
       inspector: true,
       activeAction: 'details' as const,
     }

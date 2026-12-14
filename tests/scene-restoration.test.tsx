@@ -111,7 +111,7 @@ describe('versioned scene and internal scroll restoration', () => {
   })
 
   it('restores URL scene and offsets after same-tab remount without reopening a closed Inspector or storing tasks', async () => {
-    window.history.replaceState(null, '', '/?view=gantt&q=现场&compare=scene-1&compare=scene-2&selected=scene-2')
+    window.history.replaceState(null, '', '/?view=gantt&q=现场&selected=scene-2')
     const first = await renderScene()
     scrollWindowTo(275)
     const scroller = document.querySelector<HTMLElement>('.gantt-planning-scroll')!
@@ -126,7 +126,7 @@ describe('versioned scene and internal scroll restoration', () => {
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 275, left: 0, behavior: 'auto' }))
     await waitFor(() => expect(document.querySelector<HTMLElement>('.gantt-planning-scroll')!.scrollLeft).toBe(125))
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({
-      view: 'gantt', search: '现场', compareSet: ['scene-1', 'scene-2'], selectedTask: 'scene-2', inspector: false,
+      view: 'gantt', search: '现场', selectedTask: 'scene-2', inspector: false,
     })
     expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument()
     expect(JSON.stringify(storedMemory())).not.toContain('现场任务')

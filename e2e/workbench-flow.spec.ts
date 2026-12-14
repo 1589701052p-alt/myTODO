@@ -129,7 +129,6 @@ interface RealSceneMeasurement {
   view: string
   selected: string | null
   search: string
-  compare: string[]
   window: { top: number; left: number }
   document: { height: number; viewportHeight: number }
   scrollers: Record<string, { top: number; left: number }>
@@ -142,7 +141,6 @@ async function measureRealScene(page: Page): Promise<RealSceneMeasurement> {
       view: url.searchParams.get('view') ?? 'workspace',
       selected: url.searchParams.get('selected'),
       search: url.searchParams.get('q') ?? '',
-      compare: url.searchParams.getAll('compare'),
       window: { top: window.scrollY, left: window.scrollX },
       document: { height: document.documentElement.scrollHeight, viewportHeight: window.innerHeight },
       scrollers: Object.fromEntries(Array.from(document.querySelectorAll<HTMLElement>('[data-workspace-scroller]')).map((element) => [
@@ -158,7 +156,6 @@ async function expectRealContextIdentity(page: Page, view: ConvergedView): Promi
   const scene = await measureRealScene(page)
   expect(scene.selected).toBeNull()
   expect(scene.search).toBe('MR !91')
-  expect(scene.compare).toEqual(['keyboard-mr-1', 'keyboard-mr-2', 'keyboard-mr-3'])
   return scene
 }
 
@@ -502,15 +499,10 @@ test.describe('real SQLite browser acceptance', () => {
     expect(completed.criteria[0]).toMatchObject({ required: true, satisfied: true })
     expect(completed.checklist[0]).toMatchObject({ done: true })
 
+    // The comparison feature is gone: a legacy ?compare= URL opens nothing.
     await page.goto(`/?compare=${mr1.id}&compare=${mr2.id}&compare=${mr3.id}`)
-    await page.getByRole('button', { name: '打开比较（3 项）', exact: true }).click()
-    await expect(page.locator('#task-comparison')).toContainText(mr1Title)
-    await expect(page.locator('#task-comparison')).toContainText(mr2Title)
-    await expect(page.locator('#task-comparison')).toContainText(mr3Title)
-    await expect(page.locator('[data-comparison-row="availability"]')).toContainText('已结束')
-    await expect(page.locator('[data-comparison-row="availability"]')).toContainText('可推进')
-    await capture(page, testInfo, '07-real-comparison-three-mrs-1440x900.png')
-    await page.getByRole('button', { name: '关闭任务比较', exact: true }).click()
+    await expect(page.getByRole('button', { name: '打开比较（3 项）', exact: true })).toHaveCount(0)
+    await expect(page.locator('#task-comparison')).toHaveCount(0)
 
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/')
@@ -534,10 +526,6 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(relations).toContainText(mr1Title)
     await capture(page, testInfo, '11-real-inspector-mobile-390x844.png', false)
     await page.getByRole('button', { name: '关闭任务检查器', exact: true }).click()
-    await page.goto(`/?compare=${mr1.id}&compare=${mr2.id}&compare=${mr3.id}`)
-    await page.getByRole('button', { name: '打开比较（3 项）', exact: true }).click()
-    await capture(page, testInfo, '13-real-comparison-mobile-390x844.png', false)
-    await page.getByRole('button', { name: '关闭任务比较', exact: true }).click()
 
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
@@ -603,7 +591,7 @@ test.describe('real SQLite browser acceptance', () => {
     })
   })
 
-  test('keeps keyboard-only real saves, progress, comparison, views, deep links and back restoration truthful', async ({ page, request }, testInfo) => {
+  test('keeps keyboard-only real saves, progress, views, deep links and back restoration truthful', async ({ page, request }, testInfo) => {
     const errors = collectErrors(page)
     await command(request, [
       { type: 'task.create', input: { id: 'keyboard-mr-1', title: 'MR !911：键盘批量查询', templateId: 'development', nextAction: '键盘原始行动', plannedStart: '2026-11-19', plannedEnd: '2026-12-22', externalRefs: [{ kind: 'merge-request', label: 'MR !911', externalId: '!911' }] } },
@@ -680,27 +668,9 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(page.locator('.task-inspector')).toHaveCount(0)
     await expect(origin).toBeFocused()
 
+    // The comparison feature is gone: x opens nothing and no tray appears.
     await page.keyboard.press('x')
-    for (const [taskId, query] of [['keyboard-mr-2', 'MR !912'], ['keyboard-mr-3', 'MR !913']] as const) {
-      await page.keyboard.press('/')
-      await page.keyboard.press('Control+a')
-      await page.keyboard.type(query)
-      await expect(page.locator('.concise-row')).toHaveCount(1)
-      await page.keyboard.press('Tab')
-      await page.keyboard.press('j')
-      await expect(page.locator(`.concise-row[data-task-id="${taskId}"]`)).toBeFocused()
-      await page.keyboard.press('x')
-    }
-    expect(new URL(page.url()).searchParams.getAll('compare')).toEqual(['keyboard-mr-1', 'keyboard-mr-2', 'keyboard-mr-3'])
-    await page.keyboard.press('/')
-    await tabUntil(page, '.comparison-open')
-    await page.keyboard.press('Enter')
-    await expect(page.locator('#task-comparison')).toContainText('MR !911：键盘批量查询')
-    await expect(page.locator('#task-comparison')).toContainText('MR !912：键盘权限检视')
-    await expect(page.locator('#task-comparison')).toContainText('MR !913：键盘联调')
-    await capture(page, testInfo, '15-real-keyboard-comparison-1440x900.png')
-    await page.keyboard.press('Escape')
-    await expect(page.locator('.comparison-open')).toBeFocused()
+    await expect(page.locator('.compare-tray')).toHaveCount(0)
     await page.keyboard.press('/')
     await page.keyboard.press('Control+a')
     await page.keyboard.type('MR !91')

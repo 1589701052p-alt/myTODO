@@ -157,7 +157,7 @@ test('uses one aligned bounded range for both Gantt sides and preserves full-dom
   expect(pageErrors).toEqual([])
 })
 
-test('moves j/k to far-offscreen logical workspace tasks, compares, opens and returns to the exact origin', async ({ page }, testInfo) => {
+test('moves j/k to far-offscreen logical workspace tasks, opens and returns to the exact origin', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openScale(page)
@@ -177,9 +177,6 @@ test('moves j/k to far-offscreen logical workspace tasks, compares, opens and re
   expect(far).not.toBe(origin)
   expect(initiallyMounted).not.toContain(far)
   expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0)
-  await page.keyboard.press('x')
-  await expect(page.locator(`[data-primary-task="${far}"] .compare-toggle`)).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByRole('complementary', { name: '比较选择' })).toContainText('已选 1 项')
   await page.screenshot({ path: testInfo.outputPath('scale-workspace-far-offscreen-keyboard.png') })
   await page.keyboard.press('Enter')
   await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
@@ -228,14 +225,6 @@ test('captures same-tick and repeated rapid logical commands instead of the old 
   await expect(page.locator('.concise-row:visible').last()).toBeVisible()
   await settleVirtualMount(page)
   await page.locator('.concise-row:visible').last().focus()
-  await dispatchSameTick(page, ['j', 'x'])
-  await settleVirtualMount(page)
-  const sameTickCompareIds = new URL(page.url()).searchParams.getAll('compare')
-  const sameTickTray = await page.locator('.compare-tray').textContent()
-  expect(sameTickCompareIds).toEqual([])
-  expect.soft(sameTickTray).toContain(scaleSnapshot.tasks.find((task) => task.id === next)?.title ?? next)
-  expect.soft(sameTickTray).not.toContain(scaleSnapshot.tasks.find((task) => task.id === origin)?.title ?? origin)
-
   await page.evaluate(() => window.sessionStorage.clear())
   await page.reload()
   await expect(page.locator('.concise-row:visible').last()).toBeVisible()
@@ -261,7 +250,7 @@ test('captures same-tick and repeated rapid logical commands instead of the old 
   expect.soft(repeatedSelected).toBe(next)
   expect.soft(repeatedSelected).not.toBe(origin)
   await attach(testInfo, 'same-tick-logical-commands', {
-    origin, next, sameTickSelected, sameTickCompareIds, sameTickTray, repeatedTarget, repeatedSelected,
+    origin, next, sameTickSelected, repeatedTarget, repeatedSelected,
   })
   expect(pageErrors).toEqual([])
 })
@@ -610,9 +599,6 @@ test('starts x, j/k and native Inspector activation on scheduled and unscheduled
     await expect(bar).toBeVisible()
     const identity = await bar.getAttribute('data-primary-task')
     await bar.focus()
-    await page.keyboard.press('x')
-    const tray = await page.locator('.compare-tray').count() > 0 ? await page.locator('.compare-tray').textContent() : null
-    await bar.focus()
     await page.keyboard.press('Enter')
     await expect(page.getByRole('complementary', { name: /任务检查器：/ })).toBeVisible()
     const selected = new URL(page.url()).searchParams.get('selected')
@@ -625,9 +611,8 @@ test('starts x, j/k and native Inspector activation on scheduled and unscheduled
     const next = await activeTaskId(page)
     await page.keyboard.press('k')
     await settleVirtualMount(page)
-    measurements.push({ ...scenario, identity, tray, next, selected, returned })
+    measurements.push({ ...scenario, identity, next, selected, returned })
     expect.soft(identity).toBe(scenario.id)
-    expect.soft(tray ?? '').toContain(scaleSnapshot.tasks.find((task) => task.id === scenario.id)?.title ?? scenario.id)
     expect.soft(next).toBe(scenario.nextId)
     expect.soft(selected).toBe(scenario.id)
     expect.soft(returned).toBe(scenario.id)

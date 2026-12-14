@@ -213,14 +213,6 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     await expect(page.locator(`.gantt-task-list-row[data-task-id="${second.id}"] .gantt-task-status`))
       .toHaveAttribute('title', /（当前：执行）/)
 
-    // Comparison renders blocker TITLES by design; its availability row follows
-    // getAvailability and stays 阻塞 for a work-stage predecessor.
-    await page.goto(`/?compare=${first.id}&compare=${second.id}`)
-    await page.getByRole('button', { name: '打开比较（2 项）', exact: true }).click()
-    const comparison = page.locator('#task-comparison')
-    await expect(comparison.locator('[data-comparison-row="availability"]')).toContainText('阻塞')
-    await expect(comparison.locator('[data-comparison-row="blocking"]')).toContainText(firstTitle)
-    await expect(comparison.locator('[data-comparison-row="blocking"]')).not.toContainText('（当前：执行）')
     expect(errors).toEqual([])
   })
 })

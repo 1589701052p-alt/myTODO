@@ -4,7 +4,7 @@ import { StrictMode } from 'react'
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceSnapshot } from '../src/shared/model'
-import { ComparisonView } from '../src/web/components/ComparisonView'
+import { GuidedCreateDialog } from '../src/web/components/create/GuidedCreateDialog'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
 import { acquireScrollLock as acquireSharedScrollLock } from '../src/web/workspace/scroll-lock'
 
@@ -36,10 +36,17 @@ function stubMedia(initialMatches: boolean) {
   }
 }
 
-function LockHarness({ comparison, inspector }: { comparison: boolean; inspector: boolean }) {
+function LockHarness({ dialog, inspector }: { dialog: boolean; inspector: boolean }) {
   return (
     <>
-      {comparison && <ComparisonView snapshot={emptySnapshot} taskIds={['missing-a', 'missing-b']} onClose={vi.fn()} />}
+      {dialog && (
+        <GuidedCreateDialog
+          snapshot={emptySnapshot}
+          templateId="simple"
+          onSubmit={vi.fn()}
+          onClose={vi.fn()}
+        />
+      )}
       {inspector && (
         <TaskInspector
           task={null}
@@ -70,9 +77,9 @@ describe('shared nested scroll-lock ownership', () => {
     document.body.style.overflow = 'clip'
     document.documentElement.style.overflow = 'auto'
 
-    const releaseComparison = acquireScrollLock({ documentElement: true })
+    const releaseOverlay = acquireScrollLock({ documentElement: true })
     const releaseInspector = acquireScrollLock()
-    releaseComparison()
+    releaseOverlay()
     expect(document.body.style.overflow).toBe('hidden')
     expect(document.documentElement.style.overflow).toBe('auto')
     releaseInspector()
@@ -80,11 +87,11 @@ describe('shared nested scroll-lock ownership', () => {
     expect(document.documentElement.style.overflow).toBe('auto')
 
     const releaseInspectorFirst = acquireScrollLock()
-    const releaseComparisonSecond = acquireScrollLock({ documentElement: true })
+    const releaseOverlaySecond = acquireScrollLock({ documentElement: true })
     releaseInspectorFirst()
     expect(document.body.style.overflow).toBe('hidden')
     expect(document.documentElement.style.overflow).toBe('hidden')
-    releaseComparisonSecond()
+    releaseOverlaySecond()
     expect(document.body.style.overflow).toBe('clip')
     expect(document.documentElement.style.overflow).toBe('auto')
   })
@@ -119,14 +126,14 @@ describe('component scroll-lock cleanup and responsive ownership', () => {
     const media = stubMedia(true)
     document.body.style.overflow = 'clip'
     document.documentElement.style.overflow = 'auto'
-    const view = render(<StrictMode><LockHarness comparison inspector /></StrictMode>)
+    const view = render(<StrictMode><LockHarness dialog inspector /></StrictMode>)
     expect(document.body.style.overflow).toBe('hidden')
     expect(document.documentElement.style.overflow).toBe('hidden')
 
     act(() => media.setMatches(false))
     expect(document.body.style.overflow).toBe('hidden')
     expect(document.documentElement.style.overflow).toBe('hidden')
-    view.rerender(<StrictMode><LockHarness comparison={false} inspector /></StrictMode>)
+    view.rerender(<StrictMode><LockHarness dialog={false} inspector /></StrictMode>)
     expect(document.body.style.overflow).toBe('clip')
     expect(document.documentElement.style.overflow).toBe('auto')
 
@@ -146,7 +153,7 @@ describe('component scroll-lock cleanup and responsive ownership', () => {
     const media = stubMedia(false)
     document.body.style.overflow = 'clip'
     document.documentElement.style.overflow = 'auto'
-    const view = render(<LockHarness comparison={false} inspector />)
+    const view = render(<LockHarness dialog={false} inspector />)
     expect(document.body.style.overflow).toBe('clip')
     expect(document.documentElement.style.overflow).toBe('auto')
 

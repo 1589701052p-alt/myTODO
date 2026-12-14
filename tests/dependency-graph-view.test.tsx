@@ -662,3 +662,23 @@ describe('box-anchored edge rendering', () => {
     }
   })
 })
+
+describe('trace task dropdown', () => {
+  it('lists the visible tasks in tree order with their level', () => {
+    const tasks = [
+      makeTask({ id: 'root', title: '根任务', order: 0 }),
+      makeTask({ id: 'root-b', title: '根任务 B', order: 1 }),
+      makeTask({ id: 'step', title: '步骤', parentId: 'root', order: 0 }),
+      makeTask({ id: 'sub', title: '子步骤', parentId: 'step', order: 0 }),
+    ]
+    renderWorkspace({ snapshot: { revision: 0, tasks, dependencies: [], progressEntries: [] } })
+    const select = screen.getByLabelText('选择追溯任务') as HTMLSelectElement
+    expect(Array.from(select.options).map((option) => [option.value, option.textContent])).toEqual([
+      ['', '未选择'],
+      ['root', '根任务'],
+      ['step', '　└ 步骤'],
+      ['sub', '　　└ 子步骤'],
+      ['root-b', '根任务 B'],
+    ])
+  })
+})

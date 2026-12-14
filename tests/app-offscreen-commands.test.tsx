@@ -150,7 +150,7 @@ describe('logical commands during deferred offscreen reveals', () => {
     expect(screen.queryByRole('region', { name: '编辑任务：任务 A' })).not.toBeInTheDocument()
   })
 
-  it('captures same-tick j+x on the logical destination rather than the old DOM row', async () => {
+  it('ignores x: the comparison shortcut is gone', async () => {
     const origin = await renderApp()
     origin.focus()
 
@@ -158,10 +158,7 @@ describe('logical commands during deferred offscreen reveals', () => {
     fireEvent.keyDown(origin, { key: 'x' })
     await resolveReveal(0)
 
-    const tray = screen.getByRole('complementary', { name: '比较选择' })
-    await waitFor(() => expect(tray).toHaveTextContent('任务 B'))
-    expect(tray).not.toHaveTextContent('任务 A')
-    expect(screen.getByRole('button', { name: '打开比较（1 项）' })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: '比较选择' })).not.toBeInTheDocument()
   })
 })
 

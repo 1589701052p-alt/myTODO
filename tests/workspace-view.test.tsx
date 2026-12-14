@@ -381,13 +381,13 @@ describe('App workspace navigation and scope', () => {
     expect(parseWorkspaceUrl(window.location.href).filter.includeCompleted).toBe(true)
   })
 
-  it('keeps exactly one global compare tray in the workspace view', async () => {
+  it('shows no comparison tray, even for a legacy comparison URL', async () => {
     window.history.replaceState(null, '', '/?view=workspace&compare=active&compare=closed')
     getSnapshotMock.mockResolvedValue(completedSnapshot())
     render(<App />)
 
     await screen.findByRole('region', { name: '工作台清单' })
-    expect(screen.getAllByRole('complementary', { name: '比较选择' })).toHaveLength(1)
+    expect(screen.queryByRole('complementary', { name: '比较选择' })).not.toBeInTheDocument()
   })
 })
 
@@ -474,9 +474,9 @@ describe('WorkspaceView layout and accessibility', () => {
     expect(results.violations.map((violation) => violation.id)).toEqual([])
   })
 
-  it('uses 56/44 token surfaces, upstream/downstream colors, and a stacked narrow layout', () => {
+  it('uses 7/3 token surfaces, upstream/downstream colors, and a stacked narrow layout', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/web/styles.css'), 'utf8')
-    expect(css).toMatch(/\.workspace-view-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*56fr\)\s+minmax\(0,\s*44fr\)/)
+    expect(css).toMatch(/\.workspace-view-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*7fr\)\s+minmax\(0,\s*3fr\)/)
     expect(css).toMatch(/@media \(max-width: 800px\)\s*\{\s*\.workspace-view-layout\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/)
     expect(css).toContain('border-radius: var(--radius)')
     expect(css).toContain('.dependency-graph-node.is-upstream > rect')

@@ -103,7 +103,7 @@ test('gives the mobile advanced-filter disclosure a 44px touch target without ov
 })
 
 test('restores deep-link state and retains it through navigation and browser back', async ({ page }) => {
-  await page.goto('/?q=MR-42&selected=task-2&compare=task-1&compare=task-2&inspector=1&action=evidence&mr=1')
+  await page.goto('/?q=MR-42&selected=task-2&inspector=1&action=evidence&mr=1')
   await expect(page.getByLabel('搜索任务')).toHaveValue('MR-42')
   // A real nav button is click-away and clears the floating-card selection; use the keyboard switch.
   await page.keyboard.press('2')
@@ -112,7 +112,6 @@ test('restores deep-link state and retains it through navigation and browser bac
   expect(navigated.searchParams.get('view')).toBe('gantt')
   expect(navigated.searchParams.get('q')).toBe('MR-42')
   expect(navigated.searchParams.get('selected')).toBe('task-2')
-  expect(navigated.searchParams.getAll('compare')).toEqual(['task-1', 'task-2'])
   expect(navigated.searchParams.get('inspector')).toBe('1')
   expect(navigated.searchParams.get('action')).toBe('evidence')
   expect(navigated.searchParams.get('mr')).toBe('1')
@@ -120,7 +119,6 @@ test('restores deep-link state and retains it through navigation and browser bac
   await page.goBack()
   await expect(page.getByRole('button', { name: '任务工作台', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByLabel('搜索任务')).toHaveValue('MR-42')
-  expect(new URL(page.url()).searchParams.getAll('compare')).toEqual(['task-1', 'task-2'])
 })
 
 test('maps retired view URLs to the workspace without dropping the scene', async ({ page }) => {

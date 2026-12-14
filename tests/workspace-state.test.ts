@@ -30,7 +30,6 @@ describe('workspace URL state', () => {
       search: 'MR-42 等待',
       filter: fullFilter,
       selectedTask: 'task-2',
-      compareSet: ['task-1', 'task-2', 'task-3'],
       inspector: true,
       activeAction: 'evidence',
       appliedFilterId: 'saved-1',
@@ -41,7 +40,6 @@ describe('workspace URL state', () => {
     expect(parseWorkspaceUrl(serialized)).toEqual(state)
     expect(serialized).toMatch(/^\/workbench\?/)
     expect(serialized).toContain('q=MR-42+%E7%AD%89%E5%BE%85')
-    expect(serialized).toContain('compare=task-1')
     expect(serialized).toContain('action=evidence')
     expect(serialized).toContain('workflow=simple')
     expect(serialized).not.toContain('focus')
@@ -62,14 +60,13 @@ describe('workspace URL state', () => {
     expect(serializeWorkspaceUrl(DEFAULT_WORKSPACE_VIEW_STATE)).not.toContain('view=')
     for (const legacyView of ['execution', 'board', 'map']) {
       const restored = parseWorkspaceUrl(
-        `/?view=${legacyView}&q=MR-42&goal=goal-1&workflow=simple&selected=task-2&compare=task-1&compare=task-2&inspector=1&action=evidence`,
+        `/?view=${legacyView}&q=MR-42&goal=goal-1&workflow=simple&selected=task-2&inspector=1&action=evidence`,
       )
       expect(restored).toMatchObject({
         view: 'workspace',
         search: 'MR-42',
         filter: { goalId: 'goal-1', templateId: 'simple' },
         selectedTask: 'task-2',
-        compareSet: ['task-1', 'task-2'],
         inspector: true,
         activeAction: 'evidence',
       })
@@ -147,28 +144,19 @@ describe('workspace URL state', () => {
       filter: { ...DEFAULT_FILTER_STATE, includeCompleted: false } })).toContain('completed=0')
   })
 
-  it('recovers comparison state deterministically to between two and four unique tasks', () => {
-    expect(parseWorkspaceUrl('/?compare=only-one').compareSet).toEqual([])
-    expect(
-      parseWorkspaceUrl(
-        '/?compare=task-3&compare=task-1&compare=task-3&compare=task-2&compare=task-5&compare=task-4',
-      ).compareSet,
-    ).toEqual(['task-3', 'task-1', 'task-2', 'task-5'])
-    expect(
-      parseWorkspaceUrl(serializeWorkspaceUrl({
-        ...DEFAULT_WORKSPACE_VIEW_STATE,
-        compareSet: ['task-1', 'task-1', 'task-2', 'task-3', 'task-4', 'task-5'],
-      })).compareSet,
-    ).toEqual(['task-1', 'task-2', 'task-3', 'task-4'])
+  it('ignores the removed comparison URL parameters', () => {
+    const restored = parseWorkspaceUrl('/?compare=task-1&compare=task-2&selected=task-1')
+
+    expect(restored).toEqual({ ...DEFAULT_WORKSPACE_VIEW_STATE, selectedTask: 'task-1' })
+    expect(serializeWorkspaceUrl(restored)).not.toContain('compare')
   })
 
   it('drops an inspector and action that have no selected task', () => {
-    const restored = parseWorkspaceUrl('/?inspector=1&action=progress&compare=task-1&compare=task-2')
+    const restored = parseWorkspaceUrl('/?inspector=1&action=progress')
 
     expect(restored.selectedTask).toBeNull()
     expect(restored.inspector).toBe(false)
     expect(restored.activeAction).toBeNull()
-    expect(restored.compareSet).toEqual(['task-1', 'task-2'])
   })
 
   it('does not read or leak focus IDs through workspace URLs', () => {
@@ -191,7 +179,7 @@ describe('workspace URL state', () => {
 
   it('is idempotent after malformed URL recovery to prevent provider update loops', () => {
     const once = serializeWorkspaceUrl(
-      parseWorkspaceUrl('/?view=nope&compare=one&selected=task-1&action=progress&deadline=nope&evidence=NaN'),
+      parseWorkspaceUrl('/?view=nope&selected=task-1&action=progress&deadline=nope&evidence=NaN'),
       '/?view=old&focus=secret',
     )
     const twice = serializeWorkspaceUrl(parseWorkspaceUrl(once), once)

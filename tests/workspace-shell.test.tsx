@@ -82,8 +82,6 @@ function WorkspaceProbe() {
       <button type="button" onClick={() => workspace.setView('gantt')}>切换甘特图</button>
       <button type="button" onClick={() => workspace.applySavedFilter('unmerged-mrs')}>应用未合入 MR</button>
       <button type="button" onClick={() => workspace.setTaskFocused('task-1', true)}>聚焦第一项</button>
-      <button type="button" onClick={() => workspace.toggleCompareTask('task-1')}>比较第一项</button>
-      <button type="button" onClick={() => workspace.toggleCompareTask('task-2')}>比较第二项</button>
     </div>
   )
 }
@@ -124,7 +122,7 @@ afterEach(() => {
 })
 
 describe('converged navigation shortcuts', () => {
-  const context = { comparisonOpen: false, inspectorOpen: false, activeAction: null } as const
+  const context = { inspectorOpen: false, activeAction: null } as const
 
   it.each([
     { key: '1', view: 'workspace' },
@@ -133,6 +131,10 @@ describe('converged navigation shortcuts', () => {
   ] as const)('maps digit $key to the $view view', ({ key, view }) => {
     expect(resolveWorkspaceShortcut(new KeyboardEvent('keydown', { key }), context))
       .toEqual({ type: 'switch-view', view })
+  })
+
+  it('ignores x: the comparison shortcut is gone', () => {
+    expect(resolveWorkspaceShortcut(new KeyboardEvent('keydown', { key: 'x' }), context)).toBeNull()
   })
 
   it('ignores the retired fourth and fifth digit shortcuts', () => {
@@ -184,7 +186,7 @@ describe('WorkspaceProvider', () => {
     render(<WorkspaceProvider storage={new MemoryStorage()}><WorkspaceProbe /></WorkspaceProvider>)
 
     act(() => {
-      window.history.pushState(null, '', '/?view=map&q=MR-42&goal=goal-1&deadline=this-week&evidence=3&missingNext=1&mr=1&waitingOverdue=1&completed=0&selected=task-2&compare=task-1&compare=task-2&inspector=1&action=evidence&saved=custom-1')
+      window.history.pushState(null, '', '/?view=map&q=MR-42&goal=goal-1&deadline=this-week&evidence=3&missingNext=1&mr=1&waitingOverdue=1&completed=0&selected=task-2&inspector=1&action=evidence&saved=custom-1')
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
 
@@ -204,7 +206,6 @@ describe('WorkspaceProvider', () => {
         templateId: 'all',
       },
       selectedTask: 'task-2',
-      compareSet: ['task-1', 'task-2'],
       inspector: true,
       activeAction: 'evidence',
       appliedFilterId: 'custom-1',
@@ -214,14 +215,13 @@ describe('WorkspaceProvider', () => {
     await user.click(screen.getByRole('button', { name: '切换甘特图' }))
     const navigated = parseWorkspaceUrl(window.location.href)
     expect(navigated).toEqual({ ...beforeNavigation, view: 'gantt' })
-    expect(navigated.compareSet).toEqual(['task-1', 'task-2'])
     expect(navigated.selectedTask).toBe('task-2')
     expect(navigated.activeAction).toBe('evidence')
     expect(new URL(window.location.href).searchParams.get('completed')).toBe('0')
   })
 
-  it('applies a saved filter through the shared contract without dropping selection or comparison', async () => {
-    window.history.replaceState(null, '', '/?view=gantt&selected=task-2&compare=task-1&compare=task-2&inspector=1&action=details')
+  it('applies a saved filter through the shared contract without dropping selection', async () => {
+    window.history.replaceState(null, '', '/?view=gantt&selected=task-2&inspector=1&action=details')
     const user = userEvent.setup()
     render(<WorkspaceProvider storage={new MemoryStorage()}><WorkspaceProbe /></WorkspaceProvider>)
 
@@ -231,26 +231,12 @@ describe('WorkspaceProvider', () => {
     expect(applied).toMatchObject({
       view: 'gantt',
       selectedTask: 'task-2',
-      compareSet: ['task-1', 'task-2'],
       inspector: true,
       activeAction: 'details',
       appliedFilterId: 'unmerged-mrs',
     })
     expect(applied.filter.hasMergeRequest).toBe(true)
     expect(parseWorkspaceUrl(window.location.href)).toEqual(applied)
-  })
-
-  it('keeps a one-item comparison transiently and writes a valid pair to the URL', async () => {
-    const user = userEvent.setup()
-    render(<WorkspaceProvider storage={new MemoryStorage()}><WorkspaceProbe /></WorkspaceProvider>)
-
-    await user.click(screen.getByRole('button', { name: '比较第一项' }))
-    expect(readProbeState().compareSet).toEqual(['task-1'])
-    expect(parseWorkspaceUrl(window.location.href).compareSet).toEqual([])
-
-    await user.click(screen.getByRole('button', { name: '比较第二项' }))
-    expect(readProbeState().compareSet).toEqual(['task-1', 'task-2'])
-    expect(parseWorkspaceUrl(window.location.href).compareSet).toEqual(['task-1', 'task-2'])
   })
 })
 

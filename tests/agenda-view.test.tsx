@@ -124,17 +124,13 @@ describe('App workspace integration', () => {
     })).toBe(row)
   })
 
-  it('retains real titles for compared tasks excluded by the current filter', async () => {
-    const compared = makeTask({ id: 'compared', title: '筛选外已比较任务', nextAction: '已比较行动' })
+  it('ignores the removed comparison URL parameters', async () => {
     const visible = makeTask({ id: 'visible', title: '筛选内可见任务', nextAction: '可见行动' })
-    getSnapshotMock.mockResolvedValue(snapshot([compared, visible]))
-    window.history.replaceState(null, '', '/?q=筛选内可见任务&compare=compared&compare=visible')
+    getSnapshotMock.mockResolvedValue(snapshot([visible]))
+    window.history.replaceState(null, '', '/?q=筛选内可见任务&compare=visible&compare=other')
     render(<App />)
 
     await screen.findByRole('article', { name: '简洁项：筛选内可见任务' })
-    const comparison = screen.getByRole('list', { name: '待比较任务' })
-    expect(comparison).toHaveTextContent('筛选外已比较任务')
-    expect(comparison).toHaveTextContent('筛选内可见任务')
-    expect(comparison).not.toHaveTextContent('未知任务')
+    expect(screen.queryByRole('list', { name: '待比较任务' })).not.toBeInTheDocument()
   })
 })

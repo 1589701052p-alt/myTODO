@@ -130,7 +130,7 @@ afterEach(() => {
 })
 
 describe('ConciseRow', () => {
-  it('shows only status, title, next action, due, focus and compare; no dense fact columns', () => {
+  it('shows only status, title, next action, due and focus; no dense fact columns', () => {
     const data = richRow()
     const onToggleFocus = vi.fn()
     const { container } = render(
@@ -156,7 +156,8 @@ describe('ConciseRow', () => {
     expect(row).not.toHaveTextContent('CI 来源')
     expect(row.querySelectorAll('div')).toHaveLength(0)
     expect(screen.getByRole('button', { name: '加入聚焦：简洁任务' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '加入比较：简洁任务' })).toBeInTheDocument()
+    // The comparison feature is gone: a row carries no compare control.
+    expect(screen.queryByRole('button', { name: /比较/ })).not.toBeInTheDocument()
   })
 
   it('omits the due field when no due date exists', () => {
@@ -265,18 +266,17 @@ describe('ConciseRow', () => {
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'rich', inspector: true })
   })
 
-  it('toggles comparison with x and with the compare button', () => {
+  it('has no comparison control and the x key does nothing', () => {
     const { container } = render(
       <WorkspaceProvider>
         <ConciseRow data={richRow()} onToggleFocus={vi.fn()} />
       </WorkspaceProvider>,
     )
     const row = container.querySelector<HTMLElement>('article.concise-row')!
+    expect(screen.queryByRole('button', { name: /比较/ })).not.toBeInTheDocument()
     fireEvent.keyDown(row, { key: 'x' })
-    expect(screen.getByRole('button', { name: '移出比较：简洁任务' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: /比较/ })).not.toBeInTheDocument()
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '移出比较：简洁任务' }))
-    expect(screen.getByRole('button', { name: '加入比较：简洁任务' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('does not select the row when Enter activates an inner control', () => {
@@ -520,7 +520,7 @@ describe('ConciseList', () => {
     expect(movedToggle).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('uses x for comparison, shows the tray, and highlights the selected row', () => {
+  it('highlights the selected row and registers the task navigation order', () => {
     const onRegisterTaskNavigation = vi.fn()
     const { container } = render(
       <WorkspaceProvider>
@@ -535,10 +535,8 @@ describe('ConciseList', () => {
     expect(container.querySelector('.concise-row[data-task-id="ready-a"]')).toHaveClass('is-selected')
     const navigation = onRegisterTaskNavigation.mock.calls.at(-1)?.[0]
     expect(navigation.taskIds).toEqual(['waiting', 'ready-a', 'intervention', 'missing-next'])
-    const firstRow = container.querySelector<HTMLElement>('.concise-row[data-task-id="intervention"]')!
-    fireEvent.keyDown(firstRow, { key: 'x' })
-    expect(screen.getByRole('complementary', { name: '比较选择' })).toHaveTextContent('已选 1 项')
-    expect(screen.getByRole('button', { name: '移出比较：干预任务' })).toHaveAttribute('aria-pressed', 'true')
+    // No comparison tray exists any more.
+    expect(screen.queryByRole('complementary', { name: '比较选择' })).not.toBeInTheDocument()
   })
 
   it('notifies the parent on row activation while always selecting with the inspector', () => {

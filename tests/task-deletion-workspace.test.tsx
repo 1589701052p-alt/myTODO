@@ -123,15 +123,15 @@ afterEach(() => {
 })
 
 describe('WorkspaceProvider deleted-task cleanup', () => {
-  it('clears only deleted selection, action, comparison, focus and applied target-filter state', async () => {
-    window.history.replaceState(null, '', '/?view=workspace&q=当前搜索&goal=root&saved=custom-root&selected=root&compare=root&compare=survivor&compare=child&inspector=1&action=progress')
+  it('clears only deleted selection, action, focus and applied target-filter state', async () => {
+    window.history.replaceState(null, '', '/?view=workspace&q=当前搜索&goal=root&saved=custom-root&selected=root&inspector=1&action=progress')
     const storage = seededStorage()
     const user = userEvent.setup()
     render(<WorkspaceProvider storage={storage}><WorkspaceDeletionProbe deletedIds={['root', 'child']} /></WorkspaceProvider>)
 
     await user.click(screen.getByRole('button', { name: '清理已删任务' }))
     expect(readWorkspaceState()).toMatchObject({
-      view: 'workspace', search: '当前搜索', selectedTask: null, compareSet: ['survivor'],
+      view: 'workspace', search: '当前搜索', selectedTask: null,
       inspector: false, activeAction: null, appliedFilterId: null,
     })
     expect(readWorkspaceState().filter).toMatchObject({ goalId: null, deadline: 'all' })
@@ -143,14 +143,14 @@ describe('WorkspaceProvider deleted-task cleanup', () => {
   })
 
   it('preserves survivor selection, inspector action and an unrelated applied target filter', async () => {
-    window.history.replaceState(null, '', '/?view=workspace&goal=survivor&saved=custom-root&selected=survivor&compare=root&compare=survivor&inspector=1&action=details')
+    window.history.replaceState(null, '', '/?view=workspace&goal=survivor&saved=custom-root&selected=survivor&inspector=1&action=details')
     const storage = seededStorage()
     const user = userEvent.setup()
     render(<WorkspaceProvider storage={storage}><WorkspaceDeletionProbe deletedIds={['root', 'child']} /></WorkspaceProvider>)
 
     await user.click(screen.getByRole('button', { name: '清理已删任务' }))
     expect(readWorkspaceState()).toMatchObject({
-      view: 'workspace', selectedTask: 'survivor', compareSet: ['survivor'], inspector: true,
+      view: 'workspace', selectedTask: 'survivor', inspector: true,
       activeAction: 'details', appliedFilterId: 'custom-root',
     })
     expect(readWorkspaceState().filter.goalId).toBe('survivor')
@@ -166,7 +166,7 @@ describe('task deletion in App', () => {
     const otherSurvivor = makeTask({ id: 'other-survivor', title: '另一幸存任务', order: 1 })
     appWith([root, child, survivor, otherSurvivor])
     const storage = seededStorage()
-    window.history.replaceState(null, '', '/?view=workspace&selected=root&compare=root&compare=survivor&compare=child&compare=other-survivor&inspector=1')
+    window.history.replaceState(null, '', '/?view=workspace&selected=root&inspector=1')
     const user = userEvent.setup()
     render(<App storage={storage} />)
     await screen.findByText('当前快照版本：0，共 4 项任务')
@@ -199,7 +199,7 @@ describe('task deletion in App', () => {
     })
     expect(screen.getByText('已永久删除 2 项任务，可在修改历史中撤销，也可按 Ctrl+Z 撤销上一步')).toBeInTheDocument()
     const workspace = parseWorkspaceUrl(window.location.href)
-    expect(workspace).toMatchObject({ selectedTask: null, inspector: false, activeAction: null, compareSet: ['survivor', 'other-survivor'] })
+    expect(workspace).toMatchObject({ selectedTask: null, inspector: false, activeAction: null })
     expect(loadPreferences(storage).focusTaskIds).toEqual(['survivor'])
     expect(goalFilter).toHaveValue('')
     expect(workflowFilter).toHaveValue('simple')

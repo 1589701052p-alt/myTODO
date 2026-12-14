@@ -73,8 +73,11 @@ async function step(name, action) {
   const started = Date.now()
   try {
     const detail = await action()
-    steps.push({ step: name, result: 'pass', ms: Date.now() - started, ...(detail === undefined ? {} : { detail }) })
-    log(`PASS ${name}`)
+    // A step may report `skipped` with the reason: the run goes on, and the
+    // summary shows exactly what was not checked.
+    const skipped = detail && typeof detail === 'object' && typeof detail.skipped === 'string' ? detail.skipped : undefined
+    steps.push({ step: name, result: skipped ? 'skip' : 'pass', ms: Date.now() - started, ...(detail === undefined ? {} : { detail }) })
+    log(`${skipped ? 'SKIP' : 'PASS'} ${name}${skipped ? `: ${skipped}` : ''}`)
     return detail
   } catch (error) {
     steps.push({ step: name, result: 'fail', ms: Date.now() - started, error: error instanceof Error ? error.message : String(error) })
@@ -762,6 +765,20 @@ async function main() {
         const second = await context.newPage()
         await second.goto(ready, { waitUntil: 'domcontentloaded' })
         await waitUntil('two liveness clients', async () => (await livenessClients(ready)) >= 2 ? true : undefined, 15_000)
+        // The user's own browser may be showing the app at this URL (a tab left
+        // open from an earlier run reconnects by itself). That is a window too,
+        // so "the last window" is not this run's to close: say so instead of
+        // timing out.
+        await delay(1000)
+        const total = await livenessClients(ready)
+        if (total > 2) {
+          await page.close()
+          await second.close()
+          const stopped = runBatch(stopBat, '退出.bat after skipping 8w')
+          assert(stopped.status === 0, `退出.bat exited ${stopped.status}: ${stopped.stderr || stopped.stdout}`)
+          await waitUntil('portable node.exe gone', () => nodeProcesses().length === 0 ? true : undefined, 15_000)
+          return { skipped: `${total - 2} other window(s) are showing the app at ${ready}; close them (e.g. your own browser tab) and re-run`, clients: total, url: ready }
+        }
         await page.close()
         await delay(1500)
         assert(nodeProcesses().length === 1, 'the server died while a second window was open')
@@ -878,6 +895,17 @@ async function main() {
           const count = await livenessClients(ready)
           return count > 0 ? count : undefined
         }, 15_000)
+        // See 8w: another window (the user's own browser) is a window too.
+        await delay(1000)
+        const total = await livenessClients(ready)
+        if (total > 1) {
+          await page.close()
+          const stopped = runBatch(stopBat, '退出.bat after skipping 8d-w')
+          assert(stopped.status === 0, `退出.bat exited ${stopped.status}: ${stopped.stderr || stopped.stdout}`)
+          await waitUntil('portable node.exe gone', () => nodeProcesses().length === 0 ? true : undefined, 15_000)
+          await waitUntil('launcher process gone', () => launcherProcesses().length === 0 ? true : undefined, 15_000)
+          return { skipped: `${total - 1} other window(s) are showing the app at ${ready}; close them (e.g. your own browser tab) and re-run`, clients: total, launcherPids, url: ready }
+        }
         // What you see is what you get: closing the window ends BOTH processes.
         await page.close()
         await waitUntil('portable node.exe gone', () => nodeProcesses().length === 0 ? true : undefined, 30_000)

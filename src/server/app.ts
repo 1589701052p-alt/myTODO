@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import fastifyStatic from '@fastify/static'
@@ -60,6 +61,14 @@ function isAllowedBrowserOrigin(origin: string, app: FastifyInstance): boolean {
   }
 }
 
+const LIVENESS_WINDOW_ID = /^[A-Za-z0-9-]{8,64}$/
+
+/** The random id a page uses to claim its window; null when it is missing or malformed. */
+function livenessWindowId(query: unknown): string | null {
+  const value = (query as { window?: unknown } | null)?.window
+  return typeof value === 'string' && LIVENESS_WINDOW_ID.test(value) ? value : null
+}
+
 function validationMessage(error: ValidationError): string {
   const messages: string[] = []
   for (const issue of error.issues) {
@@ -92,24 +101,22 @@ export function createApp({ store, service, webRoot, liveness }: CreateAppOption
   })
 
   app.get('/api/health', () => (liveness ? { status: 'ok', clients: liveness.clients } : { status: 'ok' }))
-  // 所见即所得：每个显示应用的窗口保持一条长连接；最后一条断开后由 liveness 决定退出。
-  // 非便携模式没有 liveness，直接 204，页面不会重连。
-  app.get('/api/liveness', (_request, reply) => {
+  // 所见即所得：每个显示应用的窗口保持一条长连接并定期心跳；最后一个窗口消失后
+  // 由 liveness 决定退出。非便携模式没有 liveness，直接 204，页面不会重连。
+  app.get('/api/liveness', (request, reply) => {
     if (!liveness) return reply.status(204).send()
+    const windowId = livenessWindowId(request.query)
+    // 旧版页面没有窗口 id：204 让它们的连接彻底结束，不再重连，也不会被算作窗口。
+    if (windowId === null) return reply.status(204).send()
     reply.hijack()
     const raw = reply.raw
-    // A window can go away between its request and this handler (reload, close).
-    // Its socket is already gone, so its 'close' has fired and would never be
-    // heard: count a stream only while its socket is really open, and pair
-    // every open with exactly one close. A phantom window would keep the
-    // portable server alive with no window on screen.
-    let counted = false
-    raw.on('error', () => { /* a socket that dies mid-handshake is closed, never counted */ })
-    raw.on('close', () => {
-      if (!counted) return
-      counted = false
-      liveness.close()
-    })
+    const streamId = randomUUID()
+    // A window can go away between its request and this handler (reload, close):
+    // its socket is already gone, so its 'close' has fired and would never be
+    // heard. The stream is not opened then; the page's first beat claims the
+    // window anyway.
+    raw.on('error', () => { /* a socket that dies mid-handshake is closed, never opened */ })
+    raw.on('close', () => { liveness.close(streamId) })
     if (raw.destroyed || raw.socket === null || raw.socket.destroyed) return
     raw.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
@@ -118,8 +125,19 @@ export function createApp({ store, service, webRoot, liveness }: CreateAppOption
     })
     // Reconnect fast after a reload or a dropped loopback connection.
     raw.write('retry: 1000\n\n')
-    counted = true
-    liveness.open()
+    liveness.open(windowId, streamId)
+  })
+  // A running page proves its window is still there, and says whether it shows
+  // the app. Only a page can send this, so a connection the browser left
+  // behind in the background (a closed, frozen or discarded tab) never keeps
+  // the portable server alive.
+  app.post('/api/liveness/beat', (request, reply) => {
+    if (!liveness) return reply.status(204).send()
+    const windowId = livenessWindowId(request.query)
+    if (windowId === null) return reply.status(400).send({ error: '缺少有效的窗口标识' })
+    const visible = (request.query as { visible?: unknown }).visible !== '0'
+    liveness.beat(windowId, visible)
+    return reply.status(204).send()
   })
   app.get('/api/snapshot', () => store.read())
   app.get('/api/export/json', (_request, reply) => {

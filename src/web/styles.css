@@ -4995,18 +4995,3 @@ details.gantt-critical-summary {
   color: var(--text-3);
   font-size: 12px;
 }
-
-/* 便携版：服务器已退出（没有窗口显示应用）时的提示。 */
-.portable-gone-banner {
-  position: fixed;
-  top: 0;
-  right: 0;
-  left: 0;
-  z-index: 400;
-  padding: 10px 16px;
-  color: #ffffff;
-  font-size: 14px;
-  line-height: 1.5;
-  text-align: center;
-  background: #b42318;
-}

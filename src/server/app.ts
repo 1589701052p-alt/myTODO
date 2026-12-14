@@ -97,15 +97,29 @@ export function createApp({ store, service, webRoot, liveness }: CreateAppOption
   app.get('/api/liveness', (_request, reply) => {
     if (!liveness) return reply.status(204).send()
     reply.hijack()
-    reply.raw.writeHead(200, {
+    const raw = reply.raw
+    // A window can go away between its request and this handler (reload, close).
+    // Its socket is already gone, so its 'close' has fired and would never be
+    // heard: count a stream only while its socket is really open, and pair
+    // every open with exactly one close. A phantom window would keep the
+    // portable server alive with no window on screen.
+    let counted = false
+    raw.on('error', () => { /* a socket that dies mid-handshake is closed, never counted */ })
+    raw.on('close', () => {
+      if (!counted) return
+      counted = false
+      liveness.close()
+    })
+    if (raw.destroyed || raw.socket === null || raw.socket.destroyed) return
+    raw.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache, no-transform',
       connection: 'keep-alive',
     })
     // Reconnect fast after a reload or a dropped loopback connection.
-    reply.raw.write('retry: 1000\n\n')
+    raw.write('retry: 1000\n\n')
+    counted = true
     liveness.open()
-    reply.raw.on('close', () => { liveness.close() })
   })
   app.get('/api/snapshot', () => store.read())
   app.get('/api/export/json', (_request, reply) => {

@@ -1,8 +1,13 @@
 import { mkdtemp } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { FastifyInstance } from 'fastify'
+import { createApp } from '../src/server/app'
+import { CommandService } from '../src/server/command-service'
 import { createLiveness } from '../src/server/liveness'
+import { SQLiteStore } from '../src/server/sqlite-store'
 import { startServer, type RunningServer } from '../src/server/start'
 
 /** Deterministic timers: nothing fires until the test says so. */
@@ -39,6 +44,7 @@ async function waitFor(probe: () => boolean, timeoutMs = 5000): Promise<void> {
 }
 
 const runningServers: RunningServer[] = []
+const runningApps: FastifyInstance[] = []
 const temporaryDirectories: string[] = []
 
 async function start(env: Record<string, string>, liveness?: ReturnType<typeof createLiveness>) {
@@ -55,6 +61,7 @@ async function start(env: Record<string, string>, liveness?: ReturnType<typeof c
 
 afterEach(async () => {
   for (const running of runningServers.splice(0)) await running.stop()
+  for (const app of runningApps.splice(0)) await app.close().catch(() => undefined)
   temporaryDirectories.length = 0
 })
 
@@ -148,5 +155,47 @@ describe('portable liveness: the server lives exactly as long as a window shows 
     const response = await fetch(`${running.url}/api/liveness`)
     expect(response.status).toBe(204)
     expect(await (await fetch(`${running.url}/api/health`)).json()).toEqual({ status: 'ok' })
+  })
+
+  it('a window that goes away before its stream opens leaves no phantom client', async () => {
+    const timers = fakeTimers()
+    const onIdle = vi.fn()
+    const liveness = createLiveness({ graceMs: 8_000, onIdle, ...timers })
+    const cwd = await mkdtemp(join(tmpdir(), 'workbench-liveness-'))
+    temporaryDirectories.push(cwd)
+    const store = new SQLiteStore(join(cwd, 'data', 'workbench.db'))
+    const app = createApp({ store, service: new CommandService(store), liveness })
+    runningApps.push(app)
+    // Hold the request between "parsed" and the route handler, then drop its
+    // socket: the handler runs for a window that is already gone.
+    let release = (): void => undefined
+    const gate = new Promise<void>((done) => { release = done })
+    let reached = (): void => undefined
+    const held = new Promise<void>((done) => { reached = done })
+    app.addHook('onRequest', async (request) => {
+      if (request.url !== '/api/liveness') return
+      reached()
+      await gate
+    })
+    await app.listen({ host: '127.0.0.1', port: 0 })
+    const address = app.server.address()
+    const port = typeof address === 'object' && address !== null ? address.port : 0
+
+    const socket = connect(port, '127.0.0.1')
+    socket.on('error', () => undefined)
+    await new Promise<void>((done) => socket.once('connect', () => done()))
+    socket.write('GET /api/liveness HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n')
+    await held
+    socket.destroy()
+    await new Promise((done) => setTimeout(done, 150))
+    release()
+    await new Promise((done) => setTimeout(done, 250))
+
+    // Nothing is counted, so nothing keeps the server alive.
+    expect(liveness.clients).toBe(0)
+    expect(timers.pending).toBe(0)
+    timers.fire()
+    expect(onIdle).not.toHaveBeenCalled()
+    expect((await fetch(`http://127.0.0.1:${port}/api/health`)).status).toBe(200)
   })
 })

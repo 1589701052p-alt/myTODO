@@ -28,6 +28,10 @@ let shuttingDown = false
 const shutdown = (): void => {
   if (shuttingDown) return
   shuttingDown = true
+  // 所见即所得：没有任何窗口时，一条收不了尾的连接也不能把进程留在后台。
+  // 正常情况下 stop() 先完成；超时只是兜底，SQLite 的每次写入本身已经落盘。
+  const forced = setTimeout(() => process.exit(0), 3000)
+  forced.unref()
   void (running?.stop() ?? Promise.resolve()).then(
     () => process.exit(0),
     (error: unknown) => {

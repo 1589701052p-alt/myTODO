@@ -172,7 +172,7 @@ describe('R4 — relations are a first-class card section', () => {
 
     await user.click(relations!.querySelector<HTMLElement>('.task-card-section-head')!)
     expect(screen.getByRole('button', { name: '新建前置任务' })).toBeVisible()
-    await user.click(screen.getByRole('button', { name: '移除关系：该任务依赖于前置任务' }))
+    await user.click(screen.getByRole('button', { name: '移除关系：依赖于前置任务' }))
     expect(submitCommand).toHaveBeenCalledWith(
       [{ type: 'dependency.remove', dependencyId: 'dep' }], '移除任务关系',
     )

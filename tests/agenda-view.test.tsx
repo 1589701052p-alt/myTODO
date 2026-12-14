@@ -101,7 +101,7 @@ describe('App workspace integration', () => {
     const row = await screen.findByRole('article', { name: '简洁项：仅后续可见' })
     await user.click(row)
     expandCardSection('关系')
-    const jump = screen.getByRole('button', { name: '该任务依赖于：筛选外前置' })
+    const jump = screen.getByRole('button', { name: '依赖于：筛选外前置' })
     await user.click(jump)
     expect(await screen.findByRole('complementary', { name: '任务检查器：筛选外前置' })).toBeInTheDocument()
   })

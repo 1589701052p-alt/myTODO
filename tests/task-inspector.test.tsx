@@ -1326,8 +1326,8 @@ describe('truthful inspector reading and deep-linked sections', () => {
     expect(inspector).toHaveTextContent('验收 0/2 满足')
     expect(inspector).toHaveTextContent('工作台交付目标')
     expect(inspector).toHaveTextContent('补齐联调记录')
-    expect(inspector).toHaveTextContent('该任务依赖于')
-    expect(inspector).toHaveTextContent('依赖于该任务')
+    expect(within(inspector).getByRole('heading', { name: '依赖于', level: 4 })).toBeInTheDocument()
+    expect(within(inspector).getByRole('heading', { name: '被依赖', level: 4 })).toBeInTheDocument()
     expect(inspector).toHaveTextContent('AI 建议')
     expect(inspector).toHaveTextContent('完成鉴权开发')
     expect(inspector).toHaveTextContent('发布联调版本')
@@ -1409,7 +1409,7 @@ describe('truthful inspector reading and deep-linked sections', () => {
     // MIGRATED: titled dependency links are in the visible 关系 section.
     expandCardSection('关系')
 
-    await user.click(screen.getByRole('button', { name: '该任务依赖于：完成鉴权开发' }))
+    await user.click(screen.getByRole('button', { name: '依赖于：完成鉴权开发' }))
     expect(onSelectTask).toHaveBeenCalledWith('predecessor')
     await openCardMenu(user)
     await user.click(screen.getByRole('button', { name: '查看完整修改历史' }))
@@ -1983,7 +1983,7 @@ describe('read-only default detail and more menu', () => {
     expect(screen.queryByRole('button', { name: '确认完成任务' })).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: '清单项：运行集成测试' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '新建子任务' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '移除关系：依赖于完成鉴权开发' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '完成' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '推进阶段' })).not.toBeInTheDocument()
     expect(document.querySelector('.task-card-stage-chip')).toBeInTheDocument()
@@ -2015,7 +2015,7 @@ describe('read-only default detail and more menu', () => {
     const relations = document.querySelector<HTMLElement>('.task-card-section[data-section-id="relations"]')!
     expect(relations.querySelector('.task-card-section-head')).toHaveAttribute('aria-expanded', 'true')
     expect(within(relations).getByRole('button', { name: '新建子任务' })).toBeVisible()
-    await user.click(within(relations).getByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' }))
+    await user.click(within(relations).getByRole('button', { name: '移除关系：依赖于完成鉴权开发' }))
     expect(submitCommand).toHaveBeenCalledWith([{ type: 'dependency.remove', dependencyId: 'dependency-confirmed' }], '移除任务关系')
   })
 })
@@ -3196,7 +3196,7 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     expect(within(relations).getByRole('button', { name: '新建前置任务' })).toBeVisible()
     expect(relations).toBeVisible()
 
-    await user.click(within(relations).getByRole('button', { name: '移除关系：该任务依赖于完成鉴权开发' }))
+    await user.click(within(relations).getByRole('button', { name: '移除关系：依赖于完成鉴权开发' }))
     expect(submitCommand).toHaveBeenCalledWith(
       [{ type: 'dependency.remove', dependencyId: 'dependency-confirmed' }], '移除任务关系',
     )

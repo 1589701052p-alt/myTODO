@@ -119,7 +119,7 @@ describe('related-task parent defaults in the real App', () => {
     await openRelatedDialog(user, CHILD_NAME, '新建前置任务')
 
     expect(screen.getByLabelText('属于某个上级任务')).toHaveValue(PARENT_ID)
-    expect(screen.getByRole('list', { name: '另一任务依赖于该任务已选任务' })).toHaveTextContent(CHILD_NAME)
+    expect(screen.getByRole('list', { name: '被依赖已选任务' })).toHaveTextContent(CHILD_NAME)
   })
 
   it('creates the predecessor under the same parent with the dependency', async () => {
@@ -142,7 +142,7 @@ describe('related-task parent defaults in the real App', () => {
     const user = await renderAppCard(CHILD_ID, CHILD_NAME)
     await openRelatedDialog(user, CHILD_NAME, '新建后续任务')
     expect(screen.getByLabelText('属于某个上级任务')).toHaveValue(PARENT_ID)
-    expect(screen.getByRole('list', { name: '该任务依赖于已选任务' })).toHaveTextContent(CHILD_NAME)
+    expect(screen.getByRole('list', { name: '依赖于已选任务' })).toHaveTextContent(CHILD_NAME)
     await submitTitle(user, '新后续')
 
     const operations = submittedOperations('新后续')

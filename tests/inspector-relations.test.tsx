@@ -48,8 +48,8 @@ describe('inspector relationship language and creation', () => {
       onRemoveRelation={onRemoveRelation}
     />)
 
-    await user.click(screen.getByRole('button', { name: '该任务依赖于：确认日期' }))
-    await user.click(screen.getByRole('button', { name: '采购食物 依赖于该任务' }))
+    await user.click(screen.getByRole('button', { name: '依赖于：确认日期' }))
+    await user.click(screen.getByRole('button', { name: '被依赖：采购食物' }))
     await user.click(screen.getByRole('button', { name: '关联任务：露营清单' }))
     expect(onSelectTask.mock.calls).toEqual([['before'], ['after'], ['related']])
     expect(screen.queryByText('前置任务：确认日期')).not.toBeInTheDocument()
@@ -63,8 +63,8 @@ describe('inspector relationship language and creation', () => {
       ['child', 'current'], ['predecessor', 'current'], ['successor', 'current'], ['related', 'current'],
     ])
 
-    await user.click(screen.getByRole('button', { name: '移除关系：该任务依赖于确认日期' }))
-    await user.click(screen.getByRole('button', { name: '移除关系：采购食物依赖于该任务' }))
+    await user.click(screen.getByRole('button', { name: '移除关系：依赖于确认日期' }))
+    await user.click(screen.getByRole('button', { name: '移除关系：被依赖采购食物' }))
     await user.click(screen.getByRole('button', { name: '移除关系：关联露营清单' }))
     expect(onRemoveRelation.mock.calls).toEqual([['before-current'], ['current-after'], ['current-related']])
   })
@@ -836,33 +836,36 @@ describe('adding a relation to an existing task from the relations section', () 
     await user.click(addTrigger())
     expect(typeSelect()).toBeDisabled()
     expect(typeSelect()).toHaveValue('depends-on')
-    expect(typeOption('depends-on').textContent).toContain('该任务依赖于它')
+    // The type labels are the plain 依赖于 / 被依赖 / 关联（不阻塞）.
+    expect(typeOption('depends-on').textContent).toBe('依赖于')
+    expect(typeOption('blocks').textContent).toBe('被依赖')
+    expect(typeOption('related').textContent).toBe('关联（不阻塞）')
     expect(screen.getByRole('button', { name: '确认' })).toBeDisabled()
 
     // A cycle candidate: depends-on is out, blocks is the first enabled type.
     await user.selectOptions(taskSelect(), 'x')
     expect(typeSelect()).toBeEnabled()
     expect(typeOption('depends-on').disabled).toBe(true)
-    expect(typeOption('depends-on').textContent).toContain('（会形成循环）')
+    expect(typeOption('depends-on').textContent).toBe('依赖于（会形成循环）')
     expect(typeSelect()).toHaveValue('blocks')
 
     // A lineage candidate: both dependency types are out, related is available.
     await user.selectOptions(taskSelect(), 'p')
     expect(typeOption('depends-on').disabled).toBe(true)
     expect(typeOption('blocks').disabled).toBe(true)
-    expect(typeOption('depends-on').textContent).toContain('（上级与下级之间不能建依赖）')
-    expect(typeOption('blocks').textContent).toContain('（上级与下级之间不能建依赖）')
+    expect(typeOption('depends-on').textContent).toBe('依赖于（上级与下级之间不能建依赖）')
+    expect(typeOption('blocks').textContent).toBe('被依赖（上级与下级之间不能建依赖）')
     expect(typeOption('related').disabled).toBe(false)
     expect(typeSelect()).toHaveValue('related')
 
     await user.selectOptions(taskSelect(), 'child')
-    expect(typeOption('blocks').textContent).toContain('（上级与下级之间不能建依赖）')
+    expect(typeOption('blocks').textContent).toBe('被依赖（上级与下级之间不能建依赖）')
     expect(typeSelect()).toHaveValue('related')
 
     // An archived predecessor would block forever; blocks stays available.
     await user.selectOptions(taskSelect(), 'archived')
     expect(typeOption('depends-on').disabled).toBe(true)
-    expect(typeOption('depends-on').textContent).toContain('（需先恢复）')
+    expect(typeOption('depends-on').textContent).toBe('依赖于（需先恢复）')
     expect(typeOption('blocks').disabled).toBe(false)
     expect(typeOption('related').disabled).toBe(false)
   })
@@ -888,7 +891,7 @@ describe('adding a relation to an existing task from the relations section', () 
       dependency('a-x', 'stale-a', 'stale-x'),
     ]))} />)
     const alert = screen.getByRole('alert')
-    expect(alert).toHaveTextContent('之前选择的「该任务依赖于它」已不可用（会形成循环），请重新选择关系类型。')
+    expect(alert).toHaveTextContent('之前选择的「依赖于」已不可用（会形成循环），请重新选择关系类型。')
     expect(screen.getByRole('button', { name: '确认' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: '确认' }))
     expect(onAddRelation).not.toHaveBeenCalled()
@@ -1066,8 +1069,8 @@ async function openAdjust(
   return adjustTypeSelect()
 }
 
-const UP_ADJUST = '调整关系：该任务依赖于确认日期'
-const DOWN_ADJUST = '调整关系：确认日期依赖于该任务'
+const UP_ADJUST = '调整关系：依赖于确认日期'
+const DOWN_ADJUST = '调整关系：被依赖确认日期'
 
 describe('adjusting an existing relation from the relations section', () => {
   it('adjusts a dependency direction in place', async () => {
@@ -1097,8 +1100,8 @@ describe('adjusting an existing relation from the relations section', () => {
     ], '调整任务关系'))
     expect(view.submitCommand).toHaveBeenCalledTimes(1)
     expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '确认日期 依赖于该任务' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '该任务依赖于：确认日期' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '被依赖：确认日期' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '依赖于：确认日期' })).not.toBeInTheDocument()
     expect(document.activeElement).toBe(adjustTrigger(DOWN_ADJUST))
 
     // A later render of the same snapshot must not move focus again.
@@ -1139,7 +1142,7 @@ describe('adjusting an existing relation from the relations section', () => {
     expect(view.submitCommand).not.toHaveBeenCalled()
     expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(adjustTrigger(UP_ADJUST))
-    expect(screen.getByRole('button', { name: '该任务依赖于：确认日期' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '依赖于：确认日期' })).toBeInTheDocument()
   })
 
   it('disables the types that would deadlock or cycle after the replacement', async () => {
@@ -1161,7 +1164,7 @@ describe('adjusting an existing relation from the relations section', () => {
     const user = userEvent.setup()
 
     // Flipping b → a to a → b would close the b → c → a cycle.
-    let select = await openAdjust(user, '调整关系：该任务依赖于成环任务')
+    let select = await openAdjust(user, '调整关系：依赖于成环任务')
     expect(select).toHaveValue('depends-on')
     expect(adjustOption('depends-on').disabled).toBe(false)
     expect(adjustOption('blocks').disabled).toBe(true)
@@ -1171,7 +1174,7 @@ describe('adjusting an existing relation from the relations section', () => {
 
     // Ancestor and descendant: both dependency types are out, the current one
     // stays selectable so the row can be left unchanged.
-    select = await openAdjust(user, '调整关系：该任务依赖于上级任务')
+    select = await openAdjust(user, '调整关系：依赖于上级任务')
     expect(select).toHaveValue('depends-on')
     expect(adjustOption('depends-on').disabled).toBe(false)
     expect(adjustOption('blocks').disabled).toBe(true)
@@ -1179,7 +1182,7 @@ describe('adjusting an existing relation from the relations section', () => {
     expect(adjustOption('related').disabled).toBe(false)
     await user.click(screen.getByRole('button', { name: '取消' }))
 
-    select = await openAdjust(user, '调整关系：下级任务依赖于该任务')
+    select = await openAdjust(user, '调整关系：被依赖下级任务')
     expect(select).toHaveValue('blocks')
     expect(adjustOption('blocks').disabled).toBe(false)
     expect(adjustOption('depends-on').disabled).toBe(true)
@@ -1187,7 +1190,7 @@ describe('adjusting an existing relation from the relations section', () => {
     await user.click(screen.getByRole('button', { name: '取消' }))
 
     // An archived predecessor would block forever; the current direction is fine.
-    select = await openAdjust(user, '调整关系：已归档任务依赖于该任务')
+    select = await openAdjust(user, '调整关系：被依赖已归档任务')
     expect(select).toHaveValue('blocks')
     expect(adjustOption('blocks').disabled).toBe(false)
     expect(adjustOption('depends-on').disabled).toBe(true)
@@ -1221,7 +1224,7 @@ describe('adjusting an existing relation from the relations section', () => {
     const view = renderAdjustSections({ snapshot: snap })
     const user = userEvent.setup()
     expandCardSection('关系')
-    const select = await openAdjust(user, '调整关系：步骤一依赖于该任务')
+    const select = await openAdjust(user, '调整关系：被依赖步骤一')
     expect(select).toHaveValue('blocks')
     expect(adjustOption('related').disabled).toBe(false)
     await user.selectOptions(select, 'related')
@@ -1285,8 +1288,8 @@ describe('adjusting an existing relation from the relations section', () => {
     expect(screen.queryAllByRole('button').some((button) => button.textContent === '调整')).toBe(false)
     expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: '移除关系：该任务依赖于确认日期' }))
-    await user.click(screen.getByRole('button', { name: '移除关系：采购食物依赖于该任务' }))
+    await user.click(screen.getByRole('button', { name: '移除关系：依赖于确认日期' }))
+    await user.click(screen.getByRole('button', { name: '移除关系：被依赖采购食物' }))
     await user.click(screen.getByRole('button', { name: '移除关系：关联露营清单' }))
     expect(onRemoveRelation.mock.calls).toEqual([['edge-up'], ['edge-down'], ['edge-related']])
   })
@@ -1303,7 +1306,7 @@ describe('adjusting an existing relation from the relations section', () => {
     ])
     const { onAdjustRelation } = renderAdjustRows({ snapshot: snap, task: current })
     const user = userEvent.setup()
-    const select = await openAdjust(user, '调整关系：该任务依赖于对方任务')
+    const select = await openAdjust(user, '调整关系：依赖于对方任务')
     expect(select).toHaveValue('depends-on')
     expect(adjustOption('depends-on').disabled).toBe(false)
     expect(adjustOption('blocks').disabled).toBe(true)
@@ -1375,7 +1378,7 @@ describe('adjust focus hand-back with a realistic submit ordering', () => {
     const view = renderRealisticAdjust(flippedSnapshot(adjustFixture().snap))
     const user = userEvent.setup()
     await realisticallyFlip(user, view.onAdjustRelation)
-    expect(screen.getByRole('button', { name: '确认日期 依赖于该任务' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '被依赖：确认日期' })).toBeInTheDocument()
     await waitFor(() => expect(document.activeElement).toBe(adjustTrigger(DOWN_ADJUST)))
   })
 
@@ -1450,7 +1453,7 @@ describe('one adjust form and the missing-edge guard', () => {
     })
     const view = render(<InspectorRelations {...props(snap)} />)
     const user = userEvent.setup()
-    const second = '调整关系：采购食物依赖于该任务'
+    const second = '调整关系：被依赖采购食物'
     const third = '调整关系：关联露营清单'
     await openAdjust(user, UP_ADJUST)
     expect(screen.getAllByLabelText('调整关系类型')).toHaveLength(1)

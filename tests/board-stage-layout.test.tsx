@@ -64,7 +64,7 @@ describe('App workspace scope', () => {
     expandCardSection('关系')
     const inspector = screen.getByRole('complementary', { name: '任务检查器：独特子任务可见' })
     expect(within(inspector).getByRole('button', { name: '上级任务：完全过滤目标' })).toBeInTheDocument()
-    expect(within(inspector).getByRole('button', { name: '该任务依赖于：隐藏前置' })).toBeInTheDocument()
+    expect(within(inspector).getByRole('button', { name: '依赖于：隐藏前置' })).toBeInTheDocument()
     expect(screen.queryByRole('article', { name: /完全过滤目标/ })).not.toBeInTheDocument()
   })
 })

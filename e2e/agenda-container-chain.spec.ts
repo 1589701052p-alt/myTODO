@@ -57,7 +57,7 @@ async function createParentPredecessor(page: Page, goalId: string): Promise<void
   const relations = page.locator('.task-card-section[data-section-id="relations"]')
   await relations.getByRole('button', { name: '新建前置任务' }).click()
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
-  await expect(dialog.getByText('另一任务依赖于该任务')).toBeVisible()
+  await expect(dialog.getByText('被依赖')).toBeVisible()
   await dialog.getByLabel('要做什么？').fill(predecessorTitle)
   const saved = commandResponse(page)
   await dialog.getByRole('button', { name: '创建并查看' }).click()

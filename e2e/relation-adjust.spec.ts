@@ -139,7 +139,7 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     await expect(typePicker).toBeDisabled()
     await taskPicker.selectOption(ids.b)
     await typePicker.selectOption('depends-on')
-    await expect(typePicker.locator('option[value="depends-on"]')).toContainText('该任务依赖于它')
+    await expect(typePicker.locator('option[value="depends-on"]')).toContainText('依赖于')
     const formShot = await capture(page, 'relation-add-b-inline-form.png')
 
     const addRequest = commandRequest(page)
@@ -166,7 +166,7 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     await page.keyboard.press('Control+z')
     await undoSaved
     await expect.poll(async () => (await snapshot(request)).dependencies.length).toBe(0)
-    await expect(card.getByRole('button', { name: `该任务依赖于：${titles.b}` })).toHaveCount(0)
+    await expect(card.getByRole('button', { name: `依赖于：${titles.b}` })).toHaveCount(0)
     const undoShot = await capture(page, 'relation-add-d-after-undo.png')
 
     // (3) Unsafe options are never offered: an ancestor is lineage-blocked,
@@ -306,7 +306,7 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     await page.waitForTimeout(3500)
 
     const alert = card.getByRole('alert')
-    await expect(alert).toContainText('之前选择的「该任务依赖于它」已不可用（会形成循环），请重新选择关系类型。')
+    await expect(alert).toContainText('之前选择的「依赖于」已不可用（会形成循环），请重新选择关系类型。')
     await expect(card.getByRole('button', { name: '确认', exact: true })).toBeDisabled()
     expect(posted).toEqual([])
     const shot = await capture(page, 'fixwave2-stale-relation-form.png')
@@ -387,7 +387,7 @@ test.describe('adjusting an existing relation from the relations section on real
     const card = page.getByRole('complementary', { name: `任务检查器：${titles.a}` })
     await expect(card).toBeVisible()
     await openCardSection(page, 'relations')
-    const flipTrigger = card.getByRole('button', { name: `调整关系：该任务依赖于${titles.b}` })
+    const flipTrigger = card.getByRole('button', { name: `调整关系：依赖于${titles.b}` })
     await expect(flipTrigger).toBeVisible()
     await card.locator('.inspector-relation-group').scrollIntoViewIfNeeded()
     const beforeShot = await capture(page, 'relation-adjust-a-rows-before.png')
@@ -416,10 +416,10 @@ test.describe('adjusting an existing relation from the relations section on real
         kind: 'finish-to-start', role: 'manual', source: 'human-report' },
     ])
     await expect(card.getByLabel('调整关系类型')).toHaveCount(0)
-    await expect(card.getByRole('button', { name: `${titles.b} 依赖于该任务` })).toBeVisible()
+    await expect(card.getByRole('button', { name: `被依赖：${titles.b}` })).toBeVisible()
     // The saved snapshot arrived before submitCommand resolved: focus must still
     // land on the replacement row's 调整 control.
-    await expect.poll(() => activeLabel(page)).toBe(`调整关系：${titles.b}依赖于该任务`)
+    await expect.poll(() => activeLabel(page)).toBe(`调整关系：被依赖${titles.b}`)
     const flipped = await snapshot(request)
     expect(flipped.dependencies.find((edge) => edge.id === flipEdge.id)).toBeUndefined()
     const newEdge = edgeOf(flipped, ids.a, ids.b, 'finish-to-start')
@@ -445,11 +445,11 @@ test.describe('adjusting an existing relation from the relations section on real
     for (const stable of [convertEdge, doneRelated, pairRelated]) {
       expect(restored.dependencies.find((edge) => edge.id === stable.id)).toEqual(stable)
     }
-    await expect(card.getByRole('button', { name: `该任务依赖于：${titles.b}` })).toBeVisible()
+    await expect(card.getByRole('button', { name: `依赖于：${titles.b}` })).toBeVisible()
     const undoShot = await capture(page, 'relation-adjust-d-after-undo.png')
 
     // (4) Another row converts a dependency into a non-blocking related link.
-    await card.getByRole('button', { name: `调整关系：该任务依赖于${titles.c}` }).click()
+    await card.getByRole('button', { name: `调整关系：依赖于${titles.c}` }).click()
     const convertPicker = card.getByLabel('调整关系类型')
     await expect(convertPicker).toHaveValue('depends-on')
     await convertPicker.selectOption('related')

@@ -153,7 +153,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await openCardSection(page, 'relations')
     await page.getByRole('button', { name: '新建前置任务', exact: true }).click()
     let dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
-    await expect(dialog.getByText('另一任务依赖于该任务')).toBeVisible()
+    await expect(dialog.getByText('被依赖')).toBeVisible()
     await dialog.getByLabel('要做什么？').fill('确认假期')
     await submitCommand(page, () => dialog.getByRole('button', { name: '创建并查看' }).click())
     current = await snapshot(request)
@@ -187,7 +187,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     await openCardSection(page, 'relations')
     await page.getByRole('complementary', { name: `任务检查器：${parent.title}` }).getByRole('button', { name: '新建后续任务', exact: true }).click()
     dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
-    await expect(dialog.getByLabel('该任务依赖于', { exact: true })).toBeVisible()
+    await expect(dialog.getByLabel('依赖于', { exact: true })).toBeVisible()
     // The source is a linked dependency: neither it nor its subtree can be the
     // new successor's parent without deadlocking on inherited blocking.
     const sourceParentOption = dialog.getByLabel('属于某个上级任务').locator(`option[value="${parent.id}"]`)
@@ -228,8 +228,8 @@ test.describe('generic guided tasks on real SQLite', () => {
     // Graph arrows and the readable list agree with the persisted directions.
     await page.getByLabel('选择追溯任务').selectOption(parent.id)
     const graphList = page.getByRole('region', { name: '依赖关系列表' })
-    await expect(graphList.getByRole('button', { name: '该任务依赖于：确认假期' })).toBeVisible()
-    await expect(graphList.getByRole('button', { name: '装车出发 依赖于该任务' })).toBeVisible()
+    await expect(graphList.getByRole('button', { name: '依赖于：确认假期' })).toBeVisible()
+    await expect(graphList.getByRole('button', { name: '被依赖：装车出发' })).toBeVisible()
     await expect(graphList.getByRole('button', { name: '关联任务：露营清单' })).toBeVisible()
     const predecessorRelation = current.dependencies.find((dependency) => dependency.predecessorId === predecessor.id && dependency.successorId === parent.id)!
     await expect(page.locator(`[data-edge-id="${predecessorRelation.id}"]`)).toHaveAttribute('marker-end', /url/)
@@ -358,7 +358,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await expect(dialog.getByLabel('属于某个上级任务')).toHaveValue('')
     await expect(dialog.getByRole('option', { name: `${parent.title}（需先恢复）` })).toBeDisabled()
-    await expect(dialog.getByText('另一任务依赖于该任务')).toBeVisible()
+    await expect(dialog.getByText('被依赖')).toBeVisible()
     await dialog.getByLabel('要做什么？').fill('归档父级下的新前置')
     await submitCommand(page, () => dialog.getByRole('button', { name: '创建并查看' }).click())
     await expect(dialog).toHaveCount(0)
@@ -736,7 +736,7 @@ test.describe('generic guided tasks on real SQLite', () => {
     const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
     await dialog.getByRole('button', { name: '连接其他任务' }).click()
     await dialog.getByLabel('属于某个上级任务').selectOption('fw-p')
-    await dialog.getByLabel('该任务依赖于', { exact: true }).selectOption('fw-a')
+    await dialog.getByLabel('依赖于', { exact: true }).selectOption('fw-a')
     await dialog.getByLabel('要做什么？').fill('不能创建')
 
     const parentOption = dialog.getByLabel('属于某个上级任务').locator('option[value="fw-p"]')

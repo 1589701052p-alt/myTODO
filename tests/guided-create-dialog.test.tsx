@@ -144,7 +144,7 @@ describe('GuidedCreateDialog', () => {
     expect(option(ancestor.id)?.textContent).not.toContain('与依赖关系冲突')
 
     // The other direction is guarded just as strictly, and updates live.
-    await user.selectOptions(screen.getByLabelText('该任务依赖于'), predecessor.id)
+    await user.selectOptions(screen.getByLabelText('依赖于'), predecessor.id)
     expect(option(predecessor.id)?.disabled).toBe(true)
     expect(option(predecessor.id)?.textContent).toContain('（与依赖关系冲突）')
     expect(option(predecessorChild.id)?.disabled).toBe(true)
@@ -172,7 +172,7 @@ describe('GuidedCreateDialog', () => {
     // Choose the parent FIRST, then add a dependency whose conflict set contains
     // that parent: disabling options alone cannot protect this ordering.
     await user.selectOptions(screen.getByLabelText('属于某个上级任务'), 'parent')
-    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'ancestor')
+    await user.selectOptions(screen.getByLabelText('依赖于'), 'ancestor')
     await user.type(screen.getByLabelText('要做什么？'), '不能创建')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
@@ -185,7 +185,7 @@ describe('GuidedCreateDialog', () => {
     expect(screen.getByLabelText('属于某个上级任务')).toHaveValue('parent')
     expect(within(screen.getByLabelText('属于某个上级任务')).getByRole('option', { name: '选中的上级 P（与依赖关系冲突）' })).toBeDisabled()
     expect(within(screen.getByLabelText('属于某个上级任务')).getByRole('option', { name: 'P 的后代（与依赖关系冲突）' })).toBeDisabled()
-    expect(screen.getByRole('list', { name: '该任务依赖于已选任务' })).toHaveTextContent('祖先 A')
+    expect(screen.getByRole('list', { name: '依赖于已选任务' })).toHaveTextContent('祖先 A')
   })
 
   it('refuses a transitive two-edge parent deadlock', async () => {
@@ -206,7 +206,7 @@ describe('GuidedCreateDialog', () => {
     />)
 
     await user.selectOptions(screen.getByLabelText('属于某个上级任务'), 'p2-p')
-    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'p2-a')
+    await user.selectOptions(screen.getByLabelText('依赖于'), 'p2-a')
     const parentSelect = screen.getByLabelText('属于某个上级任务') as HTMLSelectElement
     const parentOption = Array.from(parentSelect.options).find((candidate) => candidate.value === 'p2-p')!
     expect(parentOption.disabled).toBe(true)
@@ -232,8 +232,8 @@ describe('GuidedCreateDialog', () => {
     const user = userEvent.setup()
     render(<GuidedCreateDialog snapshot={snap} templateId="simple" preset={{}} onSubmit={onSubmit} onClose={vi.fn()} />)
 
-    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'n5-u')
-    const successor = screen.getByLabelText('另一任务依赖于该任务') as HTMLSelectElement
+    await user.selectOptions(screen.getByLabelText('依赖于'), 'n5-u')
+    const successor = screen.getByLabelText('被依赖') as HTMLSelectElement
     const unsafe = Array.from(successor.options).find((candidate) => candidate.value === 'n5-v')!
     expect(unsafe.disabled).toBe(true)
     expect(unsafe.textContent).toContain('（会形成循环）')
@@ -286,18 +286,18 @@ describe('GuidedCreateDialog', () => {
     />)
 
     await user.selectOptions(screen.getByLabelText('属于某个上级任务'), 'stale-parent')
-    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'stale-ancestor')
+    await user.selectOptions(screen.getByLabelText('依赖于'), 'stale-ancestor')
     await user.type(screen.getByLabelText('要做什么？'), '不能创建')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('上级不能是它依赖或依赖它的任务')
     expect(onSubmit).not.toHaveBeenCalled()
 
     // Removing a relation chip fixes the draft: the red message must go away.
-    await user.click(screen.getByRole('button', { name: '移除该任务依赖于：祖先 A' }))
+    await user.click(screen.getByRole('button', { name: '移除依赖于：祖先 A' }))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
     // Re-create the conflict, then fix it through the parent select instead.
-    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'stale-ancestor')
+    await user.selectOptions(screen.getByLabelText('依赖于'), 'stale-ancestor')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
     expect(await screen.findByRole('alert')).toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('属于某个上级任务'), '')
@@ -391,12 +391,12 @@ describe('GuidedCreateDialog', () => {
     await user.click(screen.getByRole('button', { name: '拆解这个任务' }))
     await user.type(screen.getByLabelText('第 1 步内容'), '提交时步骤')
     await user.click(screen.getByRole('button', { name: '连接其他任务' }))
-    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'existing')
+    await user.selectOptions(screen.getByLabelText('依赖于'), 'existing')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
 
     const title = screen.getByLabelText('要做什么？')
     const step = screen.getByLabelText('第 1 步内容')
-    const relation = screen.getByLabelText('该任务依赖于')
+    const relation = screen.getByLabelText('依赖于')
     expect(title).toBeDisabled()
     expect(step).toBeDisabled()
     expect(relation).toBeDisabled()
@@ -445,7 +445,7 @@ describe('guided creation in App', () => {
   }
 
   it('refuses a parent whose existing dependency deadlocks the new task (one edge, nothing created)', async () => {
-    // P → A, parent P + 「该任务依赖于」 A gives P → N → A → P.
+    // P → A, parent P + 「依赖于」 A gives P → N → A → P.
     const p = makeTask({ id: 'cycle-p', title: '上级 P' })
     const a = makeTask({ id: 'cycle-a', title: '前置 A' })
     const store = appWith([p, a])
@@ -461,7 +461,7 @@ describe('guided creation in App', () => {
     await user.type(screen.getByLabelText('要做什么？'), '不能创建')
     await user.click(screen.getByRole('button', { name: '连接其他任务' }))
     await user.selectOptions(screen.getByLabelText('属于某个上级任务'), 'cycle-p')
-    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'cycle-a')
+    await user.selectOptions(screen.getByLabelText('依赖于'), 'cycle-a')
     const parentSelect = screen.getByLabelText('属于某个上级任务') as HTMLSelectElement
     const parentOption = Array.from(parentSelect.options).find((candidate) => candidate.value === 'cycle-p')!
     expect(parentOption.disabled).toBe(true)
@@ -707,8 +707,8 @@ describe('guided creation in App', () => {
     await createThroughPicker(user)
     await user.type(screen.getByLabelText('要做什么？'), '采购食物')
     await user.click(screen.getByRole('button', { name: '连接其他任务' }))
-    await user.selectOptions(screen.getByLabelText('该任务依赖于'), 'b')
-    const successor = screen.getByLabelText('另一任务依赖于该任务') as HTMLSelectElement
+    await user.selectOptions(screen.getByLabelText('依赖于'), 'b')
+    const successor = screen.getByLabelText('被依赖') as HTMLSelectElement
     expect(Array.from(successor.options).find((option) => option.value === 'a')?.disabled).toBe(true)
     // Only disabling options cannot protect every ordering: force the unsafe
     // combination and confirm submit refuses it in place.

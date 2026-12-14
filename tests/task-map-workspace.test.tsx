@@ -194,10 +194,10 @@ describe('workspace graph and concise-list integration', () => {
     render(<App />)
     await screen.findByRole('region', { name: '工作台清单' })
 
-    expect(screen.getByRole('button', { name: '该任务依赖于：鉴权前置 MR' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '依赖于：鉴权前置 MR' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'AI 建议前置任务：体验设计建议（不阻塞）' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '打开阻塞前置：鉴权前置 MR' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '该任务依赖于：鉴权前置 MR' }))
+    await user.click(screen.getByRole('button', { name: '依赖于：鉴权前置 MR' }))
     await waitFor(() => expect(graphNode('predecessor')).toHaveClass('is-selected'))
     await user.click(screen.getByRole('button', { name: '打开所选任务详情' }))
     expect(await screen.findByRole('complementary', { name: '任务检查器：鉴权前置 MR' })).toBeInTheDocument()

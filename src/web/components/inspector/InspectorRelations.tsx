@@ -22,8 +22,8 @@ export interface InspectorRelationsProps {
 }
 
 const RELATION_TYPE_LABELS: Record<RelationType, string> = {
-  'depends-on': '该任务依赖于它',
-  blocks: '它依赖于该任务',
+  'depends-on': '依赖于',
+  blocks: '被依赖',
   related: '关联（不阻塞）',
 }
 
@@ -377,11 +377,11 @@ function RelationRow({
   if (!relatedTask) return <li className="inspector-relation-row">关系任务不存在</li>
   const title = formatTaskTitle(relatedTask)
   const label = kind === 'upstream'
-    ? `该任务依赖于：${title}`
-    : kind === 'downstream' ? `${title} 依赖于该任务` : `关联任务：${title}`
+    ? `依赖于：${title}`
+    : kind === 'downstream' ? `被依赖：${title}` : `关联任务：${title}`
   const relationText = kind === 'upstream'
-    ? `该任务依赖于${title}`
-    : kind === 'downstream' ? `${title}依赖于该任务` : `关联${title}`
+    ? `依赖于${title}`
+    : kind === 'downstream' ? `被依赖${title}` : `关联${title}`
   const removeLabel = `移除关系：${relationText}`
   const adjustLabel = `调整关系：${relationText}`
   const aiSuggested = dependency.source === 'ai-suggested'
@@ -598,8 +598,8 @@ export function InspectorRelations({
           )}
         </div>
         {dependencies.length === 0 && <p>暂无依赖关系</p>}
-        {renderGroup(upstream, '该任务依赖于', 'upstream')}
-        {renderGroup(downstream, '依赖于该任务', 'downstream')}
+        {renderGroup(upstream, '依赖于', 'upstream')}
+        {renderGroup(downstream, '被依赖', 'downstream')}
         {renderGroup(related, '关联任务（不阻塞）', 'related')}
       </div>
       <div>

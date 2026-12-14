@@ -426,6 +426,17 @@ async function health(urlToCheck) {
   return response.status === 200 && (await response.json()).status === 'ok'
 }
 
+/** Windows currently holding a /api/liveness stream; 0 when the server is gone. */
+async function livenessClients(urlToCheck) {
+  try {
+    const response = await fetch(`${urlToCheck}/api/health`, { signal: AbortSignal.timeout(2000) })
+    const info = await response.json()
+    return typeof info.clients === 'number' ? info.clients : 0
+  } catch {
+    return 0
+  }
+}
+
 async function httpOk(path) {
   const response = await fetch(`${url}${path}`, { signal: AbortSignal.timeout(2000) })
   return response.status === 200
@@ -719,6 +730,59 @@ async function main() {
       return { exitCode: stopped.status, output: stopped.stdout?.trim(), url }
     })
 
+    // Phase 1 is over: a stale page must not reconnect to the instances below.
+    try { await browser?.close() } catch { /* ignore */ }
+    browser = undefined
+
+    await step('8w: closing the last window ends the server (启动.bat)', async () => {
+      const state = spawnBat(cleanEnv())
+      const ready = await waitUntil('runtime.url', () => existsSync(urlFile) ? readFileSync(urlFile, 'utf8').trim() || undefined : undefined)
+      assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(ready), `Unexpected runtime.url: ${ready}`)
+      await waitUntil('GET /api/health', () => health(ready))
+      assert(!state.error, `启动.bat failed to spawn: ${state.error?.message}`)
+      const pids = await waitUntil('one portable node.exe', () => {
+        const found = nodeProcesses()
+        return found.length === 1 ? found : undefined
+      }, 15_000)
+      const window = await chromium.launch({ channel: 'chrome', headless: true })
+      try {
+        const context = await window.newContext({ viewport: { width: 1440, height: 900 } })
+        const page = await context.newPage()
+        await page.goto(ready, { waitUntil: 'domcontentloaded' })
+        const clients = await waitUntil('liveness client', async () => {
+          const count = await livenessClients(ready)
+          return count > 0 ? count : undefined
+        }, 15_000)
+        // A reload reconnects inside the grace period: the server must survive it.
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await waitUntil('liveness client after reload', async () => (await livenessClients(ready)) > 0 ? true : undefined, 15_000)
+        await delay(1500)
+        assert(nodeProcesses().length === 1 && nodeProcesses()[0] === pids[0], 'the server died on reload')
+        // A second window keeps the server alive when the first one closes.
+        const second = await context.newPage()
+        await second.goto(ready, { waitUntil: 'domcontentloaded' })
+        await waitUntil('two liveness clients', async () => (await livenessClients(ready)) >= 2 ? true : undefined, 15_000)
+        await page.close()
+        await delay(1500)
+        assert(nodeProcesses().length === 1, 'the server died while a second window was open')
+        // Closing the last window ends the server: nothing is left in the background.
+        await second.close()
+        await waitUntil('portable node.exe gone', () => nodeProcesses().length === 0 ? true : undefined, 30_000)
+        assert(!existsSync(pidFile) && !existsSync(urlFile), 'runtime files remain')
+        const unreachable = await waitUntil('health unreachable', async () => {
+          try {
+            return (await health(ready)) ? undefined : true
+          } catch {
+            return true
+          }
+        }, 15_000)
+        assert(unreachable, 'health still reachable after the last window closed')
+        return { clients, pids, url: ready }
+      } finally {
+        await window.close()
+      }
+    })
+
     await step('8a: start 个人任务工作台.exe with WORKBENCH_NO_WINDOW=1', async () => {
       assert(existsSync(launcherExe), `Launcher exe missing in the package copy: ${launcherExe}`)
       assert(launcherProcesses().length === 0, 'a launcher is already running in the temp copy')
@@ -789,6 +853,48 @@ async function main() {
       }, 15_000)
       assert(unreachable, 'health still reachable after stop')
       return { exitCode: stopped.status, output: stopped.stdout?.trim(), url }
+    })
+
+    await step('8d-w: closing the last window ends the server and the launcher (exe)', async () => {
+      assert(nodeProcesses().length === 0 && launcherProcesses().length === 0, 'the previous instance is still running')
+      launcher = spawnExe()
+      await new Promise((done) => {
+        launcher.child.once('spawn', () => done())
+        launcher.child.once('error', () => done())
+        setTimeout(done, 5000)
+      })
+      assert(!launcher.error, `Failed to launch the exe: ${launcher.error?.message}`)
+      const ready = await waitUntil('launcher runtime.url', () => existsSync(urlFile) ? readFileSync(urlFile, 'utf8').trim() || undefined : undefined)
+      await waitUntil('launcher GET /api/health', () => health(ready))
+      const launcherPids = await waitUntil('launcher process alive', () => {
+        const found = launcherProcesses()
+        return found.length === 1 ? found : undefined
+      }, 15_000)
+      const window = await chromium.launch({ channel: 'chrome', headless: true })
+      try {
+        const page = await window.newPage({ viewport: { width: 1440, height: 900 } })
+        await page.goto(ready, { waitUntil: 'domcontentloaded' })
+        const clients = await waitUntil('liveness client', async () => {
+          const count = await livenessClients(ready)
+          return count > 0 ? count : undefined
+        }, 15_000)
+        // What you see is what you get: closing the window ends BOTH processes.
+        await page.close()
+        await waitUntil('portable node.exe gone', () => nodeProcesses().length === 0 ? true : undefined, 30_000)
+        await waitUntil('launcher process gone', () => launcherProcesses().length === 0 ? true : undefined, 15_000)
+        assert(!existsSync(pidFile) && !existsSync(urlFile), 'runtime files remain')
+        const unreachable = await waitUntil('health unreachable', async () => {
+          try {
+            return (await health(ready)) ? undefined : true
+          } catch {
+            return true
+          }
+        }, 15_000)
+        assert(unreachable, 'health still reachable after the last window closed')
+        return { clients, launcherPids, url: ready }
+      } finally {
+        await window.close()
+      }
     })
 
     await step('8e: exe ignores inherited WORKBENCH_* (decoy DB / browser opener)', async () => {

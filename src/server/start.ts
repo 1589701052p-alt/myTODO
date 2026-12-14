@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { createApp } from './app'
 import { CommandService } from './command-service'
+import type { Liveness } from './liveness'
 import { SQLiteStore } from './sqlite-store'
 
 export interface StartOptions {
@@ -11,6 +12,8 @@ export interface StartOptions {
   cwd: string
   log?: (line: string) => void
   openUrl?: (url: string) => void
+  /** Portable package only: the server quits when the last window closes. */
+  liveness?: Liveness
 }
 
 export interface RunningServer {
@@ -141,7 +144,7 @@ function openInDefaultBrowser(url: string): void {
 }
 
 export async function startServer(options: StartOptions): Promise<RunningServer> {
-  const { env, cwd } = options
+  const { env, cwd, liveness } = options
   const requested = requestedPort(env)
   const portable = env.WORKBENCH_PORTABLE === '1'
   const claim = portable ? claimPortableDirectory(cwd) : undefined
@@ -152,6 +155,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       store,
       service,
       webRoot: resolve(cwd, env.WORKBENCH_WEB_ROOT || 'dist/web'),
+      liveness,
     })
 
     try {

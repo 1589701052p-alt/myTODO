@@ -1144,7 +1144,7 @@ export function DependencyGraph({
                   ? suggested ? `AI 建议关联任务：${relatedTarget.title}（不阻塞）` : `关联任务：${relatedTarget.title}`
                   : suggested
                     ? upstream ? `AI 建议前置任务：${relatedTarget.title}（不阻塞）` : `AI 建议后续任务：${relatedTarget.title}（不阻塞）`
-                    : upstream ? `该任务依赖于：${relatedTarget.title}` : `${relatedTarget.title} 依赖于该任务`
+                    : upstream ? `依赖于：${relatedTarget.title}` : `被依赖：${relatedTarget.title}`
                 return <li key={edge.id}><button type="button" className="dependency-list-link" onClick={() => select(relatedId)}>{label}</button></li>
               })}
             </ul>

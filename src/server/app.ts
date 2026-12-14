@@ -11,12 +11,15 @@ import {
 } from './command-service'
 import { RevisionConflict, type Store } from './store'
 import { exportJson, exportMarkdown } from './export'
+import type { Liveness } from './liveness'
 import { UndoConflict } from './undo'
 
 export interface CreateAppOptions {
   store: Store
   service: CommandService
   webRoot?: string
+  /** Portable package only: every open window holds one stream; see liveness.ts. */
+  liveness?: Liveness
 }
 
 function isApiPath(url: string): boolean {
@@ -75,7 +78,7 @@ function validationMessage(error: ValidationError): string {
   return messages.length > 0 ? Array.from(new Set(messages)).join('；') : error.message
 }
 
-export function createApp({ store, service, webRoot }: CreateAppOptions): FastifyInstance {
+export function createApp({ store, service, webRoot, liveness }: CreateAppOptions): FastifyInstance {
   const app = fastify()
 
   app.addHook('onRequest', async (request, reply) => {
@@ -88,7 +91,22 @@ export function createApp({ store, service, webRoot }: CreateAppOptions): Fastif
     }
   })
 
-  app.get('/api/health', () => ({ status: 'ok' }))
+  app.get('/api/health', () => (liveness ? { status: 'ok', clients: liveness.clients } : { status: 'ok' }))
+  // 所见即所得：每个显示应用的窗口保持一条长连接；最后一条断开后由 liveness 决定退出。
+  // 非便携模式没有 liveness，直接 204，页面不会重连。
+  app.get('/api/liveness', (_request, reply) => {
+    if (!liveness) return reply.status(204).send()
+    reply.hijack()
+    reply.raw.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+    })
+    // Reconnect fast after a reload or a dropped loopback connection.
+    reply.raw.write('retry: 1000\n\n')
+    liveness.open()
+    reply.raw.on('close', () => { liveness.close() })
+  })
   app.get('/api/snapshot', () => store.read())
   app.get('/api/export/json', (_request, reply) => {
     return reply

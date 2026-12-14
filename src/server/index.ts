@@ -1,6 +1,7 @@
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { FastifyInstance } from 'fastify'
+import { createLiveness } from './liveness'
 import { startServer, type RunningServer } from './start'
 
 const env = process.env
@@ -22,20 +23,11 @@ if (env.WORKBENCH_PORTABLE === '1') {
 }
 
 let running: RunningServer | undefined
-try {
-  running = await startServer({
-    env,
-    cwd,
-    log: (line) => process.stdout.write(`${line}\n`),
-  })
-} catch (error) {
-  const app = (error as Error & { app?: FastifyInstance } | null)?.app
-  if (app) app.log.error(error)
-  else console.error(error)
-  process.exitCode = 1
-}
+let shuttingDown = false
 
 const shutdown = (): void => {
+  if (shuttingDown) return
+  shuttingDown = true
   void (running?.stop() ?? Promise.resolve()).then(
     () => process.exit(0),
     (error: unknown) => {
@@ -44,6 +36,31 @@ const shutdown = (): void => {
       process.exit(1)
     },
   )
+}
+
+// 所见即所得：便携版里最后一个显示应用的窗口关闭后，服务器自己退出，
+// 启动器随之结束，不留后台进程。开发、e2e 与仓库内启动不受影响。
+const liveness = env.WORKBENCH_PORTABLE === '1'
+  ? createLiveness({
+      onIdle: () => {
+        process.stdout.write('[liveness] 最后一个窗口已关闭，服务器退出\n')
+        shutdown()
+      },
+    })
+  : undefined
+
+try {
+  running = await startServer({
+    env,
+    cwd,
+    log: (line) => process.stdout.write(`${line}\n`),
+    liveness,
+  })
+} catch (error) {
+  const app = (error as Error & { app?: FastifyInstance } | null)?.app
+  if (app) app.log.error(error)
+  else console.error(error)
+  process.exitCode = 1
 }
 
 process.once('SIGINT', shutdown)

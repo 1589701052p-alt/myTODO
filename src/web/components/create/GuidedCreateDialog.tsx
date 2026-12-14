@@ -370,9 +370,9 @@ export function GuidedCreateDialog({
                   })}
                 </select>
               </label>
-              <RelationPicker label="该任务依赖于" tasks={snapshot.tasks} selectedIds={relations.dependsOnIds}
+              <RelationPicker label="依赖于" tasks={snapshot.tasks} selectedIds={relations.dependsOnIds}
                 conflicts={dependsOnConflicts} onChange={(ids) => updateRelations('dependsOnIds', ids)} />
-              <RelationPicker label="另一任务依赖于该任务" tasks={snapshot.tasks} selectedIds={relations.successorIds}
+              <RelationPicker label="被依赖" tasks={snapshot.tasks} selectedIds={relations.successorIds}
                 conflicts={successorConflicts} onChange={(ids) => updateRelations('successorIds', ids)} />
               <RelationPicker label="关联任务" tasks={snapshot.tasks} selectedIds={relations.relatedIds}
                 conflicts={new Set()} onChange={(ids) => updateRelations('relatedIds', ids)} />

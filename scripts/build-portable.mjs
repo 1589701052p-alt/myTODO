@@ -188,9 +188,11 @@ const INSTRUCTIONS = `个人任务工作台 · Windows 便携版 使用说明
 也可以双击「启动.bat」启动：弹出的控制台窗口是服务端，使用时请不要关闭它；程序就绪后会自动打开页面。
 「启动.bat」是未经签名的纯文本批处理，不需要签名，也不会触发 SmartScreen，可直接双击使用。
 
-二、退出
-在托盘图标右键菜单点「退出」，或双击「退出.bat」即可停止服务端并清理 runtime.pid / runtime.url；
-用「启动.bat」启动时也可以在运行中的控制台按 Ctrl+C。
+二、退出（所见即所得）
+关闭应用窗口就是退出：最后一个显示应用的窗口关闭约 8 秒后，服务端和启动器一起结束，不留后台进程。
+只要还有一个窗口显示着应用，服务端就继续运行；刷新页面不会让它退出。
+也可以在托盘图标右键菜单点「退出」，或双击「退出.bat」即可停止服务端并清理 runtime.pid / runtime.url；
+用「启动.bat」启动时也可以关掉控制台窗口，或在运行中的控制台按 Ctrl+C。
 
 三、再次双击
 程序已经在运行时再次双击 exe 只会打开 / 前置已有窗口，不会启动第二个服务端；
@@ -436,7 +438,12 @@ async function main() {
   mkdirSync(appDir, { recursive: true })
 
   log('vite build')
-  run(process.execPath, [join(root, 'node_modules/vite/bin/vite.js'), 'build'], { stdio: 'inherit' })
+  // VITE_PORTABLE is compiled into the page: only the portable bundle holds the
+  // /api/liveness stream that makes "window closed" mean "server gone".
+  run(process.execPath, [join(root, 'node_modules/vite/bin/vite.js'), 'build'], {
+    stdio: 'inherit',
+    env: { ...process.env, VITE_PORTABLE: '1' },
+  })
 
   log('esbuild src/server/index.ts -> app/server.mjs')
   await esbuild.build({

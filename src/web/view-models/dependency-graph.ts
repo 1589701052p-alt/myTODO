@@ -200,9 +200,10 @@ function subtreeMembers(tree: ClusterTree, rootId: string): string[] {
 
 /**
  * O1 AUTO layout: sequence-linked units form one horizontal row left→right;
- * parallel units / unrelated root clusters stack into vertical rows at ONE x.
- * The rule is recursive: each parent measures its children rows first (so the
- * box shape follows its content), then places its band above the children area.
+ * parallel units / unrelated root clusters stack into vertical rows. The rule
+ * is recursive: each parent measures its children rows first (so the box shape
+ * follows its content), then places its band above the children area. Every row
+ * is placed on its own, so a node's x never depends on a node of another row.
  * Manual subtree offsets are overlaid by the component, never here.
  */
 interface SequencePair { from: string; to: string }
@@ -229,15 +230,15 @@ function scopePairs(pairs: SequencePair[], unitOf: ReadonlyMap<string, string>):
 }
 
 /**
- * Longest-path columns give every sequence successor a higher x; a greedy walk
- * then lays each linear chain into one row. Branch/merger units and unlinked
- * units become their own rows but SHARE their column x, so parallel siblings
- * stack vertically. Cycles fall back to finite column-0 rows instead of
- * recursing forever, so every unit is placed exactly once.
+ * Longest-path columns decide which chain a unit joins and in which order the
+ * rows stack; a greedy walk then lays each linear chain into one row.
+ * Branch/merger units and unlinked units become their own rows. Columns never
+ * become x: scopeGeometry places every row from the left edge on its own.
+ * Cycles fall back to finite column-0 rows instead of recursing forever, so
+ * every unit is placed exactly once.
  */
 interface SequenceScope {
   rows: string[][]
-  columns: Map<string, number>
 }
 
 function sequenceScope(
@@ -293,12 +294,18 @@ function sequenceScope(
     }
     rows.push(row)
   }
-  return { rows, columns }
+  return { rows }
 }
 
-/** Shared column widths keep parallel rows on the same x while chains stay tight. */
+/**
+ * Every row is laid out on its own. A unit's x is the widths of the units
+ * before it IN THE SAME ROW plus one gap each, counted from the scope's left
+ * edge. Rows share no column widths: a wide unit in one row can neither push a
+ * node of another row sideways nor indent the first node of another row.
+ */
 interface ScopeGeometry {
-  columnX: (column: number) => number
+  /** For each row, the x of every unit in row order. */
+  rowXs: number[][]
   rowHeights: number[]
   width: number
   height: number
@@ -310,25 +317,23 @@ function scopeGeometry(
   gapX: number,
   gapY: number,
 ): ScopeGeometry {
-  const columnWidths = new Map<number, number>()
+  const rowXs: number[][] = []
+  let width = 0
   for (const row of scope.rows) {
+    const xs: number[] = []
+    let cursor = 0
     for (const id of row) {
-      const column = scope.columns.get(id) ?? 0
-      columnWidths.set(column, Math.max(columnWidths.get(column) ?? 0, sizes.get(id)?.width ?? 0))
+      xs.push(cursor)
+      cursor += (sizes.get(id)?.width ?? 0) + gapX
     }
-  }
-  const maxColumn = Math.max(0, ...scope.columns.values())
-  const columnXs = new Map<number, number>()
-  let cursor = 0
-  for (let column = 0; column <= maxColumn; column += 1) {
-    columnXs.set(column, cursor)
-    cursor += (columnWidths.get(column) ?? 0) + gapX
+    rowXs.push(xs)
+    width = Math.max(width, Math.max(0, cursor - gapX))
   }
   const rowHeights = scope.rows.map((row) => Math.max(0, ...row.map((id) => sizes.get(id)?.height ?? 0)))
   return {
-    columnX: (column) => columnXs.get(column) ?? 0,
+    rowXs,
     rowHeights,
-    width: Math.max(0, cursor - gapX),
+    width,
     height: rowHeights.reduce((sum, height, index) => sum + height + (index > 0 ? gapY : 0), 0),
   }
 }
@@ -407,9 +412,8 @@ function layoutTrees(
     const geometry = scopeGeometry(scope, sizes, SIBLING_GAP, ROW_GAP)
     let rowY = y + bandHeight(kind) + DEPTH_GAP
     for (const [rowIndex, row] of scope.rows.entries()) {
-      for (const childId of row) {
-        const column = scope.columns.get(childId) ?? 0
-        place(childId, x + insetX(kind) + geometry.columnX(column), rowY)
+      for (const [unitIndex, childId] of row.entries()) {
+        place(childId, x + insetX(kind) + geometry.rowXs[rowIndex][unitIndex], rowY)
       }
       rowY += geometry.rowHeights[rowIndex] + ROW_GAP
     }
@@ -419,9 +423,8 @@ function layoutTrees(
   const topGeometry = scopeGeometry(topScope, sizes, CLUSTER_GAP, CLUSTER_GAP)
   let rowY = CANVAS_PADDING
   for (const [rowIndex, row] of topScope.rows.entries()) {
-    for (const rootId of row) {
-      const column = topScope.columns.get(rootId) ?? 0
-      place(rootId, CANVAS_PADDING + topGeometry.columnX(column), rowY)
+    for (const [unitIndex, rootId] of row.entries()) {
+      place(rootId, CANVAS_PADDING + topGeometry.rowXs[rowIndex][unitIndex], rowY)
     }
     rowY += topGeometry.rowHeights[rowIndex] + CLUSTER_GAP
   }

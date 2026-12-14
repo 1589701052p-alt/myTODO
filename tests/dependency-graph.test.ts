@@ -180,14 +180,14 @@ describe('dependency graph projection', () => {
     const y = (id: string) => nodeOf(first, id).y
 
     expect(first).toEqual(second)
-    // MIGRATED O1 PIN: sequence links build horizontal chain columns; the two
-    // branches a/b share ONE column x and stack into separate vertical rows.
-    // Unrelated `isolated` also shares the first column x, below the chain row.
+    // MIGRATED O1 PIN + 2026-12-14 ROW PIN: sequence links build one horizontal
+    // chain row root → a → c → done. Each parallel branch (b, isolated) is its
+    // own row and starts at the left edge: a node's x never depends on a node
+    // of another row, so b no longer sits under a.
     expect(x('root')).toBeLessThan(x('a'))
-    expect(x('a')).toBe(x('b'))
+    expect(x('b')).toBe(x('root'))
     expect(y('a')).toBeLessThan(y('b'))
     expect(x('a')).toBeLessThan(x('c'))
-    expect(x('b')).toBeLessThan(x('c'))
     expect(x('c')).toBeLessThan(x('done'))
     expect(y('root')).toBe(y('a'))
     expect(y('root')).toBe(y('c'))

@@ -20,6 +20,7 @@ import {
   type Task,
 } from '../shared/model'
 import { getTaskDeletionImpact } from '../shared/task-deletion'
+import { isParallelSibling, orderAfterOpenSiblings, orderBelowSiblings } from '../shared/sibling-order'
 import { getStageRank, getWorkflow } from '../shared/workflows'
 import type { Store } from './store'
 import { assertAcyclicDependencies, ValidationError } from './invariants'
@@ -384,12 +385,15 @@ export class CommandService {
         originTaskId,
         ...editableInput
       } = input
+      // A new child lands after the last sibling that is not done; roots keep
+      // the plain next-sibling order.
+      const placement = parent ? orderAfterOpenSiblings(draft.tasks, parent.id) : null
       const task: Task = {
         id,
         parentId: parentId ?? null,
         originTaskId: originTaskId ?? null,
-        order: draft.tasks.reduce(
-          (nextOrder, sibling) => sibling.parentId === (parentId ?? null)
+        order: placement ? placement.order : draft.tasks.reduce(
+          (nextOrder, sibling) => sibling.parentId === null
             ? Math.max(nextOrder, sibling.order + 1)
             : nextOrder,
           0,
@@ -428,6 +432,11 @@ export class CommandService {
         before: null,
         after: clone(task),
       }, taskChanges.get(id)))
+      // Completed siblings that sat where the new child lands move down one
+      // slot each; the change belongs to this create operation.
+      for (const shift of placement?.shifted ?? []) {
+        recordTask(requireTask(shift.taskId), (draftTask) => { draftTask.order = shift.order })
+      }
     }
 
     const moveTask = (operation: Extract<Operation, { type: 'task.move' }>): void => {
@@ -524,6 +533,18 @@ export class CommandService {
             throw new ValidationError('任务尚未完成，无需重开。')
           }
           recordTask(task, (draftTask) => { draftTask.lifecycle = 'active' })
+          // A reopened parallel child is new work again: it lands after the last
+          // sibling that is not done, above the completed ones. A link in a
+          // sequence chain keeps its place.
+          if (task.parentId !== null && isParallelSibling(draft.tasks, draft.dependencies, task.id)) {
+            const placement = orderAfterOpenSiblings(draft.tasks, task.parentId, task.id)
+            if (placement.order !== task.order) {
+              recordTask(task, (draftTask) => { draftTask.order = placement.order })
+            }
+            for (const shift of placement.shifted) {
+              recordTask(requireTask(shift.taskId), (draftTask) => { draftTask.order = shift.order })
+            }
+          }
           break
         }
         case 'task.stage.change': {
@@ -583,6 +604,12 @@ export class CommandService {
             observedStageId: task.stageId,
           })
           autoAdvanceAncestors(task)
+          // A parallel child that is done sinks below its siblings; a link in a
+          // sequence chain keeps its place. The move belongs to this operation.
+          if (task.parentId !== null && isParallelSibling(draft.tasks, draft.dependencies, task.id)) {
+            const nextOrder = orderBelowSiblings(draft.tasks, task.parentId, task.id)
+            if (nextOrder !== task.order) recordTask(task, (draftTask) => { draftTask.order = nextOrder })
+          }
           break
         }
         case 'criterion.mark': {

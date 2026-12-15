@@ -3,13 +3,17 @@ import { defaultRangeExtractor, useWindowVirtualizer, windowScroll } from '@tans
 import type { DependencyGraphTrace } from '../view-models/dependency-graph'
 import { ConciseRow, type ConciseTraceRole } from './ConciseRow'
 import type { ExecutionRowData } from '../view-models/execution-row'
+import type { FoldedRow } from '../view-models/execution-fold'
+
+/** Rows may carry fold facts (hasChildren / collapsed / hiddenCount); plain rows behave as leaves. */
+type ListRow = ExecutionRowData & Partial<Pick<FoldedRow, 'hasChildren' | 'collapsed' | 'hiddenCount'>>
 
 export interface VirtualTaskListHandle {
   scrollToTask: (taskId: string) => boolean
 }
 
 export interface VirtualTaskListProps {
-  rows: ExecutionRowData[]
+  rows: ListRow[]
   label: string
   onToggleFocus: (taskId: string, focused: boolean) => void
   longScene?: boolean
@@ -23,6 +27,8 @@ export interface VirtualTaskListProps {
   onDragStartTask?: (taskId: string) => void
   onDragEndTask?: () => void
   onNudgeTask?: (taskId: string, direction: -1 | 1) => void
+  /** Fold control of a row that has displayed children. */
+  onToggleCollapse?: (taskId: string, collapsed: boolean) => void
   submitting?: boolean
 }
 
@@ -52,6 +58,7 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
   onDragStartTask,
   onDragEndTask,
   onNudgeTask,
+  onToggleCollapse,
   submitting,
 }, forwardedRef) {
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -134,6 +141,10 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
               parentTaskId={row.nestedUnder ?? null}
               traceRole={traceRoleFor(trace, taskId)}
               highlighted={highlightedTaskIds?.has(taskId) ?? false}
+              hasChildren={row.hasChildren ?? false}
+              collapsed={row.collapsed ?? false}
+              hiddenCount={row.hiddenCount ?? 0}
+              onToggleCollapse={onToggleCollapse}
               onDropTask={onDropTask}
               onDragStartTask={onDragStartTask}
               onDragEndTask={onDragEndTask}

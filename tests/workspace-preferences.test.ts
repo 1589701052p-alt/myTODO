@@ -9,6 +9,8 @@ import {
   renameSavedFilter,
   saveCurrentFilter,
   savePreferences,
+  setCollapsedTaskIds,
+  setTaskCollapsed,
   setTaskFocused,
   updateSavedFilter,
   WORKSPACE_PREFERENCES_STORAGE_KEY,
@@ -256,5 +258,66 @@ describe('workspace preferences', () => {
     expect(raw).not.toContain('domain undo')
     expect(raw).not.toContain('writable')
     expect(loadPreferences(storage).focusTaskIds).toEqual(['task-1'])
+  })
+
+  it('remembers collapsed parents across a simulated browser restart', () => {
+    const storage = new MemoryStorage()
+    const collapsed = setTaskCollapsed(
+      setTaskCollapsed(createDefaultPreferences(), ' goal ', true),
+      'sub',
+      true,
+    )
+    const oneOpen = setTaskCollapsed(collapsed, 'goal', false)
+
+    savePreferences(oneOpen, storage)
+    const afterRestart = loadPreferences(storage)
+    const reopened = setTaskCollapsed(afterRestart, 'sub', false)
+
+    expect(afterRestart.collapsedTaskIds).toEqual(['sub'])
+    expect(reopened.collapsedTaskIds).toEqual([])
+    expect(collapsed.collapsedTaskIds).toEqual(['goal', 'sub'])
+  })
+
+  it('treats stored preferences without collapsed ids as all expanded', () => {
+    const storage = new MemoryStorage()
+    storage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, JSON.stringify({
+      version: 1, focusTaskIds: ['task-1'], savedFilters: [],
+    }))
+
+    expect(loadPreferences(storage).collapsedTaskIds).toEqual([])
+  })
+
+  it('sanitizes malformed collapsed ids', () => {
+    const storage = new MemoryStorage()
+    storage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, JSON.stringify({
+      version: 1, focusTaskIds: [], savedFilters: [], collapsedTaskIds: [' a ', 'a', '', 42, 'b'],
+    }))
+
+    expect(loadPreferences(storage).collapsedTaskIds).toEqual(['a', 'b'])
+  })
+
+  it('keeps collapsed ids through saved-filter edits', () => {
+    const initial = setTaskCollapsed(createDefaultPreferences(), 'goal', true)
+    const created = saveCurrentFilter(initial, {
+      id: 'custom-1',
+      name: '今天的 MR',
+      search: 'MR-42',
+      filter: customFilter,
+    })
+    const renamed = renameSavedFilter(created, 'custom-1', ' 今日跟进 ')
+    const updated = updateSavedFilter(renamed, 'custom-1', { search: '', filter: DEFAULT_FILTER_STATE })
+    const deleted = deleteSavedFilter(updated, 'custom-1')
+
+    for (const preferences of [created, renamed, updated, deleted]) {
+      expect(preferences.collapsedTaskIds).toEqual(['goal'])
+    }
+  })
+
+  it('setCollapsedTaskIds replaces the whole set', () => {
+    const initial = setTaskCollapsed(createDefaultPreferences(), 'goal', true)
+
+    expect(setCollapsedTaskIds(initial, ['x', 'x', ' y ']).collapsedTaskIds).toEqual(['x', 'y'])
+    expect(setCollapsedTaskIds(initial, []).collapsedTaskIds).toEqual([])
+    expect(initial.collapsedTaskIds).toEqual(['goal'])
   })
 })

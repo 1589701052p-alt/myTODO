@@ -1,6 +1,11 @@
 export interface LogicalTaskNavigation {
   taskIds: readonly string[]
   revealTask: (taskId: string) => Promise<HTMLElement | null>
+  /**
+   * The row is in the list but hidden under collapsed parents: expand them.
+   * Returns false only when the task is not in the list at all.
+   */
+  expandTask?: (taskId: string) => boolean
 }
 
 export type RegisterTaskNavigation = (navigation: LogicalTaskNavigation | null) => void

@@ -2186,6 +2186,58 @@ details.gantt-critical-summary {
   font-variant-numeric: tabular-nums;
 }
 
+.dependency-graph-size {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 界面大小：放大 = 内容区全宽并撑到窗口底部；全屏 = 铺满应用窗口。
+   覆盖层在任务详情卡片（z-index 90）与弹窗之下，图自己的工具条和画布始终可见。 */
+.dependency-graph.is-enlarged,
+.dependency-graph.is-fullscreen {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  background: var(--surface);
+}
+
+.dependency-graph.is-enlarged {
+  top: var(--app-header-height);
+  /* 32px 内边距 + 208px 左侧导航 + 28px 间距；右、下沿贴到窗口边缘，不露出被盖住的内容。 */
+  left: 268px;
+  right: 0;
+  bottom: 0;
+}
+
+.dependency-graph.is-fullscreen {
+  inset: 0;
+}
+
+.dependency-graph.is-enlarged .dependency-graph-help,
+.dependency-graph.is-fullscreen .dependency-graph-help,
+.dependency-graph.is-enlarged .dependency-graph-list,
+.dependency-graph.is-fullscreen .dependency-graph-list {
+  display: none;
+}
+
+.dependency-graph.is-enlarged .dependency-graph-viewport,
+.dependency-graph.is-fullscreen .dependency-graph-viewport {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+/* 桌面应用：窄窗口下放大没有可让出的边距，回退为铺满。 */
+@media (max-width: 800px) {
+  .dependency-graph.is-enlarged {
+    inset: 0;
+  }
+}
+
 .dependency-graph-help {
   margin: 0 0 10px;
   color: #52637e;
@@ -4671,6 +4723,77 @@ details.gantt-critical-summary {
 .concise-row-grip:hover,
 .concise-row-grip:focus-visible { color: var(--text-2); background: var(--bg); }
 .concise-row-grip[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+
+/* Fold control: only rows with displayed children get a button; leaves keep the
+   same width so titles stay aligned. A collapsed row shows the hidden count
+   next to the arrow instead of a wide pill, so the title keeps its room. */
+.concise-row-fold {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 2px;
+  color: var(--text-2);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 20px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.concise-row-fold:hover,
+.concise-row-fold:focus-visible {
+  color: var(--text);
+  background: var(--bg);
+}
+
+.concise-row-fold.is-empty {
+  display: inline-block;
+  width: 20px;
+  cursor: default;
+}
+
+.concise-row.is-nested .concise-row-fold { color: #5b6472; }
+
+.concise-fold-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.concise-fold-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.concise-fold-action {
+  padding: 5px 8px;
+  color: var(--text-2);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.concise-fold-action:hover,
+.concise-fold-action:focus-visible {
+  color: var(--text);
+  background: var(--bg);
+}
+
+/* 桌面应用（用户：这个应用不用考虑手机）：手机 / 平板宽度不提供折叠控件，
+   清单保持改动前的样子。 */
+@media (max-width: 800px) {
+  .concise-row-fold,
+  .concise-fold-actions {
+    display: none;
+  }
+}
 
 .concise-reorder-error {
   margin: 0 0 8px;

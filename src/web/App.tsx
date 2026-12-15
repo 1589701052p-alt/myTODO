@@ -187,7 +187,9 @@ function WorkspaceApp() {
     revealUnmounted = false,
   ): Promise<HTMLElement | null> => {
     const navigation = taskNavigation.current
-    if (!navigation || !navigation.taskIds.includes(taskId)) return null
+    if (!navigation) return null
+    // A row hidden under collapsed parents is expanded first, then revealed.
+    if (!navigation.taskIds.includes(taskId) && navigation.expandTask?.(taskId) !== true) return null
     const sequence = ++navigationSequence.current
     keyboardTaskByView.current[stateViewRef.current] = taskId
     if (preserveScroll) {

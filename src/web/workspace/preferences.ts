@@ -37,7 +37,7 @@ function defaultStorage(): Storage | null {
   }
 }
 
-function normalizeFocusIds(value: unknown): string[] {
+function normalizeIdList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   const result: string[] = []
   const seen = new Set<string>()
@@ -87,6 +87,7 @@ function withSavedFilters(preferences: WorkspacePreferences, savedFilters: Saved
   return {
     version: 1,
     focusTaskIds: [...preferences.focusTaskIds],
+    collapsedTaskIds: [...preferences.collapsedTaskIds],
     savedFilters,
   }
 }
@@ -111,7 +112,7 @@ function validatedDraft(draft: SavedFilterDraft): SavedFilter {
 }
 
 export function createDefaultPreferences(): WorkspacePreferences {
-  return { version: 1, focusTaskIds: [], savedFilters: cloneBuiltIns() }
+  return { version: 1, focusTaskIds: [], collapsedTaskIds: [], savedFilters: cloneBuiltIns() }
 }
 
 export function loadPreferences(storage: Storage | null = defaultStorage()): WorkspacePreferences {
@@ -123,7 +124,8 @@ export function loadPreferences(storage: Storage | null = defaultStorage()): Wor
     if (!isRecord(parsed) || parsed.version !== 1) return createDefaultPreferences()
     return {
       version: 1,
-      focusTaskIds: normalizeFocusIds(parsed.focusTaskIds),
+      focusTaskIds: normalizeIdList(parsed.focusTaskIds),
+      collapsedTaskIds: normalizeIdList(parsed.collapsedTaskIds),
       savedFilters: [...cloneBuiltIns(), ...normalizeCustomFilters(parsed.savedFilters)],
     }
   } catch {
@@ -138,7 +140,8 @@ export function savePreferences(
   if (!storage) return false
   const payload = {
     version: 1,
-    focusTaskIds: normalizeFocusIds(preferences.focusTaskIds),
+    focusTaskIds: normalizeIdList(preferences.focusTaskIds),
+    collapsedTaskIds: normalizeIdList(preferences.collapsedTaskIds),
     savedFilters: customFiltersFrom(preferences),
   }
   try {
@@ -155,11 +158,33 @@ export function setTaskFocused(
   focused: boolean,
 ): WorkspacePreferences {
   const id = taskId.trim()
-  const current = normalizeFocusIds(preferences.focusTaskIds)
+  const current = normalizeIdList(preferences.focusTaskIds)
   const focusTaskIds = focused
     ? current.includes(id) || !id ? current : [...current, id]
     : current.filter((candidate) => candidate !== id)
   return { ...preferences, version: 1, focusTaskIds }
+}
+
+/** Collapse or expand one parent's list rows; the other parents keep their state. */
+export function setTaskCollapsed(
+  preferences: WorkspacePreferences,
+  taskId: string,
+  collapsed: boolean,
+): WorkspacePreferences {
+  const id = taskId.trim()
+  const current = normalizeIdList(preferences.collapsedTaskIds)
+  const collapsedTaskIds = collapsed
+    ? current.includes(id) || !id ? current : [...current, id]
+    : current.filter((candidate) => candidate !== id)
+  return { ...preferences, version: 1, collapsedTaskIds }
+}
+
+/** Replace the whole collapsed set (全部折叠 / 全部展开 / 定位时展开上级). */
+export function setCollapsedTaskIds(
+  preferences: WorkspacePreferences,
+  taskIds: readonly string[],
+): WorkspacePreferences {
+  return { ...preferences, version: 1, collapsedTaskIds: normalizeIdList([...taskIds]) }
 }
 
 export function saveCurrentFilter(

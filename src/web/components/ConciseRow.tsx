@@ -33,6 +33,13 @@ export interface ConciseRowProps {
   /** Displayed ancestor count; the CSS indents by depth, not a flat offset. */
   depth?: number
   parentTaskId?: string | null
+  /** The row has displayed children, so it owns a fold control. */
+  hasChildren?: boolean
+  /** Its displayed children are hidden. */
+  collapsed?: boolean
+  /** Displayed rows it currently hides. */
+  hiddenCount?: number
+  onToggleCollapse?: (taskId: string, collapsed: boolean) => void
   /** Drag grip callbacks owned by ConciseList; the dragged id lives in one ref. */
   onDropTask?: (targetTaskId: string) => void
   onDragStartTask?: (taskId: string) => void
@@ -61,6 +68,10 @@ export function ConciseRow({
   nested = false,
   depth = 0,
   parentTaskId = null,
+  hasChildren = false,
+  collapsed = false,
+  hiddenCount = 0,
+  onToggleCollapse,
   onDropTask,
   onDragStartTask,
   onDragEndTask,
@@ -114,6 +125,21 @@ export function ConciseRow({
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => { event.preventDefault(); onDropTask?.(task.id) }}
     >
+      {hasChildren ? (
+        <button
+          type="button"
+          className="concise-row-fold"
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? `展开下级：${data.title}（已收起 ${hiddenCount} 项）` : `收起下级：${data.title}`}
+          title={collapsed ? `已收起 ${hiddenCount} 项` : undefined}
+          onClick={() => onToggleCollapse?.(task.id, !collapsed)}
+        >
+          <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+          {collapsed && <span className="concise-fold-count" aria-hidden="true">{hiddenCount}</span>}
+        </button>
+      ) : (
+        <span className="concise-row-fold is-empty" aria-hidden="true" />
+      )}
       <span className="concise-status">
         <span className={`concise-status-dot ${data.availability.status}`} aria-hidden="true" />
         <span className="visually-hidden">状态：{data.statusLabel}</span>

@@ -15,6 +15,8 @@ import {
   renameSavedFilter as renameSavedFilterInPreferences,
   saveCurrentFilter as saveCurrentFilterInPreferences,
   savePreferences,
+  setCollapsedTaskIds as setCollapsedTaskIdsInPreferences,
+  setTaskCollapsed as setTaskCollapsedInPreferences,
   setTaskFocused as setTaskFocusedInPreferences,
   updateSavedFilter as updateSavedFilterInPreferences,
 } from './preferences'
@@ -167,6 +169,10 @@ export interface WorkspaceContextValue {
   selectTask: (taskId: string | null, options?: SelectTaskOptions) => void
   closeInspector: () => void
   setTaskFocused: (taskId: string, focused: boolean) => boolean
+  /** Collapse or expand one parent's list rows; remembered in the preferences. */
+  setTaskCollapsed: (taskId: string, collapsed: boolean) => boolean
+  /** Replace the whole collapsed set (全部折叠 / 全部展开 / 定位时展开上级). */
+  setCollapsedTaskIds: (taskIds: readonly string[]) => boolean
   removeDeletedTasksFromWorkspace: (taskIds: readonly string[]) => void
   applySavedFilter: (id: string) => void
   saveCurrentFilter: (name: string) => SaveCurrentFilterResult
@@ -490,6 +496,14 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     return commitPreferences((current) => setTaskFocusedInPreferences(current, taskId, focused))
   }, [commitPreferences])
 
+  const setTaskCollapsed = useCallback((taskId: string, collapsed: boolean): boolean => (
+    commitPreferences((current) => setTaskCollapsedInPreferences(current, taskId, collapsed))
+  ), [commitPreferences])
+
+  const setCollapsedTaskIds = useCallback((taskIds: readonly string[]): boolean => (
+    commitPreferences((current) => setCollapsedTaskIdsInPreferences(current, taskIds))
+  ), [commitPreferences])
+
   const removeDeletedTasksFromWorkspace = useCallback((taskIds: readonly string[]) => {
     const deletedIds = new Set(taskIds.map((taskId) => taskId.trim()).filter(Boolean))
     if (deletedIds.size === 0) return
@@ -505,10 +519,12 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
         appliedFilterId: targetFilterDeleted ? null : current.appliedFilterId,
       }
     }, { replace: true })
-    if (preferencesRef.current.focusTaskIds.some((taskId) => deletedIds.has(taskId))) {
+    if (preferencesRef.current.focusTaskIds.some((taskId) => deletedIds.has(taskId))
+      || preferencesRef.current.collapsedTaskIds.some((taskId) => deletedIds.has(taskId))) {
       commitPreferences((current) => ({
         ...current,
         focusTaskIds: current.focusTaskIds.filter((taskId) => !deletedIds.has(taskId)),
+        collapsedTaskIds: current.collapsedTaskIds.filter((taskId) => !deletedIds.has(taskId)),
       }))
     }
   }, [commitPreferences, updateState])
@@ -566,6 +582,8 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     selectTask,
     closeInspector,
     setTaskFocused,
+    setTaskCollapsed,
+    setCollapsedTaskIds,
     removeDeletedTasksFromWorkspace,
     applySavedFilter,
     saveCurrentFilter,
@@ -589,6 +607,8 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     selectTask,
     closeInspector,
     setTaskFocused,
+    setTaskCollapsed,
+    setCollapsedTaskIds,
     removeDeletedTasksFromWorkspace,
     applySavedFilter,
     saveCurrentFilter,

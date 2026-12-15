@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import type { Operation } from '../../shared/commands'
 import type { WorkspaceSnapshot } from '../../shared/model'
 import { VirtualTaskList, type VirtualTaskListHandle } from './VirtualTaskList'
@@ -9,11 +9,15 @@ import {
   type ExecutionRowData,
 } from '../view-models/execution-row'
 import { buildListReorderOperations } from '../view-models/list-order'
+import { foldExecutionRows, hiddenAncestors } from '../view-models/execution-fold'
 import type { DependencyGraphTrace } from '../view-models/dependency-graph'
 import { getSnapshotPerformanceSelectors } from '../view-models/performance-selectors'
 import { readWipLimit, validWipLimit, writeWipLimit } from '../view-models/wip-limit'
 import { afterVirtualMount, type RegisterTaskNavigation } from '../workspace/task-navigation'
+import { useMediaQuery } from '../workspace/use-media-query'
 import { useWorkspace } from '../workspace/WorkspaceContext'
+
+const NO_COLLAPSED_IDS: readonly string[] = []
 
 const CHIPS = [
   { key: 'all', label: '全部' },
@@ -68,7 +72,7 @@ export function ConciseList({
   submitCommand,
   submitting = false,
 }: ConciseListProps) {
-  const { state, preferences, setTaskFocused } = useWorkspace()
+  const { state, preferences, setTaskFocused, setTaskCollapsed, setCollapsedTaskIds } = useWorkspace()
   const viewRef = useRef<HTMLElement>(null)
   const listRef = useRef<VirtualTaskListHandle | null>(null)
   const pendingFocusTaskId = useRef<string | null>(null)
@@ -92,14 +96,31 @@ export function ConciseList({
   }, [snapshot, selectors, visibleTaskIds])
   // Manual task.order is the primary root order; attention stays in band
   // badges, row highlights and the chips below, never in row positioning.
-  const displayRows = useMemo(
+  const nestedRows = useMemo(
     () => nestExecutionRows(rows.filter((row) => matchesChip(row, chip)), preferences.focusTaskIds),
     [rows, chip, preferences.focusTaskIds],
+  )
+  // Phone / tablet widths show no fold controls (see styles.css), so nothing may
+  // be folded there: rows hidden without a control to bring them back are lost.
+  const compact = useMediaQuery('(max-width: 800px)')
+  const collapsedTaskIds = compact ? NO_COLLAPSED_IDS : preferences.collapsedTaskIds
+  /** Collapsed parents hide their displayed descendants; every other row is unchanged. */
+  const displayRows = useMemo(
+    () => foldExecutionRows(nestedRows, collapsedTaskIds),
+    [collapsedTaskIds, nestedRows],
   )
   const logicalTaskIds = useMemo(
     () => displayRows.map((row) => row.item.task.id),
     [displayRows],
   )
+  const logicalTaskIdsRef = useRef(logicalTaskIds)
+  logicalTaskIdsRef.current = logicalTaskIds
+  /** Every task that has children somewhere in the workspace, for 全部折叠. */
+  const parentTaskIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const task of snapshot.tasks) if (task.parentId) ids.add(task.parentId)
+    return [...ids]
+  }, [snapshot.tasks])
   /** Visible siblings per domain parent: keyboard nudges follow displayRows. */
   const siblingIdsByParent = useMemo(() => {
     const groups = new Map<string | null, string[]>()
@@ -114,8 +135,25 @@ export function ConciseList({
     [rows, preferences.focusTaskIds],
   )
 
+  /** In the list but hidden under collapsed parents: expand them (remembered). */
+  const expandTask = useCallback((taskId: string): boolean => {
+    const hiding = hiddenAncestors(nestedRows, collapsedTaskIds, taskId)
+    if (hiding === null) return false
+    if (hiding.length > 0) {
+      setCollapsedTaskIds(collapsedTaskIds.filter((id) => !hiding.includes(id)))
+    }
+    return true
+  }, [collapsedTaskIds, nestedRows, setCollapsedTaskIds])
+
   const revealTask = useCallback(async (taskId: string, isCurrent: () => boolean = () => true): Promise<HTMLElement | null> => {
-    if (!logicalTaskIds.includes(taskId) || !isCurrent()) return null
+    if (!logicalTaskIdsRef.current.includes(taskId)) {
+      if (!expandTask(taskId)) return null
+      // The expanded rows arrive with the next render; the ref always holds the latest list.
+      for (let attempt = 0; attempt < 3 && !logicalTaskIdsRef.current.includes(taskId); attempt += 1) {
+        await afterVirtualMount()
+      }
+    }
+    if (!logicalTaskIdsRef.current.includes(taskId) || !isCurrent()) return null
     listRef.current?.scrollToTask(taskId)
     await afterVirtualMount()
     if (!isCurrent()) return null
@@ -130,13 +168,13 @@ export function ConciseList({
       target = findTarget()
     }
     return isCurrent() ? target : null
-  }, [logicalTaskIds])
+  }, [expandTask])
 
   useLayoutEffect(() => {
     if (!onRegisterTaskNavigation) return
-    onRegisterTaskNavigation({ taskIds: logicalTaskIds, revealTask })
+    onRegisterTaskNavigation({ taskIds: logicalTaskIds, revealTask, expandTask })
     return () => onRegisterTaskNavigation(null)
-  }, [logicalTaskIds, onRegisterTaskNavigation, revealTask])
+  }, [expandTask, logicalTaskIds, onRegisterTaskNavigation, revealTask])
 
   useLayoutEffect(() => () => {
     focusSequence.current += 1
@@ -147,6 +185,26 @@ export function ConciseList({
     pendingFocusApplicationSequence.current = getNavigationSequence?.()
     setTaskFocused(taskId, focused)
   }
+
+  const toggleCollapse = useCallback((taskId: string, collapsed: boolean) => {
+    setTaskCollapsed(taskId, collapsed)
+  }, [setTaskCollapsed])
+
+  /** Tasks that were not in the previous snapshot; a new task must not hide under a collapsed parent. */
+  const seenTaskIds = useRef(new Set(snapshot.tasks.map((task) => task.id)))
+  useEffect(() => {
+    const previous = seenTaskIds.current
+    const added = snapshot.tasks.filter((task) => !previous.has(task.id)).map((task) => task.id)
+    if (added.length === 0) return
+    seenTaskIds.current = new Set(snapshot.tasks.map((task) => task.id))
+    const hiding = new Set<string>()
+    for (const taskId of added) {
+      for (const ancestorId of hiddenAncestors(nestedRows, collapsedTaskIds, taskId) ?? []) {
+        hiding.add(ancestorId)
+      }
+    }
+    if (hiding.size > 0) setCollapsedTaskIds(collapsedTaskIds.filter((id) => !hiding.has(id)))
+  }, [collapsedTaskIds, nestedRows, setCollapsedTaskIds, snapshot.tasks])
 
   /** No optimistic reorder: only a saved snapshot refreshes the list. */
   const moveRow = useCallback((fromTaskId: string, toTaskId: string) => {
@@ -249,6 +307,10 @@ export function ConciseList({
             <span>只看所选上下游</span>
           </label>
         )}
+        <div className="concise-fold-actions" role="group" aria-label="清单折叠">
+          <button type="button" className="concise-fold-action" onClick={() => setCollapsedTaskIds(parentTaskIds)}>全部折叠</button>
+          <button type="button" className="concise-fold-action" onClick={() => setCollapsedTaskIds([])}>全部展开</button>
+        </div>
       </div>
       <div className="concise-list-wip">
         <span className="concise-focus-count">当前聚焦 {focusCount} 项</span>
@@ -285,6 +347,7 @@ export function ConciseList({
             onDragStartTask={(taskId) => { draggingTaskId.current = taskId }}
             onDragEndTask={() => { draggingTaskId.current = null }}
             onNudgeTask={nudgeRow}
+            onToggleCollapse={toggleCollapse}
             submitting={submitting}
           />
         )

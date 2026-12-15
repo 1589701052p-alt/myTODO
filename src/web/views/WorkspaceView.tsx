@@ -171,12 +171,16 @@ export function WorkspaceView({
   }, [onRegisterTaskNavigation])
 
   const revealListRow = useCallback((taskId: string) => {
+    const navigation = navigationRef.current
+    // A row hidden under collapsed parents is expanded right away: a later focus
+    // move (the task card opening) must not cancel the expansion.
+    if (navigation && !navigation.taskIds.includes(taskId)) navigation.expandTask?.(taskId)
     const sequence = getNavigationSequence?.()
     void afterVirtualMount().then(async () => {
       if (sequence !== getNavigationSequence?.()) return
-      const navigation = navigationRef.current
-      if (!navigation?.taskIds.includes(taskId)) return
-      const row = await navigation.revealTask(taskId)
+      const current = navigationRef.current
+      if (!current?.taskIds.includes(taskId)) return
+      const row = await current.revealTask(taskId)
       if (sequence !== getNavigationSequence?.() || !row?.isConnected) return
       row.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     })

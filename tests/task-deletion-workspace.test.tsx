@@ -156,6 +156,21 @@ describe('WorkspaceProvider deleted-task cleanup', () => {
     expect(readWorkspaceState().filter.goalId).toBe('survivor')
     expect(readWorkspacePreferences().focusTaskIds).toEqual(['survivor'])
   })
+
+  it('drops collapsed ids of deleted tasks', async () => {
+    const storage = seededStorage()
+    const stored = JSON.parse(storage.getItem(WORKSPACE_PREFERENCES_STORAGE_KEY) ?? '{}') as Record<string, unknown>
+    storage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, JSON.stringify({
+      ...stored, collapsedTaskIds: ['root', 'child', 'survivor'],
+    }))
+    const user = userEvent.setup()
+    render(<WorkspaceProvider storage={storage}><WorkspaceDeletionProbe deletedIds={['root', 'child']} /></WorkspaceProvider>)
+
+    await user.click(screen.getByRole('button', { name: '清理已删任务' }))
+    expect(readWorkspacePreferences().collapsedTaskIds).toEqual(['survivor'])
+    expect(readWorkspacePreferences().focusTaskIds).toEqual(['survivor'])
+    expect(loadPreferences(storage).collapsedTaskIds).toEqual(['survivor'])
+  })
 })
 
 describe('task deletion in App', () => {

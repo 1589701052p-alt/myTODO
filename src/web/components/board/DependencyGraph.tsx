@@ -34,6 +34,8 @@ import {
 } from './dependency-graph-storage'
 
 export type DependencyGraphTraceMode = 'direct' | 'all'
+/** 界面大小：正常 / 放大（内容区全宽并撑到窗口底部）/ 全屏（铺满应用窗口）。 */
+export type DependencyGraphSize = 'normal' | 'enlarged' | 'fullscreen'
 
 export interface DependencyGraphProps {
   model: DependencyGraphModel
@@ -59,6 +61,17 @@ type DependencyGraphTarget = DependencyGraphNode | DependencyGraphGroup
 
 interface ViewportSize { width: number; height: number }
 interface Point { x: number; y: number }
+
+/**
+ * Pan that keeps the same world point under the viewport centre when the
+ * viewport grows or shrinks at an unchanged scale.
+ */
+export function recenteredPan(pan: Point, scale: number, from: ViewportSize, to: ViewportSize): Point {
+  if (from.width === to.width && from.height === to.height) return pan
+  const worldX = (from.width / 2 - pan.x) / scale
+  const worldY = (from.height / 2 - pan.y) / scale
+  return { x: to.width / 2 - worldX * scale, y: to.height / 2 - worldY * scale }
+}
 
 const minimumScale = 0.02
 const maximumScale = 2.5
@@ -360,7 +373,9 @@ export function DependencyGraph({
   onTraceModeChange,
 }: DependencyGraphProps) {
   const markerId = `dependency-arrow-${useId().replace(/:/g, '')}`
+  const sectionRef = useRef<HTMLElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const [size, setSize] = useState<DependencyGraphSize>('normal')
   const [initialScene] = useState(() => loadDependencyGraphScene())
   const [initialOffsets] = useState<GraphOffsets>(() => loadGraphPositions())
   const [offsets, setOffsets] = useState<GraphOffsets>(initialOffsets)
@@ -406,24 +421,103 @@ export function DependencyGraph({
     return targets
   }, [layout.groups, layout.nodes])
 
+  /** Last 适应画布 result: the view counts as "at fit" while nothing has moved it. */
+  const lastFit = useRef<{ scale: number; pan: Point } | null>(null)
   const fitTo = useCallback((size: ViewportSize) => {
     const availableWidth = Math.max(100, size.width - 32)
     const availableHeight = Math.max(100, size.height - 32)
     const nextScale = clampScale(Math.min(availableWidth / layout.width, availableHeight / layout.height, 1))
-    setScale(nextScale)
-    setPan({
+    const nextPan = {
       x: (size.width - layout.width * nextScale) / 2,
       y: (size.height - layout.height * nextScale) / 2,
-    })
+    }
+    lastFit.current = { scale: nextScale, pan: nextPan }
+    setScale(nextScale)
+    setPan(nextPan)
   }, [layout.height, layout.width])
   const fit = useCallback(() => fitTo(viewportSize), [fitTo, viewportSize])
+
+  /** View to restore on 还原: layout, scroll position and zoom from before the first enlarge. */
+  const savedView = useRef<{ scale: number; pan: Point; scrollY: number; atFit: boolean } | null>(null)
+  /** What the content should do once the panel has its new viewport size. */
+  const pendingView = useRef<
+    { kind: 'fit' } | { kind: 'center'; scale: number; pan: Point; from: ViewportSize } | null
+  >(null)
+  /** Page scroll to put back once the panel is in the normal flow again. */
+  const pendingScroll = useRef<number | null>(null)
+  const changeSize = useCallback((next: DependencyGraphSize) => {
+    if (next === size) return
+    const fit = lastFit.current
+    const atFit = fit !== null && fit.scale === scale && fit.pan.x === pan.x && fit.pan.y === pan.y
+    if (size === 'normal') savedView.current = { scale, pan, scrollY: window.scrollY, atFit }
+    if (next === 'normal') {
+      const saved = savedView.current
+      pendingView.current = null
+      savedView.current = null
+      if (saved) {
+        setScale(saved.scale)
+        setPan(saved.pan)
+        lastFit.current = saved.atFit ? { scale: saved.scale, pan: saved.pan } : null
+        // The page is shorter while the panel is pinned, so the browser may have
+        // clamped the scroll; put it back after the panel is in the flow again.
+        pendingScroll.current = saved.scrollY
+      }
+    } else {
+      // An untouched 适应画布 view re-fits to the bigger canvas; a manual zoom keeps
+      // its scale and the world point under the viewport centre.
+      pendingView.current = atFit ? { kind: 'fit' } : { kind: 'center', scale, pan, from: viewportSize }
+    }
+    setSize(next)
+  }, [pan, scale, size, viewportSize])
+
+  /** Esc restores only from inside the graph, and never while a menu owns the key. */
+  useEffect(() => {
+    if (size === 'normal') return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const section = sectionRef.current
+      if (!section || !section.contains(document.activeElement)) return
+      if (section.querySelector('.task-menu')) return
+      event.preventDefault()
+      changeSize('normal')
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [changeSize, size])
+
+  /**
+   * Everything the enlarged/fullscreen panel covers leaves the tab order. Only
+   * siblings of the graph's ancestors are touched (never the graph itself, the
+   * task inspector or a dialog), and only what this effect added is removed.
+   */
+  useEffect(() => {
+    if (size === 'normal') return
+    const section = sectionRef.current
+    if (!section) return
+    const covered: Element[] = []
+    for (let node = section.parentElement; node; node = node.parentElement) {
+      for (const sibling of node.children) {
+        if (sibling.contains(section) || sibling.hasAttribute('inert')) continue
+        if (sibling.matches('.task-inspector, [role="dialog"]')) continue
+        // 放大 keeps the app header and the left nav usable; 全屏 covers them too.
+        if (size === 'enlarged' && sibling.matches('.app-header, .app-nav')) continue
+        sibling.setAttribute('inert', '')
+        covered.push(sibling)
+      }
+      if (node.classList.contains('workspace-background')) break
+    }
+    return () => { for (const element of covered) element.removeAttribute('inert') }
+  }, [size])
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current
     if (!viewport) return
     const measure = () => {
       const bounds = viewport.getBoundingClientRect()
-      if (bounds.width > 0 && bounds.height > 0) setViewportSize({ width: bounds.width, height: bounds.height })
+      if (bounds.width <= 0 || bounds.height <= 0) return
+      setViewportSize((current) => (current.width === bounds.width && current.height === bounds.height
+        ? current
+        : { width: bounds.width, height: bounds.height }))
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return
@@ -431,6 +525,29 @@ export function DependencyGraph({
     observer.observe(viewport)
     return () => observer.disconnect()
   }, [])
+
+  /** Consume a pending size change once the panel really has its new viewport size. */
+  useLayoutEffect(() => {
+    const pending = pendingView.current
+    if (!pending) return
+    const bounds = viewportRef.current?.getBoundingClientRect()
+    if (!bounds || bounds.width <= 0 || bounds.height <= 0) return
+    pendingView.current = null
+    const to = { width: bounds.width, height: bounds.height }
+    if (pending.kind === 'fit') fitTo(to)
+    else setPan(recenteredPan(pending.pan, pending.scale, pending.from, to))
+    setViewportSize(to)
+  }, [fitTo, size, viewportSize])
+
+  useLayoutEffect(() => {
+    const scrollY = pendingScroll.current
+    if (scrollY === null) return
+    pendingScroll.current = null
+    // Reading the scroll height flushes layout first: the panel is back in the
+    // flow, but a scrollTo on stale layout is clamped to the short page's range.
+    void document.documentElement.scrollHeight
+    if (window.scrollY !== scrollY) window.scrollTo(0, scrollY)
+  }, [size])
 
   const didInitialFit = useRef(Boolean(initialScene?.transformSaved))
   useLayoutEffect(() => {
@@ -853,7 +970,7 @@ export function DependencyGraph({
   const gripFont = hitWorld * 0.58
 
   return (
-    <section className="dependency-graph" aria-label="任务依赖总览">
+    <section ref={sectionRef} className={`dependency-graph${size === 'normal' ? '' : ` is-${size}`}`} aria-label="任务依赖总览">
       <div className="dependency-graph-toolbar" role="group" aria-label="依赖图工具">
         <div className="dependency-graph-zoom">
           <button type="button" className="secondary-button" onClick={() => zoom(1 / 1.2)} disabled={scale <= minimumScale}>缩小</button>
@@ -884,8 +1001,13 @@ export function DependencyGraph({
             onSelect={(taskId) => { if (taskId) select(taskId) }}
           />
         </label>
+        <div className="dependency-graph-size" role="group" aria-label="界面大小">
+          <button type="button" className="secondary-button" aria-pressed={size === 'enlarged'} onClick={() => changeSize('enlarged')}>放大界面</button>
+          <button type="button" className="secondary-button" aria-pressed={size === 'fullscreen'} onClick={() => changeSize('fullscreen')}>放大到全屏</button>
+          <button type="button" className="secondary-button" onClick={() => changeSize('normal')} disabled={size === 'normal'}>还原</button>
+        </div>
       </div>
-      <p className="dependency-graph-help">点击节点或父框标题带追溯关系，Enter 打开详情编辑器。画布支持方向键平移、滚轮/触控板或 +/- 缩放、0 适应；关联使用虚线且不表示阻塞，点线表示 AI 建议依赖（不阻塞）。串行依赖横排、并行与无关联任务纵排；拖动框/节点右上角 ⋮ 微调位置并自动记住，非后代任务会被最小位移推开并同样记住（方向键 16px、Shift 48px），双击复位，「重置布局」清空全部微调与推开位移。</p>
+      <p className="dependency-graph-help">点击节点或父框标题带追溯关系，Enter 打开详情编辑器。画布支持方向键平移、滚轮/触控板或 +/- 缩放、0 适应；关联使用虚线且不表示阻塞，点线表示 AI 建议依赖（不阻塞）。串行依赖横排、并行与无关联任务纵排；拖动框/节点右上角 ⋮ 微调位置并自动记住，非后代任务会被最小位移推开并同样记住（方向键 16px、Shift 48px），双击复位，「重置布局」清空全部微调与推开位移。「放大界面」「放大到全屏」放大图面板，「还原」（或 Esc）回到正常布局。</p>
       {layout.hiddenRelationTaskCount > 0 && (
         <div className="dependency-graph-hidden" role="status">
           <span>{layout.hiddenRelationTaskCount} 个关联端点被当前筛选隐藏</span>

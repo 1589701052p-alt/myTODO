@@ -16,7 +16,9 @@ export type WorkspaceShortcut =
 const VIEW_KEYS: Record<string, WorkspaceView> = {
   '1': 'workspace',
   '2': 'gantt',
-  '3': 'history',
+  '3': 'daily',
+  '4': 'history',
+  '5': 'archive',
 }
 
 export function isEditedTarget(target: EventTarget | null): boolean {

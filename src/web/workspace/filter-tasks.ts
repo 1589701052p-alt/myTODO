@@ -1,4 +1,4 @@
-import { isClosedLifecycle, type ProgressEntry, type Task, type WorkspaceSnapshot } from '../../shared/model'
+import { type ProgressEntry, type Task, type WorkspaceSnapshot } from '../../shared/model'
 import { parseStrictIsoTimestamp } from '../../shared/strict-timestamp'
 import type { FilterState, WorkspaceViewState } from './types'
 
@@ -129,8 +129,10 @@ export function applyTaskFilter(
   const resolveGoal = createGoalResolver(snapshot.tasks)
 
   return snapshot.tasks.filter((task) => {
-    if (!filter.includeCompleted
-      && isClosedLifecycle(task.lifecycle)) return false
+    // Archived and discarded tasks live only in the 归档 view: no search or
+    // filter brings them back into the list, the graph or the Gantt view.
+    if (task.lifecycle === 'archived' || task.lifecycle === 'discarded') return false
+    if (!filter.includeCompleted && task.lifecycle === 'done') return false
     const goal = resolveGoal(task)
     if (filter.templateId !== 'all' && task.templateId !== filter.templateId) return false
     if (filter.goalId !== null && goal.id !== filter.goalId) return false

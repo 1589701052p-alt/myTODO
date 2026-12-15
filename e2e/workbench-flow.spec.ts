@@ -679,7 +679,8 @@ test.describe('real SQLite browser acceptance', () => {
     const contextViews = [
       { key: '1', view: 'workspace', selector: '.workspace-view-layout' },
       { key: '2', view: 'gantt', selector: '.gantt-view' },
-      { key: '3', view: 'history', selector: '.history-panel' },
+      // MIGRATED (每日完成情况): 3 is the daily tab now; 修改历史 moved to 4.
+      { key: '4', view: 'history', selector: '.history-panel' },
     ] as const
     const established = {} as Record<ConvergedView, RealSceneMeasurement>
     for (const { key, view, selector } of contextViews) {

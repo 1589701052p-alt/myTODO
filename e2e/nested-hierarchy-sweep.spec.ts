@@ -123,7 +123,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     expect(grandchild.parentId).toBe(child.id)
     await revealWorkspaceList(page)
     const childNextAction = page.locator(`.concise-row[data-task-id="${child.id}"] .concise-next-action`)
-    await expect(childNextAction).toHaveText(`下一行动：${grandTitle}（自动取自步骤）`)
+    await expect(childNextAction).toHaveText(`下一行动：${grandTitle}`)
 
     // Exact sub-box assertion on real geometry, including sibling exclusion.
     const model = buildDependencyGraph(current)

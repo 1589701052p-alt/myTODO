@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -9,6 +10,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react'
+import { Eye, EyeOff } from 'lucide-react'
 import type { Task } from '../../../shared/model'
 import { formatAvailabilityStatus } from '../../view-models/task-display'
 import { taskMenuTree } from '../../view-models/task-options'
@@ -34,6 +36,15 @@ import {
 } from './dependency-graph-storage'
 
 export type DependencyGraphTraceMode = 'direct' | 'all'
+
+/** Graph-only hide state, owned by the workspace view (see use-graph-hidden). */
+export interface DependencyGraphHiddenProps {
+  hideCompleted: boolean
+  selectedHidden: 'individual' | 'completed' | null
+  onHideTask: (taskId: string) => void
+  onUnhideTask: (taskId: string) => void
+  onHideCompletedChange: (next: boolean) => void
+}
 /** 界面大小：正常 / 放大（内容区全宽并撑到窗口底部）/ 全屏（铺满应用窗口）。 */
 export type DependencyGraphSize = 'normal' | 'enlarged' | 'fullscreen'
 
@@ -55,6 +66,8 @@ export interface DependencyGraphProps {
   onClearFilters?: () => void
   traceMode?: DependencyGraphTraceMode
   onTraceModeChange?: (traceMode: DependencyGraphTraceMode) => void
+  /** Omitted: no hide controls at all. */
+  hidden?: DependencyGraphHiddenProps
 }
 
 type DependencyGraphTarget = DependencyGraphNode | DependencyGraphGroup
@@ -371,6 +384,7 @@ export function DependencyGraph({
   onClearFilters,
   traceMode: controlledTraceMode,
   onTraceModeChange,
+  hidden,
 }: DependencyGraphProps) {
   const markerId = `dependency-arrow-${useId().replace(/:/g, '')}`
   const sectionRef = useRef<HTMLElement | null>(null)
@@ -894,11 +908,13 @@ export function DependencyGraph({
       ...layout.groups.map((group) => ({
         taskId: group.taskId,
         title: group.title,
+        completed: group.completed,
         rect: { x: group.x, y: group.y, width: group.width, height: group.height },
       })),
       ...layout.nodes.filter((node) => !grouped.has(node.taskId)).map((node) => ({
         taskId: node.taskId,
         title: node.title,
+        completed: node.completed,
         rect: { x: node.x, y: node.y, width: node.width, height: node.height },
       })),
     ]
@@ -1006,12 +1022,32 @@ export function DependencyGraph({
           <button type="button" className="secondary-button" aria-pressed={size === 'fullscreen'} onClick={() => changeSize('fullscreen')}>放大到全屏</button>
           <button type="button" className="secondary-button" onClick={() => changeSize('normal')} disabled={size === 'normal'}>还原</button>
         </div>
+        {hidden && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={hidden.hideCompleted}
+            className={`dependency-graph-switch${hidden.hideCompleted ? ' is-on' : ''}`}
+            onClick={() => hidden.onHideCompletedChange(!hidden.hideCompleted)}
+          >
+            {hidden.hideCompleted
+              ? <EyeOff className="dependency-graph-switch-icon" size={16} aria-hidden="true" />
+              : <Eye className="dependency-graph-switch-icon" size={16} aria-hidden="true" />}
+            <span>隐藏已完成</span>
+            <span className="dependency-graph-switch-track" aria-hidden="true"><span className="dependency-graph-switch-thumb" /></span>
+          </button>
+        )}
       </div>
-      <p className="dependency-graph-help">点击节点或父框标题带追溯关系，Enter 打开详情编辑器。画布支持方向键平移、滚轮/触控板或 +/- 缩放、0 适应；关联使用虚线且不表示阻塞，点线表示 AI 建议依赖（不阻塞）。串行依赖横排、并行与无关联任务纵排；拖动框/节点右上角 ⋮ 微调位置并自动记住，非后代任务会被最小位移推开并同样记住（方向键 16px、Shift 48px），双击复位，「重置布局」清空全部微调与推开位移。「放大界面」「放大到全屏」放大图面板，「还原」（或 Esc）回到正常布局。</p>
       {layout.hiddenRelationTaskCount > 0 && (
         <div className="dependency-graph-hidden" role="status">
           <span>{layout.hiddenRelationTaskCount} 个关联端点被当前筛选隐藏</span>
           {onClearFilters && <button type="button" className="secondary-button" onClick={onClearFilters}>清除筛选以显示隐藏端点</button>}
+        </div>
+      )}
+      {hidden?.selectedHidden && effectiveSelected !== null && (
+        <div className="dependency-graph-hidden" role="status">
+          <span>所选任务已隐藏</span>
+          <button type="button" className="secondary-button" onClick={() => hidden.onUnhideTask(effectiveSelected)}>取消隐藏</button>
         </div>
       )}
       {layout.taskIds.length === 0 ? (
@@ -1089,9 +1125,12 @@ export function DependencyGraph({
                     const textY = group.y + (group.kind === 'root' ? 18 : 16)
                     const metaText = availabilityLabels[group.availability]
                     const metaWidth = measureBandText(metaText, 10, 600)
+                    // A completed box carries the 隐/显 chip left of the grip: keep the label clear of it.
+                    const reservedRight = hitWorld + insetWorld + 6
+                      + (hidden && group.completed ? hitWorld + 4 / gripScale : 0)
                     const metaX = Math.max(
                       textX + metaWidth + 8,
-                      group.x + group.width - hitWorld - insetWorld - 6,
+                      group.x + group.width - reservedRight,
                     )
                     const titleMaxWidth = Math.max(0, metaX - textX - metaWidth - 8)
                     const fittedTitle = fitBandTitle(group.title, titleMaxWidth)
@@ -1181,14 +1220,20 @@ export function DependencyGraph({
               </g>
               {/* LAST layer in the SVG: grips always paint above nodes and boxes. */}
               <g className="dependency-graph-grips">
-                {gripTargets.map(({ taskId, title, rect }) => {
+                {gripTargets.map(({ taskId, title, completed, rect }) => {
                   const gx = rect.x + rect.width - hitWorld - insetWorld
                   const gy = rect.y + insetWorld
                   const vx = gx + (hitWorld - visualWorld) / 2
                   const vy = gy + (hitWorld - visualWorld) / 2
+                  // Completed targets that are drawn get 隐; hidden ones are not drawn at all.
+                  const hideMode = hidden && completed ? 'hide' : null
+                  const hx = gx - hitWorld - 4 / gripScale
+                  const toggleHidden = () => {
+                    if (hideMode === 'hide') hidden?.onHideTask(taskId)
+                  }
                   return (
+                    <Fragment key={taskId}>
                     <g
-                      key={taskId}
                       className="dependency-graph-grip"
                       data-graph-grip={taskId}
                       role="button"
@@ -1214,6 +1259,34 @@ export function DependencyGraph({
                         aria-hidden="true"
                       >⋮</text>
                     </g>
+                    {hideMode && (
+                      <g
+                        className="dependency-graph-hide"
+                        data-graph-hide={taskId}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`隐藏已完成节点：${shortTitle(title)}`}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => { event.stopPropagation(); toggleHidden() }}
+                        onKeyDown={(event) => {
+                          if (event.key !== 'Enter' && event.key !== ' ') return
+                          event.preventDefault()
+                          event.stopPropagation()
+                          toggleHidden()
+                        }}
+                      >
+                        <rect className="dependency-graph-hide-hit" x={hx} y={gy} width={hitWorld} height={hitWorld} rx={3 / gripScale} />
+                        <rect className="dependency-graph-hide-visual" x={hx + (hitWorld - visualWorld) / 2} y={vy} width={visualWorld} height={visualWorld} rx={3 / gripScale} />
+                        <text
+                          x={hx + hitWorld / 2}
+                          y={gy + hitWorld / 2 + gripFont * 0.35}
+                          textAnchor="middle"
+                          fontSize={gripFont}
+                          aria-hidden="true"
+                        >隐</text>
+                      </g>
+                    )}
+                    </Fragment>
                   )
                 })}
               </g>

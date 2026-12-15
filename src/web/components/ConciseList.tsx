@@ -55,6 +55,9 @@ export interface ConciseListProps {
   highlightedTaskIds?: ReadonlySet<string>
   /** Existing command pipeline; drag/keyboard reorder submits task.move operations. */
   submitCommand?: (operations: Operation[], reason?: string) => Promise<boolean>
+  /** Tasks hidden in the dependency graph; their rows offer the way back. */
+  hiddenInGraphTaskIds?: ReadonlySet<string>
+  onUnhideInGraph?: (taskId: string) => void
   submitting?: boolean
 }
 
@@ -70,6 +73,8 @@ export function ConciseList({
   trace,
   highlightedTaskIds,
   submitCommand,
+  hiddenInGraphTaskIds,
+  onUnhideInGraph,
   submitting = false,
 }: ConciseListProps) {
   const { state, preferences, setTaskFocused, setTaskCollapsed, setCollapsedTaskIds } = useWorkspace()
@@ -348,6 +353,8 @@ export function ConciseList({
             onDragEndTask={() => { draggingTaskId.current = null }}
             onNudgeTask={nudgeRow}
             onToggleCollapse={toggleCollapse}
+            hiddenInGraphTaskIds={hiddenInGraphTaskIds}
+            onUnhideInGraph={onUnhideInGraph}
             submitting={submitting}
           />
         )

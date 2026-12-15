@@ -6,6 +6,7 @@ import {
   type DependencyGraphNode,
   type DependencyGraphRect,
 } from '../../view-models/dependency-graph'
+import type { GraphHiddenState } from '../../view-models/graph-hidden'
 
 export const DEPENDENCY_GRAPH_STORAGE_KEY = 'local-workbench.dependency-graph.v1'
 /** Manual box/node offsets are user-owned view state, persisted across reloads. */
@@ -116,6 +117,38 @@ export function saveGraphPositions(offsets: GraphOffsets, storage?: Storage | nu
   try {
     if (Object.keys(offsets).length === 0) target.removeItem(GRAPH_POSITION_STORAGE_KEY)
     else target.setItem(GRAPH_POSITION_STORAGE_KEY, JSON.stringify(offsets))
+  } catch { /* localStorage persistence is optional. */ }
+}
+
+/** Graph-only hide state: individually hidden completed nodes and the master switch. */
+export const GRAPH_HIDDEN_STORAGE_KEY = 'local-workbench.graph.hidden'
+
+const EMPTY_GRAPH_HIDDEN: GraphHiddenState = { hiddenTaskIds: [], hideCompleted: false }
+
+/** Corrupt/unavailable storage degrades to "nothing hidden, switch off". */
+export function loadGraphHidden(storage?: Storage | null): GraphHiddenState {
+  const target = positionStorageOrNull(storage)
+  if (!target) return { ...EMPTY_GRAPH_HIDDEN }
+  try {
+    const parsed = JSON.parse(target.getItem(GRAPH_HIDDEN_STORAGE_KEY) ?? 'null') as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ...EMPTY_GRAPH_HIDDEN }
+    const value = parsed as Record<string, unknown>
+    if (value.version !== 1 || !Array.isArray(value.hiddenTaskIds) || typeof value.hideCompleted !== 'boolean') {
+      return { ...EMPTY_GRAPH_HIDDEN }
+    }
+    const hiddenTaskIds = [...new Set(value.hiddenTaskIds
+      .filter((id): id is string => typeof id === 'string' && id.trim() !== ''))]
+    return { hiddenTaskIds, hideCompleted: value.hideCompleted }
+  } catch {
+    return { ...EMPTY_GRAPH_HIDDEN }
+  }
+}
+
+export function saveGraphHidden(state: GraphHiddenState, storage?: Storage | null): void {
+  const target = positionStorageOrNull(storage)
+  if (!target) return
+  try {
+    target.setItem(GRAPH_HIDDEN_STORAGE_KEY, JSON.stringify({ version: 1, ...state }))
   } catch { /* localStorage persistence is optional. */ }
 }
 

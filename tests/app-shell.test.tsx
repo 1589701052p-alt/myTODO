@@ -92,16 +92,16 @@ afterEach(() => {
 })
 
 describe('application shell', () => {
-  it('exposes exactly three converged workbench views through the main navigation', async () => {
+  it('exposes exactly five converged workbench views through the main navigation', async () => {
     getSnapshotMock.mockResolvedValue(makeSnapshot())
     const user = userEvent.setup()
     render(<App />)
 
     const navigation = screen.getByRole('navigation', { name: '主导航' })
-    for (const label of ['任务工作台', '甘特图', '修改历史']) {
+    for (const label of ['任务工作台', '甘特图', '每日完成情况', '修改历史', '归档']) {
       expect(within(navigation).getByRole('button', { name: label })).toBeInTheDocument()
     }
-    expect(within(navigation).getAllByRole('button')).toHaveLength(3)
+    expect(within(navigation).getAllByRole('button')).toHaveLength(5)
     expect(await screen.findByText('当前快照版本：0，共 1 项任务')).toBeInTheDocument()
 
     await user.click(within(navigation).getByRole('button', { name: '甘特图' }))

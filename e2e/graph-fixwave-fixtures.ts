@@ -159,6 +159,11 @@ export async function dragGripWorld(page: Page, taskId: string, worldDx: number,
   expect(bounds).not.toBeNull()
   const cx = bounds!.x + bounds!.width / 2
   const cy = bounds!.y + bounds!.height / 2
+  // Press exactly where the delta is measured from. When the viewport edge
+  // clips the grip, hover() lands on a visible point that is NOT the centre,
+  // and a drag from there to (cx + dx, cy) carries a stray vertical delta
+  // (0.06px was enough to fail "no vertical teleport").
+  await page.mouse.move(cx, cy)
   await page.mouse.down()
   await page.mouse.move(cx + worldDx * scale, cy + worldDy * scale, { steps: 8 })
   await page.mouse.up()

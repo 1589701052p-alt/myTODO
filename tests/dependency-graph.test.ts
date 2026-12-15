@@ -617,3 +617,64 @@ describe('dependency graph tracing and scale', () => {
     expect(model.nodes.every((node) => node.x >= 0 && node.y >= 0 && node.width > 0 && node.height > 0)).toBe(true)
   })
 })
+
+describe('graph-hidden tasks (third buildDependencyGraph argument)', () => {
+  it('leaves graph-hidden tasks out of nodes, groups and edges', () => {
+    const a = makeTask({ id: 'a', title: '甲' })
+    const b = makeTask({ id: 'b', title: '乙' })
+    const c = makeTask({ id: 'c', title: '丙' })
+    const input = snapshot([a, b, c], [
+      dependency('a-b', 'a', 'b'),
+      dependency('b-c', 'b', 'c'),
+      dependency('a-c', 'a', 'c'),
+    ])
+
+    const model = buildDependencyGraph(input, undefined, new Set(['b']))
+
+    expect(targetIds(model)).toEqual(['a', 'c'])
+    expect(model.taskIds).toEqual(['a', 'c'])
+    expect(model.edges.map((edge) => edge.id)).toEqual(['a-c'])
+  })
+
+  it('does not count graph-hidden endpoints as filter-hidden neighbours', () => {
+    const a = makeTask({ id: 'a', title: '甲' })
+    const b = makeTask({ id: 'b', title: '乙' })
+    const input = snapshot([a, b], [dependency('a-b', 'a', 'b')])
+
+    const graphHidden = buildDependencyGraph(input, new Set(['a', 'b']), new Set(['b']))
+    expect(graphHidden.hiddenRelationTaskCount).toBe(0)
+    expect(targetIds(graphHidden)).toEqual(['a'])
+
+    const filterHidden = buildDependencyGraph(input, new Set(['a']))
+    expect(filterHidden.hiddenRelationTaskCount).toBe(1)
+  })
+
+  it('keeps unfinished children of a graph-hidden done parent as top-level targets', () => {
+    const parent = makeTask({ id: 'p', title: '已完成上级', lifecycle: 'done' })
+    const open = makeTask({ id: 'u', parentId: 'p', title: '未完成子任务' })
+    const done = makeTask({ id: 'd', parentId: 'p', title: '已完成子任务', lifecycle: 'done' })
+
+    const model = buildDependencyGraph(snapshot([parent, open, done]), undefined, new Set(['p', 'd']))
+
+    expect(targetIds(model)).toEqual(['u'])
+    expect(model.taskIds).toEqual(['u'])
+    expect(model.nodes.map((node) => node.taskId)).toEqual(['u'])
+    expect(model.groups.some((group) => group.taskIds.includes('u'))).toBe(false)
+  })
+})
+
+describe('archived and discarded endpoints (graph-hidden notice)', () => {
+  it('does not count archived or discarded endpoints as filter-hidden neighbours', () => {
+    const active = makeTask({ id: 'a', title: '甲' })
+    const archived = makeTask({ id: 'arch', title: '归档', lifecycle: 'archived' })
+    const discarded = makeTask({ id: 'disc', title: '废弃', lifecycle: 'discarded' })
+    const input = snapshot([active, archived, discarded], [
+      dependency('a-arch', 'arch', 'a'),
+      dependency('a-disc', 'a', 'disc'),
+    ])
+
+    // They are not hidden by a filter: no filter can bring them back (归档 view only).
+    const model = buildDependencyGraph(input, new Set(['a']))
+    expect(model.hiddenRelationTaskCount).toBe(0)
+  })
+})

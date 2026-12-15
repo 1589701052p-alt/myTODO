@@ -4,7 +4,9 @@ import type { WorkspaceView } from '../workspace/types'
 export const WORKSPACE_NAV_ITEMS: ReadonlyArray<{ id: WorkspaceView; label: string }> = [
   { id: 'workspace', label: '任务工作台' },
   { id: 'gantt', label: '甘特图' },
+  { id: 'daily', label: '每日完成情况' },
   { id: 'history', label: '修改历史' },
+  { id: 'archive', label: '归档' },
 ]
 
 export function WorkspaceNav({ onBeforeViewChange }: { onBeforeViewChange?: () => void } = {}) {

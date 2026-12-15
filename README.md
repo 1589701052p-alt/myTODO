@@ -50,13 +50,19 @@ npm test -- tests/migration-scenario.test.ts
 
 ## Task lifecycle and permanent deletion
 
-In the task inspector, active tasks can be **归档** or **废弃** (with an optional reason); completed tasks can be **重开**, and archived or discarded tasks can be **恢复** to active. `done`, `discarded` and `archived` tasks are hidden from everyday views by default; **更多筛选 → 包含已完成、已废弃和归档** reveals them while preserving their distinct lifecycle labels and history.
+In the task inspector, active tasks can be **归档** or **废弃** (with an optional reason); completed tasks can be **重开**, and archived or discarded tasks can be **恢复** to active. Archived and discarded tasks leave the concise list, the dependency graph and the Gantt view, whatever the search or filters say. They are listed in the left navigation's **归档** view (已归档 / 已废弃, shortcut `5`), where every row has **恢复**; the task card keeps its own **恢复** for a task that is still open. Completed tasks stay visible unless **更多筛选 → 隐藏已完成** (or `?completed=0`) is set.
+
+**Dependency graph: hiding completed nodes.** A completed node or parent box has a **隐** button at its top-right, left of the drag grip ⋮, that removes it from the dependency graph only; its list row is unchanged. Hiding a completed parent box also hides the completed steps inside it and keeps the unfinished ones. The toolbar's **隐藏已完成** switch, the only hide control there, hides every completed node; turning it off brings them back except the individually hidden ones, which show a **图里已隐藏** control on their own row in the concise list; clicking it brings the task back into the graph. Toggling the switch never changes the individual hidden state. The state is remembered in the browser (not in undo history or exports); reopening a task un-hides it.
 
 **危险操作 → 永久删除任务** uses two cancellable steps: the first lists the target, every descendant, and the dependency/progress counts, plus any outside task whose `originTaskId` will be detached; the second requires typing exactly `永久删除` before the final button becomes enabled. Deleting removes the selected task and its entire descendant tree, deletes dependencies with either endpoint in that tree and their progress entries, and clears outside source references. It does **not** delete an outside task merely related to the tree.
 
 `task.delete` accepts only the exact confirmation text and only the local owner; the browser API always acts as that owner, while AI or a non-owner actor cannot delete even with the right text. If the workspace changes after confirmation, the command fails with a version conflict: the dialog returns to step 1, clears the confirmation, and requires the owner to re-confirm against the latest snapshot; it never retries automatically.
 
 **永久删除 is not audit erasure.** It removes tasks from the current workspace, ordinary queries and JSON/Markdown exports, but the delete reason, complete before-record snapshots and earlier history remain in **修改历史** / `/api/changesets`. Clicking **撤销此变更** on that entry restores the full tree, dependencies, progress records and detached source references through `changeset.undo`. `npm run e2e:real` includes the real-browser lifecycle/deletion/undo acceptance scenario.
+
+## Daily completions
+
+The left navigation's third tab, **每日完成情况** (shortcut `3`, `?view=daily`), lists the days with completions, newest first (the latest 30 by default; **显示更早的记录** shows the rest): how many tasks were completed, how many at each level (一级 = a task with no parent, 二级 = its child, and so on; levels with no completions are not shown, and 五级及以上 are folded into one), and which tasks they were, indented by level under their parent. The summary on top covers the last 14 days: total, level totals and one bar per day. Only tasks that are completed now are counted, and a task is dated by the last time it was marked completed (from the change history, so later edits do not move it, and neither does undoing a permanent delete); reopening a task removes it. The view ignores the search and filters. Clicking a task opens its card in the workspace.
 
 ## Database location and backup
 

@@ -99,24 +99,29 @@ describe('Task 3 RED: one boolean flips its default to include closed tasks', ()
     })
   })
 
-  it('keeps done, archived and discarded in the default filter and hides them only when asked', () => {
+  it('keeps done tasks in the default filter, never returns archived or discarded, and hides done only when asked', () => {
     const input = defaultShowCompletedSnapshot()
-    const allIds = input.tasks.map((task) => task.id)
+    // MIGRATED (归档移出工作台): done stays by default; archived and discarded
+    // never come back, whatever the filter says.
     expect(applyTaskFilter(input, { search: '', filter: DEFAULT_FILTER_STATE }, new Date()).map((task) => task.id))
-      .toEqual(allIds)
+      .toEqual(['goal', 'child-active', 'child-done', 'active', 'closed'])
     expect(applyTaskFilter(input, {
       search: '', filter: { ...DEFAULT_FILTER_STATE, includeCompleted: false },
     }, new Date()).map((task) => task.id)).toEqual(['goal', 'child-active', 'active'])
     expect(applyTaskFilter(input, {
       search: '', filter: parseWorkspaceUrl('/?completed=0').filter,
-    }, new Date()).map((task) => task.id)).not.toContain('closed')
+    }, new Date()).map((task) => task.id)).toEqual(['goal', 'child-active', 'active'])
+    for (const id of ['child-archived', 'child-discarded']) {
+      expect(applyTaskFilter(input, { search: '步骤', filter: DEFAULT_FILTER_STATE }, new Date()).map((task) => task.id))
+        .not.toContain(id)
+    }
   })
 
-  it('labels the checkbox 「隐藏已完成、已废弃和归档」 bound to the inverse', async () => {
+  it('labels the checkbox 「隐藏已完成」 bound to the inverse', async () => {
     const user = userEvent.setup()
     render(<WorkspaceProvider><FilterBar tasks={[]} /></WorkspaceProvider>)
     await user.click(screen.getByText('更多筛选'))
-    const checkbox = screen.getByRole('checkbox', { name: '隐藏已完成、已废弃和归档' })
+    const checkbox = screen.getByRole('checkbox', { name: '隐藏已完成' })
     expect(checkbox).not.toBeChecked()
     await user.click(checkbox)
     expect(checkbox).toBeChecked()
@@ -142,19 +147,22 @@ describe('Task 3 RED: closed rows and graph nodes are visible by default', () =>
     // Closed children stay nested under their displayed parent in manual order.
     expect(conciseRow('child-done')).toHaveClass('is-nested')
     expect(conciseRow('child-done')?.querySelector('.concise-lifecycle-pill')).toHaveTextContent('已完成')
-    expect(conciseRow('child-archived')?.querySelector('.concise-lifecycle-pill')).toHaveTextContent('已归档')
-    expect(conciseRow('child-discarded')?.querySelector('.concise-lifecycle-pill')).toHaveTextContent('已废弃')
+    // MIGRATED (归档移出工作台): archived and discarded tasks live only in the 归档 view.
+    expect(conciseRow('child-archived')).toBeNull()
+    expect(conciseRow('child-discarded')).toBeNull()
+    expect(graphNode('child-archived')).toBeNull()
+    expect(graphNode('child-discarded')).toBeNull()
     const ids = rowIds()
-    expect(ids).toEqual(['goal', 'child-active', 'child-done', 'child-archived', 'child-discarded', 'active', 'closed'])
+    expect(ids).toEqual(['goal', 'child-active', 'child-done', 'active', 'closed'])
     expect(ids.indexOf('closed')).toBeGreaterThan(ids.indexOf('active'))
   })
 
-  it('hides closed rows and nodes through the checkbox and through ?completed=0', async () => {
+  it('hides done rows and nodes through the checkbox and through ?completed=0', async () => {
     const user = userEvent.setup()
     render(<App />)
     await screen.findByRole('region', { name: '工作台清单' })
     await user.click(screen.getByText('更多筛选'))
-    await user.click(screen.getByRole('checkbox', { name: '隐藏已完成、已废弃和归档' }))
+    await user.click(screen.getByRole('checkbox', { name: '隐藏已完成' }))
     await waitFor(() => expect(graphNode('closed')).toBeNull())
     expect(conciseRow('closed')).toBeNull()
     expect(conciseRow('child-done')).toBeNull()
@@ -169,6 +177,8 @@ describe('Task 3 RED: closed rows and graph nodes are visible by default', () =>
     await screen.findByRole('region', { name: '工作台清单' })
     expect(conciseRow('closed')).toBeInTheDocument()
     expect(graphNode('closed')).toBeInTheDocument()
+    expect(conciseRow('child-archived')).toBeNull()
+    expect(graphNode('child-discarded')).toBeNull()
     defaultView.unmount()
 
     window.history.replaceState(null, '', '/?completed=0')
@@ -176,6 +186,8 @@ describe('Task 3 RED: closed rows and graph nodes are visible by default', () =>
     await screen.findByRole('region', { name: '工作台清单' })
     expect(conciseRow('closed')).toBeNull()
     expect(graphNode('closed')).toBeNull()
+    expect(conciseRow('child-archived')).toBeNull()
+    expect(graphNode('child-discarded')).toBeNull()
     hidden.unmount()
 
     window.history.replaceState(null, '', '/?completed=1')
@@ -183,5 +195,7 @@ describe('Task 3 RED: closed rows and graph nodes are visible by default', () =>
     await screen.findByRole('region', { name: '工作台清单' })
     expect(conciseRow('closed')).toBeInTheDocument()
     expect(graphNode('closed')).toBeInTheDocument()
+    expect(conciseRow('child-archived')).toBeNull()
+    expect(graphNode('child-discarded')).toBeNull()
   })
 })

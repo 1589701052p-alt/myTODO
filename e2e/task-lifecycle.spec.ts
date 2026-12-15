@@ -107,8 +107,8 @@ async function setInactiveFilter(page: Page, include: boolean) {
   const details = page.locator('details.advanced-filters')
   const open = await details.evaluate((element) => (element as HTMLDetailsElement).open)
   if (!open) await details.locator('summary').click()
-  // MIGRATED (Task 3): the checkbox is now the inverse 「隐藏…」 control.
-  const checkbox = page.getByRole('checkbox', { name: '隐藏已完成、已废弃和归档' })
+  // MIGRATED (归档移出工作台): the checkbox now hides completed tasks alone.
+  const checkbox = page.getByRole('checkbox', { name: '隐藏已完成' })
   await expect(checkbox).toBeVisible()
   if (include) await checkbox.uncheck()
   else await checkbox.check()
@@ -174,8 +174,9 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     expect(relatedLink).toBeDefined()
     expect(getAvailability(current, related.id).status).toBe('ready')
 
-    // I3 control: an otherwise-ready outside task gains one archived child. With
-    // 包含已完成 on, that closed member must NOT demote the group out of ready.
+    // I3 control: an otherwise-ready outside task gains one archived child. That
+    // closed member stays out of the list entirely and must NOT demote the group
+    // out of ready.
     const beforeBand = await snapshot(request)
     const bandChildId = 'lifecycle-band-closed-child'
     const bandResponse = await request.post('/api/commands', {
@@ -220,8 +221,8 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     current = await snapshot(request)
     expect(current.progressEntries.some((entry) => entry.taskId === progress.id && entry.summary === progressSummary)).toBe(true)
 
-    // Discarding persists the optional reason, hides the card under the explicit
-    // hide flag and is recoverable by clearing that flag.
+    // Discarding persists the optional reason; the task leaves the list for good
+    // and is recoverable only from the dedicated 归档 view.
     await openLeaf(page, lifecycleTitle)
     await inspector(page, lifecycleTitle).getByRole('button', { name: '废弃', exact: true }).click()
     await inspector(page, lifecycleTitle).getByLabel('废弃原因（可选）').fill(discardReason)
@@ -237,12 +238,11 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect(lifecycleCard).toHaveCount(0)
     await capture(page, testInfo, 'lifecycle-discarded-hidden-1440x900.png')
 
+    // MIGRATED (归档移出工作台): including completed tasks no longer brings a
+    // discarded task back. Manual root order (task.order, then id) still decides
+    // root placement; attention bands are metadata/chip filters, not row order.
     await setInactiveFilter(page, true)
-    await expect(lifecycleCard).toBeVisible()
-    await expect(lifecycleCard).toContainText('状态：已结束')
-    // MIGRATED I3: 包含已完成 keeps the closed child visible and its group
-    // contiguous. Manual root order (task.order, then id) decides root
-    // placement; attention bands are metadata/chip filters, not row order.
+    await expect(lifecycleCard).toHaveCount(0)
     const completedBandIds = await page.locator('.concise-row[data-task-id]').evaluateAll((rows) =>
       rows.map((row) => row.getAttribute('data-task-id')))
     const bandSnapshot = await snapshot(request)
@@ -255,17 +255,25 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     expect(completedBandIds.indexOf(root.id)).toBeLessThan(completedBandIds.indexOf(source.id))
     // The ready outside group (one archived child) stays ahead of the future source row.
     expect(completedBandIds.indexOf(related.id)).toBeLessThan(completedBandIds.indexOf(source.id))
-    expect(completedBandIds.indexOf(lifecycle.id)).toBeGreaterThan(completedBandIds.indexOf(root.id))
-    await expect(page.locator(`.concise-row.is-nested[data-parent-task-id="${root.id}"][data-task-id="${lifecycle.id}"]`)).toBeVisible()
-    await expect(page.locator(`.concise-row.is-nested[data-parent-task-id="${related.id}"][data-task-id="${bandChildId}"]`)).toBeVisible()
+    expect(completedBandIds).not.toContain(lifecycle.id)
+    expect(completedBandIds).not.toContain(bandChildId)
+    expect(getAvailability(bandSnapshot, related.id).status).toBe('ready')
     await capture(page, testInfo, 'lifecycle-filter-restore-1440x900.png')
-    await openLeaf(page, lifecycleTitle)
-    await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '恢复', exact: true }).click())
-    await expect(inspector(page, lifecycleTitle).getByText('任务已恢复为进行中。')).toBeVisible()
+
+    // The dedicated place lists the discarded task (and the archived control child).
+    const navigation = page.getByRole('navigation', { name: '主导航' })
+    await navigation.getByRole('button', { name: '归档', exact: true }).click()
+    const archivePanel = page.getByRole('region', { name: '归档内容' })
+    const discardedGroup = archivePanel.getByRole('region', { name: '已废弃' })
+    const archivedGroup = archivePanel.getByRole('region', { name: '已归档' })
+    await expect(discardedGroup.getByRole('button', { name: `恢复：${lifecycleTitle}` })).toBeVisible()
+    await expect(archivedGroup.getByRole('button', { name: '恢复：树外已归档子任务' })).toBeVisible()
+    await submitCommand(page, intendedBrowserCommands, () => discardedGroup.getByRole('button', { name: `恢复：${lifecycleTitle}` }).click())
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('active')
-    await closeInspector(page)
+    await navigation.getByRole('button', { name: '任务工作台', exact: true }).click()
     await setInactiveFilter(page, false)
     await expect(lifecycleCard).toBeVisible()
+    await expect(page.locator(`.concise-row.is-nested[data-parent-task-id="${root.id}"][data-task-id="${lifecycle.id}"]`)).toBeVisible()
 
     // Archive/restore and owner completion/reopen use the same real command pipeline.
     await openLeaf(page, lifecycleTitle)
@@ -274,15 +282,23 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('archived')
     await closeInspector(page)
     await expect(lifecycleCard).toHaveCount(0)
-    await setInactiveFilter(page, true)
+    // MIGRATED (归档移出工作台): the 归档 view lists it under 已归档 and restores it from there.
+    await navigation.getByRole('button', { name: '归档', exact: true }).click()
+    await expect(archivedGroup.getByRole('button', { name: `恢复：${lifecycleTitle}` })).toBeVisible()
+    await submitCommand(page, intendedBrowserCommands, () => archivedGroup.getByRole('button', { name: `恢复：${lifecycleTitle}` }).click())
+    await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('active')
+    await navigation.getByRole('button', { name: '任务工作台', exact: true }).click()
     await expect(lifecycleCard).toBeVisible()
-    await expect(lifecycleCard).toContainText('状态：已结束')
+
+    // The task card keeps its own 恢复: archive again and restore straight from the open card.
     await openLeaf(page, lifecycleTitle)
+    await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '归档', exact: true }).click())
+    await expect(inspector(page, lifecycleTitle).getByText('任务已归档。')).toBeVisible()
+    await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('archived')
     await submitCommand(page, intendedBrowserCommands, () => inspector(page, lifecycleTitle).getByRole('button', { name: '恢复', exact: true }).click())
     await expect(inspector(page, lifecycleTitle).getByText('任务已恢复为进行中。')).toBeVisible()
     await expect.poll(async () => taskByTitle(await snapshot(request), lifecycleTitle).lifecycle).toBe('active')
     await closeInspector(page)
-    await setInactiveFilter(page, false)
     await expect(lifecycleCard).toBeVisible()
 
     await openLeaf(page, lifecycleTitle)

@@ -10,9 +10,10 @@ import { resetE2EDatabase } from './reset-database'
 /**
  * Task 3 real-SQLite journey: completing a task through the acceptance-gate
  * chip must NOT make its concise row or its graph node vanish. The default
- * scope shows closed lifecycles (muted with truthful pills); the inverse
- * 「隐藏已完成、已废弃和归档」 checkbox and ?completed=0 restore the old
- * hidden state, while ?completed=1 stays a compatible include URL.
+ * scope shows completed tasks (muted with truthful pills); the inverse
+ * 「隐藏已完成」 checkbox and ?completed=0 hide them, while ?completed=1 stays
+ * a compatible include URL. MIGRATED (归档移出工作台): archived and discarded
+ * tasks never appear in the list or the graph, whatever the filter says.
  */
 const ids = {
   gate: 'default-show-gate', downstream: 'default-show-downstream',
@@ -112,12 +113,15 @@ test.describe('default show completed on real SQLite', () => {
     expect(taskById(seeded, ids.closedChild).lifecycle).toBe('done')
     expect(getAvailability(seeded, ids.downstream).status).toBe('ready')
 
-    // (a) Before completion: gate row/node plus archived, discarded, done child.
+    // (a) Before completion: gate row/node plus the done child. Archived and
+    // discarded tasks live only in the 归档 view.
     await page.goto('/')
     await expect(row(page, ids.gate)).toBeVisible()
     await expect(node(page, ids.gate)).toBeVisible()
-    await expect(row(page, ids.archived)).toContainText('已归档')
-    await expect(row(page, ids.discarded)).toContainText('已废弃')
+    for (const id of [ids.archived, ids.discarded]) {
+      await expect(row(page, id)).toHaveCount(0)
+      await expect(node(page, id)).toHaveCount(0)
+    }
     await expect(row(page, ids.closedChild)).toContainText('已完成')
     await expect(row(page, ids.closedChild)).toHaveAttribute('data-parent-task-id', ids.goal)
     const beforeShot = await capture(page, 'task3-a-before-complete.png')
@@ -154,7 +158,7 @@ test.describe('default show completed on real SQLite', () => {
     await expect(row(page, ids.gate)).toBeVisible()
     await expect(node(page, ids.gate)).toBeVisible()
 
-    // ?completed=0 hides every closed lifecycle in both panes.
+    // ?completed=0 hides completed tasks in both panes; archived and discarded stay out either way.
     await page.goto('/?completed=0')
     await expect(row(page, ids.gate)).toHaveCount(0)
     await expect(node(page, ids.gate)).toHaveCount(0)
@@ -169,11 +173,11 @@ test.describe('default show completed on real SQLite', () => {
     await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '任务工作台' }).click()
     expect(new URL(page.url()).searchParams.get('completed')).toBe('0')
 
-    // (c) The inverse checkbox hides them from the default include state too.
+    // (c) The inverse checkbox hides completed tasks from the default include state too.
     await page.goto('/')
     await expect(row(page, ids.gate)).toBeVisible()
     await page.locator('details.advanced-filters > summary').click()
-    const hide = page.getByRole('checkbox', { name: '隐藏已完成、已废弃和归档' })
+    const hide = page.getByRole('checkbox', { name: '隐藏已完成' })
     await expect(hide).not.toBeChecked()
     await hide.check()
     await expect(hide).toBeChecked()

@@ -1,4 +1,5 @@
 import type { CSSProperties, DragEvent, KeyboardEvent, MouseEvent } from 'react'
+import { EyeOff } from 'lucide-react'
 import { isClosedLifecycle, type ClosedLifecycle } from '../../shared/model'
 import { useWorkspace } from '../workspace/WorkspaceContext'
 import type { ExecutionRowData } from '../view-models/execution-row'
@@ -45,6 +46,9 @@ export interface ConciseRowProps {
   onDragStartTask?: (taskId: string) => void
   onDragEndTask?: () => void
   onNudgeTask?: (taskId: string, direction: -1 | 1) => void
+  /** The task is hidden in the dependency graph; the row offers the way back. */
+  hiddenInGraph?: boolean
+  onUnhideInGraph?: (taskId: string) => void
   submitting?: boolean
 }
 
@@ -76,13 +80,15 @@ export function ConciseRow({
   onDragStartTask,
   onDragEndTask,
   onNudgeTask,
+  hiddenInGraph = false,
+  onUnhideInGraph,
   submitting = false,
 }: ConciseRowProps) {
   const { state, preferences, selectTask } = useWorkspace()
   const { task } = data.item
   const focused = preferences.focusTaskIds.includes(task.id)
   const isSelected = selected ?? state.selectedTask === task.id
-  const nextAction = nextActionDisplayText(data.nextActionLabel, data.nextIsAuto, data.missingNextAction)
+  const nextAction = nextActionDisplayText(data.nextActionLabel, data.missingNextAction)
   const nextActionClass = `concise-next-action${data.missingNextAction ? ' is-optional' : ''}`
   const closedLabel = isClosedLifecycle(task.lifecycle) ? CLOSED_LIFECYCLE_LABELS[task.lifecycle] : null
   const hiddenContext = [traceRole ? TRACE_LABELS[traceRole] : null, highlighted ? '目标子项' : null, nested ? '上级任务下的步骤' : null]
@@ -176,6 +182,17 @@ export function ConciseRow({
       {hiddenContext && <span className="visually-hidden">{hiddenContext}</span>}
       <span className="concise-title" title={data.title}>{data.title}</span>
       {closedLabel && <span className="concise-lifecycle-pill" data-lifecycle={task.lifecycle}>{closedLabel}</span>}
+      {hiddenInGraph && (
+        <button
+          type="button"
+          className="concise-graph-hidden"
+          aria-label={`在依赖图里显示：${data.title}`}
+          title="依赖图里已隐藏，点此显示"
+          onClick={() => onUnhideInGraph?.(task.id)}
+        >
+          <EyeOff size={12} aria-hidden="true" />图里已隐藏
+        </button>
+      )}
       <span className={nextActionClass} title={nextAction}>{nextAction}</span>
       {data.dueLabel && <span className="concise-due" title={data.dueLabel}>{data.dueLabel}</span>}
       <span className="concise-row-actions">

@@ -54,8 +54,8 @@ describe('workspace URL state', () => {
     expect(serializeWorkspaceUrl(DEFAULT_WORKSPACE_VIEW_STATE)).not.toContain('workflow=')
   })
 
-  it('converges to workspace/gantt/history and maps legacy view URLs without losing the scene', () => {
-    expect(WORKSPACE_VIEWS).toEqual(['workspace', 'gantt', 'history'])
+  it('converges to workspace/gantt/daily/history/archive and maps legacy view URLs without losing the scene', () => {
+    expect(WORKSPACE_VIEWS).toEqual(['workspace', 'gantt', 'daily', 'history', 'archive'])
     expect(DEFAULT_WORKSPACE_VIEW_STATE.view).toBe('workspace')
     expect(serializeWorkspaceUrl(DEFAULT_WORKSPACE_VIEW_STATE)).not.toContain('view=')
     for (const legacyView of ['execution', 'board', 'map']) {
@@ -73,6 +73,14 @@ describe('workspace URL state', () => {
     }
     expect(parseWorkspaceUrl('/?view=gantt').view).toBe('gantt')
     expect(parseWorkspaceUrl('/?view=history').view).toBe('history')
+    expect(parseWorkspaceUrl('/?view=daily').view).toBe('daily')
+    expect(parseWorkspaceUrl('/?view=archive').view).toBe('archive')
+    const dailyState: WorkspaceViewState = { ...DEFAULT_WORKSPACE_VIEW_STATE, view: 'daily' }
+    expect(parseWorkspaceUrl(serializeWorkspaceUrl(dailyState))).toEqual(dailyState)
+    expect(serializeWorkspaceUrl(dailyState)).toContain('view=daily')
+    const archiveState: WorkspaceViewState = { ...DEFAULT_WORKSPACE_VIEW_STATE, view: 'archive' }
+    expect(parseWorkspaceUrl(serializeWorkspaceUrl(archiveState))).toEqual(archiveState)
+    expect(serializeWorkspaceUrl(archiveState)).toContain('view=archive')
   })
 
   it('loads scroll scenes only for converged view keys', () => {
@@ -94,13 +102,15 @@ describe('workspace URL state', () => {
         map: scene(30),
         workspace: scene(40),
         gantt: scene(50),
+        daily: scene(45),
         history: scene(60),
       },
     }))
 
     const memory = loadScrollMemory(storage)
-    expect(Object.keys(memory.views).sort()).toEqual(['gantt', 'history', 'workspace'])
+    expect(Object.keys(memory.views).sort()).toEqual(['daily', 'gantt', 'history', 'workspace'])
     expect(memory.views.workspace?.window.top).toBe(40)
+    expect(memory.views.daily?.window.top).toBe(45)
   })
 
   it.each(['progress', 'evidence', 'waiting', 'details'] as const)(

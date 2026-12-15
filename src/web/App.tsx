@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppHeader } from './components/AppHeader'
+import { ArchivePanel } from './components/ArchivePanel'
+import { DailyPanel } from './components/DailyPanel'
 import { FilterBar } from './components/FilterBar'
 import { StatusMessage } from './components/StatusMessage'
 import { TaskCreateButton } from './components/TaskCreateButton'
@@ -41,7 +43,9 @@ import {
   captureViewScroll,
   loadScrollMemory,
   restoreViewScroll,
+  retryScrollRestore,
   saveScrollMemory,
+  viewScrollReachable,
   type WorkspaceScrollMemory,
 } from './workspace/scroll-memory'
 
@@ -63,6 +67,8 @@ interface InspectorOrigin {
   taskId: string
   element: HTMLElement | null
   scrollY: number
+  /** The view the card was opened from; closing it restores scroll only in that same view. */
+  view?: WorkspaceView
 }
 
 function isOperableFocusTarget(element: HTMLElement | null): element is HTMLElement {
@@ -261,6 +267,7 @@ function WorkspaceApp() {
         taskId: row.dataset.primaryTask,
         element: event.target,
         scrollY: window.scrollY,
+        view: stateViewRef.current,
       }
     }
     document.addEventListener('pointerdown', captureOrigin, true)
@@ -283,21 +290,22 @@ function WorkspaceApp() {
     }
     const restored = restoreViewScroll(memory, state.view)
     restoringScene.current = restored
-    let frame: number | null = null
+    // Content that is still laying out clamps the scroll: keep re-applying the
+    // saved scene for a bounded number of frames until the offsets are reachable.
+    const cancelRetry = restored && typeof window.requestAnimationFrame === 'function'
+      ? retryScrollRestore({
+          apply: () => { restoreViewScroll(memory, state.view) },
+          reachable: () => viewScrollReachable(memory, state.view),
+          requestFrame: (callback) => window.requestAnimationFrame(callback),
+          cancelFrame: (handle) => window.cancelAnimationFrame(handle),
+          onSettled: () => { restoringScene.current = false },
+        })
+      : () => {}
     const cancelPendingRestore = () => {
       restoringScene.current = false
-      if (frame !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(frame)
-      frame = null
+      cancelRetry()
     }
-    if (restored && typeof window.requestAnimationFrame === 'function') {
-      frame = window.requestAnimationFrame(() => {
-        frame = null
-        restoreViewScroll(memory, state.view)
-        restoringScene.current = false
-      })
-    } else {
-      restoringScene.current = false
-    }
+    if (!restored) restoringScene.current = false
     window.addEventListener('wheel', cancelPendingRestore, { passive: true })
     window.addEventListener('touchmove', cancelPendingRestore, { passive: true })
     window.addEventListener('pointerdown', cancelPendingRestore, { passive: true })
@@ -337,6 +345,7 @@ function WorkspaceApp() {
         taskId: state.selectedTask ?? '',
         element: captured?.element ?? (activeElement?.closest('[data-primary-task]') ? activeElement : null),
         scrollY: captured?.scrollY ?? window.scrollY,
+        view: captured?.view ?? stateViewRef.current,
       }
     }
     if (!inspectorOpen && wasInspectorOpen.current) {
@@ -356,7 +365,10 @@ function WorkspaceApp() {
           ?? null
         const disclosure = row?.closest<HTMLDetailsElement>('details')
         if (disclosure && !disclosure.open) disclosure.open = true
-        if (typeof window.scrollTo === 'function' && (origin.scrollY !== 0 || window.scrollY !== 0)) {
+        // A card opened from another view (每日完成情况) must not drag this view's
+        // scroll back to that view's offset when it closes.
+        const sameView = origin.view === undefined || origin.view === stateViewRef.current
+        if (sameView && typeof window.scrollTo === 'function' && (origin.scrollY !== 0 || window.scrollY !== 0)) {
           window.scrollTo({ top: origin.scrollY, behavior: 'auto' })
         }
         if (!row && taskNavigation.current?.taskIds.includes(origin.taskId)) {
@@ -613,7 +625,7 @@ function WorkspaceApp() {
     navigationSequence.current += 1
     pendingKeyboardReveal.current = null
     const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    capturedInspectorOrigin.current = { taskId, element: activeElement, scrollY: window.scrollY }
+    capturedInspectorOrigin.current = { taskId, element: activeElement, scrollY: window.scrollY, view: stateViewRef.current }
     // Cold selection opens the clean card. Full-editor details are an explicit
     // ⋯ action or the graph's 详情 affordance, never a plain node/row open.
     selectTask(taskId, { inspector: true, action: null })
@@ -625,7 +637,7 @@ function WorkspaceApp() {
     navigationSequence.current += 1
     pendingKeyboardReveal.current = null
     const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    capturedInspectorOrigin.current = { taskId, element: activeElement, scrollY: window.scrollY }
+    capturedInspectorOrigin.current = { taskId, element: activeElement, scrollY: window.scrollY, view: stateViewRef.current }
     selectTask(taskId, { inspector: true, action: 'details' })
   }, [selectTask])
 
@@ -844,7 +856,7 @@ function WorkspaceApp() {
       || !active.isConnected
     if (!shouldRestoreFocus) return
     pendingKeyboardViewFocus.current = false
-    if (state.view === 'history') {
+    if (state.view === 'history' || state.view === 'archive' || state.view === 'daily') {
       viewHeadingRef.current?.focus({ preventScroll: true })
       return
     }
@@ -872,7 +884,7 @@ function WorkspaceApp() {
         : <StatusMessage kind="load-error" detail={workbench.error ?? undefined} onRetry={retry} />
     }
     if (workbench.snapshot.tasks.length === 0) return <StatusMessage kind="empty" />
-    if (state.view !== 'history' && visibleTasks.length === 0) {
+    if (state.view !== 'history' && state.view !== 'archive' && state.view !== 'daily' && visibleTasks.length === 0) {
       return <StatusMessage kind="no-results" onClearFilters={clearFilters} />
     }
     switch (state.view) {
@@ -913,6 +925,25 @@ function WorkspaceApp() {
             submitCommand={workbench.submitCommand}
             submitting={workbench.submitting}
             workspaceRevision={workbench.snapshot.revision}
+          />
+        )
+      case 'archive':
+        return (
+          <ArchivePanel
+            snapshot={workbench.snapshot}
+            submitCommand={workbench.submitCommand}
+            submitting={workbench.submitting}
+          />
+        )
+      case 'daily':
+        return (
+          <DailyPanel
+            snapshot={workbench.snapshot}
+            workspaceRevision={workbench.snapshot.revision}
+            onOpenTask={(taskId) => {
+              changeView('workspace')
+              openTask(taskId)
+            }}
           />
         )
     }

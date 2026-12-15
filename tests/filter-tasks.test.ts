@@ -174,21 +174,39 @@ describe('task search and filters', () => {
     expect(query(snapshot, '', { waitingOverdue: true }).map((task) => task.id)).toEqual(['waiting'])
   })
 
-  it('默认保留完成、废弃和归档任务，隐藏勾选框（includeCompleted: false）才排除，显式包含仍恢复全部', () => {
-    const inbox = makeTask({ id: 'inbox', lifecycle: 'inbox' })
+  it('never returns archived or discarded tasks, whatever the filter says', () => {
+    const active = makeTask({ id: 'active', title: '进行中任务' })
+    const done = makeTask({ id: 'done', title: '已完成任务', lifecycle: 'done' })
+    const archived = makeTask({ id: 'archived', title: '归档任务', lifecycle: 'archived' })
+    const discarded = makeTask({ id: 'discarded', title: '废弃任务', lifecycle: 'discarded' })
+    const snapshot = makeSnapshot([active, done, archived, discarded])
+
+    const results = [
+      query(snapshot, ''),
+      query(snapshot, '', { includeCompleted: false }),
+      query(snapshot, '', { includeCompleted: true }),
+      query(snapshot, '归档任务'),
+      query(snapshot, '废弃任务'),
+      query(snapshot, '', { goalId: 'archived' }),
+      query(snapshot, '', { goalId: 'discarded' }),
+    ]
+
+    for (const result of results) {
+      expect(result.map((task) => task.id)).not.toContain('archived')
+      expect(result.map((task) => task.id)).not.toContain('discarded')
+    }
+    expect(query(snapshot, '归档任务').map((task) => task.id)).toEqual([])
+    expect(query(snapshot, '废弃任务').map((task) => task.id)).toEqual([])
+  })
+
+  it('hides done tasks only when includeCompleted is false', () => {
     const active = makeTask({ id: 'active' })
     const done = makeTask({ id: 'done', lifecycle: 'done' })
-    const discarded = makeTask({ id: 'discarded', lifecycle: 'discarded' })
-    const archived = makeTask({ id: 'archived', lifecycle: 'archived' })
-    const snapshot = makeSnapshot([inbox, active, done, discarded, archived])
+    const snapshot = makeSnapshot([active, done])
 
-    // MIGRATED (Task 3): default now includes closed lifecycles; the old
-    // hidden-state assertion is preserved verbatim on the explicit hide flag.
-    expect(query(snapshot, '').map((task) => task.id))
-      .toEqual(['inbox', 'active', 'done', 'discarded', 'archived'])
-    expect(query(snapshot, '', { includeCompleted: false }).map((task) => task.id)).toEqual(['inbox', 'active'])
-    expect(query(snapshot, '', { includeCompleted: true }).map((task) => task.id))
-      .toEqual(['inbox', 'active', 'done', 'discarded', 'archived'])
+    expect(query(snapshot, '').map((task) => task.id)).toEqual(['active', 'done'])
+    expect(query(snapshot, '', { includeCompleted: true }).map((task) => task.id)).toEqual(['active', 'done'])
+    expect(query(snapshot, '', { includeCompleted: false }).map((task) => task.id)).toEqual(['active'])
   })
 
   it('内置预设可以组合当前搜索并产生对应结果', () => {

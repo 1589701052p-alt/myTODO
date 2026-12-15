@@ -1,6 +1,6 @@
 import type { WorkflowId } from '../../shared/model'
 
-export const WORKSPACE_VIEWS = ['workspace', 'gantt', 'history'] as const
+export const WORKSPACE_VIEWS = ['workspace', 'gantt', 'daily', 'history', 'archive'] as const
 export type WorkspaceView = (typeof WORKSPACE_VIEWS)[number]
 
 export const WORKSPACE_ACTIONS = ['progress', 'evidence', 'waiting', 'details', 'stage', 'complete'] as const
@@ -53,7 +53,8 @@ export const DEFAULT_FILTER_STATE: FilterState = Object.freeze({
   missingNextAction: false,
   hasMergeRequest: false,
   waitingOverdue: false,
-  // Closed lifecycles stay in the list and graph unless the inverse "hide" flag is set.
+  // Done tasks stay in the list and graph unless the "hide completed" flag is
+  // set; archived and discarded tasks never appear there (see the 归档 view).
   includeCompleted: true,
   templateId: 'all',
 })

@@ -215,7 +215,8 @@ describe('ConciseRow', () => {
         <ConciseRow data={data} onToggleFocus={vi.fn()} />
       </WorkspaceProvider>,
     )
-    expect(container.querySelector('.concise-next-action')).toHaveTextContent('下一行动：第二步（自动取自步骤）')
+    // The derived action reads as the plain action; no "自动取自步骤" note.
+    expect(container.querySelector('.concise-next-action')).toHaveTextContent(/^下一行动：第二步$/)
   })
 
   it('keeps a future planned start on the due line and out of the status', () => {

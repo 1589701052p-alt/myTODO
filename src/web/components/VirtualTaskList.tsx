@@ -29,6 +29,9 @@ export interface VirtualTaskListProps {
   onNudgeTask?: (taskId: string, direction: -1 | 1) => void
   /** Fold control of a row that has displayed children. */
   onToggleCollapse?: (taskId: string, collapsed: boolean) => void
+  /** Tasks hidden in the dependency graph; their rows offer the way back. */
+  hiddenInGraphTaskIds?: ReadonlySet<string>
+  onUnhideInGraph?: (taskId: string) => void
   submitting?: boolean
 }
 
@@ -59,6 +62,8 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
   onDragEndTask,
   onNudgeTask,
   onToggleCollapse,
+  hiddenInGraphTaskIds,
+  onUnhideInGraph,
   submitting,
 }, forwardedRef) {
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -149,6 +154,8 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
               onDragStartTask={onDragStartTask}
               onDragEndTask={onDragEndTask}
               onNudgeTask={onNudgeTask}
+              hiddenInGraph={hiddenInGraphTaskIds?.has(taskId) ?? false}
+              onUnhideInGraph={onUnhideInGraph}
               submitting={submitting}
             />
           </div>

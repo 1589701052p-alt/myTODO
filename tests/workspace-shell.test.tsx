@@ -127,7 +127,9 @@ describe('converged navigation shortcuts', () => {
   it.each([
     { key: '1', view: 'workspace' },
     { key: '2', view: 'gantt' },
-    { key: '3', view: 'history' },
+    { key: '3', view: 'daily' },
+    { key: '4', view: 'history' },
+    { key: '5', view: 'archive' },
   ] as const)('maps digit $key to the $view view', ({ key, view }) => {
     expect(resolveWorkspaceShortcut(new KeyboardEvent('keydown', { key }), context))
       .toEqual({ type: 'switch-view', view })
@@ -137,10 +139,8 @@ describe('converged navigation shortcuts', () => {
     expect(resolveWorkspaceShortcut(new KeyboardEvent('keydown', { key: 'x' }), context)).toBeNull()
   })
 
-  it('ignores the retired fourth and fifth digit shortcuts', () => {
-    for (const key of ['4', '5']) {
-      expect(resolveWorkspaceShortcut(new KeyboardEvent('keydown', { key }), context)).toBeNull()
-    }
+  it('ignores digits past the fifth view', () => {
+    expect(resolveWorkspaceShortcut(new KeyboardEvent('keydown', { key: '6' }), context)).toBeNull()
   })
 })
 
@@ -267,17 +267,17 @@ describe('responsive workspace shell and saved filters', () => {
     expect(parseWorkspaceUrl(window.location.href).filter).toMatchObject({ templateId: 'development' })
   })
 
-  it('exposes exactly three converged views and keeps export/sync behind an accessible mobile disclosure', async () => {
+  it('exposes exactly five converged views and keeps export/sync behind an accessible mobile disclosure', async () => {
     getSnapshotMock.mockResolvedValue(snapshot())
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：0，共 1 项任务')
 
     const navigation = screen.getByRole('navigation', { name: '主导航' })
-    for (const label of ['任务工作台', '甘特图', '修改历史']) {
+    for (const label of ['任务工作台', '甘特图', '每日完成情况', '修改历史', '归档']) {
       expect(within(navigation).getByRole('button', { name: label })).toBeVisible()
     }
-    expect(within(navigation).getAllByRole('button')).toHaveLength(3)
+    expect(within(navigation).getAllByRole('button')).toHaveLength(5)
     expect(screen.getByRole('button', { name: '新建任务' })).toBeVisible()
     const disclosure = screen.getByRole('button', { name: '更多操作' })
     const actionsId = disclosure.getAttribute('aria-controls')

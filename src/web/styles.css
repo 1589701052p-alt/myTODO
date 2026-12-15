@@ -1226,6 +1226,378 @@ details.gantt-critical-summary {
   box-shadow: 0 8px 24px rgb(23 32 51 / 5%);
 }
 
+.archive-panel {
+  display: grid;
+  gap: 20px;
+  padding: 24px;
+  background: #ffffff;
+  border: 1px solid #e0e5ee;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(23 32 51 / 5%);
+}
+
+.archive-panel-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.archive-group h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.archive-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.archive-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.archive-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 16px;
+  align-items: center;
+  padding: 10px 14px;
+  border: 1px solid #e0e5ee;
+  border-radius: 8px;
+}
+
+.archive-row-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archive-row time {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+/* 每日完成情况：近 14 天摘要 + 每天一张卡片。层级是有序的，用同一色相由深到浅。 */
+.daily-panel {
+  display: grid;
+  gap: 16px;
+  max-width: 920px;
+}
+
+.daily-panel > p {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.daily-summary,
+.daily-day {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgb(23 32 51 / 5%);
+}
+
+.daily-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
+  gap: 24px 32px;
+  align-items: end;
+  padding: 20px 24px;
+}
+
+.daily-summary-label {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.daily-hero {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin: 2px 0 12px;
+}
+
+.daily-hero strong {
+  font-size: 48px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.daily-hero span {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.daily-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.daily-levels b {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.daily-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 3px;
+  vertical-align: -1px;
+}
+
+.daily-split .is-level-1,
+.daily-swatch.is-level-1 { background: #0f4a96; }
+
+.daily-split .is-level-2,
+.daily-swatch.is-level-2 { background: #2370cd; }
+
+.daily-split .is-level-3,
+.daily-swatch.is-level-3 { background: #519ced; }
+
+.daily-split .is-level-4,
+.daily-swatch.is-level-4 { background: #84b9f3; }
+
+.daily-split .is-other,
+.daily-swatch.is-other { background: #9ca3af; }
+
+.daily-trend {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.daily-trend-col {
+  display: grid;
+  grid-template-rows: 16px 56px 20px;
+  gap: 4px;
+  justify-items: center;
+}
+
+.daily-trend-col:focus-visible {
+  outline: 2px solid #24599a;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.daily-trend-value {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.daily-trend-value.is-hover-only {
+  visibility: hidden;
+}
+
+.daily-trend-col:hover .daily-trend-value,
+.daily-trend-col:focus .daily-trend-value {
+  visibility: visible;
+}
+
+.daily-trend-plot {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  height: 56px;
+  border-bottom: 1px solid var(--border);
+}
+
+.daily-trend-bar {
+  width: 100%;
+  max-width: 24px;
+  background: #c3ccdb;
+  border-radius: 4px 4px 0 0;
+}
+
+.daily-trend-col.is-today .daily-trend-bar {
+  background: #24599a;
+}
+
+.daily-trend-tick {
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.daily-trend-col.is-today .daily-trend-tick {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.daily-day {
+  padding: 18px 24px 8px;
+}
+
+.daily-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.daily-day-date {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+}
+
+.daily-day-date h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.daily-day-week {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.daily-today {
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: #e8f0fb;
+  color: #183d78;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.daily-day-count {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.daily-day-count strong {
+  margin-right: 4px;
+  color: var(--text);
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+/* 拆分条：当天整体按层级分；数字在旁边的层级标签和任务行里。 */
+.daily-split {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin: 14px 0 10px;
+}
+
+.daily-split i {
+  border-radius: 4px;
+}
+
+/* 任务行是一棵树：每深一级缩进 24px，每一格有一条竖线。 */
+.daily-tasks {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.daily-task {
+  --depth: 0;
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr) minmax(0, auto);
+  gap: 4px 14px;
+  align-items: baseline;
+  width: 100%;
+  padding: 10px 8px 10px calc(8px + var(--depth) * 24px);
+  border: 0;
+  border-top: 1px solid var(--nested-surface);
+  background-color: transparent;
+  background-image: repeating-linear-gradient(to right, #d9dfea 0 1px, transparent 1px 24px);
+  background-size: calc(var(--depth) * 24px) 100%;
+  background-position: 8px 0;
+  background-repeat: no-repeat;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.daily-task:hover {
+  background-color: #f7f8fa;
+}
+
+.daily-task:focus-visible {
+  outline: 2px solid #24599a;
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+.daily-task-level {
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.daily-task-title {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.daily-task-path {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-3);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.daily-more {
+  justify-self: start;
+}
+
+@media (max-width: 760px) {
+  .daily-summary {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 18px;
+  }
+
+  .daily-day {
+    padding: 16px 16px 6px;
+  }
+
+  .daily-task {
+    grid-template-columns: 58px minmax(0, 1fr);
+  }
+
+  .daily-task-path {
+    grid-column: 2;
+    text-align: left;
+  }
+
+  .daily-trend {
+    gap: 4px;
+  }
+}
+
 .history-shortcut-hint {
   margin: 0 0 16px;
   font-size: 13px;
@@ -2193,6 +2565,83 @@ details.gantt-critical-summary {
   gap: 8px;
 }
 
+/* 隐藏已完成：一个真正的开关（图标 + 轨道），工具条右端唯一的隐藏控件。 */
+.dependency-graph-switch {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 12px;
+  border: 1px solid #c7d2e5;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #183d78;
+  font-weight: 600;
+}
+
+.dependency-graph-switch:hover {
+  background: #edf3fb;
+}
+
+.dependency-graph-switch-icon {
+  flex: none;
+}
+
+.dependency-graph-switch-track {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: #c3ccdb;
+  transition: background 120ms ease;
+}
+
+.dependency-graph-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(23 32 51 / 30%);
+  transition: transform 120ms ease;
+}
+
+.dependency-graph-switch.is-on .dependency-graph-switch-track {
+  background: #24599a;
+}
+
+.dependency-graph-switch.is-on .dependency-graph-switch-thumb {
+  transform: translateX(14px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dependency-graph-switch-track,
+  .dependency-graph-switch-thumb {
+    transition: none;
+  }
+}
+
+/* 清单行：依赖图里被单独隐藏的任务，在自己的行上给出恢复入口。 */
+.concise-graph-hidden {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid #c7d2e5;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #44506a;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.concise-graph-hidden:hover {
+  background: #edf3fb;
+  color: #183d78;
+}
+
 /* 界面大小：放大 = 内容区全宽并撑到窗口底部；全屏 = 铺满应用窗口。
    覆盖层在任务详情卡片（z-index 90）与弹窗之下，图自己的工具条和画布始终可见。 */
 .dependency-graph.is-enlarged,
@@ -2217,8 +2666,6 @@ details.gantt-critical-summary {
   inset: 0;
 }
 
-.dependency-graph.is-enlarged .dependency-graph-help,
-.dependency-graph.is-fullscreen .dependency-graph-help,
 .dependency-graph.is-enlarged .dependency-graph-list,
 .dependency-graph.is-fullscreen .dependency-graph-list {
   display: none;
@@ -2236,13 +2683,6 @@ details.gantt-critical-summary {
   .dependency-graph.is-enlarged {
     inset: 0;
   }
-}
-
-.dependency-graph-help {
-  margin: 0 0 10px;
-  color: #52637e;
-  font-size: 12px;
-  line-height: 1.5;
 }
 
 .dependency-graph-hidden {
@@ -2551,6 +2991,37 @@ details.gantt-critical-summary {
 }
 
 .dependency-graph-grip > text {
+  fill: #52637e;
+  font-weight: 700;
+  pointer-events: none;
+  user-select: none;
+}
+
+.dependency-graph-hide {
+  cursor: pointer;
+  outline: none;
+}
+
+.dependency-graph-hide-hit {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+}
+
+.dependency-graph-hide-visual {
+  fill: #ffffff;
+  stroke: #9eacc2;
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.dependency-graph-hide:hover > .dependency-graph-hide-visual,
+.dependency-graph-hide:focus-visible > .dependency-graph-hide-visual {
+  stroke: #183d78;
+  stroke-width: 2;
+}
+
+.dependency-graph-hide > text {
   fill: #52637e;
   font-weight: 700;
   pointer-events: none;

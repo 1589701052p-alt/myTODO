@@ -54,13 +54,13 @@ afterEach(() => {
 })
 
 describe('discarded tasks share one projection across every view', () => {
-  it('default filtering includes done, discarded, and archived; the hide flag excludes them and includeCompleted restores all', () => {
+  it('default filtering keeps done, never returns discarded or archived, and the hide flag excludes done', () => {
     const input = lifecycleSnapshot()
 
-    // MIGRATED (Task 3): only the default flipped. The old hidden-state pin is
-    // preserved exactly on { includeCompleted: false } (?completed=0 / checkbox).
+    // MIGRATED (归档移出工作台): archived and discarded tasks live only in the
+    // 归档 view; the hide flag now removes done tasks alone.
     expect(applyTaskFilter(input, { search: '', filter: DEFAULT_FILTER_STATE }, now).map((task) => task.id))
-      .toEqual(['goal', 'active', 'done', 'discarded', 'archived'])
+      .toEqual(['goal', 'active', 'done'])
     expect(applyTaskFilter(input, {
       search: '',
       filter: { ...DEFAULT_FILTER_STATE, includeCompleted: false },
@@ -68,7 +68,7 @@ describe('discarded tasks share one projection across every view', () => {
     expect(applyTaskFilter(input, {
       search: '',
       filter: { ...DEFAULT_FILTER_STATE, includeCompleted: true },
-    }, now).map((task) => task.id)).toEqual(['goal', 'active', 'done', 'discarded', 'archived'])
+    }, now).map((task) => task.id)).toEqual(['goal', 'active', 'done'])
   })
 
   it('buildAgenda keeps discarded out of every section like done and archived', () => {
@@ -190,13 +190,13 @@ describe('discarded inspector and creation projections', () => {
     expect(await revealTask(user, 'active-parent')).not.toHaveAttribute('aria-disabled')
   })
 
-  it('labels the hide-closed filter with the discarded state', async () => {
+  it('labels the hide filter with the completed state', async () => {
     const user = userEvent.setup()
     render(<WorkspaceProvider><FilterBar tasks={[]} /></WorkspaceProvider>)
 
     await user.click(screen.getByText('更多筛选'))
-    // MIGRATED (Task 3): the same checkbox is now the inverse "hide" control.
-    const hide = screen.getByRole('checkbox', { name: '隐藏已完成、已废弃和归档' })
+    // MIGRATED (归档移出工作台): the checkbox now hides completed tasks alone.
+    const hide = screen.getByRole('checkbox', { name: '隐藏已完成' })
     expect(hide).toBeInTheDocument()
     expect(hide).not.toBeChecked()
     await user.click(hide)

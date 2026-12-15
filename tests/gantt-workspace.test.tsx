@@ -244,28 +244,35 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     expect(await screen.findByRole('complementary', { name: '任务检查器：鉴权前置 MR' })).toBeVisible()
   })
 
-  it('hides discarded rows with the explicit hide flag and reveals them by clearing 隐藏已完成', async () => {
+  it('never lists a discarded row and hides a done row with the explicit hide flag', async () => {
     const input = snapshot([
       scheduled('gantt-active', '活动排期', '2026-11-18', '2026-11-19'),
+      scheduled('gantt-done', '完成排期', '2026-11-18', '2026-11-19', { lifecycle: 'done' }),
       scheduled('gantt-discarded', '废弃排期', '2026-11-18', '2026-11-19', { lifecycle: 'discarded' }),
     ])
     getSnapshotMock.mockResolvedValue(input)
-    // MIGRATED (Task 3): the old default hidden state is now an explicit
-    // ?completed=0 scene; the same row-count assertion is kept verbatim.
-    window.history.replaceState(null, '', '/?view=gantt&completed=0')
+    // MIGRATED (归档移出工作台): discarded tasks never return to the Gantt view;
+    // the hide flag now only removes done rows.
+    window.history.replaceState(null, '', '/?view=gantt')
     const user = userEvent.setup()
     render(<App />)
-    await screen.findByText('当前快照版本：9，共 2 项任务')
+    await screen.findByText('当前快照版本：9，共 3 项任务')
 
     expect(screen.getByRole('listitem', { name: '甘特任务：活动排期' })).toBeInTheDocument()
+    expect(screen.getByRole('listitem', { name: '甘特任务：完成排期' })).toBeInTheDocument()
     expect(screen.queryByRole('listitem', { name: '甘特任务：废弃排期' })).not.toBeInTheDocument()
 
     await user.click(screen.getByText('更多筛选'))
-    const hide = screen.getByRole('checkbox', { name: '隐藏已完成、已废弃和归档' })
+    const hide = screen.getByRole('checkbox', { name: '隐藏已完成' })
+    expect(hide).not.toBeChecked()
+    await user.click(hide)
     expect(hide).toBeChecked()
+    expect(screen.queryByRole('listitem', { name: '甘特任务：完成排期' })).not.toBeInTheDocument()
+    expect(screen.getByRole('listitem', { name: '甘特任务：活动排期' })).toBeInTheDocument()
+    expect(screen.queryByRole('listitem', { name: '甘特任务：废弃排期' })).not.toBeInTheDocument()
+
     await user.click(hide)
-    expect(await screen.findByRole('listitem', { name: '甘特任务：废弃排期' })).toBeInTheDocument()
-    await user.click(hide)
+    expect(await screen.findByRole('listitem', { name: '甘特任务：完成排期' })).toBeInTheDocument()
     expect(screen.queryByRole('listitem', { name: '甘特任务：废弃排期' })).not.toBeInTheDocument()
   })
 })

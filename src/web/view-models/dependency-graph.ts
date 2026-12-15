@@ -599,9 +599,10 @@ function graphGroups(
 export function buildDependencyGraph(
   snapshot: WorkspaceSnapshot,
   visibleTaskIds?: ReadonlySet<string>,
+  graphHiddenTaskIds?: ReadonlySet<string>,
 ): DependencyGraphModel {
   const visibleTasks = snapshot.tasks
-    .filter((task) => !visibleTaskIds || visibleTaskIds.has(task.id))
+    .filter((task) => (!visibleTaskIds || visibleTaskIds.has(task.id)) && !graphHiddenTaskIds?.has(task.id))
     .sort(compareTasks)
   const visibleIds = new Set(visibleTasks.map((task) => task.id))
   const taskIds = visibleTasks.map((task) => task.id).sort(compareIds)
@@ -610,11 +611,18 @@ export function buildDependencyGraph(
     .filter((dependency) => visibleIds.has(dependency.predecessorId) && visibleIds.has(dependency.successorId))
     .sort(compareEdges)
   const hiddenNeighbors = new Set<string>()
+  const lifecycleById = new Map(snapshot.tasks.map((task) => [task.id, task.lifecycle]))
+  // Nodes the graph itself hides are not "hidden by the current filter", and
+  // neither are archived/discarded ones: no filter brings those back (归档 view).
+  const hiddenByFilter = (taskId: string): boolean => allTaskIds.has(taskId)
+    && !graphHiddenTaskIds?.has(taskId)
+    && lifecycleById.get(taskId) !== 'archived'
+    && lifecycleById.get(taskId) !== 'discarded'
   for (const dependency of snapshot.dependencies) {
     if (visibleIds.has(dependency.predecessorId) && !visibleIds.has(dependency.successorId)
-      && allTaskIds.has(dependency.successorId)) hiddenNeighbors.add(dependency.successorId)
+      && hiddenByFilter(dependency.successorId)) hiddenNeighbors.add(dependency.successorId)
     if (visibleIds.has(dependency.successorId) && !visibleIds.has(dependency.predecessorId)
-      && allTaskIds.has(dependency.predecessorId)) hiddenNeighbors.add(dependency.predecessorId)
+      && hiddenByFilter(dependency.predecessorId)) hiddenNeighbors.add(dependency.predecessorId)
   }
 
   const clusters = graphClusters(visibleTasks)

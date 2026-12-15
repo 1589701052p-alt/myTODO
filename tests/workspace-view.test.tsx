@@ -329,7 +329,7 @@ describe('WorkspaceView graph-list linkage', () => {
 })
 
 describe('App workspace navigation and scope', () => {
-  it('uses workspace as the default, exposes exactly three views, and renders the graph and list', async () => {
+  it('uses workspace as the default, exposes exactly five views, and renders the graph and list', async () => {
     getSnapshotMock.mockResolvedValue(completedSnapshot())
     const user = userEvent.setup()
     render(<App />)
@@ -337,10 +337,10 @@ describe('App workspace navigation and scope', () => {
     expect(await screen.findByRole('heading', { name: '任务工作台' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '任务工作台' })).toHaveAttribute('aria-current', 'page')
     const navigation = screen.getByRole('navigation', { name: '主导航' })
-    for (const label of ['任务工作台', '甘特图', '修改历史']) {
+    for (const label of ['任务工作台', '甘特图', '每日完成情况', '修改历史', '归档']) {
       expect(within(navigation).getByRole('button', { name: label })).toBeVisible()
     }
-    expect(within(navigation).getAllByRole('button')).toHaveLength(3)
+    expect(within(navigation).getAllByRole('button')).toHaveLength(5)
     expect(screen.getByRole('region', { name: '工作台依赖图' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: '工作台清单' })).toBeInTheDocument()
 
@@ -368,7 +368,7 @@ describe('App workspace navigation and scope', () => {
     expect(parseWorkspaceUrl(window.location.href).filter.includeCompleted).toBe(true)
 
     await user.click(screen.getByText('更多筛选'))
-    const hide = screen.getByRole('checkbox', { name: '隐藏已完成、已废弃和归档' })
+    const hide = screen.getByRole('checkbox', { name: '隐藏已完成' })
     expect(hide).not.toBeChecked()
     await user.click(hide)
     await waitFor(() => expect(graphNode('closed')).toBeNull())

@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Operation } from '../../shared/commands'
 import type { WorkspaceSnapshot } from '../../shared/model'
 import { ConciseList } from '../components/ConciseList'
 import { DependencyGraph, type DependencyGraphTraceMode } from '../components/board/DependencyGraph'
+import { useGraphHidden } from '../components/board/use-graph-hidden'
 import {
   buildDependencyGraph,
   traceDependencyGraph,
@@ -116,6 +117,7 @@ export function WorkspaceView({
 }: WorkspaceViewProps) {
   const { state, selectTask } = useWorkspace()
   const selectedId = selectedTaskId !== undefined ? selectedTaskId : state.selectedTask
+  const graphHidden = useGraphHidden(snapshot.tasks)
   const [relatedOnly, setRelatedOnly] = useState(false)
   const [traceMode, setTraceMode] = useState<DependencyGraphTraceMode>('all')
   const [goalTaskId, setGoalTaskId] = useState<string | null>(null)
@@ -127,7 +129,10 @@ export function WorkspaceView({
       : new Set(snapshot.tasks.map((task) => task.id)),
     [snapshot.tasks, visibleTaskIds],
   )
-  const model = useMemo(() => buildDependencyGraph(snapshot, baseTaskIds), [baseTaskIds, snapshot])
+  const model = useMemo(
+    () => buildDependencyGraph(snapshot, baseTaskIds, graphHidden.excluded),
+    [baseTaskIds, graphHidden.excluded, snapshot],
+  )
   const traceModel = useMemo(
     () => traceMode === 'all' || !selectedId ? model : directTraceModel(model, selectedId),
     [model, selectedId, traceMode],
@@ -221,6 +226,22 @@ export function WorkspaceView({
   const handleRelatedOnlyChange = useCallback((next: boolean) => setRelatedOnly(next), [])
   const handleTraceModeChange = useCallback((next: DependencyGraphTraceMode) => setTraceMode(next), [])
 
+  // A reveal request for a hidden task unhides it first; the graph re-reveals
+  // it once the rebuilt model contains it.
+  const { hiddenKind, unhide } = graphHidden
+  useEffect(() => {
+    const taskId = revealRequest?.taskId
+    if (taskId && hiddenKind(taskId)) unhide(taskId)
+  }, [hiddenKind, revealRequest, unhide])
+
+  const graphHiddenProps = useMemo(() => ({
+    hideCompleted: graphHidden.hideCompleted,
+    selectedHidden: selectedId ? graphHidden.hiddenKind(selectedId) : null,
+    onHideTask: graphHidden.hide,
+    onUnhideTask: graphHidden.unhide,
+    onHideCompletedChange: graphHidden.setHideCompleted,
+  }), [graphHidden, selectedId])
+
   return (
     <section className="workspace-view-layout" aria-label="任务工作台">
       <section className="workspace-graph view-panel" aria-label="工作台依赖图">
@@ -237,6 +258,7 @@ export function WorkspaceView({
           onRevealComplete={onRevealComplete}
           traceMode={traceMode}
           onTraceModeChange={handleTraceModeChange}
+          hidden={graphHiddenProps}
         />
       </section>
       <section
@@ -255,6 +277,8 @@ export function WorkspaceView({
           getNavigationSequence={getNavigationSequence}
           trace={trace}
           highlightedTaskIds={goalLeafIds ?? undefined}
+          hiddenInGraphTaskIds={graphHidden.explicit}
+          onUnhideInGraph={graphHidden.unhide}
           submitCommand={submitCommand}
           submitting={submitting}
         />

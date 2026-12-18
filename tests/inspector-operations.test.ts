@@ -7,9 +7,12 @@ import {
   buildProgressOperation,
   buildTaskEditOperations,
   editableTaskKeys,
+  editorProgressError,
   makeEditorDraft,
   validateWaitingDraft,
 } from '../src/web/components/inspector/inspector-operations'
+import type { Task } from '../src/shared/model'
+import { PROGRESS_PAIR_ERROR } from '../src/shared/progress-pair'
 import { makeTask } from './factories'
 
 describe('inspector opening-baseline operation builders', () => {
@@ -135,5 +138,57 @@ describe('inspector opening-baseline operation builders', () => {
     expect(buildCompletionOperation('task-1', false, '不应发送')).toEqual({
       type: 'task.complete', taskId: 'task-1',
     })
+  })
+})
+
+describe('inspector progress fields', () => {
+  it('carries progress into the draft as strings', () => {
+    expect(makeEditorDraft(makeTask({ progressCurrent: 3, progressTotal: 5 })))
+      .toMatchObject({ progressCurrent: '3', progressTotal: '5' })
+    expect(makeEditorDraft(makeTask())).toMatchObject({ progressCurrent: '', progressTotal: '' })
+  })
+
+  it('emits both progress keys only when they change', () => {
+    const opening = makeTask({ id: 'task-1', progressCurrent: 3, progressTotal: 5 })
+    const unchanged = makeEditorDraft(opening)
+    expect(buildTaskEditOperations(opening, unchanged, opening.criteria, opening.checklist)).toEqual([])
+
+    const changed = { ...unchanged, progressCurrent: '4', progressTotal: '6' }
+    expect(buildTaskEditOperations(opening, changed, opening.criteria, opening.checklist)).toEqual([
+      { type: 'task.update', taskId: 'task-1', patch: { progressCurrent: 4, progressTotal: 6 } },
+    ])
+
+    const cleared = { ...unchanged, progressCurrent: '', progressTotal: '' }
+    expect(buildTaskEditOperations(opening, cleared, opening.criteria, opening.checklist)).toEqual([
+      { type: 'task.update', taskId: 'task-1', patch: { progressCurrent: null, progressTotal: null } },
+    ])
+  })
+
+  it('treats a task stored without progress fields as unchanged', () => {
+    const opening = makeTask({ id: 'legacy', title: '旧任务' })
+    delete (opening as Partial<Task>).progressCurrent
+    delete (opening as Partial<Task>).progressTotal
+
+    expect(buildTaskEditOperations(opening, makeEditorDraft(opening), opening.criteria, opening.checklist)).toEqual([])
+    // A real edit still emits only what changed.
+    const draft = { ...makeEditorDraft(opening), title: '新标题' }
+    expect(buildTaskEditOperations(opening, draft, opening.criteria, opening.checklist)).toEqual([
+      { type: 'task.update', taskId: 'legacy', patch: { title: '新标题' } },
+    ])
+  })
+
+  it('treats other missing nullable fields as unchanged', () => {
+    const opening = makeTask({ id: 'legacy', title: '旧任务' })
+    delete (opening as Partial<Task>).estimateMinutes
+
+    expect(buildTaskEditOperations(opening, makeEditorDraft(opening), opening.criteria, opening.checklist)).toEqual([])
+  })
+
+  it('reports an invalid progress pair in the draft', () => {
+    const draft = makeEditorDraft(makeTask())
+    expect(editorProgressError(draft)).toBeNull()
+    expect(editorProgressError({ ...draft, progressCurrent: '3', progressTotal: '5' })).toBeNull()
+    expect(editorProgressError({ ...draft, progressCurrent: '7', progressTotal: '5' })).toBe(PROGRESS_PAIR_ERROR)
+    expect(editorProgressError({ ...draft, progressCurrent: '3', progressTotal: '' })).toBe(PROGRESS_PAIR_ERROR)
   })
 })

@@ -66,7 +66,6 @@ function seededStorage(): MemoryStorage {
   const storage = new MemoryStorage()
   storage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, JSON.stringify({
     version: 1,
-    focusTaskIds: ['root', 'child', 'survivor'],
     savedFilters: [{
       id: 'custom-root', name: '保留的自定义筛选', search: '保留搜索', builtIn: false,
       filter: {
@@ -135,11 +134,11 @@ describe('WorkspaceProvider deleted-task cleanup', () => {
       inspector: false, activeAction: null, appliedFilterId: null,
     })
     expect(readWorkspaceState().filter).toMatchObject({ goalId: null, deadline: 'all' })
-    expect(readWorkspacePreferences().focusTaskIds).toEqual(['survivor'])
+    expect(readWorkspacePreferences()).not.toHaveProperty('focusTaskIds')
     expect(readWorkspacePreferences().savedFilters.find((filter) => filter.id === 'custom-root')).toMatchObject({
       search: '保留搜索', filter: { goalId: 'root' },
     })
-    expect(loadPreferences(storage).focusTaskIds).toEqual(['survivor'])
+    expect(loadPreferences(storage)).not.toHaveProperty('focusTaskIds')
   })
 
   it('preserves survivor selection, inspector action and an unrelated applied target filter', async () => {
@@ -154,7 +153,7 @@ describe('WorkspaceProvider deleted-task cleanup', () => {
       activeAction: 'details', appliedFilterId: 'custom-root',
     })
     expect(readWorkspaceState().filter.goalId).toBe('survivor')
-    expect(readWorkspacePreferences().focusTaskIds).toEqual(['survivor'])
+    expect(readWorkspacePreferences()).not.toHaveProperty('focusTaskIds')
   })
 
   it('drops collapsed ids of deleted tasks', async () => {
@@ -168,7 +167,7 @@ describe('WorkspaceProvider deleted-task cleanup', () => {
 
     await user.click(screen.getByRole('button', { name: '清理已删任务' }))
     expect(readWorkspacePreferences().collapsedTaskIds).toEqual(['survivor'])
-    expect(readWorkspacePreferences().focusTaskIds).toEqual(['survivor'])
+    expect(readWorkspacePreferences()).not.toHaveProperty('focusTaskIds')
     expect(loadPreferences(storage).collapsedTaskIds).toEqual(['survivor'])
   })
 })
@@ -215,7 +214,7 @@ describe('task deletion in App', () => {
     expect(screen.getByText('已永久删除 2 项任务，可在修改历史中撤销，也可按 Ctrl+Z 撤销上一步')).toBeInTheDocument()
     const workspace = parseWorkspaceUrl(window.location.href)
     expect(workspace).toMatchObject({ selectedTask: null, inspector: false, activeAction: null })
-    expect(loadPreferences(storage).focusTaskIds).toEqual(['survivor'])
+    expect(loadPreferences(storage)).not.toHaveProperty('focusTaskIds')
     expect(goalFilter).toHaveValue('')
     expect(workflowFilter).toHaveValue('simple')
     expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument()

@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { defaultRangeExtractor, useWindowVirtualizer, windowScroll } from '@tanstack/react-virtual'
+import type { Operation } from '../../shared/commands'
 import type { DependencyGraphTrace } from '../view-models/dependency-graph'
 import { ConciseRow, type ConciseTraceRole } from './ConciseRow'
 import type { ExecutionRowData } from '../view-models/execution-row'
@@ -15,7 +16,6 @@ export interface VirtualTaskListHandle {
 export interface VirtualTaskListProps {
   rows: ListRow[]
   label: string
-  onToggleFocus: (taskId: string, focused: boolean) => void
   longScene?: boolean
   /** Undefined uses the workspace context; null/false clears row highlighting explicitly. */
   selectedTaskId?: string | null | false
@@ -32,6 +32,8 @@ export interface VirtualTaskListProps {
   /** Tasks hidden in the dependency graph; their rows offer the way back. */
   hiddenInGraphTaskIds?: ReadonlySet<string>
   onUnhideInGraph?: (taskId: string) => void
+  /** Command pipeline for the rows' inline progress editor. */
+  submitCommand?: (operations: Operation[], reason?: string) => Promise<boolean>
   submitting?: boolean
 }
 
@@ -51,7 +53,6 @@ function traceRoleFor(trace: DependencyGraphTrace | undefined, taskId: string): 
 export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskListProps>(function VirtualTaskList({
   rows,
   label,
-  onToggleFocus,
   longScene = false,
   selectedTaskId,
   onSelectTask,
@@ -64,6 +65,7 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
   onToggleCollapse,
   hiddenInGraphTaskIds,
   onUnhideInGraph,
+  submitCommand,
   submitting,
 }, forwardedRef) {
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -138,7 +140,6 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
           >
             <ConciseRow
               data={row}
-              onToggleFocus={onToggleFocus}
               onSelectTask={onSelectTask}
               selected={selected}
               nested={row.nested}
@@ -156,6 +157,7 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
               onNudgeTask={onNudgeTask}
               hiddenInGraph={hiddenInGraphTaskIds?.has(taskId) ?? false}
               onUnhideInGraph={onUnhideInGraph}
+              submitCommand={submitCommand}
               submitting={submitting}
             />
           </div>

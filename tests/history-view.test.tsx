@@ -142,6 +142,38 @@ afterEach(() => {
 })
 
 describe('change history', () => {
+  it('names the user-entered progress fields in the diff', async () => {
+    const progressChangeSet: ChangeSet = {
+      id: 'change-progress',
+      workspaceRevision: 1,
+      actor: HUMAN_ACTOR,
+      reason: '更新进度',
+      operations: [{
+        type: 'task.update',
+        taskId: 'task-1',
+        patch: { progressCurrent: 3, progressTotal: 5 },
+      }],
+      changes: [{
+        entityType: 'task',
+        entityId: 'task-1',
+        before: makeTask({ title: '排查任务', revision: 0 }),
+        after: makeTask({ title: '排查任务', revision: 1, progressCurrent: 3, progressTotal: 5 }),
+      }],
+      createdAt: '2026-02-01T09:00:00.000Z',
+    }
+    getChangeSetsMock.mockResolvedValue([progressChangeSet])
+    render(<HistoryPanel submitCommand={vi.fn()} workspaceRevision={1} />)
+
+    await screen.findByText('原因：更新进度')
+    const entry = entryWithReason('更新进度')
+    expect(within(entry).getByText('进度当前值')).toBeInTheDocument()
+    expect(within(entry).getByText('进度总数')).toBeInTheDocument()
+    expect(within(entry).getAllByText('修改前：无')).toHaveLength(2)
+    expect(within(entry).getByText('修改后：3')).toBeInTheDocument()
+    expect(within(entry).getByText('修改后：5')).toBeInTheDocument()
+    expect(within(entry).queryByText('progressCurrent')).not.toBeInTheDocument()
+  })
+
   it('keeps history guidance screen-reader available but visually hidden', () => {
     getChangeSetsMock.mockResolvedValue([])
     render(<HistoryPanel submitCommand={vi.fn()} workspaceRevision={1} />)

@@ -38,6 +38,8 @@ function task(index: number): Task {
     softDue: number % 23 === 0 ? '2026-11-19' : null,
     estimateMinutes: 60 + index,
     remainingMinutes: 30 + index,
+    progressCurrent: null,
+    progressTotal: null,
     progressMode: 'human-report',
     allowAiStageAdvance: false,
     waitingFor: waiting ? { person: `检视人 ${number}`, since: '2026-11-18', nextFollowUp: '2026-11-20', note: '等待真实评审意见' } : null,

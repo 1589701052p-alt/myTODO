@@ -44,6 +44,8 @@ beforeEach(() => {
   getSnapshotMock.mockReset()
   executeCommandMock.mockReset()
   window.localStorage.clear()
+  // Zoom is remembered in session storage; without this a later test inherits 按月 from the zoom test.
+  window.sessionStorage.clear()
   window.history.replaceState(null, '', '/')
 })
 
@@ -112,9 +114,9 @@ describe('integrated Gantt task rows and truthful schedule states', () => {
     await user.click(screen.getByRole('button', { name: '按周显示' }))
     expect(screen.getByRole('button', { name: '按周显示' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: /^打开任务条：缩放任务/ })).not.toHaveStyle({ width: dayWidth })
-    expect(screen.getByText('2026-11-16')).toBeInTheDocument()
+    expect(screen.getByText('11月16日')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '按月显示' }))
-    expect(screen.getByText('2026-11-01')).toBeInTheDocument()
+    expect(screen.getByText('11月1日')).toBeInTheDocument()
     expect(window.location.href).toBe(originalUrl)
     expect(input.tasks[0]).toMatchObject({ plannedStart: '2026-11-18', plannedEnd: '2026-11-19' })
     expect(screen.queryByRole('slider')).not.toBeInTheDocument()
@@ -165,23 +167,26 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     expect(container.querySelector('[data-dependency-id="confirmed-relation"]')).toHaveClass('gantt-dependency', 'confirmed', 'conflict')
   })
 
-  it('filters only row eligibility while retaining full-domain range, conflicts, and titled navigation', async () => {
-    // Catches rebuilding projection truth from a task-stripped snapshot.
+  it('scopes rows, axis, conflicts and navigation to the visible tasks of the selected level', async () => {
+    // Each level is its own chart: nothing from a filtered-out task leaks into it.
     const { input } = relationshipFixture()
     const onEditTask = vi.fn()
     const user = userEvent.setup()
-    render(<GanttView snapshot={input} visibleTaskIds={new Set(['gantt-successor'])} onEditTask={onEditTask} />)
+    const { container } = render(<GanttView snapshot={input} visibleTaskIds={new Set(['gantt-successor'])} onEditTask={onEditTask} />)
 
     const list = screen.getByRole('list', { name: '甘特任务列表' })
     expect(within(list).getAllByRole('listitem')).toHaveLength(1)
     expect(within(list).getByRole('listitem', { name: '甘特任务：集成后续 MR' })).toBeInTheDocument()
     expect(screen.queryByRole('listitem', { name: '甘特任务：鉴权前置 MR' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^打开任务条：鉴权前置 MR/ })).not.toBeInTheDocument()
-    expect(screen.getByText('2026-11-01', { selector: '.gantt-axis-label' })).toBeInTheDocument()
+    // The axis starts at the visible task, not at the filtered-out predecessor.
+    expect(screen.getByText('11月3日', { selector: '.gantt-axis-label' })).toBeInTheDocument()
+    expect(screen.queryByText('11月1日', { selector: '.gantt-axis-label' })).not.toBeInTheDocument()
     await user.click(screen.getByText(/依赖与冲突导航/))
-    expect(screen.getByRole('region', { name: '排期冲突' })).toHaveTextContent('鉴权前置 MR')
-    await user.click(screen.getByRole('button', { name: '打开前置任务：鉴权前置 MR' }))
-    expect(onEditTask).toHaveBeenCalledWith('gantt-predecessor')
+    expect(screen.queryByRole('region', { name: '排期冲突' })).not.toBeInTheDocument()
+    expect(screen.getByText('暂无依赖关系。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '打开前置任务：鉴权前置 MR' })).not.toBeInTheDocument()
+    expect(container).not.toHaveTextContent('gantt-predecessor')
   })
 
   it('uses the real App Inspector for keyboard entry, dependency/conflict selection, dirty guard, and origin focus', async () => {
@@ -227,9 +232,12 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     expect(await screen.findByRole('complementary', { name: '任务检查器：鉴权前置 MR' })).toBeVisible()
   })
 
-  it('passes the full snapshot through App filtering rather than deleting scheduling truth', async () => {
-    // Catches App reverting to visibleSnapshot for Gantt props.
-    const { input } = relationshipFixture()
+  it('passes the full snapshot through App filtering so a searched step keeps its level', async () => {
+    // Catches App reverting to visibleSnapshot for Gantt props: a stripped snapshot would call the step 一级.
+    const input = snapshot([
+      scheduled('gantt-root', '鉴权前置 MR', '2026-11-01', '2026-11-03'),
+      scheduled('gantt-step', '集成后续 MR', '2026-11-03', '2026-11-06', { parentId: 'gantt-root' }),
+    ])
     getSnapshotMock.mockResolvedValue(input)
     window.history.replaceState(null, '', '/?view=gantt&q=集成后续')
     const user = userEvent.setup()
@@ -238,10 +246,9 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
 
     expect(screen.getAllByRole('listitem', { name: /^甘特任务：/ })).toHaveLength(1)
     expect(screen.getByRole('listitem', { name: '甘特任务：集成后续 MR' })).toBeInTheDocument()
-    expect(screen.getByText('2026-11-01', { selector: '.gantt-axis-label' })).toBeInTheDocument()
-    await user.click(screen.getByText(/依赖与冲突导航/))
-    await user.click(screen.getByRole('button', { name: '打开前置任务：鉴权前置 MR' }))
-    expect(await screen.findByRole('complementary', { name: '任务检查器：鉴权前置 MR' })).toBeVisible()
+    const levels = screen.getByRole('group', { name: '任务层级' })
+    expect(within(levels).getAllByRole('button').map((button) => button.textContent)).toEqual(['二级'])
+    expect(within(levels).getByRole('button', { name: '二级' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('never lists a discarded row and hides a done row with the explicit hide flag', async () => {
@@ -274,5 +281,109 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     await user.click(hide)
     expect(await screen.findByRole('listitem', { name: '甘特任务：完成排期' })).toBeInTheDocument()
     expect(screen.queryByRole('listitem', { name: '甘特任务：废弃排期' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Gantt levels', () => {
+  function levelFixture(): WorkspaceSnapshot {
+    return snapshot([
+      scheduled('root', '一级任务', '2026-11-18', '2026-11-19'),
+      scheduled('other-root', '另一个一级', '2026-11-20', '2026-11-20'),
+      scheduled('child-1', '二级甲', '2026-11-18', '2026-11-19', { parentId: 'root' }),
+      scheduled('child-2', '二级乙', '2026-11-19', '2026-11-20', { parentId: 'root' }),
+      scheduled('child-3', '二级丙', '2027-03-01', '2027-03-02', { parentId: 'root' }),
+      scheduled('grand', '三级任务', '2026-11-18', '2026-11-19', { parentId: 'child-1' }),
+    ], [
+      dependency('root-child', 'root', 'child-1'),
+      dependency('child-link', 'child-1', 'child-2'),
+    ])
+  }
+
+  function rowLabels(): Array<string | null> {
+    return within(screen.getByRole('list', { name: '甘特任务列表' }))
+      .getAllByRole('listitem')
+      .map((item) => item.getAttribute('aria-label'))
+  }
+
+  function levelButtons(): string[] {
+    return within(screen.getByRole('group', { name: '任务层级' }))
+      .getAllByRole('button')
+      .map((button) => button.textContent)
+  }
+
+  it('shows only level-one tasks by default', () => {
+    const { container } = render(<GanttView snapshot={levelFixture()} />)
+
+    expect(rowLabels()).toEqual(['甘特任务：一级任务', '甘特任务：另一个一级'])
+    expect(levelButtons()).toEqual(['一级', '二级', '三级'])
+    expect(screen.getByRole('button', { name: '一级' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: '四级' })).not.toBeInTheDocument()
+    expect(container.querySelectorAll('.gantt-timeline-row')).toHaveLength(2)
+  })
+
+  it('switches to another level with the toolbar buttons', async () => {
+    const user = userEvent.setup()
+    render(<GanttView snapshot={levelFixture()} />)
+
+    await user.click(screen.getByRole('button', { name: '二级' }))
+
+    expect(rowLabels()).toEqual(['甘特任务：二级甲', '甘特任务：二级乙', '甘特任务：二级丙'])
+    expect(screen.getByRole('button', { name: '二级' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '一级' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('draws only same-level dependency lines', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<GanttView snapshot={levelFixture()} />)
+
+    // root → child-1 crosses levels: level one draws no dependency line at all.
+    expect(container.querySelectorAll('[data-dependency-id]')).toHaveLength(0)
+
+    await user.click(screen.getByRole('button', { name: '二级' }))
+
+    expect(Array.from(container.querySelectorAll('[data-dependency-id]'))
+      .map((line) => line.getAttribute('data-dependency-id'))).toEqual(['child-link'])
+  })
+
+  it('narrows the axis, conflicts and critical path to the selected level', async () => {
+    const user = userEvent.setup()
+    render(<GanttView snapshot={levelFixture()} />)
+
+    // Level one lives in November 2026; the 2027 step must not stretch its axis.
+    expect(screen.getByText('11月18日', { selector: '.gantt-axis-label' })).toBeInTheDocument()
+    expect(screen.queryByText('3月1日', { selector: '.gantt-axis-label' })).not.toBeInTheDocument()
+    const critical = document.querySelector<HTMLElement>('.gantt-critical-summary')!
+    expect(critical).toHaveTextContent('一级任务')
+    expect(critical).not.toHaveTextContent('二级乙')
+    expect(screen.getByText('本级冲突 0')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '二级' }))
+
+    expect(screen.getByText('3月1日', { selector: '.gantt-axis-label' })).toBeInTheDocument()
+    expect(screen.getByText('本级冲突 1')).toBeInTheDocument()
+    await user.click(screen.getByText(/依赖与冲突导航/))
+    expect(screen.getByRole('region', { name: '排期冲突' })).toHaveTextContent('二级甲')
+    expect(screen.getByRole('region', { name: '排期冲突' })).toHaveTextContent('二级乙')
+  })
+
+  it('falls back to the lowest level with tasks when the selected level empties', async () => {
+    const user = userEvent.setup()
+    const input = levelFixture()
+    const { rerender } = render(<GanttView snapshot={input} />)
+    await user.click(screen.getByRole('button', { name: '二级' }))
+    expect(screen.getByRole('button', { name: '二级' })).toHaveAttribute('aria-pressed', 'true')
+
+    rerender(<GanttView snapshot={snapshot(input.tasks.filter((task) => task.parentId === null))} />)
+
+    expect(levelButtons()).toEqual(['一级'])
+    expect(screen.getByRole('button', { name: '一级' })).toHaveAttribute('aria-pressed', 'true')
+    expect(rowLabels()).toEqual(['甘特任务：一级任务', '甘特任务：另一个一级'])
+  })
+
+  it('shows the empty state and no level buttons without tasks', () => {
+    render(<GanttView snapshot={snapshot([])} />)
+
+    expect(screen.getByText('暂无任务可显示。')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: '任务层级' })).not.toBeInTheDocument()
   })
 })

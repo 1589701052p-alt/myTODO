@@ -1,8 +1,12 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { getAvailability } from '../src/shared/availability'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { openCardMenu, openCardSection, openDynamicsPanel, revealWorkspaceList, servedSnapshot } from './fixtures'
 import { populatedExecutionSnapshot } from './execution-fixture'
 import { SCALE_CLOCK, scaleSnapshot } from './seed-scale'
+
+/** The word a row without entered progress shows for its availability. */
+const STATUS_WORDS = { ready: '进行中', waiting: '等待中', blocked: '阻塞中', inactive: '已完成' } as const
 
 interface CellMeasurement {
   text: string
@@ -178,15 +182,15 @@ for (const scenario of [
     await openDynamicsPanel(page)
     const measurements = {
       rows: await measureRows(page),
-      next: await measureCell(row, '.concise-next-action'),
+      next: await measureCell(row, '.concise-progress'),
       due: await measureCell(row, '.concise-due'),
       evidence: await page.locator('.task-card-section[data-section-id="dynamics"]').textContent(),
     }
     await attach(testInfo, `concise-${scenario.slug}-geometry`, measurements)
     await page.screenshot({ path: testInfo.outputPath(`concise-${scenario.slug}-1440x900.png`) })
 
-    expectText(measurements.next, '下一行动：完成第 1 个接口的自动化验收')
-    expectText(measurements.due, '硬截止：2999-12-31')
+    expectText(measurements.next, '进行中')
+    expectText(measurements.due, '截止：12月31日')
     expect(measurements.evidence).toContain('来源：CI #800')
     expect(measurements.evidence).toContain('0 天前')
     expect(measurements.rows.fullyVisibleRows).toBeGreaterThanOrEqual(8)
@@ -212,7 +216,7 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
   await openDynamicsPanel(page)
   const initial = {
     rows: await measureRows(page),
-    next: await measureCell(first, '.concise-next-action'),
+    next: await measureCell(first, '.concise-progress'),
     due: await measureCell(first, '.concise-due'),
     evidence: await page.locator('.task-card-section[data-section-id="dynamics"]').textContent(),
   }
@@ -225,8 +229,8 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
   expect.soft(initial.rows.rootWidth).toBeLessThanOrEqual(1440)
   expect.soft(initial.rows.bodyWidth).toBeLessThanOrEqual(1440)
   expect.soft(initial.rows.overlaps).toEqual([])
-  expectText(initial.next, '下一行动：补充第 13 个接口的自动化验收')
-  expectText(initial.due, '计划结束：2026-11-14')
+  expectText(initial.next, STATUS_WORDS[getAvailability(scaleSnapshot, 'scale-task-013').status])
+  expectText(initial.due, '计划结束：11月14日')
   expect(initial.evidence).toContain('来源：CI #5060')
   expect(initial.evidence).toContain('0 天前')
 
@@ -261,7 +265,7 @@ test('keeps 120-task concise facts, virtualization, inspector evidence and waiti
   await attach(testInfo, 'concise-scale-waiting-fact', { text: waitingText, rowHeight })
   await page.screenshot({ path: testInfo.outputPath('scale-concise-waiting-1440x900.png') })
   expect(waitingText).toContain('检视人 11')
-  expect(waitingText).toContain('2026-11-20')
+  expect(waitingText).toContain('跟进 11月20日')
   expect(rowHeight).toBeGreaterThanOrEqual(44)
   expect(pageErrors).toEqual([])
 })
@@ -286,15 +290,15 @@ test('keeps concise facts and inspector evidence visible in the docked narrow-de
     await openDynamicsPanel(page)
     const measurements = {
       rows: await measureRows(page),
-      next: await measureCell(row, '.concise-next-action'),
+      next: await measureCell(row, '.concise-progress'),
       due: await measureCell(row, '.concise-due'),
       evidence: await page.locator('.task-card-section[data-section-id="dynamics"]').textContent(),
     }
     await attach(testInfo, `concise-docked-${width}-geometry`, measurements)
     await page.screenshot({ path: testInfo.outputPath(`concise-docked-${width}x900.png`) })
 
-    expectText(measurements.next, '下一行动：完成第 1 个接口的自动化验收')
-    expectText(measurements.due, '硬截止：2999-12-31')
+    expectText(measurements.next, '进行中')
+    expectText(measurements.due, '截止：12月31日')
     expect(measurements.evidence).toContain('来源：CI #800')
     expect(measurements.evidence).toContain('0 天前')
     expect(measurements.rows.minimumRowHeight).toBeGreaterThanOrEqual(44)

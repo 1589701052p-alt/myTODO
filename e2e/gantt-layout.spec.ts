@@ -140,9 +140,9 @@ async function expectNoSeriousAxeViolations(page: Page) {
 }
 
 for (const scenario of [
-  { zoom: 'day', button: '按日显示', expectedTick: '2026-11-01', screenshot: 'task-9-gantt-day-desktop-1440x900.png' },
-  { zoom: 'week', button: '按周显示', expectedTick: '2026-10-26', screenshot: 'task-9-gantt-week-desktop-1440x900.png' },
-  { zoom: 'month', button: '按月显示', expectedTick: '2026-11-01', screenshot: 'task-9-gantt-month-desktop-1440x900.png' },
+  { zoom: 'day', button: '按日显示', expectedTick: '11月1日', screenshot: 'task-9-gantt-day-desktop-1440x900.png' },
+  { zoom: 'week', button: '按周显示', expectedTick: '10月26日', screenshot: 'task-9-gantt-week-desktop-1440x900.png' },
+  { zoom: 'month', button: '按月显示', expectedTick: '11月1日', screenshot: 'task-9-gantt-month-desktop-1440x900.png' },
 ] as const) {
   test(`renders one non-overlapping integrated ${scenario.zoom} timeline at 1440x900`, async ({ page }, testInfo) => {
     const pageErrors: string[] = []
@@ -221,9 +221,9 @@ test('keeps headers fixed and rows synchronized while scrolling and reuses Inspe
 
 for (const width of [390, 320] as const) {
   for (const scenario of [
-    { zoom: 'day', button: '按日显示', expectedTick: '2026-11-01' },
-    { zoom: 'week', button: '按周显示', expectedTick: '2026-10-26' },
-    { zoom: 'month', button: '按月显示', expectedTick: '2026-11-01' },
+    { zoom: 'day', button: '按日显示', expectedTick: '11月1日' },
+    { zoom: 'week', button: '按周显示', expectedTick: '10月26日' },
+    { zoom: 'month', button: '按月显示', expectedTick: '11月1日' },
   ] as const) {
     test(`keeps the ${scenario.zoom} timeline usable and navigable at ${width}x844`, async ({ page }, testInfo) => {
       const pageErrors: string[] = []

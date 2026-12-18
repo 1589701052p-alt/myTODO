@@ -337,7 +337,8 @@ describe('visible-is-editable hero', () => {
     expect(css).toMatch(/\.concise-row\.is-nested\s*\{[^}]*padding-left:\s*calc\([^}]*var\(--nest-depth/)
     expect(css).toMatch(/\.concise-row\.is-nested\s*\{[^}]*background:\s*var\(--nested-surface\)/)
     expect(css).toMatch(/\.concise-row\.is-nested:hover[^{]*\{[^}]*background:\s*var\(--bg\)/)
-    expect(css).toMatch(/\.concise-row\.is-nested \.concise-next-action[\s\S]{0,160}color:\s*#5b6472/)
+    expect(css).not.toContain('.concise-next-action')
+    expect(css).not.toContain('.focus-toggle')
     expect(css).not.toContain("content: '└ '")
     expect(css).not.toContain('.concise-row.is-nested .concise-title::before')
 
@@ -417,7 +418,7 @@ describe('visible-is-editable hero', () => {
     const user = userEvent.setup()
     renderCard({ submitCommand })
     const due = card().querySelector<HTMLElement>('.task-card-due')!
-    expect(due).toHaveTextContent('截止 2026-12-05')
+    expect(due).toHaveTextContent('截止 12月5日')
     await user.click(due)
     const editor = screen.getByLabelText('截止日期')
     await user.clear(editor)
@@ -458,7 +459,7 @@ describe('visible-is-editable hero', () => {
     const task = makeTask({ id: 'soft-due', title: '软提醒任务', hardDue: null, softDue: '2026-12-06' })
     renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, submitCommand })
     const due = card().querySelector<HTMLElement>('.task-card-due')!
-    expect(due).toHaveTextContent('软提醒 2026-12-06')
+    expect(due).toHaveTextContent('软提醒 12月6日')
     await user.click(due)
     expect(screen.getByLabelText('截止日期')).toHaveValue('2026-12-06')
     await user.clear(screen.getByLabelText('截止日期'))
@@ -474,7 +475,7 @@ describe('visible-is-editable hero', () => {
     const user = userEvent.setup()
     const task = makeTask({ id: 'planned-end', title: '计划结束任务', hardDue: null, plannedEnd: '2026-12-06' })
     renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, submitCommand })
-    expect(card().querySelector<HTMLElement>('.task-card-due')!).toHaveTextContent('计划结束 2026-12-06')
+    expect(card().querySelector<HTMLElement>('.task-card-due')!).toHaveTextContent('计划结束 12月6日')
     await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
     expect(screen.getByLabelText('截止日期')).toHaveValue('2026-12-06')
     await user.clear(screen.getByLabelText('截止日期'))
@@ -489,7 +490,7 @@ describe('visible-is-editable hero', () => {
     const user = userEvent.setup()
     const task = makeTask({ id: 'planned-start', title: '未来计划任务', hardDue: null, plannedStart: '2999-12-31' })
     renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, submitCommand })
-    expect(card().querySelector<HTMLElement>('.task-card-due')!).toHaveTextContent('未来 · 计划开始：2999-12-31')
+    expect(card().querySelector<HTMLElement>('.task-card-due')!).toHaveTextContent('未来 · 计划开始：12月31日')
     await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
     expect(screen.getByLabelText('截止日期')).toHaveValue('2999-12-31')
     await user.clear(screen.getByLabelText('截止日期'))
@@ -507,7 +508,7 @@ describe('visible-is-editable hero', () => {
       waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-12-06', note: '第二轮意见' },
     })
     renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, submitCommand })
-    expect(card().querySelector<HTMLElement>('.task-card-due')!).toHaveTextContent('跟进 2026-12-06')
+    expect(card().querySelector<HTMLElement>('.task-card-due')!).toHaveTextContent('跟进 12月6日')
     await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
     expect(screen.getByLabelText('截止日期')).toHaveValue('2026-12-06')
     await user.clear(screen.getByLabelText('截止日期'))
@@ -1125,21 +1126,24 @@ describe('four visible-is-editable sections and a folded dynamics panel', () => 
     }], '记进展'))
   })
 
-  it('shows exactly one relative time per dynamics row with the exact timestamp on title/datetime', async () => {
+  it('shows exactly one relative time per dynamics row with the year-less exact time on title/datetime', async () => {
     renderCard()
     expand('dynamics')
+    const exact = new Date('2026-12-01T08:00:00.000Z')
+    const exactText = `${exact.getMonth() + 1}月${exact.getDate()}日 ${String(exact.getHours()).padStart(2, '0')}:${String(exact.getMinutes()).padStart(2, '0')}`
     const rows = Array.from(section('dynamics').querySelectorAll<HTMLElement>('.card-dyn-row'))
     expect(rows).toHaveLength(1)
     for (const row of rows) {
       const times = row.querySelectorAll('time')
       expect(times).toHaveLength(1)
       expect(times[0]).toHaveAttribute('datetime', '2026-12-01T08:00:00.000Z')
-      expect(times[0]).toHaveAttribute('title', '2026-12-01T08:00:00.000Z')
+      expect(times[0]).toHaveAttribute('title', exactText)
       expect(row.textContent).not.toContain('2026-12-01T08:00:00.000Z')
     }
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: '显示精确时间' }))
-    expect(section('dynamics').textContent).toContain('2026-12-01T08:00:00.000Z')
+    expect(section('dynamics').textContent).toContain(exactText)
+    expect(section('dynamics').textContent).not.toContain('2026-12-01T08:00:00.000Z')
   })
 })
 

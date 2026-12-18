@@ -122,8 +122,10 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     const grandchild = taskByTitle(current, grandTitle)
     expect(grandchild.parentId).toBe(child.id)
     await revealWorkspaceList(page)
-    const childNextAction = page.locator(`.concise-row[data-task-id="${child.id}"] .concise-next-action`)
-    await expect(childNextAction).toHaveText(`下一行动：${grandTitle}`)
+    // The derived next action is gone from the row; the status word takes its place.
+    const childProgress = page.locator(`.concise-row[data-task-id="${child.id}"] .concise-progress`)
+    await expect(childProgress).toHaveText('进行中')
+    await expect(page.locator('.concise-row .concise-next-action')).toHaveCount(0)
 
     // Exact sub-box assertion on real geometry, including sibling exclusion.
     const model = buildDependencyGraph(current)
@@ -328,12 +330,15 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     const badge = reopenedParent.locator('.task-card-section[data-section-id="steps"] .task-card-section-badge')
     await expect(badge).toHaveText('1/1 完成')
     await revealWorkspaceList(page)
-    await expect(childNextAction).toHaveText('下一行动：—')
+    // The done step keeps its 已完成 pill and shows no status word.
+    const grandchildRow = page.locator(`.concise-row[data-task-id="${grandchild.id}"]`)
+    await expect(grandchildRow.locator('.concise-lifecycle-pill')).toHaveText('已完成')
+    await expect(grandchildRow.locator('.concise-progress')).toHaveCount(0)
     await testInfo.attach('nested-hierarchy-journey', {
       body: JSON.stringify({
         gateConfirm: dialogs,
         parentBadge: (await badge.textContent())?.trim(),
-        parentNextAction: (await childNextAction.textContent())?.trim(),
+        parentStatusWord: (await childProgress.textContent())?.trim(),
         grandchildLifecycle: taskByTitle(await snapshot(request), grandTitle).lifecycle,
         pageErrors: errors,
       }, null, 2),
@@ -1176,8 +1181,8 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
 
     await page.goto('/')
     const secondRow = page.locator(`.concise-row[data-task-id="${second.id}"]`)
-    await expect(secondRow).toContainText('状态：可推进')
-    await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveAttribute('aria-label', /可推进/)
+    await expect(secondRow).toContainText('进行中')
+    await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveClass(/ready/)
     await page.goto(`/?selected=${second.id}`)
     await expect(page.locator('.dependency-graph-blockers')).toHaveCount(0)
     await capture(page, testInfo, 'sweep-acceptance-handoff-1440x900.png')
@@ -1191,7 +1196,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     await completionSaved
     await expect.poll(async () => taskByTitle(await snapshot(request), firstTitle).lifecycle).toBe('done')
     await page.goto('/')
-    await expect(secondRow).toContainText('状态：可推进')
+    await expect(secondRow).toContainText('进行中')
     await testInfo.attach('acceptance-handoff-sweep', {
       body: JSON.stringify({
         ids: { goal: taskByTitle(created, goalTitle).id, first: first.id, second: second.id },

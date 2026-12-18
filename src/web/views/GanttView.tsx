@@ -5,6 +5,8 @@ import type { Dependency, Task, WorkspaceSnapshot } from '../../shared/model'
 import { GanttTaskList, type GanttTaskEntry } from '../components/GanttTaskList'
 import { GanttTimeline } from '../components/GanttTimeline'
 import { computeGanttLayout, GANTT_ROW_HEIGHT, type GanttZoom } from '../view-models/gantt-layout'
+import { ganttLevels, scopeSnapshotToLevel } from '../view-models/gantt-level'
+import { levelLabel } from '../view-models/task-level'
 import { formatTaskTitle } from '../view-models/task-display'
 import { afterVirtualMount, type RegisterTaskNavigation } from '../workspace/task-navigation'
 
@@ -156,6 +158,7 @@ function loadZoom(): GanttZoom {
 export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask, onRegisterTaskNavigation }: GanttViewProps) {
   const planningScrollRef = useRef<HTMLDivElement | null>(null)
   const [zoom, setZoom] = useState<GanttZoom>(loadZoom)
+  const [selectedLevel, setSelectedLevel] = useState<number | null>(null)
   useEffect(() => {
     try {
       window.sessionStorage.setItem(GANTT_ZOOM_STORAGE_KEY, JSON.stringify({ version: 1, zoom }))
@@ -163,21 +166,28 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
       // Zoom remains usable for this mounted view when session storage is unavailable.
     }
   }, [zoom])
-  const projection = useMemo(() => buildGantt(snapshot), [snapshot])
+  const levels = useMemo(() => ganttLevels(snapshot, visibleTaskIds), [snapshot, visibleTaskIds])
+  // Default to the lowest level that has tasks (一级 whenever a root is visible);
+  // a selected level that no longer has tasks falls back the same way.
+  const level = selectedLevel !== null && levels.includes(selectedLevel) ? selectedLevel : (levels[0] ?? 1)
+  const scoped = useMemo(
+    () => scopeSnapshotToLevel(snapshot, level, visibleTaskIds),
+    [snapshot, level, visibleTaskIds],
+  )
+  const projection = useMemo(() => buildGantt(scoped), [scoped])
   const layout = useMemo(() => computeGanttLayout(projection.rows, zoom), [projection, zoom])
-  const eligible = (taskId: string) => visibleTaskIds === undefined || visibleTaskIds.has(taskId)
   const entries = useMemo<GanttTaskEntry[]>(() => [
-    ...projection.rows.filter((row) => eligible(row.task.id)).map((scheduled) => ({
+    ...projection.rows.map((scheduled) => ({
       task: scheduled.task,
       scheduled,
       reasons: [],
     })),
-    ...projection.unscheduled.filter((entry) => eligible(entry.task.id)).map((entry) => ({
+    ...projection.unscheduled.map((entry) => ({
       task: entry.task,
       scheduled: null,
       reasons: entry.reasons,
     })),
-  ], [projection, visibleTaskIds])
+  ], [projection])
   const virtualizer = useVirtualizer({
     count: entries.length,
     getScrollElement: () => planningScrollRef.current,
@@ -214,7 +224,7 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
     }
     return counts
   }, [projection])
-  const taskById = new Map(snapshot.tasks.map((task) => [task.id, task]))
+  const taskById = new Map(scoped.tasks.map((task) => [task.id, task]))
   const criticalTitles = projection.criticalPathTaskIds.map((taskId) => {
     const task = taskById.get(taskId)
     return task ? formatTaskTitle(task) : '未知任务'
@@ -243,10 +253,24 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
             </button>
           ))}
         </div>
+        {levels.length > 0 && (
+          <div className="gantt-level-controls" role="group" aria-label="任务层级">
+            {levels.map((candidate) => (
+              <button
+                type="button"
+                key={candidate}
+                aria-pressed={level === candidate}
+                onClick={() => setSelectedLevel(candidate)}
+              >
+                {levelLabel(candidate)}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="gantt-planning-summary" aria-label="排期摘要">
           <span>已排期 {scheduledCount}</span>
           <span>未排期 {entries.length - scheduledCount}</span>
-          <span>全域冲突 {projection.conflicts.length}</span>
+          <span>本级冲突 {projection.conflicts.length}</span>
         </div>
       </div>
       {criticalTitles.length > 3 ? (
@@ -293,7 +317,7 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
           <GanttTimeline
             entries={entries}
             layout={layout}
-            dependencies={snapshot.dependencies}
+            dependencies={scoped.dependencies}
             conflicts={projection.conflicts}
             selectedTaskId={selectedTaskId}
             onOpenTask={onEditTask}
@@ -307,7 +331,7 @@ export function GanttView({ snapshot, visibleTaskIds, selectedTaskId, onEditTask
         <span>虚线：AI 建议依赖（不阻塞）</span>
         <span>红色描边：排期冲突；未排期不生成任务条</span>
       </div>
-      <RelationshipNavigator snapshot={snapshot} conflicts={projection.conflicts} onOpenTask={onEditTask} />
+      <RelationshipNavigator snapshot={scoped} conflicts={projection.conflicts} onOpenTask={onEditTask} />
     </section>
   )
 }

@@ -146,10 +146,10 @@ test.describe('default show completed on real SQLite', () => {
     await expect(row(page, ids.gate)).toBeVisible()
     await expect(row(page, ids.gate)).toHaveClass(/is-closed/)
     await expect(row(page, ids.gate).locator('.concise-lifecycle-pill')).toHaveText('已完成')
-    await expect(row(page, ids.gate)).toContainText('状态：已结束')
+    await expect(row(page, ids.gate)).toContainText('已完成')
     await expect(node(page, ids.gate)).toBeVisible()
-    await expect(node(page, ids.gate)).toHaveAttribute('aria-label', /已结束/)
-    await expect(row(page, ids.downstream)).toContainText('状态：可推进')
+    await expect(node(page, ids.gate)).toHaveClass(/inactive/)
+    await expect(row(page, ids.downstream)).toContainText('进行中')
     expect(getAvailability(await snapshot(request), ids.downstream).status).toBe('ready')
     const afterShot = await capture(page, 'task3-b-after-complete-still-visible.png')
 

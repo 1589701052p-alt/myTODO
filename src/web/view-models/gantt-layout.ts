@@ -1,4 +1,5 @@
 import type { GanttRow } from '../../shared/gantt'
+import { formatShortDate } from '../../shared/date-display'
 
 export type GanttZoom = 'day' | 'week' | 'month'
 
@@ -88,7 +89,7 @@ function tick(day: number, x: number, width: number): GanttTickLayout {
   return {
     day,
     date,
-    label: date,
+    label: formatShortDate(date),
     x,
     width,
     labelLeft: x + LABEL_PADDING,

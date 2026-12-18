@@ -136,9 +136,9 @@ test.describe('parent auto-advance to acceptance on real SQLite', () => {
     }
     const secondRow = page.locator(`.concise-row[data-task-id="${ids.second}"]`)
     const exec1Row = page.locator(`.concise-row[data-task-id="${ids.exec1}"]`)
-    await expect(secondRow).toContainText('状态：阻塞')
-    await expect(exec1Row).toContainText('状态：阻塞')
-    await expect(page.locator(`[data-graph-target="${ids.second}"]`)).toHaveAttribute('aria-label', /阻塞/)
+    await expect(secondRow).toContainText('阻塞中')
+    await expect(exec1Row).toContainText('阻塞中')
+    await expect(page.locator(`[data-graph-target="${ids.second}"]`)).toHaveClass(/blocked/)
     const blockedShot = await capture(page, '0-before-downstream-blocked.png')
 
     await completeThroughCard(page, ids.prep1, titles.prep1)
@@ -198,10 +198,10 @@ test.describe('parent auto-advance to acceptance on real SQLite', () => {
 
     // (b) Acceptance handoff unlocks 第二步 and its inherited child.
     await page.goto('/')
-    await expect(secondRow).toContainText('状态：可推进')
-    await expect(exec1Row).toContainText('状态：可推进')
-    await expect(page.locator(`[data-graph-target="${ids.second}"]`)).toHaveAttribute('aria-label', /可推进/)
-    await expect(page.locator(`[data-graph-target="${ids.exec1}"]`)).toHaveAttribute('aria-label', /可推进/)
+    await expect(secondRow).toContainText('进行中')
+    await expect(exec1Row).toContainText('进行中')
+    await expect(page.locator(`[data-graph-target="${ids.second}"]`)).toHaveClass(/ready/)
+    await expect(page.locator(`[data-graph-target="${ids.exec1}"]`)).toHaveClass(/ready/)
     expect(getAvailability(handedOff, ids.second).status).toBe('ready')
     expect(getAvailability(handedOff, ids.exec1).status).toBe('ready')
     const readyShot = await capture(page, 'b-downstream-ready.png')
@@ -212,8 +212,8 @@ test.describe('parent auto-advance to acceptance on real SQLite', () => {
     expect(taskById(completed, ids.first)).toMatchObject({ stageId: 'acceptance', lifecycle: 'done' })
     expect(completed.progressEntries.filter((entry) => entry.kind === 'system')).toHaveLength(1)
     await page.goto('/')
-    await expect(secondRow).toContainText('状态：可推进')
-    await expect(exec1Row).toContainText('状态：可推进')
+    await expect(secondRow).toContainText('进行中')
+    await expect(exec1Row).toContainText('进行中')
     expect(getAvailability(completed, ids.second).status).toBe('ready')
     expect(getAvailability(completed, ids.exec1).status).toBe('ready')
     const completedShot = await capture(page, 'c-parent-completed-downstream-ready.png')

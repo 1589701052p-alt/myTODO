@@ -22,6 +22,7 @@ export interface DependencyGraphNode {
   availability: Availability
   completed: boolean
   blockers: DependencyGraphBlocker[]
+  progress: DependencyGraphProgress | null
 }
 
 export interface DependencyGraphRect {
@@ -29,6 +30,12 @@ export interface DependencyGraphRect {
   y: number
   width: number
   height: number
+}
+
+/** User-entered progress; the graph draws a bar only when a task has one. */
+export interface DependencyGraphProgress {
+  current: number
+  total: number
 }
 
 export interface DependencyGraphEdge {
@@ -61,6 +68,7 @@ export interface DependencyGraphGroup {
   availability: Availability
   completed: boolean
   blockers: DependencyGraphBlocker[]
+  progress: DependencyGraphProgress | null
 }
 
 export interface DependencyGraphModel {
@@ -87,6 +95,7 @@ interface TaskFacts {
   availability: Availability
   completed: boolean
   blockers: DependencyGraphBlocker[]
+  progress: DependencyGraphProgress | null
 }
 
 const NODE_WIDTH = 220
@@ -546,6 +555,10 @@ function taskFacts(snapshot: WorkspaceSnapshot, task: Task): TaskFacts {
     availability: availability.status,
     completed: task.lifecycle === 'done',
     blockers,
+    // Tasks stored before progress existed have no fields at all.
+    progress: task.progressCurrent != null && task.progressTotal != null
+      ? { current: task.progressCurrent, total: task.progressTotal }
+      : null,
   }
 }
 
@@ -585,6 +598,7 @@ function graphGroups(
         availability: facts.availability,
         completed: facts.completed,
         blockers: facts.blockers,
+        progress: facts.progress,
         clusterIndex,
       })
     }
@@ -655,6 +669,7 @@ export function buildDependencyGraph(
         availability: facts.availability,
         completed: facts.completed,
         blockers: facts.blockers,
+        progress: facts.progress,
       }
     })
     .sort((left, right) => compareIds(left.taskId, right.taskId))

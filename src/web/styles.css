@@ -616,20 +616,6 @@ button:disabled {
   min-width: 0;
 }
 
-.focus-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-height: 26px;
-}
-
-.focus-toggle[aria-pressed="true"] {
-  color: #183d78;
-  background: #dfe9f8;
-  border-color: #739dd2;
-}
-
 .dependency-link {
   overflow: hidden;
   max-width: 100%;
@@ -671,6 +657,33 @@ button:disabled {
 }
 
 .gantt-zoom-controls button[aria-pressed="true"] {
+  color: #183d78;
+  background: #ffffff;
+  border-color: #a9c8ee;
+  box-shadow: 0 1px 3px rgb(23 32 51 / 10%);
+}
+
+.gantt-level-controls {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  background: #edf0f5;
+  border-radius: 8px;
+}
+
+.gantt-level-controls button {
+  min-width: 56px;
+  min-height: 34px;
+  padding: 5px 10px;
+  color: #33425e;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.gantt-level-controls button[aria-pressed="true"] {
   color: #183d78;
   background: #ffffff;
   border-color: #a9c8ee;
@@ -1170,6 +1183,7 @@ details.gantt-critical-summary {
   }
 
   .gantt-zoom-controls button,
+  .gantt-level-controls button,
   .gantt-reference-link,
   .gantt-relationship-navigator > summary {
     min-width: 44px;
@@ -2957,6 +2971,19 @@ details.gantt-critical-summary {
 
 .dependency-node-action {
   font-size: 9px;
+}
+
+.dependency-progress-track {
+  fill: #dfe5ec;
+}
+
+.dependency-progress-fill {
+  fill: #2370cd;
+}
+
+.dependency-progress-text {
+  fill: #5b6472;
+  font-size: 10px;
 }
 
 /* The grip layer is the LAST SVG layer, so its hit targets win hit-testing.
@@ -5051,8 +5078,7 @@ details.gantt-critical-summary {
 .concise-chip:focus-visible,
 .concise-row:focus-visible,
 .concise-row button:focus-visible,
-.concise-related-toggle input:focus-visible,
-.concise-wip-limit input:focus-visible {
+.concise-related-toggle input:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
@@ -5064,47 +5090,6 @@ details.gantt-critical-summary {
   margin-left: auto;
   color: var(--text-2);
   font-size: 12px;
-}
-
-.concise-list-wip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-  margin-bottom: 8px;
-  font-size: 12px;
-}
-
-.concise-focus-count {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.concise-wip-limit {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--text-2);
-}
-
-.concise-wip-limit input {
-  width: 56px;
-  padding: 3px 5px;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-
-.concise-wip-warning {
-  flex: 1 1 220px;
-  margin: 0;
-  padding: 5px 9px;
-  color: #b45309;
-  background: #fffbeb;
-  border: 1px solid var(--warn);
-  border-radius: 8px;
-  line-height: 18px;
 }
 
 .concise-empty {
@@ -5127,8 +5112,7 @@ details.gantt-critical-summary {
   cursor: pointer;
 }
 
-.concise-row:hover,
-.concise-row.is-focused {
+.concise-row:hover {
   background: var(--bg);
 }
 
@@ -5143,13 +5127,11 @@ details.gantt-critical-summary {
   background: var(--nested-surface);
 }
 
-.concise-row.is-nested:hover,
-.concise-row.is-nested.is-focused {
+.concise-row.is-nested:hover {
   background: var(--bg);
 }
 
 /* The darker nested surface needs darker secondary text to stay WCAG AA. */
-.concise-row.is-nested .concise-next-action,
 .concise-row.is-nested .concise-due {
   color: #5b6472;
 }
@@ -5307,15 +5289,6 @@ details.gantt-critical-summary {
 }
 .concise-row.is-nested .concise-lifecycle-pill { color: #5b6472; }
 
-.concise-next-action {
-  flex: 1 1 40%;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .concise-due {
   flex: 0 1 auto;
   min-width: 0;
@@ -5325,28 +5298,75 @@ details.gantt-critical-summary {
   white-space: nowrap;
 }
 
-.concise-row-actions {
+.concise-progress {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 auto;
   align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.concise-row-actions .focus-toggle {
+  gap: 6px;
+  min-width: 0;
   padding: 2px 6px;
   color: var(--text-2);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+button.concise-progress {
+  cursor: pointer;
+}
+
+button.concise-progress:hover {
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+.concise-progress-bar {
+  width: 56px;
+  height: 4px;
+  overflow: hidden;
+  background: #dfe5ec;
+  border-radius: 2px;
+}
+
+.concise-progress-fill {
+  display: block;
+  height: 100%;
+  background: #2370cd;
+}
+
+.concise-progress-text {
+  font-variant-numeric: tabular-nums;
+}
+
+.concise-row.is-nested .concise-progress-status {
+  color: #5b6472;
+}
+
+.concise-progress-editor {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-2);
+}
+
+.concise-progress-editor input {
+  width: 56px;
+  padding: 2px 4px;
+  color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 6px;
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 12px;
 }
 
-.concise-row-actions .focus-toggle[aria-pressed="true"] {
-  color: #b45309;
-  background: #fffbeb;
-  border-color: var(--warn);
+.concise-progress-error {
+  color: #8b261f;
+  font-size: 12px;
 }
 
 @media (max-width: 1400px) {
@@ -5358,18 +5378,13 @@ details.gantt-critical-summary {
   .concise-title {
     flex: 1 1 calc(100% - 62px);
   }
-
-  .concise-next-action {
-    flex: 1 1 55%;
-  }
 }
 
 @media (max-width: 800px) {
   .concise-chip,
-  .concise-row-actions button,
+  button.concise-progress,
   .concise-row-grip,
-  .concise-related-toggle,
-  .concise-wip-limit input {
+  .concise-related-toggle {
     min-width: 44px;
     min-height: 44px;
   }
@@ -5388,10 +5403,6 @@ details.gantt-critical-summary {
   /* 9px status + 44px touch grip + two 8px gaps. */
   .concise-title {
     flex: 1 1 calc(100% - 78px);
-  }
-
-  .concise-next-action {
-    flex: 1 1 55%;
   }
 }
 

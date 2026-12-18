@@ -1,5 +1,6 @@
 import type { Task } from '../../../shared/model'
 import type { ProgressSummary } from '../../../shared/progress-summary'
+import { formatShortDateTime } from '../../../shared/date-display'
 import { formatEvidenceAge, formatLatestEvidence } from '../../view-models/task-display'
 
 export interface InspectorProgressProps {
@@ -24,7 +25,7 @@ export function InspectorProgress({ task, summary }: InspectorProgressProps) {
             <p>{formatLatestEvidence(latestEvidence, new Date())}</p>
             <p>进展说明：{latestEvidence.summary}</p>
             <p>来源：{latestEvidence.externalRef?.label || '未注明来源'}</p>
-            <p>观察时间：{latestEvidence.observedAt}（{formatEvidenceAge(latestEvidence.observedAt, new Date())}）</p>
+            <p>观察时间：{formatShortDateTime(latestEvidence.observedAt)}（{formatEvidenceAge(latestEvidence.observedAt, new Date())}）</p>
             {latestEvidence.conflict && <p className="inspector-conflict">进展记录存在冲突，需人工核对</p>}
           </>
         ) : <p>暂无进展记录</p>}

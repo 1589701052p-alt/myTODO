@@ -17,7 +17,6 @@ import {
   savePreferences,
   setCollapsedTaskIds as setCollapsedTaskIdsInPreferences,
   setTaskCollapsed as setTaskCollapsedInPreferences,
-  setTaskFocused as setTaskFocusedInPreferences,
   updateSavedFilter as updateSavedFilterInPreferences,
 } from './preferences'
 import { parseWorkspaceUrl, serializeWorkspaceUrl } from './url-state'
@@ -168,7 +167,6 @@ export interface WorkspaceContextValue {
   clearFilters: () => void
   selectTask: (taskId: string | null, options?: SelectTaskOptions) => void
   closeInspector: () => void
-  setTaskFocused: (taskId: string, focused: boolean) => boolean
   /** Collapse or expand one parent's list rows; remembered in the preferences. */
   setTaskCollapsed: (taskId: string, collapsed: boolean) => boolean
   /** Replace the whole collapsed set (全部折叠 / 全部展开 / 定位时展开上级). */
@@ -492,10 +490,6 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     return persisted
   }, [storage])
 
-  const setTaskFocused = useCallback((taskId: string, focused: boolean): boolean => {
-    return commitPreferences((current) => setTaskFocusedInPreferences(current, taskId, focused))
-  }, [commitPreferences])
-
   const setTaskCollapsed = useCallback((taskId: string, collapsed: boolean): boolean => (
     commitPreferences((current) => setTaskCollapsedInPreferences(current, taskId, collapsed))
   ), [commitPreferences])
@@ -519,11 +513,9 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
         appliedFilterId: targetFilterDeleted ? null : current.appliedFilterId,
       }
     }, { replace: true })
-    if (preferencesRef.current.focusTaskIds.some((taskId) => deletedIds.has(taskId))
-      || preferencesRef.current.collapsedTaskIds.some((taskId) => deletedIds.has(taskId))) {
+    if (preferencesRef.current.collapsedTaskIds.some((taskId) => deletedIds.has(taskId))) {
       commitPreferences((current) => ({
         ...current,
-        focusTaskIds: current.focusTaskIds.filter((taskId) => !deletedIds.has(taskId)),
         collapsedTaskIds: current.collapsedTaskIds.filter((taskId) => !deletedIds.has(taskId)),
       }))
     }
@@ -581,7 +573,6 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     clearFilters,
     selectTask,
     closeInspector,
-    setTaskFocused,
     setTaskCollapsed,
     setCollapsedTaskIds,
     removeDeletedTasksFromWorkspace,
@@ -606,7 +597,6 @@ export function WorkspaceProvider({ children, storage }: WorkspaceProviderProps)
     clearFilters,
     selectTask,
     closeInspector,
-    setTaskFocused,
     setTaskCollapsed,
     setCollapsedTaskIds,
     removeDeletedTasksFromWorkspace,

@@ -7,7 +7,7 @@ async function openPopulatedWorkspace(
   page: Page,
   width: number,
   height: number,
-  options: { snapshot?: WorkspaceSnapshot; focusedTaskId?: string } = {},
+  options: { snapshot?: WorkspaceSnapshot } = {},
 ) {
   await page.route('**/api/snapshot', async (route) => {
     await route.fulfill({
@@ -18,13 +18,6 @@ async function openPopulatedWorkspace(
   await page.route('**/api/changesets', async (route) => {
     await route.fulfill({ contentType: 'application/json', body: '[]' })
   })
-  if (options.focusedTaskId) {
-    await page.addInitScript((taskId) => {
-      window.localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({
-        version: 1, focusTaskIds: [taskId], savedFilters: [],
-      }))
-    }, options.focusedTaskId)
-  }
   await page.setViewportSize({ width, height })
   await page.clock.install({ time: new Date('2026-11-19T12:00:00.000Z') })
   await page.goto('/')
@@ -155,26 +148,26 @@ for (const width of [801, 1024, 1201]) {
   })
 }
 
-test('restores focus and intentional row visibility after keyboard focus reordering', async ({ page }, testInfo) => {
+test('restores focus to the progress slot after Escape and keeps the row visible', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openPopulatedWorkspace(page, 1440, 900)
   const taskId = 'layout-task-18'
-  const title = '接口 18：实现批量查询'
-  const originalToggle = page.getByRole('button', { name: `加入聚焦：${title}` })
-  await originalToggle.scrollIntoViewIfNeeded()
-  await originalToggle.focus()
+  const slot = page.locator(`.concise-row[data-task-id="${taskId}"] .concise-progress`)
+  await slot.scrollIntoViewIfNeeded()
+  const slotLabel = await slot.getAttribute('aria-label')
+  await slot.focus()
   await page.keyboard.press('Enter')
+  await expect(page.getByLabel('进度当前值')).toBeFocused()
 
-  const movedRow = page.locator(`.concise-row[data-task-id="${taskId}"]`)
-  const movedToggle = movedRow.getByRole('button', { name: `取消聚焦：${title}` })
+  await page.keyboard.press('Escape')
   const focusState = await page.evaluate((id) => {
     const active = document.activeElement
     const row = document.querySelector<HTMLElement>(`.concise-row[data-task-id="${id}"]`)
     const bounds = row?.getBoundingClientRect()
     return {
       activeElement: active?.tagName ?? null,
-      activeToggleLabel: active?.getAttribute('aria-label') ?? null,
+      activeLabel: active?.getAttribute('aria-label') ?? null,
       rowBounds: bounds ? { top: bounds.top, bottom: bounds.bottom, left: bounds.left, right: bounds.right } : null,
       rowFullyVisible: bounds
         ? bounds.top >= 0 && bounds.bottom <= window.innerHeight && bounds.left >= 0 && bounds.right <= window.innerWidth
@@ -182,22 +175,22 @@ test('restores focus and intentional row visibility after keyboard focus reorder
       viewport: { width: window.innerWidth, height: window.innerHeight },
     }
   }, taskId)
-  await attachMeasurements(testInfo, 'concise-focus-restoration-measurements', focusState)
+  await attachMeasurements(testInfo, 'concise-progress-focus-restoration-measurements', focusState)
   await page.screenshot({ path: testInfo.outputPath('concise-focus-restoration-1440x900.png') })
 
-  await expect(movedToggle).toBeFocused()
-  expect(focusState.activeToggleLabel).toBe(`取消聚焦：${title}`)
+  await expect(slot).toBeFocused()
+  expect(focusState.activeLabel).toBe(slotLabel)
   expect(focusState.rowFullyVisible).toBe(true)
   expect(pageErrors).toEqual([])
 })
 
 const attentionCases = [
-  { kind: 'waiting', chip: '等待', screenshotName: 'concise-waiting-focus-restoration-1440x900.png' },
-  { kind: 'future', chip: '全部', screenshotName: 'concise-future-focus-restoration-1440x900.png' },
+  { kind: 'waiting', chip: '等待', word: '等待中', screenshotName: 'concise-waiting-status-word-1440x900.png' },
+  { kind: 'future', chip: '全部', word: '进行中', screenshotName: 'concise-future-status-word-1440x900.png' },
 ] as const
 
 for (const scenario of attentionCases) {
-  test(`keeps ${scenario.kind} chips and keyboard focus after unfocusing`, async ({ page }, testInfo) => {
+  test(`keeps ${scenario.kind} chips and the status word after filtering`, async ({ page }, testInfo) => {
     const pageErrors: string[] = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
     const input = structuredClone(populatedExecutionSnapshot)
@@ -212,26 +205,17 @@ for (const scenario of attentionCases) {
         : null
     }
     const taskId = 'layout-task-1'
-    const title = '接口 01：实现批量查询'
     placeInAttentionClass(taskId, scenario.kind)
     placeInAttentionClass('layout-task-2', scenario.kind === 'waiting' ? 'future' : 'waiting')
-    await openPopulatedWorkspace(page, 1440, 900, { snapshot: input, focusedTaskId: taskId })
+    await openPopulatedWorkspace(page, 1440, 900, { snapshot: input })
 
-    const originalToggle = page.getByRole('button', { name: `取消聚焦：${title}` })
-    await originalToggle.scrollIntoViewIfNeeded()
-    await originalToggle.focus()
-    await expect(originalToggle).toBeFocused()
-    await page.keyboard.press('Enter')
-
-    const movedRow = page.locator(`.concise-row[data-task-id="${taskId}"]`)
-    const movedToggle = movedRow.getByRole('button', { name: `加入聚焦：${title}` })
-    const focusState = await page.evaluate((id) => {
-      const active = document.activeElement
+    const row = page.locator(`.concise-row[data-task-id="${taskId}"]`)
+    await row.scrollIntoViewIfNeeded()
+    await expect(row.locator('.concise-progress-status')).toHaveText(scenario.word)
+    const rowState = await page.evaluate((id) => {
       const row = document.querySelector<HTMLElement>(`.concise-row[data-task-id="${id}"]`)
       const bounds = row?.getBoundingClientRect()
       return {
-        activeElement: active?.tagName ?? null,
-        activeToggleLabel: active?.getAttribute('aria-label') ?? null,
         rowRendered: row ? row.getClientRects().length > 0 : false,
         rowBounds: bounds ? { top: bounds.top, bottom: bounds.bottom, left: bounds.left, right: bounds.right } : null,
         rowFullyVisible: bounds
@@ -241,14 +225,11 @@ for (const scenario of attentionCases) {
         viewport: { width: window.innerWidth, height: window.innerHeight },
       }
     }, taskId)
-    await attachMeasurements(testInfo, `${scenario.kind}-chip-focus-restoration`, focusState)
+    await attachMeasurements(testInfo, `${scenario.kind}-chip-status-word`, rowState)
     await page.screenshot({ path: testInfo.outputPath(scenario.screenshotName) })
 
-    await expect.soft(movedToggle).toBeFocused()
-    await expect.soft(movedToggle).toHaveAttribute('aria-pressed', 'false')
-    await expect.soft(movedRow).toBeVisible()
-    expect.soft(focusState.activeToggleLabel).toBe(`加入聚焦：${title}`)
-    expect.soft(focusState.rowFullyVisible).toBe(true)
+    expect(rowState.rowRendered).toBe(true)
+    expect(rowState.rowFullyVisible).toBe(true)
 
     const chip = page.getByRole('button', { name: scenario.chip, exact: true })
     await chip.click()

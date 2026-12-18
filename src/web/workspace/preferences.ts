@@ -86,7 +86,6 @@ function customFiltersFrom(preferences: WorkspacePreferences): SavedFilter[] {
 function withSavedFilters(preferences: WorkspacePreferences, savedFilters: SavedFilter[]): WorkspacePreferences {
   return {
     version: 1,
-    focusTaskIds: [...preferences.focusTaskIds],
     collapsedTaskIds: [...preferences.collapsedTaskIds],
     savedFilters,
   }
@@ -112,7 +111,7 @@ function validatedDraft(draft: SavedFilterDraft): SavedFilter {
 }
 
 export function createDefaultPreferences(): WorkspacePreferences {
-  return { version: 1, focusTaskIds: [], collapsedTaskIds: [], savedFilters: cloneBuiltIns() }
+  return { version: 1, collapsedTaskIds: [], savedFilters: cloneBuiltIns() }
 }
 
 export function loadPreferences(storage: Storage | null = defaultStorage()): WorkspacePreferences {
@@ -124,7 +123,6 @@ export function loadPreferences(storage: Storage | null = defaultStorage()): Wor
     if (!isRecord(parsed) || parsed.version !== 1) return createDefaultPreferences()
     return {
       version: 1,
-      focusTaskIds: normalizeIdList(parsed.focusTaskIds),
       collapsedTaskIds: normalizeIdList(parsed.collapsedTaskIds),
       savedFilters: [...cloneBuiltIns(), ...normalizeCustomFilters(parsed.savedFilters)],
     }
@@ -140,7 +138,6 @@ export function savePreferences(
   if (!storage) return false
   const payload = {
     version: 1,
-    focusTaskIds: normalizeIdList(preferences.focusTaskIds),
     collapsedTaskIds: normalizeIdList(preferences.collapsedTaskIds),
     savedFilters: customFiltersFrom(preferences),
   }
@@ -150,19 +147,6 @@ export function savePreferences(
   } catch {
     return false
   }
-}
-
-export function setTaskFocused(
-  preferences: WorkspacePreferences,
-  taskId: string,
-  focused: boolean,
-): WorkspacePreferences {
-  const id = taskId.trim()
-  const current = normalizeIdList(preferences.focusTaskIds)
-  const focusTaskIds = focused
-    ? current.includes(id) || !id ? current : [...current, id]
-    : current.filter((candidate) => candidate !== id)
-  return { ...preferences, version: 1, focusTaskIds }
 }
 
 /** Collapse or expand one parent's list rows; the other parents keep their state. */

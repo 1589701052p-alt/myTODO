@@ -1,4 +1,5 @@
 import type { Operation, TaskCreateInput, TaskPatch } from '../../../shared/commands'
+import { progressPairError } from '../../../shared/progress-pair'
 import type { RelationType } from '../../view-models/relation-candidates'
 import type {
   ChecklistItem,
@@ -23,6 +24,8 @@ export interface EditorDraft {
   softDue: string
   estimateMinutes: string
   remainingMinutes: string
+  progressCurrent: string
+  progressTotal: string
   progressMode: ProgressMode
   waitingPerson: string
   waitingSince: string
@@ -37,7 +40,7 @@ export type ChecklistDraft = ChecklistItem
 export const editableTaskKeys = [
   'title', 'description', 'nextAction', 'priority',
   'plannedStart', 'plannedEnd', 'hardDue', 'softDue',
-  'estimateMinutes', 'remainingMinutes', 'progressMode', 'waitingFor', 'blockedPeople',
+  'estimateMinutes', 'remainingMinutes', 'progressCurrent', 'progressTotal', 'progressMode', 'waitingFor', 'blockedPeople',
 ] as const
 
 export type EditableTaskKey = (typeof editableTaskKeys)[number]
@@ -55,6 +58,8 @@ export function makeEditorDraft(task: Task | null): EditorDraft {
     softDue: task?.softDue ?? '',
     estimateMinutes: task?.estimateMinutes?.toString() ?? '',
     remainingMinutes: task?.remainingMinutes?.toString() ?? '',
+    progressCurrent: task?.progressCurrent?.toString() ?? '',
+    progressTotal: task?.progressTotal?.toString() ?? '',
     progressMode: task?.progressMode ?? 'human-report',
     waitingPerson: task?.waitingFor?.person ?? '',
     waitingSince: task?.waitingFor?.since ?? '',
@@ -97,6 +102,8 @@ function buildEditorFields(draft: EditorDraft): TaskCreateInput {
     softDue: draft.softDue || null,
     estimateMinutes: nullableMinutes(draft.estimateMinutes),
     remainingMinutes: nullableMinutes(draft.remainingMinutes),
+    progressCurrent: nullableMinutes(draft.progressCurrent),
+    progressTotal: nullableMinutes(draft.progressTotal),
     progressMode: draft.progressMode,
     waitingFor: hasWaiting ? {
       person: draft.waitingPerson,
@@ -106,6 +113,12 @@ function buildEditorFields(draft: EditorDraft): TaskCreateInput {
     } : null,
     blockedPeople: draft.blockedPeople.split(/\r?\n/).map((person) => person.trim()).filter(Boolean),
   }
+}
+
+/** The user-entered progress pair must be complete and in range before anything is submitted. */
+export function editorProgressError(draft: EditorDraft): string | null {
+  const fields = buildEditorFields(draft)
+  return progressPairError(fields.progressCurrent, fields.progressTotal)
 }
 
 export function buildTaskEditOperations(
@@ -121,7 +134,9 @@ export function buildTaskEditOperations(
   const operations: Operation[] = []
   const patch: TaskPatch = {}
   for (const key of activeKeys) {
-    if (JSON.stringify(fields[key]) !== JSON.stringify(openingTask[key])) {
+    // A task stored before a nullable field existed has no value there; that
+    // is the same as the empty draft, not a change to save.
+    if (JSON.stringify(fields[key] ?? null) !== JSON.stringify(openingTask[key] ?? null)) {
       Object.assign(patch, { [key]: fields[key] })
     }
   }

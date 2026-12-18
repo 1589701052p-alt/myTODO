@@ -12,7 +12,6 @@ import {
 } from 'react'
 import { Eye, EyeOff } from 'lucide-react'
 import type { Task } from '../../../shared/model'
-import { formatAvailabilityStatus } from '../../view-models/task-display'
 import { taskMenuTree } from '../../view-models/task-options'
 import { TaskMenu } from '../TaskMenu'
 import {
@@ -21,6 +20,7 @@ import {
   type DependencyGraphGroup,
   type DependencyGraphModel,
   type DependencyGraphNode,
+  type DependencyGraphProgress,
   type DependencyGraphRect,
 } from '../../view-models/dependency-graph'
 import {
@@ -88,9 +88,12 @@ export function recenteredPan(pan: Point, scale: number, from: ViewportSize, to:
 
 const minimumScale = 0.02
 const maximumScale = 2.5
-const availabilityLabels = { ready: '可推进', waiting: '等待', blocked: '阻塞', inactive: '已结束' } as const
 const nudgeStep = 16
 const nudgeShiftStep = 48
+/** Progress bar geometry, shared by leaf nodes and parent title bands. */
+const PROGRESS_BAR_WIDTH = 56
+const PROGRESS_BAR_HEIGHT = 4
+const PROGRESS_GAP = 6
 /** Grip sizes are SCREEN pixels: world geometry is inverse-scaled at render. */
 const gripHitScreen = 24
 const gripVisualScreen = 16
@@ -111,6 +114,15 @@ function shortTitle(title: string): string {
   return title.length > 24 ? `${title.slice(0, 23)}…` : title
 }
 
+function progressText(progress: DependencyGraphProgress): string {
+  return `${progress.current}/${progress.total}`
+}
+
+/** Left edge of the bar whose number is right-anchored at `textRight`. */
+function progressBarX(textRight: number, progress: DependencyGraphProgress): number {
+  return textRight - measureBandText(progressText(progress), 10, 600) - PROGRESS_GAP - PROGRESS_BAR_WIDTH
+}
+
 function compareIds(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
 }
@@ -123,8 +135,7 @@ function measureBandText(text: string, fontSize: number, _fontWeight = 700): num
 }
 
 /** Fit one title into the band strip left of the status label and drag grip. */
-function fitBandTitle(title: string, maxWidth: number): { text: string; width: number } {
-  const ellipsis = '…'
+function fitBandTitle(title: string, maxWidth: number): { text: string; width: number } {  const ellipsis = '…'
   const fullWidth = measureBandText(title, 12)
   if (fullWidth <= maxWidth) return { text: title, width: fullWidth }
   if (maxWidth <= 0) return { text: '', width: 0 }
@@ -1123,19 +1134,14 @@ export function DependencyGraph({
                     const radius = group.kind === 'root' ? 12 : 10
                     const textX = group.x + (group.kind === 'root' ? 12 : 10)
                     const textY = group.y + (group.kind === 'root' ? 18 : 16)
-                    const metaText = availabilityLabels[group.availability]
-                    const metaWidth = measureBandText(metaText, 10, 600)
-                    // A completed box carries the 隐/显 chip left of the grip: keep the label clear of it.
+                    // A completed box carries the 隐 chip left of the grip: keep the bar clear of it.
                     const reservedRight = hitWorld + insetWorld + 6
                       + (hidden && group.completed ? hitWorld + 4 / gripScale : 0)
-                    const metaX = Math.max(
-                      textX + metaWidth + 8,
-                      group.x + group.width - reservedRight,
-                    )
-                    const titleMaxWidth = Math.max(0, metaX - textX - metaWidth - 8)
+                    const metaX = group.x + group.width - reservedRight
+                    const barX = group.progress ? progressBarX(metaX, group.progress) : metaX
+                    const titleMaxWidth = Math.max(0, barX - 8 - textX)
                     const fittedTitle = fitBandTitle(group.title, titleMaxWidth)
-                    const visibleName = `${fittedTitle.text}${metaText}`
-                    const semanticName = `图节点：${group.title} ${group.stageLabel} · ${metaText} 点击追溯 · Enter 打开详情编辑器`
+                    const semanticName = `图节点：${group.title} ${group.stageLabel}${group.progress ? ` 进度 ${progressText(group.progress)}` : ''} 点击追溯 · Enter 打开详情编辑器`
                     return (
                       <g
                         key={taskId}
@@ -1146,7 +1152,7 @@ export function DependencyGraph({
                         data-graph-band={taskId}
                         role="button"
                         tabIndex={0}
-                        aria-label={`${semanticName} ${visibleName} ${fittedTitle.text} ${metaText}`}
+                        aria-label={`${semanticName} ${fittedTitle.text}`}
                         aria-pressed={effectiveSelected === taskId}
                         onClick={() => select(taskId)}
                         onDoubleClick={(event) => { event.stopPropagation(); resetOffset(taskId) }}
@@ -1166,15 +1172,13 @@ export function DependencyGraph({
                           data-graph-band-title-width={fittedTitle.width}
                           data-graph-band-title-max-width={titleMaxWidth}
                         >{fittedTitle.text}</text>
-                        <text
-                          aria-hidden="true"
-                          className="dependency-graph-band-meta"
-                          x={metaX}
-                          y={textY}
-                          textAnchor="end"
-                          data-graph-band-meta-x={metaX}
-                          data-graph-band-meta-width={metaWidth}
-                        >{metaText}</text>
+                        {group.progress && (
+                          <>
+                            <rect className="dependency-progress-track" x={barX} y={textY - PROGRESS_BAR_HEIGHT} width={PROGRESS_BAR_WIDTH} height={PROGRESS_BAR_HEIGHT} rx={2} />
+                            <rect className="dependency-progress-fill" x={barX} y={textY - PROGRESS_BAR_HEIGHT} width={(PROGRESS_BAR_WIDTH * group.progress.current) / group.progress.total} height={PROGRESS_BAR_HEIGHT} rx={2} />
+                            <text aria-hidden="true" className="dependency-progress-text" x={metaX} y={textY} textAnchor="end">{progressText(group.progress)}</text>
+                          </>
+                        )}
                       </g>
                     )
                   }
@@ -1191,7 +1195,7 @@ export function DependencyGraph({
                       data-graph-node={taskId}
                       role="button"
                       tabIndex={0}
-                      aria-label={`图节点：${shortTitle(node.title)} ${node.stageLabel} · ${availabilityLabels[node.availability]} 点击追溯 · Enter 打开详情编辑器`}
+                      aria-label={`图节点：${shortTitle(node.title)} ${node.stageLabel}${node.progress ? ` 进度 ${progressText(node.progress)}` : ''} 点击追溯 · Enter 打开详情编辑器`}
                       aria-pressed={effectiveSelected === taskId}
                       onClick={() => select(taskId)}
                       onDoubleClick={(event) => { event.stopPropagation(); resetOffset(taskId) }}
@@ -1209,10 +1213,17 @@ export function DependencyGraph({
                       }}
                       {...hoverHandlers(taskId)}
                     >
-                      <title>{node.title}；{node.stageLabel}；{formatAvailabilityStatus(node.availability)}</title>
+                      <title>{node.title}；{node.stageLabel}{node.progress ? `；进度 ${progressText(node.progress)}` : ''}</title>
                       <rect width={node.width} height={node.height} rx={8} />
                       <text aria-hidden="true" className="dependency-node-title" x="12" y="25">{shortTitle(node.title)}</text>
-                      <text aria-hidden="true" className="dependency-node-meta" x="12" y="49">{node.stageLabel} · {availabilityLabels[node.availability]}</text>
+                      <text aria-hidden="true" className="dependency-node-meta" x="12" y="49">{node.stageLabel}</text>
+                      {node.progress && (
+                        <>
+                          <rect className="dependency-progress-track" x={progressBarX(node.width - 12, node.progress)} y={49 - PROGRESS_BAR_HEIGHT} width={PROGRESS_BAR_WIDTH} height={PROGRESS_BAR_HEIGHT} rx={2} />
+                          <rect className="dependency-progress-fill" x={progressBarX(node.width - 12, node.progress)} y={49 - PROGRESS_BAR_HEIGHT} width={(PROGRESS_BAR_WIDTH * node.progress.current) / node.progress.total} height={PROGRESS_BAR_HEIGHT} rx={2} />
+                          <text aria-hidden="true" className="dependency-progress-text" x={node.width - 12} y="49" textAnchor="end">{progressText(node.progress)}</text>
+                        </>
+                      )}
                       <text aria-hidden="true" className="dependency-node-action" x="12" y="66">点击追溯 · Enter 打开详情编辑器</text>
                     </g>
                   )

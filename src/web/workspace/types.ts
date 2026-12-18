@@ -40,7 +40,6 @@ export interface SavedFilter {
 
 export interface WorkspacePreferences {
   version: 1
-  focusTaskIds: string[]
   /** Parents whose list rows are collapsed; empty means everything is expanded. */
   collapsedTaskIds: string[]
   savedFilters: SavedFilter[]

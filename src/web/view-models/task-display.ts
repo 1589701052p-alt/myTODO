@@ -1,5 +1,6 @@
 import { getAvailability, type Availability } from '../../shared/availability'
 import { parseStrictIsoTimestamp } from '../../shared/strict-timestamp'
+import { formatShortDateTime } from '../../shared/date-display'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../../shared/model'
 import type { ProgressSummary } from '../../shared/progress-summary'
 import { getWorkflow } from '../../shared/workflows'
@@ -88,7 +89,7 @@ export function formatLatestEvidence(entry: ProgressEntry | null | undefined, no
   if (!entry || entry.kind !== 'external-evidence') return '最近进展记录：暂无进展记录'
   const source = entry.externalRef?.label.trim() || '未注明来源'
   const conflict = entry.conflict ? '；进展记录存在冲突，需人工核对' : ''
-  return `最近进展记录：${source}；观察时间：${entry.observedAt}；${formatEvidenceAge(entry.observedAt, now)}${conflict}`
+  return `最近进展记录：${source}；观察时间：${formatShortDateTime(entry.observedAt)}；${formatEvidenceAge(entry.observedAt, now)}${conflict}`
 }
 
 export function formatCriteriaProgress(

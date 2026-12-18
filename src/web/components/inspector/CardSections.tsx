@@ -5,6 +5,7 @@ import {
 import type { Operation } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
 import { isClosedLifecycle, type ProgressEntry, type Task, type WorkspaceSnapshot } from '../../../shared/model'
+import { formatShortDate, formatShortDateTime } from '../../../shared/date-display'
 import { getSnapshotPerformanceSelectors } from '../../view-models/performance-selectors'
 import { formatAvailabilityReasons, formatEvidenceAge, formatTaskStage, formatTaskTitle } from '../../view-models/task-display'
 import { orderedSteps } from '../../view-models/next-action'
@@ -256,7 +257,7 @@ function StepsBody({ task, snapshot, status, submitCommand, submitting, onSelect
                   className="card-step-name"
                   onSubmit={(next) => submitCommand([{ type: 'task.update', taskId: step.id, patch: { title: next } }], '编辑步骤')}
                 />
-                <time className="card-row-when" dateTime={step.updatedAt} title={step.updatedAt}>
+                <time className="card-row-when" dateTime={step.updatedAt} title={formatShortDateTime(step.updatedAt)}>
                   {relativeTime(step.updatedAt, new Date())}
                 </time>
               </li>
@@ -377,8 +378,8 @@ function WaitingBody({ task, snapshot, status, submitCommand, submitting }: Sect
             >{waiting.person}</button>
           ) : <span className="card-inline-text card-inline-static">{blockerText}</span>}
           {waiting?.nextFollowUp && (
-            <time className="card-row-when" dateTime={waiting.nextFollowUp} title={waiting.nextFollowUp}>
-              {waiting.nextFollowUp}
+            <time className="card-row-when" dateTime={waiting.nextFollowUp}>
+              {formatShortDate(waiting.nextFollowUp)}
             </time>
           )}
         </div>
@@ -566,9 +567,9 @@ function DynamicsBody({ task, entries, submitCommand, submitting }: DynamicsBody
                 <time
                   className="card-dyn-time"
                   dateTime={record.observedAt}
-                  title={record.observedAt}
-                >{exact ? record.observedAt : relativeTime(record.observedAt, new Date())}</time>
-                {exact && <span className="card-dyn-exact">记录于 {record.createdAt}</span>}
+                  title={formatShortDateTime(record.observedAt)}
+                >{exact ? formatShortDateTime(record.observedAt) : relativeTime(record.observedAt, new Date())}</time>
+                {exact && <span className="card-dyn-exact">记录于 {formatShortDateTime(record.createdAt)}</span>}
               </li>
             ))}
           </ol>
@@ -684,7 +685,7 @@ export function CardSections({
       id: 'waiting',
       name: '等待与阻塞',
       badge: waiting
-        ? `等待 ${waiting.person}${waiting.nextFollowUp ? ` · 跟进 ${waiting.nextFollowUp}` : ''}`
+        ? `等待 ${waiting.person}${waiting.nextFollowUp ? ` · 跟进 ${formatShortDate(waiting.nextFollowUp)}` : ''}`
         : reasons.length > 0 ? reasons[0] : '＋ 添加',
       body: <WaitingBody task={task} snapshot={snapshot} status={status} submitCommand={submitCommand} submitting={submitting} onSelectTask={onSelectTask} />,
     },

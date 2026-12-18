@@ -1,5 +1,9 @@
 import type { ChangeSet, EntityChange } from '../../shared/commands'
 import type { Task } from '../../shared/model'
+import { ancestorTasks, levelLabel } from './task-level'
+
+// The level helpers live in task-level.ts; re-exported so existing imports stay valid.
+export { ancestorPath, levelLabel, taskLevel } from './task-level'
 
 /** One completed task on a day: its level (1 = no parent), its ancestors' titles, and when it was completed. */
 export interface DailyCompletionTask {
@@ -35,30 +39,6 @@ export function localDateKey(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${date.getFullYear()}-${month}-${day}`
-}
-
-/** Ancestors from the top-most known parent down to the direct parent; stops at a missing parent or a cycle. */
-function ancestorTasks(tasks: readonly Task[], taskId: string): Task[] {
-  const byId = new Map(tasks.map((task) => [task.id, task]))
-  const chain: Task[] = []
-  const visited = new Set<string>([taskId])
-  let current = byId.get(taskId)?.parentId ?? null
-  while (current && !visited.has(current)) {
-    const parent = byId.get(current)
-    if (!parent) break
-    visited.add(current)
-    chain.unshift(parent)
-    current = parent.parentId
-  }
-  return chain
-}
-
-export function taskLevel(tasks: readonly Task[], taskId: string): number {
-  return ancestorTasks(tasks, taskId).length + 1
-}
-
-export function ancestorPath(tasks: readonly Task[], taskId: string): string[] {
-  return ancestorTasks(tasks, taskId).map((task) => task.title)
 }
 
 /**
@@ -204,23 +184,6 @@ export function summarizeRecentDays(
       .sort((left, right) => left[0] - right[0])
       .map(([level, count]) => ({ level, count })),
   }
-}
-
-const DIGITS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九']
-
-function chineseNumber(value: number): string {
-  if (value <= 10) return value === 10 ? '十' : DIGITS[value]
-  if (value < 20) return `十${DIGITS[value - 10]}`
-  if (value < 100) {
-    const ones = value % 10
-    return `${DIGITS[Math.floor(value / 10)]}十${ones ? DIGITS[ones] : ''}`
-  }
-  return String(value)
-}
-
-/** 一级, 二级, … 十级, 十一级. */
-export function levelLabel(level: number): string {
-  return `${chineseNumber(Math.max(1, Math.floor(level)))}级`
 }
 
 /** Chip label for a level bucket: the folded bucket says 五级及以上. */

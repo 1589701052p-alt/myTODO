@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import axe from 'axe-core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AvailabilityInfo } from '../src/shared/availability'
@@ -18,7 +17,6 @@ import {
 import { VirtualTaskList } from '../src/web/components/VirtualTaskList'
 import { getSnapshotPerformanceSelectors } from '../src/web/view-models/performance-selectors'
 import { formatTaskStage } from '../src/web/view-models/task-display'
-import { WORKSPACE_PREFERENCES_STORAGE_KEY } from '../src/web/workspace/preferences'
 import { WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import { makeTask } from './factories'
@@ -78,15 +76,14 @@ function simpleRow(task: Task): ExecutionRowData {
     title: task.title,
     goalLabel: null,
     stageLabel: '阶段',
-    nextActionLabel: task.nextAction.trim(),
-    nextIsAuto: false,
-    missingNextAction: false,
     criteriaLabel: null,
     impactLabel: null,
     evidenceLabel: null,
     evidenceDescription: '',
     dueLabel: null,
-    statusLabel: '可推进',
+    statusWord: '进行中',
+    progressCurrent: null,
+    progressTotal: null,
     availability,
     availabilityDescription: '',
     predecessors: [],
@@ -130,12 +127,11 @@ afterEach(() => {
 })
 
 describe('ConciseRow', () => {
-  it('shows only status, title, next action, due and focus; no dense fact columns', () => {
+  it('shows only status, title and due; no next action and no focus control', () => {
     const data = richRow()
-    const onToggleFocus = vi.fn()
     const { container } = render(
       <WorkspaceProvider>
-        <ConciseRow data={data} onToggleFocus={onToggleFocus} />
+        <ConciseRow data={data} />
       </WorkspaceProvider>,
     )
     const row = container.querySelector<HTMLElement>('article.concise-row')!
@@ -144,10 +140,11 @@ describe('ConciseRow', () => {
     expect(row).toHaveAttribute('data-primary-task', 'rich')
     expect(row).toHaveAttribute('tabindex', '0')
     expect(row.querySelector('.concise-status-dot.ready')).toBeInTheDocument()
-    expect(row).toHaveTextContent('状态：可推进')
+    expect(row).toHaveTextContent('进行中')
     expect(row).toHaveTextContent('简洁任务')
-    expect(row).toHaveTextContent('下一行动：执行下一步')
-    expect(row).toHaveTextContent('硬截止：2999-12-31')
+    expect(row).not.toHaveTextContent('下一行动')
+    expect(row.querySelector('.concise-next-action')).toBeNull()
+    expect(row).toHaveTextContent('截止：12月31日')
     expect(row).not.toHaveTextContent('目标：目标甲')
     expect(formatTaskStage(data.item.task)).toBe('他人检视')
     expect(row).not.toHaveTextContent('他人检视')
@@ -155,7 +152,9 @@ describe('ConciseRow', () => {
     expect(row).not.toHaveTextContent('最近进展记录')
     expect(row).not.toHaveTextContent('CI 来源')
     expect(row.querySelectorAll('div')).toHaveLength(0)
-    expect(screen.getByRole('button', { name: '加入聚焦：简洁任务' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /聚焦/ })).not.toBeInTheDocument()
+    expect(row.querySelector('.focus-toggle')).toBeNull()
+    expect(row).not.toHaveClass('is-focused')
     // The comparison feature is gone: a row carries no compare control.
     expect(screen.queryByRole('button', { name: /比较/ })).not.toBeInTheDocument()
   })
@@ -164,39 +163,35 @@ describe('ConciseRow', () => {
     const withoutDue = { ...richRow(), dueLabel: null }
     const { container } = render(
       <WorkspaceProvider>
-        <ConciseRow data={withoutDue} onToggleFocus={vi.fn()} />
+        <ConciseRow data={withoutDue} />
       </WorkspaceProvider>,
     )
     expect(container.querySelector('.concise-row')).not.toHaveTextContent('截止')
   })
 
-  it('renders a quiet optional hint for a leaf with no next action without a warning or a new status', () => {
+  it('keeps a leaf with no next action free of hints and nags', () => {
     const snapshot = snapshotOf([makeTask({ id: 'leaf', title: '缺下一步任务', nextAction: '  ' })])
     const selectors = getSnapshotPerformanceSelectors(snapshot)
     const data = buildExecutionRow(snapshot, selectors, { task: snapshot.tasks[0], reasons: [] }, new Date())
-    expect(data).toMatchObject({
-      statusLabel: '可推进',
-      missingNextAction: true,
-      nextActionLabel: '',
-      nextIsAuto: false,
-    })
+    expect(data).toMatchObject({ statusWord: '进行中' })
+    expect(data).not.toHaveProperty('missingNextAction')
+    expect(data).not.toHaveProperty('nextActionLabel')
+    expect(data).not.toHaveProperty('nextIsAuto')
 
     const { container } = render(
       <WorkspaceProvider>
-        <ConciseRow data={data} onToggleFocus={vi.fn()} />
+        <ConciseRow data={data} />
       </WorkspaceProvider>,
     )
-    const hint = container.querySelector('.concise-next-action')!
-    expect(hint).toHaveTextContent('下一行动：可选补一句')
-    expect(hint).toHaveClass('is-optional')
-    expect(hint).toHaveAttribute('title', '下一行动：可选补一句')
-    expect(container.querySelector('.visually-hidden')).toHaveTextContent('状态：可推进')
+    expect(container.querySelector('.concise-next-action')).toBeNull()
+    expect(container.textContent).not.toContain('下一行动')
+    expect(container.querySelector('.concise-progress-status')).toHaveTextContent('进行中')
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(container.textContent).not.toContain('需要澄清')
     expect(container.textContent).not.toContain('请先补充具体行动')
   })
 
-  it('shows the first unfinished step as an automatic next action for a goal', () => {
+  it('keeps a goal\'s derived next action out of the row', () => {
     const snapshot = snapshotOf([
       makeTask({ id: 'goal', title: '目标甲', nextAction: '' }),
       makeTask({ id: 'step-2', parentId: 'goal', order: 2, title: '第二步' }),
@@ -204,19 +199,17 @@ describe('ConciseRow', () => {
     ])
     const selectors = getSnapshotPerformanceSelectors(snapshot)
     const data = buildExecutionRow(snapshot, selectors, { task: snapshot.tasks[0], reasons: [] }, new Date())
-    expect(data).toMatchObject({
-      missingNextAction: false,
-      nextActionLabel: '第二步',
-      nextIsAuto: true,
-    })
+    expect(data).not.toHaveProperty('nextActionLabel')
+    expect(data).not.toHaveProperty('nextIsAuto')
 
     const { container } = render(
       <WorkspaceProvider>
-        <ConciseRow data={data} onToggleFocus={vi.fn()} />
+        <ConciseRow data={data} />
       </WorkspaceProvider>,
     )
-    // The derived action reads as the plain action; no "自动取自步骤" note.
-    expect(container.querySelector('.concise-next-action')).toHaveTextContent(/^下一行动：第二步$/)
+    expect(container.querySelector('.concise-next-action')).toBeNull()
+    expect(container.textContent).not.toContain('下一行动')
+    expect(container.textContent).not.toContain('第二步')
   })
 
   it('keeps a future planned start on the due line and out of the status', () => {
@@ -229,34 +222,21 @@ describe('ConciseRow', () => {
     )
     const { container } = render(
       <WorkspaceProvider>
-        <ConciseRow data={data} onToggleFocus={vi.fn()} />
+        <ConciseRow data={data} />
       </WorkspaceProvider>,
     )
-    const status = container.querySelector('.visually-hidden')!
+    const status = container.querySelector('.concise-progress-status')!
     const due = container.querySelector('.concise-due')!
-    expect(status).toHaveTextContent('状态：可推进')
+    expect(status).toHaveTextContent('进行中')
     expect(status).not.toHaveTextContent('未来')
-    expect(due).toHaveTextContent('未来 · 计划开始：2999-01-01')
-    expect(due).toHaveAttribute('title', '未来 · 计划开始：2999-01-01')
-  })
-
-  it('toggles focus with the ★ control without selecting the task', async () => {
-    const onToggleFocus = vi.fn()
-    const { container } = render(
-      <WorkspaceProvider>
-        <ConciseRow data={richRow()} onToggleFocus={onToggleFocus} />
-      </WorkspaceProvider>,
-    )
-    fireEvent.click(screen.getByRole('button', { name: '加入聚焦：简洁任务' }))
-    expect(onToggleFocus).toHaveBeenCalledWith('rich', true)
-    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
-    expect(container.querySelector('.concise-row')).toBeInTheDocument()
+    expect(due).toHaveTextContent('未来 · 计划开始：1月1日')
+    expect(due).toHaveAttribute('title', '未来 · 计划开始：1月1日')
   })
 
   it('opens the inspector on row click and Enter', () => {
     const { container } = render(
       <WorkspaceProvider>
-        <ConciseRow data={richRow()} onToggleFocus={vi.fn()} />
+        <ConciseRow data={richRow()} />
       </WorkspaceProvider>,
     )
     const row = container.querySelector<HTMLElement>('article.concise-row')!
@@ -270,7 +250,7 @@ describe('ConciseRow', () => {
   it('has no comparison control and the x key does nothing', () => {
     const { container } = render(
       <WorkspaceProvider>
-        <ConciseRow data={richRow()} onToggleFocus={vi.fn()} />
+        <ConciseRow data={richRow()} />
       </WorkspaceProvider>,
     )
     const row = container.querySelector<HTMLElement>('article.concise-row')!
@@ -283,10 +263,10 @@ describe('ConciseRow', () => {
   it('does not select the row when Enter activates an inner control', () => {
     render(
       <WorkspaceProvider>
-        <ConciseRow data={richRow()} onToggleFocus={vi.fn()} />
+        <ConciseRow data={richRow()} />
       </WorkspaceProvider>,
     )
-    fireEvent.keyDown(screen.getByRole('button', { name: '加入聚焦：简洁任务' }), { key: 'Enter' })
+    fireEvent.keyDown(screen.getByRole('button', { name: '调整清单顺序：简洁任务' }), { key: 'Enter' })
     expect(parseWorkspaceUrl(window.location.href).selectedTask).toBeNull()
   })
 })
@@ -318,13 +298,9 @@ describe('closed lifecycle never asks for a next action', () => {
       ])
       const selectors = getSnapshotPerformanceSelectors(snapshot)
       const row = buildExecutionRow(snapshot, selectors, { task: snapshot.tasks[0], reasons: [] }, new Date())
-      expect(row).toMatchObject({
-        statusLabel: '已结束',
-        missingNextAction: false,
-        nextActionLabel: '',
-        nextIsAuto: false,
-      })
-      expect(classifyExecutionRow(row, [])).not.toBe('intervention')
+      expect(row).toMatchObject({ statusWord: '已完成' })
+      expect(row).not.toHaveProperty('missingNextAction')
+      expect(classifyExecutionRow(row)).not.toBe('intervention')
     },
   )
 
@@ -342,10 +318,10 @@ describe('closed lifecycle never asks for a next action', () => {
     // Attention no longer repositions root rows; the closed row stays visible.
     expect(rowIds(container)).toEqual(['closed', 'open'])
     const closedRow = container.querySelector<HTMLElement>('.concise-row[data-task-id="closed"]')!
-    expect(closedRow).toHaveTextContent('状态：已结束')
+    expect(closedRow).toHaveTextContent('已完成')
     expect(closedRow).not.toHaveTextContent('需要澄清')
-    expect(closedRow).toHaveTextContent('下一行动：—')
-    expect(closedRow.querySelector('.concise-next-action')).not.toHaveClass('is-optional')
+    expect(closedRow).not.toHaveTextContent('下一行动')
+    expect(closedRow.querySelector('.concise-next-action')).toBeNull()
     const chips = screen.getByRole('group', { name: '清单筛选' })
     fireEvent.click(within(chips).getByRole('button', { name: '需要处理' }))
     expect(container.querySelector('.concise-row[data-task-id="closed"]')).toBeNull()
@@ -368,7 +344,7 @@ describe('ConciseList', () => {
     )
 
     expect(rows.map((row) => row.item.task.id)).toEqual(['ready-a', 'blank-next', 'waiting'])
-    expect(rows[1]).toMatchObject({ missingNextAction: true, statusLabel: '可推进' })
+    expect(rows[1]).toMatchObject({ statusWord: '进行中' })
     expect(rows[1]?.availability.status).toBe('ready')
   })
 
@@ -392,10 +368,10 @@ describe('ConciseList', () => {
     fireEvent.click(within(chips).getByRole('button', { name: '需要处理' }))
     expect(rowIds(container)).toEqual(['intervention'])
     fireEvent.click(within(chips).getByRole('button', { name: '全部' }))
-    expect(container.querySelector('.concise-row[data-task-id="missing-next"] .concise-next-action'))
-      .toHaveClass('is-optional')
+    expect(container.querySelector('.concise-row[data-task-id="missing-next"] .concise-next-action')).toBeNull()
     expect(screen.queryByRole('heading', { name: /需要干预|需要澄清/ })).not.toBeInTheDocument()
     expect(screen.queryByText('当前聚焦工作')).not.toBeInTheDocument()
+    expect(screen.queryByText(/当前聚焦/)).not.toBeInTheDocument()
   })
 
   it('keeps the four chips mutually exclusive and filters attention, ready and waiting scopes', () => {
@@ -449,7 +425,7 @@ describe('ConciseList', () => {
     expect(rowIds(container)).not.toContain('ready')
   })
 
-  it('warns when focus exceeds the WIP limit and persists the changed limit', () => {
+  it('has no focus count, WIP limit or over-limit warning', () => {
     const input = snapshotOf(['一', '二', '三'].map((label, index) => makeTask({
       id: `task-${index + 1}`, title: `任务${label}`, nextAction: `行动${label}`,
     })))
@@ -458,20 +434,16 @@ describe('ConciseList', () => {
         <ConciseList snapshot={input} visibleTaskIds={new Set(['task-1', 'task-2', 'task-3'])} />
       </WorkspaceProvider>,
     )
-    for (const label of ['一', '二', '三']) {
-      fireEvent.click(screen.getByRole('button', { name: `加入聚焦：任务${label}` }))
-    }
-    const limit = screen.getByLabelText('WIP 上限')
-    fireEvent.change(limit, { target: { value: '1' } })
-    expect(screen.getByRole('alert')).toHaveTextContent('当前聚焦为 3 项，超过 WIP 上限 1 项')
-    expect(window.localStorage.getItem('local-workbench.agenda.wip-limit')).toBe('1')
-    expect(rowIds(container)).toHaveLength(3)
-    fireEvent.change(limit, { target: { value: '5' } })
+    expect(screen.queryByText(/当前聚焦/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('WIP 上限')).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(container.querySelector('.concise-list-wip')).toBeNull()
+    expect(container.querySelector('.concise-focus-count')).toBeNull()
+    expect(window.localStorage.getItem('local-workbench.agenda.wip-limit')).toBeNull()
+    expect(rowIds(container)).toHaveLength(3)
   })
 
-  it('keeps nonfocused work visible while persisting focus and the WIP limit across a remount', async () => {
-    const user = userEvent.setup()
+  it('keeps every task visible across a remount without any focus state', () => {
     const input = snapshotOf(['一', '二', '三', '四'].map((label, index) => makeTask({
       id: `task-${index + 1}`, title: `第${label}项`, order: index, nextAction: `执行第${label}项`,
     })))
@@ -481,15 +453,8 @@ describe('ConciseList', () => {
         <ConciseList snapshot={input} visibleTaskIds={visibleTaskIds} />
       </WorkspaceProvider>,
     )
-
-    await user.click(screen.getByRole('button', { name: '加入聚焦：第一项' }))
-    await user.click(screen.getByRole('button', { name: '加入聚焦：第二项' }))
-    fireEvent.change(screen.getByLabelText('WIP 上限'), { target: { value: '1' } })
-
-    expect(screen.getByRole('alert')).toHaveTextContent('当前聚焦为 2 项，超过 WIP 上限 1 项')
     expect(rowIds(first.container)).toHaveLength(4)
     expect(window.location.search).not.toContain('task-1')
-    expect(window.localStorage.getItem('local-workbench.workspace-preferences.v1')).toContain('task-1')
 
     first.unmount()
     const remounted = render(
@@ -497,28 +462,8 @@ describe('ConciseList', () => {
         <ConciseList snapshot={input} visibleTaskIds={visibleTaskIds} />
       </WorkspaceProvider>,
     )
-    expect(screen.getByRole('button', { name: '取消聚焦：第一项' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByLabelText('WIP 上限')).toHaveValue(1)
     expect(rowIds(remounted.container)).toHaveLength(4)
-  })
-
-  it('restores keyboard focus to the focus toggle after its row regroups', async () => {
-    const user = userEvent.setup()
-    const task = makeTask({ id: 'keyboard-focus', title: '键盘聚焦任务', nextAction: '验证焦点恢复' })
-    render(
-      <WorkspaceProvider>
-        <ConciseList snapshot={snapshotOf([task])} />
-      </WorkspaceProvider>,
-    )
-    const originalToggle = screen.getByRole('button', { name: '加入聚焦：键盘聚焦任务' })
-    originalToggle.focus()
-    expect(originalToggle).toHaveFocus()
-
-    await user.keyboard('{Enter}')
-
-    const movedToggle = screen.getByRole('button', { name: '取消聚焦：键盘聚焦任务' })
-    expect(movedToggle).toHaveFocus()
-    expect(movedToggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: /聚焦/ })).not.toBeInTheDocument()
   })
 
   it('highlights the selected row and registers the task navigation order', () => {
@@ -589,7 +534,7 @@ describe('ConciseList', () => {
       </WorkspaceProvider>,
     )
     expect(rowIds(container).sort()).toEqual(['closed', 'open'])
-    expect(container.querySelector('.concise-row[data-task-id="closed"]')).toHaveTextContent('状态：已结束')
+    expect(container.querySelector('.concise-row[data-task-id="closed"]')).toHaveTextContent('已完成')
     const chips = screen.getByRole('group', { name: '清单筛选' })
     fireEvent.click(within(chips).getByRole('button', { name: '需要处理' }))
     expect(rowIds(container)).toEqual([])
@@ -635,23 +580,6 @@ describe('ConciseList', () => {
     expect(await navigation.revealTask('not-in-list')).toBeNull()
   })
 
-  it('restores the persisted WIP limit after a remount', () => {
-    const input = snapshotOf([makeTask({ id: 'only', title: '唯一任务', nextAction: '推进' })])
-    const view = render(
-      <WorkspaceProvider>
-        <ConciseList snapshot={input} visibleTaskIds={new Set(['only'])} />
-      </WorkspaceProvider>,
-    )
-    fireEvent.change(screen.getByLabelText('WIP 上限'), { target: { value: '2' } })
-    view.unmount()
-    render(
-      <WorkspaceProvider>
-        <ConciseList snapshot={input} visibleTaskIds={new Set(['only'])} />
-      </WorkspaceProvider>,
-    )
-    expect(screen.getByLabelText('WIP 上限')).toHaveValue(2)
-  })
-
   it('passes an axe-core scan with keyboard-reachable controls and labelled fields', async () => {
     const { container } = render(
       <WorkspaceProvider>
@@ -670,7 +598,7 @@ describe('ConciseList', () => {
     expect(results.violations.map((violation) => violation.id)).toEqual([])
     const row = container.querySelector<HTMLElement>('.concise-row[data-task-id="ready-a"]')!
     expect(row).toHaveAttribute('tabindex', '0')
-    expect(row.querySelector('.visually-hidden')).toHaveTextContent('状态：')
+    expect(row.querySelector('.concise-progress-status')).toHaveTextContent('进行中')
     expect(container.querySelector('div[aria-label]:not([role])')).toBeNull()
     expect(container.querySelector('span[aria-label]')).toBeNull()
   })
@@ -722,10 +650,7 @@ describe('ConciseList', () => {
       .toHaveAttribute('data-attention-band', 'ready')
   })
 
-  it('keeps focus counts and group contiguity in manual order instead of attention reordering', () => {
-    window.localStorage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, JSON.stringify({
-      version: 1, focusTaskIds: ['focus-step'], savedFilters: [],
-    }))
+  it('keeps group contiguity in manual order instead of attention reordering', () => {
     const interventionLeaf = makeTask({ id: 'intervention-leaf', title: '受阻独立任务', order: 1, blockedPeople: ['阻塞者'] })
     const goal = makeTask({ id: 'focus-goal', title: '聚焦步骤的目标', order: 0, nextAction: '' })
     const focusStep = makeTask({ id: 'focus-step', parentId: 'focus-goal', title: '聚焦步骤', order: 0, nextAction: '推进' })
@@ -739,9 +664,9 @@ describe('ConciseList', () => {
     const ids = rowIds(container)
     expect(ids).toEqual(['focus-goal', 'focus-step', 'intervention-leaf', 'ready-leaf'])
     expect(container.querySelector('.concise-row[data-task-id="focus-goal"]'))
-      .toHaveAttribute('data-attention-band', 'focus')
-    expect(container.querySelector('.concise-row[data-task-id="focus-step"]')).toHaveClass('is-focused')
-    expect(container.querySelector('.focused-count, .concise-focus-count')).toHaveTextContent('当前聚焦 1 项')
+      .toHaveAttribute('data-attention-band', 'ready')
+    expect(container.querySelector('.concise-row[data-task-id="focus-step"]')).not.toHaveClass('is-focused')
+    expect(container.querySelector('.focused-count, .concise-focus-count')).toBeNull()
   })
 
   it('gives each nested row a real depth so indentation can be depth-proportional', () => {
@@ -810,7 +735,7 @@ describe('VirtualTaskList concise rows', () => {
     setViewportWidth(1440)
     const { container } = render(
       <WorkspaceProvider>
-        <VirtualTaskList rows={manyRows} label="简洁清单" onToggleFocus={vi.fn()} />
+        <VirtualTaskList rows={manyRows} label="简洁清单" />
       </WorkspaceProvider>,
     )
     const list = container.querySelector<HTMLElement>('.virtual-task-list')!
@@ -825,7 +750,7 @@ describe('VirtualTaskList concise rows', () => {
     setViewportWidth(800)
     const { container } = render(
       <WorkspaceProvider>
-        <VirtualTaskList rows={manyRows} label="简洁清单" onToggleFocus={vi.fn()} />
+        <VirtualTaskList rows={manyRows} label="简洁清单" />
       </WorkspaceProvider>,
     )
     const list = container.querySelector<HTMLElement>('.virtual-task-list')!
@@ -837,7 +762,7 @@ describe('VirtualTaskList concise rows', () => {
   it('always renders concise rows without a variant prop', () => {
     const { container } = render(
       <WorkspaceProvider>
-        <VirtualTaskList rows={manyRows.slice(0, 3)} label="简洁清单" onToggleFocus={vi.fn()} />
+        <VirtualTaskList rows={manyRows.slice(0, 3)} label="简洁清单" />
       </WorkspaceProvider>,
     )
     expect(container.querySelectorAll('.concise-row')).toHaveLength(3)

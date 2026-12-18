@@ -197,16 +197,16 @@ test.describe('parent title band real-app self-verify', () => {
       }))
       const bandTitleLayout = [...document.querySelectorAll('[data-graph-band]')].map((band) => {
         const title = band.querySelector('.dependency-graph-band-title')!
-        const meta = band.querySelector('.dependency-graph-band-meta')!
+        const box = band.querySelector('.dependency-graph-band-box')!
         const titleX = Number(title.getAttribute('data-graph-band-title-x'))
         const titleWidth = Number(title.getAttribute('data-graph-band-title-width'))
         const maxWidth = Number(title.getAttribute('data-graph-band-title-max-width'))
-        const metaX = Number(meta.getAttribute('data-graph-band-meta-x'))
-        const metaWidth = Number(meta.getAttribute('data-graph-band-meta-width'))
+        const boxRight = Number(box.getAttribute('x')) + Number(box.getAttribute('width'))
         return {
           tooltip: band.querySelector('title')?.textContent?.trim() ?? '',
           widthWithinMax: titleWidth <= maxWidth,
-          noMetaOverlap: titleX + titleWidth + 8 <= metaX - metaWidth,
+          titleWithinBand: titleX + titleWidth <= boxRight,
+          hasStatusLabel: band.querySelector('.dependency-graph-band-meta') !== null,
         }
       })
       return {
@@ -231,7 +231,7 @@ test.describe('parent title band real-app self-verify', () => {
     expect(bandOnly.targetCount).toBe(parentIds.length + leafIds.length)
     expect(bandOnly.targetOrders).toEqual(bandOnly.targetOrders.map((_, index) => String(index)))
     expect(bandOnly.bandTitleLayout.every((entry) => entry.tooltip.length > 0), 'every band has a full-title tooltip').toBe(true)
-    expect(bandOnly.bandTitleLayout.every((entry) => entry.widthWithinMax && entry.noMetaOverlap), 'band titles do not overlap status labels').toBe(true)
+    expect(bandOnly.bandTitleLayout.every((entry) => entry.widthWithinMax && entry.titleWithinBand && !entry.hasStatusLabel), 'band titles stay inside their band and no status label is drawn').toBe(true)
 
     // Minimap readability: ancestor boxes paint before descendants, are translucent,
     // edge lines paint above them, and the selected leaf marker remains visible.

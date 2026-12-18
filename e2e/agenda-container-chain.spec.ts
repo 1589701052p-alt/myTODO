@@ -121,9 +121,9 @@ test.describe('container-chain unlocking on real SQLite', () => {
 
     await page.goto(`/?selected=${goal.id}&inspector=1`)
     await expect(page.getByRole('region', { name: '工作台依赖图' })).toBeVisible()
-    await expect(page.locator(`[data-graph-target="${goal.id}"]`)).toHaveAttribute('aria-label', /阻塞/)
-    await expect(page.locator(`[data-graph-target="${child.id}"]`)).toHaveAttribute('aria-label', /阻塞/)
-    await expect(page.locator(`.concise-row[data-task-id="${child.id}"]`)).toContainText('状态：阻塞')
+    await expect(page.locator(`[data-graph-target="${goal.id}"]`)).toHaveClass(/blocked/)
+    await expect(page.locator(`[data-graph-target="${child.id}"]`)).toHaveClass(/blocked/)
+    await expect(page.locator(`.concise-row[data-task-id="${child.id}"]`)).toContainText('阻塞中')
     await capture(page, 'a-container-chain-blocked.png')
 
     // Owner gate: one chip confirm moves X 执行 -> 待验收 (criteria unsatisfied).
@@ -145,9 +145,9 @@ test.describe('container-chain unlocking on real SQLite', () => {
     expect(agendaReasons(accepted, x.id).some((reason) => reason.includes('可解锁'))).toBe(false)
 
     await page.goto(`/?selected=${goal.id}&inspector=1`)
-    await expect(page.locator(`[data-graph-target="${goal.id}"]`)).toHaveAttribute('aria-label', /可推进/)
-    await expect(page.locator(`[data-graph-target="${child.id}"]`)).toHaveAttribute('aria-label', /可推进/)
-    await expect(page.locator(`.concise-row[data-task-id="${child.id}"]`)).toContainText('状态：可推进')
+    await expect(page.locator(`[data-graph-target="${goal.id}"]`)).toHaveClass(/ready/)
+    await expect(page.locator(`[data-graph-target="${child.id}"]`)).toHaveClass(/ready/)
+    await expect(page.locator(`.concise-row[data-task-id="${child.id}"]`)).toContainText('进行中')
     await capture(page, 'b-container-chain-ready-at-acceptance.png')
 
     // Completion is a separate explicit owner confirmation, not a handoff side effect.
@@ -164,9 +164,9 @@ test.describe('container-chain unlocking on real SQLite', () => {
     expect(getAvailability(completed, goal.id)).toEqual({ status: 'ready', reasons: [], blockingDependencyIds: [] })
     expect(getAvailability(completed, child.id)).toEqual({ status: 'ready', reasons: [], blockingDependencyIds: [] })
     await page.goto(`/?selected=${goal.id}&inspector=1`)
-    await expect(page.locator(`[data-graph-target="${goal.id}"]`)).toHaveAttribute('aria-label', /可推进/)
-    await expect(page.locator(`[data-graph-target="${child.id}"]`)).toHaveAttribute('aria-label', /可推进/)
-    await expect(page.locator(`.concise-row[data-task-id="${child.id}"]`)).toContainText('状态：可推进')
+    await expect(page.locator(`[data-graph-target="${goal.id}"]`)).toHaveClass(/ready/)
+    await expect(page.locator(`[data-graph-target="${child.id}"]`)).toHaveClass(/ready/)
+    await expect(page.locator(`.concise-row[data-task-id="${child.id}"]`)).toContainText('进行中')
     await capture(page, 'c-container-chain-ready-after-completion.png')
 
     await testInfo.attach('container-chain-evidence', {

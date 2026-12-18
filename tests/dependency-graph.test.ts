@@ -678,3 +678,21 @@ describe('archived and discarded endpoints (graph-hidden notice)', () => {
     expect(model.hiddenRelationTaskCount).toBe(0)
   })
 })
+
+describe('user-entered progress facts', () => {
+  it('carries progress facts onto nodes and groups', () => {
+    const parent = makeTask({ id: 'parent', title: '准备旅行', progressCurrent: 2, progressTotal: 4 })
+    const child = makeTask({ id: 'child', parentId: 'parent', title: '购买车票', progressCurrent: 3, progressTotal: 5 })
+    const plain = makeTask({ id: 'plain', title: '没有进度' })
+    const legacy = makeTask({ id: 'legacy', title: '旧任务' })
+    delete (legacy as Partial<Task>).progressCurrent
+    delete (legacy as Partial<Task>).progressTotal
+
+    const model = buildDependencyGraph(snapshot([parent, child, plain, legacy]))
+
+    expect(model.nodes.find((node) => node.taskId === 'child')?.progress).toEqual({ current: 3, total: 5 })
+    expect(model.groups.find((group) => group.taskId === 'parent')?.progress).toEqual({ current: 2, total: 4 })
+    expect(model.nodes.find((node) => node.taskId === 'plain')?.progress).toBeNull()
+    expect(model.nodes.find((node) => node.taskId === 'legacy')?.progress).toBeNull()
+  })
+})

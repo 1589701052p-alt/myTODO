@@ -184,7 +184,7 @@ describe('concise list collapse', () => {
 
   it('shows every row at phone widths, where the fold controls are hidden', () => {
     window.localStorage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, JSON.stringify({
-      version: 1, focusTaskIds: [], collapsedTaskIds: ['goal'], savedFilters: [],
+      version: 1, collapsedTaskIds: ['goal'], savedFilters: [],
     }))
     const original = window.matchMedia
     window.matchMedia = ((query: string) => ({

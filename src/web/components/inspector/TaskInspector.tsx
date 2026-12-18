@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { Operation, TaskPatch } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
 import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../../shared/model'
+import { formatShortDate } from '../../../shared/date-display'
 import { getStageRank, getWorkflow, type WorkflowStage } from '../../../shared/workflows'
 import { confirmBlockedException } from '../../confirm-blocked-action'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
@@ -199,11 +200,11 @@ function confirmStageAdvance(target: string, reasons: string[], blocked: boolean
 
 export function dueLine(task: Task, now: Date): string {
   const facts: string[] = []
-  if (task.hardDue) facts.push(`截止 ${task.hardDue}`)
-  else if (task.softDue) facts.push(`软提醒 ${task.softDue}`)
-  else if (task.plannedEnd) facts.push(`计划结束 ${task.plannedEnd}`)
+  if (task.hardDue) facts.push(`截止 ${formatShortDate(task.hardDue)}`)
+  else if (task.softDue) facts.push(`软提醒 ${formatShortDate(task.softDue)}`)
+  else if (task.plannedEnd) facts.push(`计划结束 ${formatShortDate(task.plannedEnd)}`)
   if (task.plannedStart && task.plannedStart > localDay(now)) {
-    facts.push(`未来 · 计划开始：${task.plannedStart}`)
+    facts.push(`未来 · 计划开始：${formatShortDate(task.plannedStart)}`)
   }
   return facts.join(' · ')
 }
@@ -1104,7 +1105,7 @@ export function TaskInspector({
 
   const today = localDay(new Date())
   const dueText = task
-    ? dueLine(task, new Date()) || (task.waitingFor?.nextFollowUp ? `跟进 ${task.waitingFor.nextFollowUp}` : '')
+    ? dueLine(task, new Date()) || (task.waitingFor?.nextFollowUp ? `跟进 ${formatShortDate(task.waitingFor.nextFollowUp)}` : '')
     : ''
   const dueDate = task
     ? task.hardDue ?? task.softDue ?? task.plannedEnd ?? task.waitingFor?.nextFollowUp ?? null

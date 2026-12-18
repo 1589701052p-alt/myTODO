@@ -3,6 +3,7 @@ import type { Operation } from '../../../shared/commands'
 import type { Priority, ProgressMode, Task, WorkflowId } from '../../../shared/model'
 import {
   buildTaskEditOperations,
+  editorProgressError,
   hasWaitingInput,
   makeEditorDraft,
   type ChecklistDraft,
@@ -55,6 +56,11 @@ export function SectionEditor({
     event.preventDefault()
     setSaveError('')
     setNotice('')
+    const progressError = editorProgressError(draft)
+    if (progressError) {
+      setSaveError(progressError)
+      return
+    }
     if (operations.length === 0) {
       setNotice('没有需要保存的修改')
       return
@@ -99,10 +105,17 @@ export function SectionEditor({
           <div className="inspector-form-grid">
             <label>计划开始<input type="date" value={draft.plannedStart} onChange={(event) => updateDraft('plannedStart', event.target.value)} /></label>
             <label>计划结束<input type="date" value={draft.plannedEnd} onChange={(event) => updateDraft('plannedEnd', event.target.value)} /></label>
-            <label>硬截止<input type="date" value={draft.hardDue} onChange={(event) => updateDraft('hardDue', event.target.value)} /></label>
+            <label>截止<input type="date" value={draft.hardDue} onChange={(event) => updateDraft('hardDue', event.target.value)} /></label>
             <label>软提醒<input type="date" value={draft.softDue} onChange={(event) => updateDraft('softDue', event.target.value)} /></label>
             <label>预估分钟<input type="number" min="0" step="1" value={draft.estimateMinutes} onChange={(event) => updateDraft('estimateMinutes', event.target.value)} /></label>
             <label>剩余分钟<input type="number" min="0" step="1" value={draft.remainingMinutes} onChange={(event) => updateDraft('remainingMinutes', event.target.value)} /></label>
+          </div>
+        </fieldset>
+        <fieldset disabled={pending}>
+          <legend>进度</legend>
+          <div className="inspector-form-grid">
+            <label>进度当前值<input type="number" min="0" step="1" value={draft.progressCurrent} onChange={(event) => updateDraft('progressCurrent', event.target.value)} /></label>
+            <label>进度总数<input type="number" min="1" step="1" value={draft.progressTotal} onChange={(event) => updateDraft('progressTotal', event.target.value)} /></label>
           </div>
         </fieldset>
         <fieldset disabled={pending}>

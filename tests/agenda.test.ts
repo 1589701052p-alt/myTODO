@@ -199,7 +199,7 @@ describe('buildAgenda ordering and explanations', () => {
     expect(agenda.ready).toHaveLength(1)
     expect(agenda.ready[0]?.task.id).toBe('first')
     expect(agenda.ready[0]?.reasons).toEqual([
-      '硬截止：2026-11-20',
+      '截止：11月20日',
       '验收或完成后可解锁 2 项工作',
     ])
     expectNoLegacyUnlockLabel(agenda.ready[0]?.reasons)

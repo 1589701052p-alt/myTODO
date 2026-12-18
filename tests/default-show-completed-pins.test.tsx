@@ -135,7 +135,7 @@ describe('Task 3 RED: one boolean flips its default to include closed tasks', ()
 })
 
 describe('Task 3 RED: closed rows and graph nodes are visible by default', () => {
-  it('shows the done row with a truthful 已完成 pill and the done graph node (已结束)', async () => {
+  it('shows the done row with a truthful 已完成 pill and the done graph node without a status word', async () => {
     render(<App />)
     await screen.findByRole('region', { name: '工作台清单' })
     const row = conciseRow('closed')
@@ -143,7 +143,8 @@ describe('Task 3 RED: closed rows and graph nodes are visible by default', () =>
     expect(row).toHaveClass('is-closed')
     expect(row?.querySelector('.concise-lifecycle-pill')).toHaveTextContent('已完成')
     expect(graphNode('closed')).toBeInTheDocument()
-    expect(graphNode('closed')?.getAttribute('aria-label')).toMatch(/已结束/)
+    expect(graphNode('closed')?.getAttribute('aria-label')).toMatch(/^图节点：/)
+    expect(graphNode('closed')?.getAttribute('aria-label')).not.toMatch(/已结束/)
     // Closed children stay nested under their displayed parent in manual order.
     expect(conciseRow('child-done')).toHaveClass('is-nested')
     expect(conciseRow('child-done')?.querySelector('.concise-lifecycle-pill')).toHaveTextContent('已完成')

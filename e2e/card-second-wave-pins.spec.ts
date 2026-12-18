@@ -101,29 +101,23 @@ test('I1 graph node Enter/详情 opens the full editor', async ({ page }) => {
   expect(new URL(page.url()).searchParams.get('action')).toBe('details')
 })
 
-test('I2 manual order keeps groups contiguous, focus counts and chip bands visible', async ({ page }) => {
-  await page.addInitScript(() => {
-    try {
-      localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({
-        version: 1, focusTaskIds: ['attn-focus-step'], savedFilters: [],
-      }))
-    } catch { /* privacy mode */ }
-  })
+test('I2 manual order keeps groups contiguous and chip bands visible', async ({ page }) => {
   await openMockWorkspace(page, attentionSnapshot())
   const ids = await page.locator('.concise-row[data-task-id]').evaluateAll((rows) =>
     rows.map((row) => row.getAttribute('data-task-id')))
 
   // Manual root order (task.order) leads, and each parent stays contiguous
-  // with its children; focus no longer repositions root rows.
+  // with its children.
   expect(ids.slice(0, 2)).toEqual(['attn-focus-goal', 'attn-focus-step'])
   expect(ids.slice(0, 6)).toEqual([
     'attn-focus-goal', 'attn-focus-step', 'attn-goal-b', 'attn-step-ready',
     'layout-goal', 'attn-step-wait',
   ])
-  expect(await page.locator('.concise-row[data-task-id="attn-focus-goal"]').getAttribute('data-attention-band')).toBe('focus')
+  expect(await page.locator('.concise-row[data-task-id="attn-focus-goal"]').getAttribute('data-attention-band')).toBe('ready')
   expect(await page.locator('.concise-row[data-task-id="layout-goal"]').getAttribute('data-attention-band')).toBe('waitingBlocked')
-  await expect(page.locator('.concise-focus-count')).toHaveText('当前聚焦 1 项')
-  await expect(page.locator('.concise-row[data-task-id="attn-focus-step"]')).toHaveClass(/is-focused/)
+  // The focus feature is gone: no counter, no focused-row highlight.
+  await expect(page.locator('.concise-focus-count')).toHaveCount(0)
+  await expect(page.locator('.concise-row[data-task-id="attn-focus-step"]')).not.toHaveClass(/is-focused/)
   await expect(page.locator('.concise-row.is-nested[data-parent-task-id="attn-focus-goal"][data-task-id="attn-focus-step"]')).toBeVisible()
 
   // Attention remains a chip filter, not row reordering: 需要处理 shows only

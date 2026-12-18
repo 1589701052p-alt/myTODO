@@ -11,7 +11,6 @@ import {
   savePreferences,
   setCollapsedTaskIds,
   setTaskCollapsed,
-  setTaskFocused,
   updateSavedFilter,
   WORKSPACE_PREFERENCES_STORAGE_KEY,
 } from '../src/web/workspace/preferences'
@@ -80,35 +79,31 @@ describe('workspace preferences', () => {
     expect(stored.savedFilters).toEqual([])
   })
 
-  it('persists a deduplicated focus set across a simulated browser restart', () => {
+  it('ignores a stored focusTaskIds', () => {
     const storage = new MemoryStorage()
-    const focused = setTaskFocused(
-      setTaskFocused(createDefaultPreferences(), ' task-1 ', true),
-      'task-2',
-      true,
-    )
-    const focusedAgain = setTaskFocused(focused, 'task-1', true)
+    storage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, JSON.stringify({
+      version: 1, focusTaskIds: ['task-1', 'task-2'], collapsedTaskIds: ['goal'], savedFilters: [],
+    }))
 
-    savePreferences(focusedAgain, storage)
-    const afterRestart = loadPreferences(storage)
-    const afterUnfocus = setTaskFocused(afterRestart, 'task-1', false)
+    const restored = loadPreferences(storage)
+    savePreferences(restored, storage)
 
-    expect(afterRestart.focusTaskIds).toEqual(['task-1', 'task-2'])
-    expect(afterUnfocus.focusTaskIds).toEqual(['task-2'])
-    expect(focusedAgain.focusTaskIds).toEqual(['task-1', 'task-2'])
+    expect(restored).not.toHaveProperty('focusTaskIds')
+    expect(restored.collapsedTaskIds).toEqual(['goal'])
+    expect(storage.getItem(WORKSPACE_PREFERENCES_STORAGE_KEY)).not.toContain('focusTaskIds')
   })
 
   it.each([
     ['invalid JSON', '{not-json'],
     ['an unsupported version', JSON.stringify({ version: 99, focusTaskIds: ['task-1'], savedFilters: [] })],
     ['a non-object payload', JSON.stringify(['task-1'])],
-  ])('recovers built-ins and an empty focus set from %s', (_case, storedValue) => {
+  ])('recovers built-ins from %s', (_case, storedValue) => {
     const storage = new MemoryStorage()
     storage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, storedValue)
 
     const restored = loadPreferences(storage)
 
-    expect(restored.focusTaskIds).toEqual([])
+    expect(restored).not.toHaveProperty('focusTaskIds')
     expect(restored.savedFilters.map((filter) => filter.id)).toEqual(
       BUILT_IN_FILTERS.map((filter) => filter.id),
     )
@@ -137,7 +132,7 @@ describe('workspace preferences', () => {
 
     const restored = loadPreferences(storage)
 
-    expect(restored.focusTaskIds).toEqual(['task-1', 'task-2'])
+    expect(restored).not.toHaveProperty('focusTaskIds')
     expect(restored.savedFilters).toHaveLength(BUILT_IN_FILTERS.length + 1)
     expect(restored.savedFilters.at(-1)).toEqual({
       id: 'custom-1',
@@ -243,7 +238,6 @@ describe('workspace preferences', () => {
     const storage = new MemoryStorage()
     const contaminated = {
       ...createDefaultPreferences(),
-      focusTaskIds: ['task-1'],
       tasks: [{ id: 'task-1', title: 'domain data' }],
       audit: ['domain audit'],
       undo: ['domain undo'],
@@ -257,7 +251,7 @@ describe('workspace preferences', () => {
     expect(raw).not.toContain('domain audit')
     expect(raw).not.toContain('domain undo')
     expect(raw).not.toContain('writable')
-    expect(loadPreferences(storage).focusTaskIds).toEqual(['task-1'])
+    expect(loadPreferences(storage)).not.toHaveProperty('focusTaskIds')
   })
 
   it('remembers collapsed parents across a simulated browser restart', () => {

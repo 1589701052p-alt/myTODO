@@ -48,6 +48,8 @@ function copyTask(task: Task): Task {
     softDue: task.softDue,
     estimateMinutes: task.estimateMinutes,
     remainingMinutes: task.remainingMinutes,
+    progressCurrent: task.progressCurrent,
+    progressTotal: task.progressTotal,
     progressMode: task.progressMode,
     allowAiStageAdvance: task.allowAiStageAdvance,
     waitingFor: task.waitingFor ? {

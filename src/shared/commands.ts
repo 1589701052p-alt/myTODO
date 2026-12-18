@@ -12,7 +12,7 @@ import type {
 export type EditableTaskKey =
   | 'title' | 'description' | 'outcome' | 'nextAction' | 'priority'
   | 'plannedStart' | 'plannedEnd' | 'hardDue' | 'softDue'
-  | 'estimateMinutes' | 'remainingMinutes' | 'progressMode'
+  | 'estimateMinutes' | 'remainingMinutes' | 'progressCurrent' | 'progressTotal' | 'progressMode'
   | 'allowAiStageAdvance' | 'waitingFor' | 'blockedPeople' | 'externalRefs'
 export type TaskPatch = Partial<Pick<Task, EditableTaskKey>>
 export type TaskCreateInput = TaskPatch & {
@@ -90,6 +90,7 @@ export const isoCalendarDateSchema = z.string()
 
 const nullableDateSchema = isoCalendarDateSchema.nullable()
 const nullableMinutesSchema = z.number().int().nonnegative().nullable()
+const nullableCountSchema = z.number().int().nonnegative().nullable()
 
 export const taskPatchSchema = z.object({
   title: z.string().optional(),
@@ -103,6 +104,8 @@ export const taskPatchSchema = z.object({
   softDue: nullableDateSchema.optional(),
   estimateMinutes: nullableMinutesSchema.optional(),
   remainingMinutes: nullableMinutesSchema.optional(),
+  progressCurrent: nullableCountSchema.optional(),
+  progressTotal: nullableCountSchema.optional(),
   progressMode: z.enum(['human-report', 'ai-verify', 'hybrid']).optional(),
   allowAiStageAdvance: z.boolean().optional(),
   waitingFor: z.object({

@@ -140,7 +140,7 @@ describe('responsive accessibility and Inspector containment', () => {
     const snapshot = fixture()
     const longRow = screen.getByRole('article', { name: /简洁项：超长执行单元标题/ })
     expect(longRow.querySelector('.concise-title')?.getAttribute('title')).toMatch(/完整路径$/)
-    expect(longRow.querySelector('.concise-next-action')?.getAttribute('title')).toMatch(/截断文本访问$/)
+    expect(longRow.querySelector('.concise-next-action')).toBeNull()
 
     await user.click(screen.getByRole('article', { name: '简洁项：可访问任务 2' }))
     openCardMenu()
@@ -166,7 +166,7 @@ describe('responsive accessibility and Inspector containment', () => {
     const inspector = screen.getByRole('complementary', { name: '任务检查器：可访问任务 3' })
     const waiting = inspector.querySelector<HTMLElement>('.task-card-section[data-section-id="waiting"]')!
     expect(within(waiting).getByRole('button', { name: '编辑等待：等待负责人' })).toBeVisible()
-    expect(waiting.querySelector('.card-row-when')).toHaveTextContent('2030-01-02')
+    expect(waiting.querySelector('.card-row-when')).toHaveTextContent('1月2日')
     expect(getAvailability(snapshot, 'a11y-task-3')).toMatchObject({
       status: 'waiting', reasons: ['等待 等待负责人'],
     })

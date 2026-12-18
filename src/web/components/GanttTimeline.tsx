@@ -1,6 +1,7 @@
 import type { VirtualItem } from '@tanstack/react-virtual'
 import type { GanttConflict } from '../../shared/gantt'
 import type { Dependency } from '../../shared/model'
+import { formatShortDate } from '../../shared/date-display'
 import { formatTaskTitle } from '../view-models/task-display'
 import {
   GANTT_HEADER_HEIGHT,
@@ -127,7 +128,7 @@ export function GanttTimeline({
                   data-primary-task={task.id}
                   className={`gantt-bar${scheduled.critical ? ' critical' : ''}${conflictTaskIds.has(task.id) ? ' has-conflict' : ''}${selectedTaskId === task.id ? ' is-selected' : ''}`}
                   style={{ left: bar.x, width: Math.max(44, bar.width) }}
-                  aria-label={`打开任务条：${title}；${task.plannedStart} 至 ${task.plannedEnd}，${scheduled.durationDays} 天${scheduled.critical ? '，关键路径' : ''}`}
+                  aria-label={`打开任务条：${title}；${formatShortDate(task.plannedStart)} 至 ${formatShortDate(task.plannedEnd)}，${scheduled.durationDays} 天${scheduled.critical ? '，关键路径' : ''}`}
                   onClick={() => onOpenTask?.(task.id)}
                 >
                   <span className="gantt-bar-visual" style={{ width: bar.width }}>

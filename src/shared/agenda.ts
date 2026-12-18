@@ -4,6 +4,7 @@ import {
   type AvailabilityInfo,
 } from './availability'
 import { getDependencyTargetIds } from './dependency-targets'
+import { formatShortDate } from './date-display'
 import { isClosedLifecycle, type Priority, type Task, type WorkspaceSnapshot } from './model'
 
 export interface AgendaItem {
@@ -183,7 +184,7 @@ export function buildAgenda(
     const priorityLabel = priorityLabels[task.priority]
     if (priorityLabel) reasons.push(`优先级：${priorityLabel}`)
     const hardDue = task.hardDue?.trim()
-    if (hardDue) reasons.push(`硬截止：${hardDue}`)
+    if (hardDue) reasons.push(`截止：${formatShortDate(hardDue)}`)
     if (unlockCount > 0) reasons.push(`验收或完成后可解锁 ${unlockCount} 项工作`)
     if (task.blockedPeople.length > 0) reasons.push(`阻塞人员：${task.blockedPeople.join('、')}`)
     reasons.push(...availability.reasons)

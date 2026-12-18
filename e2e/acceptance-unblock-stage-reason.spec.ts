@@ -82,7 +82,7 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     })
     const secondRow = page.locator(`.concise-row[data-task-id="${second.id}"]`)
     await page.goto('/')
-    await expect(secondRow).toContainText('状态：阻塞')
+    await expect(secondRow).toContainText('阻塞中')
 
     // The card chip advances 执行 → 待验收 with ONE owner gate confirm.
     await page.goto(`/?selected=${first.id}&inspector=1`)
@@ -110,9 +110,9 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     // with no ▾; the stage context lives in the unchanged aria-label/title.
     await expect(card.locator('.task-card-stage-chip')).toHaveText('完成任务')
     await expect(page.getByRole('region', { name: '工作台依赖图' })).toBeVisible()
-    await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveAttribute('aria-label', /可推进/)
+    await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveClass(/ready/)
     await expect(page.locator('.dependency-graph-blockers')).toHaveCount(0)
-    await expect(secondRow).toContainText('状态：可推进')
+    await expect(secondRow).toContainText('进行中')
     await capture(page, 'a-step2-ready-while-step1-acceptance.png')
 
     // INVARIANT PIN: an acceptance origin whose successor is ALREADY ready has
@@ -149,8 +149,8 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     await expect.poll(async () => taskByTitle(await snapshot(request), firstTitle).lifecycle).toBe('done')
 
     await page.goto('/')
-    await expect(secondRow).toContainText('状态：可推进')
-    await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveAttribute('aria-label', /可推进/)
+    await expect(secondRow).toContainText('进行中')
+    await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveClass(/ready/)
     expect(getAvailability(await snapshot(request), second.id)).toMatchObject({
       status: 'ready', blockingDependencyIds: [],
     })
@@ -182,7 +182,7 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     expect(formatAvailabilityReasons(created, second.id).join('；')).toContain('（当前：执行）')
     await expect(page.locator('.dependency-graph-blockers')).toContainText(firstTitle)
     await expect(page.locator('.dependency-graph-blockers')).not.toContainText('（当前：执行）')
-    await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveAttribute('aria-label', /阻塞/)
+    await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveClass(/blocked/)
     await capture(page, 'b-work-stage-blocker-reason.png')
 
     // Re-shot screenshot (c): a WORK-stage origin still has a genuinely blocked
@@ -210,6 +210,8 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
 
     await page.goto('/?view=gantt')
     await expect(page.locator('.gantt-view')).toBeVisible()
+    // Each level is its own chart: the step lives in the level-two chart.
+    await page.getByRole('group', { name: '任务层级' }).getByRole('button', { name: '二级' }).click()
     await expect(page.locator(`.gantt-task-list-row[data-task-id="${second.id}"] .gantt-task-status`))
       .toHaveAttribute('title', /（当前：执行）/)
 

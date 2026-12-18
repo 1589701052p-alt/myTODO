@@ -12,7 +12,6 @@ import App from '../src/web/App'
 import { executeCommand, getSnapshot } from '../src/web/api'
 import { WorkspaceView } from '../src/web/views/WorkspaceView'
 import { useWorkspace, WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
-import { WORKSPACE_PREFERENCES_STORAGE_KEY } from '../src/web/workspace/preferences'
 import type { LogicalTaskNavigation } from '../src/web/workspace/task-navigation'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
 import { makeTask } from './factories'
@@ -286,12 +285,9 @@ describe('WorkspaceView graph-list linkage', () => {
     expect(within(selectedView.container).getByRole('checkbox', { name: '只看所选上下游' })).toBeDisabled()
   })
 
-  // I2 migrated: focus is a count + highlight, while manual order keeps the
-  // goal group contiguous instead of pulling it to the top by attention.
-  it('keeps a focused step contiguous under its goal in manual root order', () => {
-    window.localStorage.setItem(WORKSPACE_PREFERENCES_STORAGE_KEY, JSON.stringify({
-      version: 1, focusTaskIds: ['focus-step'], savedFilters: [],
-    }))
+  // I2 migrated: manual order keeps the goal group contiguous instead of
+  // pulling it to the top by attention.
+  it('keeps a step contiguous under its goal in manual root order', () => {
     const goal = makeTask({ id: 'focus-goal', title: '聚焦目标', order: 0, nextAction: '' })
     const focusStep = makeTask({ id: 'focus-step', parentId: goal.id, title: '聚焦步骤', order: 0, nextAction: '推进' })
     const intervention = makeTask({ id: 'intervention', title: '受阻任务', order: 1, blockedPeople: ['阻塞者'] })
@@ -300,10 +296,10 @@ describe('WorkspaceView graph-list linkage', () => {
     const { container } = renderWorkspaceView({ snapshot })
     expect(rowIds(container)).toEqual(['focus-goal', 'focus-step', 'intervention', 'ready'])
     expect(container.querySelector('.concise-row[data-task-id="focus-step"]')).toHaveClass('is-nested')
-    expect(container.querySelector('.concise-row[data-task-id="focus-step"]')).toHaveClass('is-focused')
+    expect(container.querySelector('.concise-row[data-task-id="focus-step"]')).not.toHaveClass('is-focused')
     expect(container.querySelector('.concise-row[data-task-id="focus-goal"]'))
-      .toHaveAttribute('data-attention-band', 'focus')
-    expect(container.querySelector('.concise-focus-count')).toHaveTextContent('当前聚焦 1 项')
+      .toHaveAttribute('data-attention-band', 'ready')
+    expect(container.querySelector('.concise-focus-count')).toBeNull()
   })
 
   // I3 migrated: 包含已完成 keeps closed members visible inside their group;
@@ -363,7 +359,8 @@ describe('App workspace navigation and scope', () => {
     await screen.findByRole('region', { name: '工作台清单' })
     expect(graphNode('closed')).toBeInTheDocument()
     const closedRow = document.querySelector('.concise-row[data-task-id="closed"]')
-    expect(closedRow).toHaveTextContent('状态：已结束')
+    expect(closedRow).toHaveTextContent('已完成')
+    expect(closedRow?.querySelector('.concise-progress')).toBeNull()
     expect(closedRow?.querySelector('.concise-lifecycle-pill')).toHaveTextContent('已完成')
     expect(parseWorkspaceUrl(window.location.href).filter.includeCompleted).toBe(true)
 

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { PermissionDenied, ValidationError } from '../src/server/command-service'
 import type { Operation, TaskCreateInput, TaskPatch } from '../src/shared/commands'
-import type { Actor } from '../src/shared/model'
+import type { Actor, Task } from '../src/shared/model'
+import { PROGRESS_PAIR_ERROR } from '../src/shared/progress-pair'
 import { makeTask } from './factories'
 import { COMMAND_NOW, createCommandHarness } from './harness'
 
@@ -38,6 +39,8 @@ describe('CommandService task commands', () => {
         softDue: null,
         estimateMinutes: null,
         remainingMinutes: null,
+        progressCurrent: null,
+        progressTotal: null,
         progressMode: 'human-report',
         allowAiStageAdvance: false,
         waitingFor: null,
@@ -456,5 +459,127 @@ describe('CommandService task commands', () => {
     expect(harness.store.read().tasks.map((task) => task.revision)).toEqual([1, 1])
     expect(harness.store.commitCount).toBe(1)
     expect(harness.store.getChangeSet(result.changeSetId)?.changes).toHaveLength(2)
+  })
+})
+
+describe('CommandService task progress', () => {
+  const progress = (taskId: string, patch: TaskPatch): Operation => ({
+    type: 'task.update', taskId, patch,
+  })
+  const stored = (harness: ReturnType<typeof createCommandHarness>, taskId: string): Task =>
+    harness.store.read().tasks.find((task) => task.id === taskId)!
+
+  it('stores a progress pair through task.update', () => {
+    const task = makeTask({ id: 'task-1', title: '排查' })
+    const harness = createCommandHarness([task])
+
+    harness.execute([progress('task-1', { progressCurrent: 3, progressTotal: 5 })])
+
+    expect(stored(harness, 'task-1')).toEqual({
+      ...task,
+      progressCurrent: 3,
+      progressTotal: 5,
+      revision: 1,
+      updatedAt: COMMAND_NOW,
+    })
+  })
+
+  it('clears progress when both values are set to null', () => {
+    const harness = createCommandHarness([
+      makeTask({ id: 'task-1', progressCurrent: 3, progressTotal: 5 }),
+    ])
+
+    harness.execute([progress('task-1', { progressCurrent: null, progressTotal: null })])
+
+    expect(stored(harness, 'task-1')).toMatchObject({ progressCurrent: null, progressTotal: null })
+  })
+
+  it('rejects a half-filled, out-of-range or zero-total progress pair', () => {
+    const task = makeTask({ id: 'task-1' })
+    const patches: TaskPatch[] = [
+      { progressCurrent: 3, progressTotal: null },
+      { progressCurrent: 6, progressTotal: 5 },
+      { progressCurrent: 0, progressTotal: 0 },
+    ]
+    for (const patch of patches) {
+      const harness = createCommandHarness([task])
+
+      expect(() => harness.execute([progress('task-1', patch)])).toThrow(ValidationError)
+      expect(() => harness.execute([progress('task-1', patch)])).toThrow(PROGRESS_PAIR_ERROR)
+      expect(harness.store.read().tasks).toEqual([task])
+      expect(harness.store.commitCount).toBe(0)
+    }
+  })
+
+  it('rejects a negative or fractional progress value at the envelope', () => {
+    const task = makeTask({ id: 'task-1' })
+    const patches: TaskPatch[] = [
+      { progressCurrent: -1, progressTotal: 5 },
+      { progressCurrent: 1.5, progressTotal: 5 },
+    ]
+    for (const patch of patches) {
+      const harness = createCommandHarness([task])
+
+      // The envelope must name the progress field itself, not reject an unknown key.
+      let thrown: unknown
+      try {
+        harness.execute([progress('task-1', patch)])
+      } catch (error) {
+        thrown = error
+      }
+      expect(thrown).toBeInstanceOf(ValidationError)
+      const issues = (thrown as ValidationError).issues as Array<{ path?: unknown[] }>
+      expect(issues.some((issue) => Array.isArray(issue.path) && issue.path.at(-1) === 'progressCurrent'))
+        .toBe(true)
+      expect(harness.store.read().tasks).toEqual([task])
+      expect(harness.store.commitCount).toBe(0)
+    }
+  })
+
+  it('rejects a patch that leaves one side empty', () => {
+    const empty = createCommandHarness([makeTask({ id: 'task-1' })])
+    expect(() => empty.execute([progress('task-1', { progressTotal: 5 })])).toThrow(PROGRESS_PAIR_ERROR)
+    expect(empty.store.commitCount).toBe(0)
+
+    const filled = createCommandHarness([
+      makeTask({ id: 'task-1', progressCurrent: 3, progressTotal: 5 }),
+    ])
+    expect(() => filled.execute([progress('task-1', { progressCurrent: null })]))
+      .toThrow(PROGRESS_PAIR_ERROR)
+    expect(stored(filled, 'task-1')).toMatchObject({ progressCurrent: 3, progressTotal: 5 })
+    expect(filled.store.commitCount).toBe(0)
+  })
+
+  it('treats a task stored without progress fields as having no progress', () => {
+    const legacy = makeTask({ id: 'legacy', title: '旧任务' })
+    delete (legacy as Partial<Task>).progressCurrent
+    delete (legacy as Partial<Task>).progressTotal
+    const harness = createCommandHarness([legacy])
+
+    harness.execute([progress('legacy', { title: '改名' })])
+    expect(stored(harness, 'legacy').title).toBe('改名')
+    expect(stored(harness, 'legacy')).not.toHaveProperty('progressCurrent')
+
+    harness.execute([progress('legacy', { progressCurrent: 3, progressTotal: 5 })])
+    expect(stored(harness, 'legacy')).toMatchObject({ progressCurrent: 3, progressTotal: 5 })
+  })
+
+  it('undoes and redoes a progress change', () => {
+    const harness = createCommandHarness([makeTask({ id: 'task-1' })])
+
+    const set = harness.execute([progress('task-1', { progressCurrent: 3, progressTotal: 5 })])
+    expect(stored(harness, 'task-1')).toMatchObject({ progressCurrent: 3, progressTotal: 5 })
+
+    const undone = harness.execute([{ type: 'changeset.undo', changeSetId: set.changeSetId }])
+    expect(stored(harness, 'task-1')).toMatchObject({ progressCurrent: null, progressTotal: null })
+
+    harness.execute([{ type: 'changeset.undo', changeSetId: undone.changeSetId }])
+    expect(stored(harness, 'task-1')).toMatchObject({ progressCurrent: 3, progressTotal: 5 })
+
+    const cleared = harness.execute([progress('task-1', { progressCurrent: null, progressTotal: null })])
+    expect(stored(harness, 'task-1')).toMatchObject({ progressCurrent: null, progressTotal: null })
+
+    harness.execute([{ type: 'changeset.undo', changeSetId: cleared.changeSetId }])
+    expect(stored(harness, 'task-1')).toMatchObject({ progressCurrent: 3, progressTotal: 5 })
   })
 })

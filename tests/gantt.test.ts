@@ -90,7 +90,7 @@ describe('buildGantt explicit dates and conflicts', () => {
     ]))
 
     expect(conflicts(projection, 'deadline-overrun')).toEqual([
-      expect.objectContaining({ taskIds: ['overrun'], message: expect.stringContaining('2026-11-22') }),
+      expect.objectContaining({ taskIds: ['overrun'], message: expect.stringContaining('计划结束 11月22日 晚于截止 11月21日') }),
     ])
     expect(projection.rows.map((row) => row.task.id)).toEqual(['overrun', 'on-deadline', 'soft-only'])
   })

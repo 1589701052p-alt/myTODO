@@ -199,8 +199,8 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     // The concise row and graph node must show the downstream blocked again.
     const downstreamRow = page.locator(`.concise-row[data-task-id="${ids.downstream}"]`)
     const downstreamNode = page.locator(`[data-graph-target="${ids.downstream}"][data-graph-target-kind="node"]`)
-    await expect(downstreamRow).toContainText('状态：阻塞')
-    await expect(downstreamNode).toHaveAttribute('aria-label', /阻塞/)
+    await expect(downstreamRow).toContainText('阻塞中')
+    await expect(downstreamNode).toHaveClass(/blocked/)
     await expect(card.locator('.task-card-stage-picker')).toHaveCount(0)
     await expect(card.locator('.task-card-stage-chip')).toHaveText('阶段：执行 ▾')
     const afterRegressShot = await capture(page, 'gate-regress-b-after-regress.png')
@@ -215,8 +215,8 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     await expect.poll(async () => taskById(await snapshot(request), ids.gate).stageId).toBe('acceptance')
     await expect.poll(async () => getAvailability(await snapshot(request), ids.downstream).status).toBe('ready')
     expect(getAvailability(await snapshot(request), ids.downstream).status).toBe('ready')
-    await expect(downstreamRow).toContainText('状态：可推进')
-    await expect(downstreamNode).toHaveAttribute('aria-label', /可推进/)
+    await expect(downstreamRow).toContainText('进行中')
+    await expect(downstreamNode).toHaveClass(/ready/)
     await expect(card.locator('.task-card-stage-chip')).toHaveText('完成任务')
     await expect(card.locator('.task-card-stage-picker')).toHaveText('阶段：待验收 ▾')
 

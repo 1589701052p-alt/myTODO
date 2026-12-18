@@ -137,9 +137,9 @@ test.describe('standing full chain on real SQLite', () => {
     for (const id of [ids.second, ids.exec1]) {
       expect(getAvailability(initial, id).status, `blocked ${id}`).toBe('blocked')
     }
-    await expect(row(page, ids.second)).toContainText('状态：阻塞')
-    await expect(row(page, ids.exec1)).toContainText('状态：阻塞')
-    await expect(node(page, ids.second)).toHaveAttribute('aria-label', /阻塞/)
+    await expect(row(page, ids.second)).toContainText('阻塞中')
+    await expect(row(page, ids.exec1)).toContainText('阻塞中')
+    await expect(node(page, ids.second)).toHaveClass(/blocked/)
 
     // Link 1: both children completed through the real UI.
     await completeThroughCard(page, ids.prep1, titles.prep1)
@@ -167,8 +167,8 @@ test.describe('standing full chain on real SQLite', () => {
     // Link 3: acceptance handoff unlocks 第二步 and its inherited child.
     await page.goto('/')
     for (const id of [ids.second, ids.exec1]) {
-      await expect(row(page, id)).toContainText('状态：可推进')
-      await expect(node(page, id)).toHaveAttribute('aria-label', /可推进/)
+      await expect(row(page, id)).toContainText('进行中')
+      await expect(node(page, id)).toHaveClass(/ready/)
       expect(getAvailability(handedOff, id)).toEqual({
         status: 'ready', reasons: [], blockingDependencyIds: [],
       })
@@ -196,9 +196,9 @@ test.describe('standing full chain on real SQLite', () => {
     await expect(row(page, ids.first)).toBeVisible()
     await expect(row(page, ids.first)).toHaveClass(/is-closed/)
     await expect(row(page, ids.first).locator('.concise-lifecycle-pill')).toHaveText('已完成')
-    await expect(row(page, ids.first)).toContainText('状态：已结束')
+    await expect(row(page, ids.first)).toContainText('已完成')
     await expect(node(page, ids.first)).toBeVisible()
-    await expect(node(page, ids.first)).toHaveAttribute('aria-label', /已结束/)
+    await expect(node(page, ids.first)).toHaveClass(/inactive/)
     const completed = await snapshot(request)
     expect(taskById(completed, ids.first)).toMatchObject({ stageId: 'acceptance', lifecycle: 'done' })
     expect(completed.progressEntries.filter((entry) => entry.kind === 'system')).toHaveLength(1)
@@ -214,8 +214,8 @@ test.describe('standing full chain on real SQLite', () => {
 
     // Link 6: the acceptance handoff remains open after the owner completion.
     for (const id of [ids.second, ids.exec1]) {
-      await expect(row(page, id)).toContainText('状态：可推进')
-      await expect(node(page, id)).toHaveAttribute('aria-label', /可推进/)
+      await expect(row(page, id)).toContainText('进行中')
+      await expect(node(page, id)).toHaveClass(/ready/)
       expect(getAvailability(completed, id)).toEqual({
         status: 'ready', reasons: [], blockingDependencyIds: [],
       })

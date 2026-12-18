@@ -31,6 +31,8 @@ export interface Task {
   plannedStart: string | null; plannedEnd: string | null
   hardDue: string | null; softDue: string | null
   estimateMinutes: number | null; remainingMinutes: number | null
+  /** User-entered progress (current / total); both null when the task has none. */
+  progressCurrent: number | null; progressTotal: number | null
   progressMode: ProgressMode; allowAiStageAdvance: boolean
   waitingFor: WaitingRecord | null; blockedPeople: string[]; externalRefs: ExternalRef[]
   revision: number; createdAt: string; updatedAt: string

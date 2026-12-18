@@ -20,6 +20,7 @@ import {
   type Task,
 } from '../shared/model'
 import { getTaskDeletionImpact } from '../shared/task-deletion'
+import { progressPairError } from '../shared/progress-pair'
 import { isParallelSibling, orderAfterOpenSiblings, orderBelowSiblings } from '../shared/sibling-order'
 import { getStageRank, getWorkflow } from '../shared/workflows'
 import type { Store } from './store'
@@ -119,6 +120,12 @@ function assertValidPlannedRange(task: Task): void {
     && task.plannedStart > task.plannedEnd) {
     throw new ValidationError('plannedStart must be on or before plannedEnd')
   }
+}
+
+/** The pair is checked on the merged task, so a patch may carry either or both sides. */
+function assertValidProgress(task: Task): void {
+  const error = progressPairError(task.progressCurrent, task.progressTotal)
+  if (error) throw new ValidationError(error)
 }
 
 export class CommandService {
@@ -414,6 +421,8 @@ export class CommandService {
         softDue: null,
         estimateMinutes: null,
         remainingMinutes: null,
+        progressCurrent: null,
+        progressTotal: null,
         progressMode: 'human-report',
         allowAiStageAdvance: false,
         waitingFor: null,
@@ -425,6 +434,7 @@ export class CommandService {
         ...definedPatch(editableInput),
       }
       assertValidPlannedRange(task)
+      assertValidProgress(task)
       draft.tasks.push(task)
       taskChanges.set(id, attributed({
         entityType: 'task',
@@ -479,6 +489,7 @@ export class CommandService {
           recordTask(task, (draftTask) => {
             Object.assign(draftTask, definedPatch(operation.patch))
             assertValidPlannedRange(draftTask)
+            assertValidProgress(draftTask)
           })
           break
         }

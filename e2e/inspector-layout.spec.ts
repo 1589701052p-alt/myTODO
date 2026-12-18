@@ -1461,7 +1461,7 @@ test('pins single relative time, hidden empty description and an inline empty-wa
   expect(timeCounts.length).toBeGreaterThan(0)
   expect(timeCounts.every((count) => count === 1)).toBe(true)
   const exactTimes = await page.locator('.card-dyn-time').evaluateAll((times) => times.map((time) => time.getAttribute('title')))
-  expect(exactTimes.every((value) => value && /^\d{4}-\d{2}-\d{2}T/.test(value))).toBe(true)
+  expect(exactTimes.every((value) => value && /^\d{1,2}月\d{1,2}日 \d{2}:\d{2}$/.test(value))).toBe(true)
   await expect(page.locator('.task-card-section[data-section-id="dynamics"]')).not.toContainText('2026-11-19T08:00:00.000Z')
   expect(pageErrors).toEqual([])
 })
@@ -1670,7 +1670,7 @@ test('writes a displayed soft reminder back to softDue only, through the real co
       }),
     })
   })
-  await expect(page.locator('.task-card-due')).toHaveText('软提醒 2026-12-06')
+  await expect(page.locator('.task-card-due')).toHaveText('软提醒 12月6日')
   await page.locator('.task-card-due').click()
   await expect(page.getByLabel('截止日期')).toHaveValue('2026-12-06')
   await page.getByLabel('截止日期').fill('2026-12-20')
@@ -1702,7 +1702,7 @@ test('writes a displayed 跟进 date back to waitingFor.nextFollowUp and clears 
       }),
     })
   })
-  await expect(page.locator('.task-card-due')).toHaveText('跟进 2026-12-06')
+  await expect(page.locator('.task-card-due')).toHaveText('跟进 12月6日')
   await page.locator('.task-card-due').click()
   await expect(page.getByLabel('截止日期')).toHaveValue('2026-12-06')
   await page.getByLabel('截止日期').fill('2026-12-20')

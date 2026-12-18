@@ -1,6 +1,7 @@
 import type { VirtualItem } from '@tanstack/react-virtual'
 import type { GanttRow } from '../../shared/gantt'
 import type { Task, WorkspaceSnapshot } from '../../shared/model'
+import { formatShortDate } from '../../shared/date-display'
 import { getSnapshotPerformanceSelectors } from '../view-models/performance-selectors'
 import {
   formatAvailabilityReasons,
@@ -51,7 +52,7 @@ export function GanttTaskList({
             const availabilityReasons = formatAvailabilityReasons(snapshot, task.id)
             const conflictCount = conflictCounts.get(task.id) ?? 0
             const dateText = scheduled
-              ? `${task.plannedStart} → ${task.plannedEnd}（${scheduled.durationDays} 天）`
+              ? `${formatShortDate(task.plannedStart)} → ${formatShortDate(task.plannedEnd)}（${scheduled.durationDays} 天）`
               : `未排期：${reasons.join('；')}`
             const statusText = [
               formatTaskStage(task),

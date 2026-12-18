@@ -250,17 +250,28 @@ describe('dependency graph hide controls', () => {
     expect(storedHiddenTaskIds()).toEqual([])
   })
 
-  it('keeps the availability label clear of the hide chip on a completed box', async () => {
-    renderView()
+  it('keeps the band title and progress bar clear of the hide chip on a completed box', async () => {
+    const input = seed()
+    input.tasks = input.tasks.map((task) => (
+      task.id === 'box-done' ? { ...task, progressCurrent: 12, progressTotal: 345 } : task
+    ))
+    renderView(input)
     await ready()
 
     const chip = hideButton('box-done')!.querySelector('rect.dependency-graph-hide-hit')!
     const chipLeft = Number(chip.getAttribute('x'))
-    const metaRight = Number(document
-      .querySelector('[data-graph-band="box-done"] [data-graph-band-meta-x]')
-      ?.getAttribute('data-graph-band-meta-x'))
-    // The label is right-anchored at metaX: it must end before the chip starts.
-    expect(metaRight).toBeLessThanOrEqual(chipLeft)
+    const band = document.querySelector('[data-graph-band="box-done"]')!
+    const title = band.querySelector('.dependency-graph-band-title')!
+    const track = band.querySelector('.dependency-progress-track')!
+    const barRight = Number(track.getAttribute('x')) + Number(track.getAttribute('width'))
+    const textRight = Number(band.querySelector('.dependency-progress-text')!.getAttribute('x'))
+    const titleRight = Number(title.getAttribute('data-graph-band-title-x'))
+      + Number(title.getAttribute('data-graph-band-title-width'))
+    // Bar and number are right-anchored before the chip; the title stops before the bar.
+    expect(band.querySelector('.dependency-graph-band-meta')).toBeNull()
+    expect(barRight).toBeLessThanOrEqual(chipLeft)
+    expect(textRight).toBeLessThanOrEqual(chipLeft)
+    expect(titleRight + 8).toBeLessThanOrEqual(barRight - Number(track.getAttribute('width')))
   })
 
   it('unhides a reopened task', async () => {

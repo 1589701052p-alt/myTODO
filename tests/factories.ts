@@ -22,6 +22,8 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
     softDue: null,
     estimateMinutes: null,
     remainingMinutes: null,
+    progressCurrent: null,
+    progressTotal: null,
     progressMode: 'human-report',
     allowAiStageAdvance: false,
     waitingFor: null,

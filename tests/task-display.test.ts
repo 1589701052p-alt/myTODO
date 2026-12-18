@@ -159,8 +159,10 @@ describe('Chinese task display helpers', () => {
   })
 
   it('preserves external source, observation time, age, and conflict in the latest-evidence display', () => {
+    const observed = new Date('2026-11-16T11:59:00.000Z')
+    const observedText = `${observed.getMonth() + 1}月${observed.getDate()}日 ${String(observed.getHours()).padStart(2, '0')}:${String(observed.getMinutes()).padStart(2, '0')}`
     expect(formatLatestEvidence(evidence({ conflict: true }), NOW)).toBe(
-      '最近进展记录：CI 流水线；观察时间：2026-11-16T11:59:00.000Z；3 天前；进展记录存在冲突，需人工核对',
+      `最近进展记录：CI 流水线；观察时间：${observedText}；3 天前；进展记录存在冲突，需人工核对`,
     )
     expect(formatLatestEvidence(null, NOW)).toBe('最近进展记录：暂无进展记录')
     expect(formatLatestEvidence(evidence({ kind: 'human-report' }), NOW)).toBe('最近进展记录：暂无进展记录')

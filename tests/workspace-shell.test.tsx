@@ -81,7 +81,6 @@ function WorkspaceProbe() {
       {workspace.preferenceError && <p role="alert">{workspace.preferenceError}</p>}
       <button type="button" onClick={() => workspace.setView('gantt')}>切换甘特图</button>
       <button type="button" onClick={() => workspace.applySavedFilter('unmerged-mrs')}>应用未合入 MR</button>
-      <button type="button" onClick={() => workspace.setTaskFocused('task-1', true)}>聚焦第一项</button>
     </div>
   )
 }
@@ -166,18 +165,13 @@ describe('editable-target boundary for global shortcuts', () => {
 })
 
 describe('WorkspaceProvider', () => {
-  it('defaults to workspace and keeps focus IDs in preferences rather than the URL', async () => {
+  it('defaults to workspace and keeps focus IDs out of the URL and preferences', () => {
     const storage = new MemoryStorage()
-    const save = vi.spyOn(storage, 'setItem')
-    const user = userEvent.setup()
     render(<WorkspaceProvider storage={storage}><WorkspaceProbe /></WorkspaceProvider>)
 
     expect(readProbeState().view).toBe('workspace')
     expect(window.location.search).toBe('')
-    await user.click(screen.getByRole('button', { name: '聚焦第一项' }))
-
-    expect(save).toHaveBeenCalledWith(WORKSPACE_PREFERENCES_STORAGE_KEY, expect.stringContaining('task-1'))
-    expect(JSON.parse(screen.getByTestId('preference-state').textContent ?? '{}').focusTaskIds).toEqual(['task-1'])
+    expect(JSON.parse(screen.getByTestId('preference-state').textContent ?? '{}')).not.toHaveProperty('focusTaskIds')
     expect(window.location.search).not.toContain('task-1')
   })
 

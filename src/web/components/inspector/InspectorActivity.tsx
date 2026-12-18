@@ -1,4 +1,5 @@
 import type { ProgressEntry, Task } from '../../../shared/model'
+import { formatShortDateTime } from '../../../shared/date-display'
 import { formatTaskStage } from '../../view-models/task-display'
 
 const kindLabels: Record<ProgressEntry['kind'], string> = {
@@ -34,8 +35,8 @@ export function InspectorActivity({ task, entries, onShowHistory }: InspectorAct
               <p>{entry.summary}</p>
               {entry.observedStageId && <span>观察阶段：{formatTaskStage({ ...task, stageId: entry.observedStageId })}</span>}
               {entry.externalRef && <span>来源：{entry.externalRef.label || '未注明来源'}</span>}
-              <time dateTime={entry.observedAt}>观察时间：{entry.observedAt}</time>
-              <time dateTime={entry.createdAt}>记录时间：{entry.createdAt}</time>
+              <time dateTime={entry.observedAt}>观察时间：{formatShortDateTime(entry.observedAt)}</time>
+              <time dateTime={entry.createdAt}>记录时间：{formatShortDateTime(entry.createdAt)}</time>
               {entry.conflict && <span className="inspector-conflict">进展记录存在冲突，需人工核对</span>}
             </li>
           ))}

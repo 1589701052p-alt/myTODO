@@ -2,8 +2,6 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { openCardMenu, openCardSection, openDynamicsPanel, revealWorkspaceList, servedSnapshot } from './fixtures'
 import { applyTaskFilter } from '../src/web/workspace/filter-tasks'
-import { buildAgenda } from '../src/shared/agenda'
-import { compareTasksByOrder } from '../src/web/view-models/list-order'
 import { DEFAULT_WORKSPACE_VIEW_STATE } from '../src/web/workspace/types'
 import { assertScaleFixture, SCALE_CLOCK, scaleSnapshot } from './seed-scale'
 
@@ -43,25 +41,6 @@ async function settleVirtualMount(page: Page) {
   await page.evaluate(() => new Promise<void>((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
   }))
-}
-
-/**
- * MIGRATED: focus no longer pulls a task to the top by attention band. Reveal
- * the virtualized row by its manual task.order index before asserting on it.
- */
-async function revealConciseTask(page: Page, taskId: string) {
-  // Derive the display index from canonical task.order + id, not the snapshot
-  // array position: drag reorders change snapshot order, not DOM order.
-  const index = [...scaleSnapshot.tasks].sort(compareTasksByOrder)
-    .findIndex((task) => task.id === taskId)
-  if (index < 0) throw new Error(`Missing scale task ${taskId}`)
-  await page.evaluate((rowIndex) => {
-    const list = document.querySelector<HTMLElement>('.virtual-task-list')!
-    const listTop = list.getBoundingClientRect().top + window.scrollY
-    window.scrollTo({ top: Math.max(0, listTop + rowIndex * 44 - 160), behavior: 'auto' })
-  }, index)
-  await settleVirtualMount(page)
-  await expect(page.locator(`.concise-row[data-task-id="${taskId}"] .focus-toggle`)).toBeVisible()
 }
 
 async function attach(testInfo: TestInfo, name: string, value: unknown) {
@@ -255,7 +234,7 @@ test('captures same-tick and repeated rapid logical commands instead of the old 
   expect(pageErrors).toEqual([])
 })
 
-test('does not let canceled Inspector return or workspace reorder reveals steal newer explicit focus', async ({ page }, testInfo) => {
+test('does not let a canceled Inspector return steal newer explicit focus', async ({ page }, testInfo) => {
   await openScale(page)
   await page.locator('.concise-row').first().focus()
   for (let index = 0; index < 60; index += 1) await page.keyboard.press('j')
@@ -276,29 +255,8 @@ test('does not let canceled Inspector return or workspace reorder reveals steal 
     activeLabel: document.activeElement?.getAttribute('aria-label') ?? null,
     activeTask: document.activeElement?.closest('[data-primary-task]')?.getAttribute('data-primary-task') ?? null,
   }))
-  expect.soft(inspectorReturn).toEqual({ activeLabel: '搜索任务', activeTask: null })
-
-  const candidate = buildAgenda(scaleSnapshot).ready.at(-1)!.task
-  await page.addInitScript((taskId) => {
-    localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({ version: 1, focusTaskIds: [taskId], savedFilters: [] }))
-  }, candidate.id)
-  await page.reload()
-  await revealWorkspaceList(page)
-  await revealConciseTask(page, candidate.id)
-  await page.evaluate((taskId) => {
-    const toggle = document.querySelector<HTMLButtonElement>(`.concise-row[data-task-id="${taskId}"] .focus-toggle`)!
-    const search = document.querySelector<HTMLInputElement>('.workspace-search input')!
-    toggle.click()
-    search.focus()
-  }, candidate.id)
-  await settleVirtualMount(page)
-  const regroup = await page.evaluate((taskId) => ({
-    candidate: taskId,
-    activeLabel: document.activeElement?.getAttribute('aria-label') ?? null,
-    activeTask: document.activeElement?.closest('[data-primary-task]')?.getAttribute('data-primary-task') ?? null,
-  }), candidate.id)
-  await attach(testInfo, 'canceled-focus-sequences', { origin, inspectorReturn, regroup })
-  expect(regroup).toEqual({ candidate: candidate.id, activeLabel: '搜索任务', activeTask: null })
+  await attach(testInfo, 'canceled-focus-sequences', { origin, inspectorReturn })
+  expect(inspectorReturn).toEqual({ activeLabel: '搜索任务', activeTask: null })
 })
 
 test('keeps a newer BODY-active Gantt reveal when the old Inspector origin is unmounted', async ({ page }, testInfo) => {
@@ -340,65 +298,6 @@ test('keeps a newer BODY-active Gantt reveal when the old Inspector origin is un
   expect(pageErrors).toEqual([])
 })
 
-test('keeps a newer BODY-active offscreen j reveal when a focus preference update completes', async ({ page }, testInfo) => {
-  const pageErrors: string[] = []
-  page.on('pageerror', (error) => pageErrors.push(error.message))
-  // Manual order replaces attention regrouping: use the first manual root so a
-  // top-scroll keeps its focus toggle mounted while the j destination unmounts.
-  const candidate = scaleSnapshot.tasks[0]
-  await page.addInitScript((taskId) => {
-    localStorage.setItem('local-workbench.workspace-preferences.v1', JSON.stringify({ version: 1, focusTaskIds: [taskId], savedFilters: [] }))
-  }, candidate.id)
-  await openScale(page)
-  await expect(page.locator(`.concise-row[data-task-id="${candidate.id}"] .focus-toggle`)).toBeVisible()
-  await page.locator('.concise-row').first().focus()
-  for (let index = 0; index < 60; index += 1) await page.keyboard.press('j')
-  await settleVirtualMount(page)
-  const destination = await activeTaskId(page)
-  expect(destination).not.toBeNull()
-  expect(destination).not.toBe(candidate.id)
-  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'auto' }))
-  await expect(page.locator(`.concise-row[data-task-id="${candidate.id}"] .focus-toggle`)).toBeVisible()
-  await expect.poll(() => page.locator(`[data-primary-task="${destination}"]`).count()).toBe(0)
-  expect(await activeTaskId(page)).toBeNull()
-
-  const overlap = await page.evaluate((taskId) => {
-    const before = document.activeElement === document.body
-    const focusHistory: Array<{ taskId: string | null; className: string; tagName: string }> = []
-    Object.assign(window, { workspaceIntentFocusHistory: focusHistory })
-    document.addEventListener('focusin', (event) => {
-      if (!(event.target instanceof HTMLElement)) return
-      focusHistory.push({
-        taskId: event.target.closest<HTMLElement>('[data-primary-task]')?.dataset.primaryTask ?? null,
-        className: event.target.className,
-        tagName: event.target.tagName,
-      })
-    })
-    document.querySelector<HTMLButtonElement>(`.concise-row[data-task-id="${taskId}"] .focus-toggle`)!.click()
-    const afterToggle = document.activeElement === document.body
-    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true }))
-    return { before, afterToggle }
-  }, candidate.id)
-  await settleVirtualMount(page)
-  await settleVirtualMount(page)
-  await expect.poll(() => activeTaskId(page), { timeout: 10_000 }).not.toBeNull()
-  const result = {
-    candidate: candidate.id,
-    destination,
-    overlap,
-    activeTask: await activeTaskId(page),
-    activeClass: await page.evaluate(() => document.activeElement instanceof HTMLElement ? document.activeElement.className : null),
-    focusHistory: await page.evaluate(() => (window as unknown as {
-      workspaceIntentFocusHistory: Array<{ taskId: string | null; className: string; tagName: string }>
-    }).workspaceIntentFocusHistory),
-  }
-  await attach(testInfo, 'workspace-reorder-application-intent', result)
-  expect(overlap).toEqual({ before: true, afterToggle: true })
-  expect(result.activeTask).toBe(destination)
-  expect(result.activeClass).toContain('concise-row')
-  expect(pageErrors).toEqual([])
-})
-
 test('moves keyboard focus through far-offscreen Gantt rows without diverging either side', async ({ page }, testInfo) => {
   await openScale(page, 1440, 900, '/?view=gantt')
   const first = page.locator('.gantt-task-open').first()
@@ -433,9 +332,9 @@ test('keeps concise-row facts readable and waiting/audit facts in the inspector'
   await page.locator('.concise-chip').filter({ hasText: '等待' }).click()
   const row = page.locator('.concise-row[data-task-id="scale-task-011"]')
   await expect(row).toBeVisible()
-  const nextAction = row.locator('.concise-next-action')
+  const statusWord = row.locator('.concise-progress-status')
   const due = row.locator('.concise-due')
-  await expect(nextAction).toHaveAttribute('title', /^下一行动：/)
+  await expect(statusWord).toHaveText('等待中')
   await expect(due).toHaveAttribute('title', /^计划结束：/)
   const rowBounds = await row.boundingBox()
   expect(rowBounds).not.toBeNull()
@@ -452,7 +351,7 @@ test('keeps concise-row facts readable and waiting/audit facts in the inspector'
   await openCardSection(page, 'waiting')
   const waitingSection = page.locator('.task-card-section[data-section-id="waiting"]')
   await expect(waitingSection.locator('.card-inline-text')).toHaveText('检视人 11')
-  await expect(waitingSection.locator('.card-row-when')).toHaveText('2026-11-20')
+  await expect(waitingSection.locator('.card-row-when')).toHaveText('11月20日')
   await expect(waitingSection.getByLabel('等待谁（人名）')).toHaveValue('检视人 11')
   await expect(waitingSection.getByLabel('跟进日期')).toHaveValue('2026-11-20')
   // REAL SNAPSHOT READ: verify the waiting facts by fetching the same
@@ -464,12 +363,12 @@ test('keeps concise-row facts readable and waiting/audit facts in the inspector'
   await openDynamicsPanel(page)
   await page.getByRole('button', { name: '显示精确时间' }).click()
   await expect(page.locator('.task-card-section[data-section-id="dynamics"] .card-dyn-time').first())
-    .toHaveAttribute('title', /^\d{4}-\d{2}-\d{2}T/)
+    .toHaveAttribute('title', /^\d{1,2}月\d{1,2}日 \d{2}:\d{2}$/)
   await openCardSection(page, 'acceptance')
   await expect(page.locator('.card-accept-progress').first()).toContainText('验收')
   await attach(testInfo, 'workspace-waiting-facts', {
     row: rowBounds,
-    nextAction: await nextAction.getAttribute('title'),
+    statusWord: await statusWord.textContent(),
     due: await due.getAttribute('title'),
     waitingSection: await waitingSection.textContent(),
     waitingRecord,

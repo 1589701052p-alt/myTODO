@@ -381,7 +381,7 @@ describe('workspace dependency graph', () => {
     }
     renderWorkspace({ snapshot: input, selectedTaskId: 'b' })
 
-    expect(screen.getByRole('button', { name: /图节点：准备装备.*可推进/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^图节点：准备装备 执行 点击追溯/ })).toBeInTheDocument()
     expect(screen.getByText(/上游 0 · 下游 0/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'AI 建议前置任务：确认日期（不阻塞）' })).toBeInTheDocument()
     expect(document.querySelector('[data-edge-id="suggested"]')).toHaveClass('ai-suggested')
@@ -683,5 +683,67 @@ describe('trace task menu', () => {
     expect(ids(2)).toEqual(['sub'])
     await user.click(menuItems(2)[0])
     expect(taskTrigger('选择追溯任务')).toHaveTextContent('子步骤')
+  })
+})
+
+describe('dependency graph progress and status words', () => {
+  const statusWords = /可推进|等待中?|阻塞中?|已结束|进行中|已完成/
+
+  function progressSnapshot(): WorkspaceSnapshot {
+    return {
+      revision: 0,
+      tasks: [
+        makeTask({ id: 'parent', title: '有进度的父任务', order: 0, progressCurrent: 2, progressTotal: 4 }),
+        makeTask({ id: 'child', parentId: 'parent', title: '有进度的步骤', order: 1, progressCurrent: 3, progressTotal: 5 }),
+        makeTask({ id: 'plain', title: '普通任务', order: 2 }),
+        makeTask({ id: 'plain-parent', title: '普通父任务', order: 3 }),
+        makeTask({ id: 'plain-child', parentId: 'plain-parent', title: '普通步骤', order: 4 }),
+      ],
+      dependencies: [],
+      progressEntries: [],
+    }
+  }
+
+  it('shows no status words on nodes or bands', () => {
+    renderWorkspace({ snapshot: progressSnapshot() })
+    const targets = Array.from(document.querySelectorAll('[data-graph-target]'))
+    expect(targets.length).toBeGreaterThan(0)
+    for (const target of targets) {
+      expect(target.textContent ?? '').not.toMatch(statusWords)
+      expect(target.getAttribute('aria-label') ?? '').not.toMatch(statusWords)
+    }
+    expect(document.querySelectorAll('.dependency-graph-band-meta')).toHaveLength(0)
+  })
+
+  it('draws a progress bar with current/total on a node that has progress', () => {
+    renderWorkspace({ snapshot: progressSnapshot() })
+    const node = document.querySelector('[data-graph-node="child"]')!
+    const fill = node.querySelector('.dependency-progress-fill')!
+    const track = node.querySelector('.dependency-progress-track')!
+    expect(Number(fill.getAttribute('width'))).toBeCloseTo(33.6, 5)
+    expect(Number(track.getAttribute('width'))).toBe(56)
+    expect(node.querySelector('.dependency-progress-text')?.textContent).toBe('3/5')
+    expect(node.getAttribute('aria-label')).toContain('进度 3/5')
+    expect(node.querySelector('.dependency-node-meta')?.textContent).toBe('执行')
+  })
+
+  it('draws a progress bar on a parent band that has progress', () => {
+    renderWorkspace({ snapshot: progressSnapshot() })
+    const band = document.querySelector('[data-graph-band="parent"]')!
+    const fill = band.querySelector('.dependency-progress-fill')!
+    expect(Number(fill.getAttribute('width'))).toBe(28)
+    expect(band.querySelector('.dependency-progress-text')?.textContent).toBe('2/4')
+    expect(band.getAttribute('aria-label')).toContain('进度 2/4')
+  })
+
+  it('draws no bar for tasks without progress', () => {
+    renderWorkspace({ snapshot: progressSnapshot() })
+    for (const selector of ['[data-graph-node="plain"]', '[data-graph-band="plain-parent"]']) {
+      const target = document.querySelector(selector)!
+      expect(target.querySelector('.dependency-progress-track')).toBeNull()
+      expect(target.querySelector('.dependency-progress-fill')).toBeNull()
+      expect(target.querySelector('.dependency-progress-text')).toBeNull()
+      expect(target.getAttribute('aria-label')).not.toContain('进度')
+    }
   })
 })

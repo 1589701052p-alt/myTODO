@@ -90,11 +90,11 @@ describe('deriveNextAction', () => {
 
 describe('buildExecutionRow next-action and status fields', () => {
   it.each([
-    ['ready', '可推进'],
+    ['ready', '进行中'],
     ['waiting', '等待中'],
-    ['blocked', '阻塞'],
-    ['inactive', '已结束'],
-  ] as const)('labels %s availability as the real %s status', (taskId, label) => {
+    ['blocked', '阻塞中'],
+    ['inactive', '已完成'],
+  ] as const)('labels %s availability as the real %s status word', (taskId, label) => {
     const snapshot = snapshotOf([
       makeTask({ id: 'ready', title: '可推进任务', nextAction: '推进' }),
       makeTask({
@@ -106,7 +106,7 @@ describe('buildExecutionRow next-action and status fields', () => {
       makeTask({ id: 'inactive', title: '已完成任务', nextAction: '', lifecycle: 'done' }),
     ], [dependency('blocking-edge', 'predecessor', 'blocked')])
 
-    expect(rowOf(snapshot, taskId).statusLabel).toBe(label)
+    expect(rowOf(snapshot, taskId).statusWord).toBe(label)
   })
 
   it('keeps a future planned start as a date hint on the due line instead of a status', () => {
@@ -115,40 +115,25 @@ describe('buildExecutionRow next-action and status fields', () => {
     ])
     const row = rowOf(snapshot, 'future')
 
-    expect(row.statusLabel).toBe('可推进')
+    expect(row.statusWord).toBe('进行中')
     expect(row.future).toBe(true)
-    expect(row.dueLabel).toBe('未来 · 计划开始：2999-01-01')
+    expect(row.dueLabel).toBe('未来 · 计划开始：1月1日')
   })
 
-  it('marks only an open leaf with a missing next action without changing its status', () => {
+  it('keeps next-action facts out of the row', () => {
     const snapshot = snapshotOf([
       makeTask({ id: 'leaf', title: '缺下一步任务', nextAction: '  ' }),
-    ])
-    const row = rowOf(snapshot, 'leaf')
-
-    expect(row).toMatchObject({
-      statusLabel: '可推进',
-      missingNextAction: true,
-      nextActionLabel: '',
-      nextIsAuto: false,
-    })
-    expect(classifyExecutionRow(row, [])).toBe('ready')
-  })
-
-  it('derives the goal next action into the row without a missing-next-action hint', () => {
-    const goal = makeTask({ id: 'goal', title: '目标甲', nextAction: '' })
-    const snapshot = snapshotOf([
-      goal,
+      makeTask({ id: 'goal', title: '目标甲', nextAction: '' }),
       makeTask({ id: 'step-1', parentId: 'goal', order: 1, title: '第一步', lifecycle: 'done' }),
       makeTask({ id: 'step-2', parentId: 'goal', order: 2, title: '第二步' }),
     ])
-    const row = rowOf(snapshot, 'goal')
 
-    expect(row).toMatchObject({
-      statusLabel: '可推进',
-      missingNextAction: false,
-      nextActionLabel: '第二步',
-      nextIsAuto: true,
-    })
+    for (const taskId of ['leaf', 'goal']) {
+      const row = rowOf(snapshot, taskId)
+      expect(row).not.toHaveProperty('missingNextAction')
+      expect(row).not.toHaveProperty('nextActionLabel')
+      expect(row).not.toHaveProperty('nextIsAuto')
+    }
+    expect(classifyExecutionRow(rowOf(snapshot, 'leaf'))).toBe('ready')
   })
 })

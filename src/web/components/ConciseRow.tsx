@@ -1,10 +1,10 @@
-import type { CSSProperties, DragEvent, KeyboardEvent, MouseEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { EyeOff } from 'lucide-react'
+import type { Operation } from '../../shared/commands'
 import { isClosedLifecycle, type ClosedLifecycle } from '../../shared/model'
+import { PROGRESS_PAIR_ERROR, progressPairError } from '../../shared/progress-pair'
 import { useWorkspace } from '../workspace/WorkspaceContext'
 import type { ExecutionRowData } from '../view-models/execution-row'
-import { nextActionDisplayText } from '../view-models/next-action'
-import { FocusToggle } from './FocusToggle'
 
 export type ConciseTraceRole = 'upstream' | 'downstream' | 'related'
 
@@ -21,9 +21,11 @@ const CLOSED_LIFECYCLE_LABELS: Record<ClosedLifecycle, string> = {
   discarded: '已废弃',
 }
 
+const PROGRESS_SAVE_FAILED = '进度未保存，请重试。'
+const WHOLE_NUMBER = /^\d+$/
+
 export interface ConciseRowProps {
   data: ExecutionRowData
-  onToggleFocus: (taskId: string, focused: boolean) => void
   /** Optional notification for graph linkage; the row always selects through the workspace context. */
   onSelectTask?: (taskId: string) => void
   selected?: boolean
@@ -49,6 +51,8 @@ export interface ConciseRowProps {
   /** The task is hidden in the dependency graph; the row offers the way back. */
   hiddenInGraph?: boolean
   onUnhideInGraph?: (taskId: string) => void
+  /** Command pipeline for the inline progress editor; without it the slot is read-only. */
+  submitCommand?: (operations: Operation[], reason?: string) => Promise<boolean>
   submitting?: boolean
 }
 
@@ -64,7 +68,6 @@ function isEditableTarget(target: EventTarget): boolean {
 
 export function ConciseRow({
   data,
-  onToggleFocus,
   onSelectTask,
   selected,
   traceRole,
@@ -82,18 +85,42 @@ export function ConciseRow({
   onNudgeTask,
   hiddenInGraph = false,
   onUnhideInGraph,
+  submitCommand,
   submitting = false,
 }: ConciseRowProps) {
-  const { state, preferences, selectTask } = useWorkspace()
+  const { state, selectTask } = useWorkspace()
   const { task } = data.item
-  const focused = preferences.focusTaskIds.includes(task.id)
+  const [editing, setEditing] = useState(false)
+  const [currentText, setCurrentText] = useState('')
+  const [totalText, setTotalText] = useState('')
+  const [progressError, setProgressError] = useState<string | null>(null)
+  const slotRef = useRef<HTMLButtonElement>(null)
+  const currentInputRef = useRef<HTMLInputElement>(null)
+  const totalInputRef = useRef<HTMLInputElement>(null)
+  const restoreFocus = useRef(false)
   const isSelected = selected ?? state.selectedTask === task.id
-  const nextAction = nextActionDisplayText(data.nextActionLabel, data.missingNextAction)
-  const nextActionClass = `concise-next-action${data.missingNextAction ? ' is-optional' : ''}`
   const closedLabel = isClosedLifecycle(task.lifecycle) ? CLOSED_LIFECYCLE_LABELS[task.lifecycle] : null
   const hiddenContext = [traceRole ? TRACE_LABELS[traceRole] : null, highlighted ? '目标子项' : null, nested ? '上级任务下的步骤' : null]
     .filter(Boolean)
     .join('，')
+  const progress = data.progressCurrent !== null && data.progressTotal !== null
+    ? { current: data.progressCurrent, total: data.progressTotal }
+    : null
+  // The visible text must be part of the accessible name (WCAG 2.5.3): the status
+  // word leads the name when there is no progress, the fraction when there is.
+  const progressLabel = progress
+    ? `进度 ${progress.current}/${progress.total}：${data.title}`
+    : `${data.statusWord}，填写进度：${data.title}`
+  const progressContent = progress ? (
+    <>
+      <span className="concise-progress-bar" aria-hidden="true">
+        <span className="concise-progress-fill" style={{ width: `${(progress.current / progress.total) * 100}%` }} />
+      </span>
+      <span className="concise-progress-text">{progress.current}/{progress.total}</span>
+    </>
+  ) : (
+    <span className="concise-progress-status">{data.statusWord}</span>
+  )
 
   const open = () => {
     selectTask(task.id, { inspector: true })
@@ -114,9 +141,87 @@ export function ConciseRow({
     }
   }
 
+  // Closing by Enter or Escape hands focus back to the slot; closing by
+  // leaving it must not steal focus from wherever the user went.
+  useEffect(() => {
+    if (editing || !restoreFocus.current) return
+    restoreFocus.current = false
+    slotRef.current?.focus()
+  }, [editing])
+
+  const closeEditor = (returnFocus: boolean) => {
+    restoreFocus.current = returnFocus
+    setProgressError(null)
+    setEditing(false)
+  }
+
+  const openEditor = () => {
+    setCurrentText(progress ? String(progress.current) : '')
+    setTotalText(progress ? String(progress.total) : '')
+    setProgressError(null)
+    setEditing(true)
+  }
+
+  const saveProgress = async () => {
+    // A number input reads as empty when it holds text it cannot parse (a
+    // pasted "3/5"); without this check the pair would look empty and clear
+    // the progress instead of reporting the error.
+    if (currentInputRef.current?.validity.badInput || totalInputRef.current?.validity.badInput) {
+      setProgressError(PROGRESS_PAIR_ERROR)
+      return
+    }
+    const current = currentText.trim()
+    const total = totalText.trim()
+    let patch: { progressCurrent: number | null; progressTotal: number | null }
+    if (current === '' && total === '') {
+      patch = { progressCurrent: null, progressTotal: null }
+    } else {
+      const pair = WHOLE_NUMBER.test(current) && WHOLE_NUMBER.test(total)
+        ? { progressCurrent: Number(current), progressTotal: Number(total) }
+        : null
+      if (pair === null) {
+        setProgressError(PROGRESS_PAIR_ERROR)
+        return
+      }
+      const pairError = progressPairError(pair.progressCurrent, pair.progressTotal)
+      if (pairError) {
+        setProgressError(pairError)
+        return
+      }
+      patch = pair
+    }
+    if (!submitCommand || submitting) return
+    const saved = await submitCommand([{ type: 'task.update', taskId: task.id, patch }], '更新进度')
+    if (saved) closeEditor(true)
+    else setProgressError(PROGRESS_SAVE_FAILED)
+  }
+
+  const handleEditorKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      event.stopPropagation()
+      void saveProgress()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      closeEditor(true)
+    }
+  }
+
+  const handleEditorBlur = (event: FocusEvent<HTMLSpanElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+    closeEditor(false)
+  }
+
+  const updateEditor = (setter: (value: string) => void, value: string) => {
+    setter(value)
+    setProgressError(null)
+  }
+
   return (
     <article
-      className={`concise-row${focused ? ' is-focused' : ''}${isSelected ? ' is-selected' : ''}${closedLabel ? ' is-closed' : ''}${traceRole ? ` is-${traceRole}` : ''}${highlighted ? ' is-goal-highlight' : ''}${nested ? ' is-nested' : ''}`}
+      className={`concise-row${isSelected ? ' is-selected' : ''}${closedLabel ? ' is-closed' : ''}${traceRole ? ` is-${traceRole}` : ''}${highlighted ? ' is-goal-highlight' : ''}${nested ? ' is-nested' : ''}`}
       data-task-id={task.id}
       data-lifecycle={task.lifecycle}
       data-primary-task={task.id}
@@ -148,7 +253,6 @@ export function ConciseRow({
       )}
       <span className="concise-status">
         <span className={`concise-status-dot ${data.availability.status}`} aria-hidden="true" />
-        <span className="visually-hidden">状态：{data.statusLabel}</span>
       </span>
       <button
         type="button"
@@ -193,11 +297,50 @@ export function ConciseRow({
           <EyeOff size={12} aria-hidden="true" />图里已隐藏
         </button>
       )}
-      <span className={nextActionClass} title={nextAction}>{nextAction}</span>
+      {(progress !== null || !closedLabel) && (editing ? (
+        <span
+          className="concise-progress-editor"
+          onClick={(event) => event.stopPropagation()}
+          onBlur={handleEditorBlur}
+        >
+          <input
+            type="number"
+            min="0"
+            step="1"
+            inputMode="numeric"
+            aria-label="进度当前值"
+            ref={currentInputRef}
+            autoFocus
+            value={currentText}
+            onChange={(event) => updateEditor(setCurrentText, event.target.value)}
+            onKeyDown={handleEditorKeyDown}
+          />
+          <span aria-hidden="true">/</span>
+          <input
+            type="number"
+            min="1"
+            step="1"
+            inputMode="numeric"
+            aria-label="进度总数"
+            ref={totalInputRef}
+            value={totalText}
+            onChange={(event) => updateEditor(setTotalText, event.target.value)}
+            onKeyDown={handleEditorKeyDown}
+          />
+          {progressError && <span className="concise-progress-error" role="alert">{progressError}</span>}
+        </span>
+      ) : submitCommand ? (
+        <button
+          type="button"
+          ref={slotRef}
+          className="concise-progress"
+          aria-label={progressLabel}
+          onClick={openEditor}
+        >{progressContent}</button>
+      ) : (
+        <span className="concise-progress">{progressContent}</span>
+      ))}
       {data.dueLabel && <span className="concise-due" title={data.dueLabel}>{data.dueLabel}</span>}
-      <span className="concise-row-actions">
-        <FocusToggle title={data.title} focused={focused} onToggle={() => onToggleFocus(task.id, !focused)} />
-      </span>
     </article>
   )
 }

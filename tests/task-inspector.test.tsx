@@ -25,7 +25,14 @@ import {
   type WorkspaceContextValue,
 } from '../src/web/workspace/WorkspaceContext'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
+import { PROGRESS_PAIR_ERROR } from '../src/shared/progress-pair'
 import { makeTask } from './factories'
+
+function localStamp(iso: string): string {
+  const date = new Date(iso)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
 
 vi.mock('../src/web/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/web/api')>()
@@ -455,7 +462,7 @@ describe('floating task card shell', () => {
     const stageChip = hero.querySelector<HTMLElement>('.task-card-stage-chip')!
     expect(stageChip.textContent).toBe('完成任务')
     expect(stageChip).toHaveAttribute('aria-label', '完成任务：当前阶段 待验收')
-    expect(within(hero).getByText(/截止 2026-11-25/)).toBeInTheDocument()
+    expect(within(hero).getByText(/截止 11月25日/)).toBeInTheDocument()
     expect(hero.querySelector('.task-card-more')).toBeInTheDocument()
     expect(within(hero).getByRole('button', { name: '关闭任务检查器' })).toBeInTheDocument()
     expect(hero.querySelector('.task-card-next')).toBeNull()
@@ -586,7 +593,7 @@ describe('floating task card shell', () => {
       expect(row.querySelectorAll('time')).toHaveLength(1)
     }
     await user.click(screen.getByRole('button', { name: '显示精确时间' }))
-    expect(dynamics.textContent).toContain('2026-11-19T10:00:00.000Z')
+    expect(dynamics.textContent).toContain(localStamp('2026-11-19T10:00:00.000Z'))
   })
 
   it('keeps strict UTC evidence and a single acceptance progress line readable in the new sections', async () => {
@@ -608,7 +615,7 @@ describe('floating task card shell', () => {
     }
     expect(dynamics.textContent).not.toContain('2026-11-19T10:00:00.000Z')
     await user.click(screen.getByRole('button', { name: '显示精确时间' }))
-    expect(dynamics).toHaveTextContent('2026-11-19T10:00:00.000Z')
+    expect(dynamics).toHaveTextContent(localStamp('2026-11-19T10:00:00.000Z'))
   })
 
   it('always keeps the four stack sections, with an inline add row for a leaf task with no steps', () => {
@@ -697,7 +704,7 @@ describe('floating task card shell', () => {
       snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
     })
     const due = document.querySelector<HTMLElement>('.task-card .task-card-due')!
-    expect(due).toHaveTextContent('软提醒 2026-12-06')
+    expect(due).toHaveTextContent('软提醒 12月6日')
     await user.click(due)
     expect(screen.getByLabelText('截止日期')).toHaveValue('2026-12-06')
     await user.clear(screen.getByLabelText('截止日期'))
@@ -713,9 +720,9 @@ describe('floating task card shell', () => {
     const task = makeTask({ id: 'local-day', title: '本地日期', plannedStart: '2026-12-03' })
     expect(dueLine(task, localMidnight)).toBe('')
     expect(dueLine({ ...task, plannedStart: '2026-12-04' }, localMidnight))
-      .toBe('未来 · 计划开始：2026-12-04')
+      .toBe('未来 · 计划开始：12月4日')
     expect(dueLine({ ...task, hardDue: '2026-12-05' }, localMidnight))
-      .toContain('截止 2026-12-05')
+      .toContain('截止 12月5日')
   })
 
   it('shows a waiting person and follow-up as the section summary when present', () => {
@@ -727,7 +734,7 @@ describe('floating task card shell', () => {
       task, openMenu: false,
       snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
     })
-    expect(cardBadges()).toContain('等待 王检视 · 跟进 2026-11-20')
+    expect(cardBadges()).toContain('等待 王检视 · 跟进 11月20日')
   })
 
   it('keeps every empty section to a clean line plus an always-inline add input', () => {
@@ -1269,7 +1276,7 @@ describe('truthful inspector reading and deep-linked sections', () => {
     view.unmount()
     const full = makeTask({ id: 'full', title: '满任务', hardDue: '2026-12-01', estimateMinutes: 60, nextAction: '推进' })
     renderInspector({ task: full, snapshot: { revision: 1, tasks: [full], dependencies: [], progressEntries: [] } })
-    expect(screen.getByRole('button', { name: '编辑截止：截止 2026-12-01' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '编辑截止：截止 12月1日' })).toBeVisible()
     // MIGRATED: facts no longer read in ⋯ are the same ones the retained full editor edits.
     expect(makeEditorDraft(full)).toMatchObject({ estimateMinutes: '60', remainingMinutes: '', hardDue: '2026-12-01' })
     expect(makeEditorDraft(bare)).toMatchObject({ estimateMinutes: '', remainingMinutes: '', hardDue: '' })
@@ -1315,13 +1322,13 @@ describe('truthful inspector reading and deep-linked sections', () => {
     expect(deriveNextAction(snapshot, task)).toMatchObject({ label: '补齐联调记录', auto: true })
     expect(formatNextAction({ nextAction: deriveNextAction(snapshot, task).label })).toBe('下一步：补齐联调记录')
     expect(formatTaskStage(task)).toBe('待验收')
-    expect(screen.getByRole('button', { name: '编辑截止：截止 2026-11-25' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '编辑截止：截止 11月25日' })).toBeVisible()
     expect(formatCriteriaProgress({
       criteriaRequired: task.criteria.filter((criterion) => criterion.required).length,
       criteriaSatisfied: task.criteria.filter((criterion) => criterion.required && criterion.satisfied).length,
     })).toBe('必需完成条件：0/1 项已满足')
     expect(inspector).toHaveTextContent('来源：CI 构建 #88')
-    expect(inspector).toHaveTextContent('2026-11-19T10:00:00.000Z')
+    expect(inspector).toHaveTextContent(localStamp('2026-11-19T10:00:00.000Z'))
     expect(inspector).toHaveTextContent('进展记录存在冲突')
     expect(inspector).toHaveTextContent('验收 0/2 满足')
     expect(inspector).toHaveTextContent('工作台交付目标')
@@ -1955,7 +1962,7 @@ describe('intervention facts and closed-lifecycle gating', () => {
     const waiting = document.querySelector<HTMLElement>('.task-card-section[data-section-id="waiting"]')!
     expect(waiting.querySelector('.card-wait-label')).toHaveTextContent('卡在：')
     expect(within(waiting).getByRole('button', { name: '编辑等待：客户张三' })).toBeVisible()
-    expect(waiting.querySelector('.card-row-when')).toHaveTextContent('2026-11-20')
+    expect(waiting.querySelector('.card-row-when')).toHaveTextContent('11月20日')
     expect(getAvailability(snapshot, task.id)).toMatchObject({ status: 'waiting', reasons: ['等待 客户张三'] })
     expect(buildAgenda(snapshot).waiting[0].reasons).toContain('阻塞人员：法务李四')
     expect(document.querySelector('.inspector-overview')).toBeNull()
@@ -3713,5 +3720,67 @@ describe('draggable floating card', () => {
     expect(card.style.left).toBe('')
     expect(card.style.top).toBe('')
     expect(window.localStorage.getItem(CARD_POSITION_KEY)).toBeNull()
+  })
+})
+
+describe('task card progress fields', () => {
+  function progressTask(overrides: Partial<Task> = {}): Task {
+    return makeTask({ id: 'progress-card', title: '排查任务', ...overrides })
+  }
+
+  function renderProgressEditor(task: Task, submitCommand: ReturnType<typeof successfulSubmit>) {
+    renderInspector({
+      action: 'details',
+      openMenu: false,
+      task,
+      submitCommand,
+      snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
+    })
+    return screen.getByRole('region', { name: `编辑任务：${task.title}` })
+  }
+
+  it('edits progress in the task card', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const editor = renderProgressEditor(progressTask(), submitCommand)
+
+    const current = within(editor).getByLabelText('进度当前值')
+    const total = within(editor).getByLabelText('进度总数')
+    expect(current).toHaveValue(null)
+    expect(total).toHaveValue(null)
+    await user.type(current, '3')
+    await user.type(total, '5')
+    await user.click(within(editor).getByRole('button', { name: '保存修改' }))
+
+    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([
+      { type: 'task.update', taskId: 'progress-card', patch: { progressCurrent: 3, progressTotal: 5 } },
+    ], '编辑任务'))
+  })
+
+  it('leaves a task stored without progress fields unchanged in the full editor', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const task = makeTask({ id: 'legacy-card', title: '旧任务' })
+    delete (task as Partial<Task>).progressCurrent
+    delete (task as Partial<Task>).progressTotal
+    const editor = renderProgressEditor(task, submitCommand)
+
+    await user.click(within(editor).getByRole('button', { name: '保存修改' }))
+
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(within(editor).getByRole('status')).toHaveTextContent('没有需要保存的修改')
+  })
+
+  it('refuses an invalid progress pair in the task card', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const editor = renderProgressEditor(progressTask(), submitCommand)
+
+    await user.type(within(editor).getByLabelText('进度当前值'), '7')
+    await user.type(within(editor).getByLabelText('进度总数'), '5')
+    await user.click(within(editor).getByRole('button', { name: '保存修改' }))
+
+    expect(await within(editor).findByRole('alert')).toHaveTextContent(PROGRESS_PAIR_ERROR)
+    expect(submitCommand).not.toHaveBeenCalled()
   })
 })

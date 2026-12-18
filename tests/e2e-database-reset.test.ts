@@ -51,6 +51,8 @@ const canaryTasks: Task[] = ['user-predecessor', 'user-successor'].map((id, orde
   softDue: null,
   estimateMinutes: null,
   remainingMinutes: null,
+  progressCurrent: null,
+  progressTotal: null,
   progressMode: 'human-report',
   allowAiStageAdvance: false,
   waitingFor: null,

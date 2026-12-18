@@ -274,7 +274,6 @@ export function WorkspaceView({
           relatedOnly={relatedOnly}
           onRelatedOnlyChange={handleRelatedOnlyChange}
           onRegisterTaskNavigation={registerNavigation}
-          getNavigationSequence={getNavigationSequence}
           trace={trace}
           highlightedTaskIds={goalLeafIds ?? undefined}
           hiddenInGraphTaskIds={graphHidden.explicit}

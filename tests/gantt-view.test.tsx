@@ -55,7 +55,7 @@ describe('GanttView', () => {
 
     expect(screen.getByRole('group', { name: '甘特时间轴' })).toBeInTheDocument()
     const scheduled = screen.getByRole('listitem', { name: '甘特任务：按期任务' })
-    expect(scheduled).toHaveTextContent('2026-11-18 → 2026-11-19（2 天）')
+    expect(scheduled).toHaveTextContent('11月18日 → 11月19日（2 天）')
     expect(scheduled).toHaveTextContent('预估：120 分钟')
     expect(screen.getByRole('group', { name: '甘特时间轴' }).querySelector('[data-bar-task-id="scheduled"]'))
       .toHaveAttribute('aria-label', expect.stringContaining('2 天'))
@@ -72,7 +72,7 @@ describe('GanttView', () => {
 
     await user.click(screen.getByText(/依赖与冲突导航/))
     const conflicts = screen.getByRole('region', { name: '排期冲突' })
-    expect(within(conflicts).getByText(/计划结束 2026-11-22 晚于硬截止 2026-11-21/)).toBeInTheDocument()
+    expect(within(conflicts).getByText(/计划结束 11月22日 晚于截止 11月21日/)).toBeInTheDocument()
     expect(within(conflicts).getByText(/2026-02-30/)).toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('slider')).not.toBeInTheDocument()
@@ -172,7 +172,7 @@ describe('GanttView', () => {
     expect(await screen.findByText('当前快照版本：0，共 1 项任务')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '甘特图' }))
     const scheduled = screen.getByRole('listitem', { name: '甘特任务：集成排期' })
-    expect(scheduled).toHaveTextContent('2026-11-18 → 2026-11-18（1 天）')
+    expect(scheduled).toHaveTextContent('11月18日 → 11月18日（1 天）')
     expect(screen.queryByText('已有排期和依赖冲突将在这里展示。')).not.toBeInTheDocument()
 
     await user.click(within(scheduled).getByRole('button', { name: /^打开任务：集成排期/ }))

@@ -1,9 +1,9 @@
 import type { AgendaItem } from '../../shared/agenda'
-import type { AvailabilityInfo } from '../../shared/availability'
-import { isClosedLifecycle, type Task, type WorkspaceSnapshot } from '../../shared/model'
+import type { Availability, AvailabilityInfo } from '../../shared/availability'
+import type { Task, WorkspaceSnapshot } from '../../shared/model'
+import { formatShortDate } from '../../shared/date-display'
 import { parseStrictIsoTimestamp } from '../../shared/strict-timestamp'
 import type { SnapshotPerformanceSelectors } from './performance-selectors'
-import { deriveNextAction } from './next-action'
 import { compareTasksByOrder } from './list-order'
 import {
   formatAvailabilityReasons,
@@ -21,15 +21,15 @@ export interface ExecutionRowData {
   title: string
   goalLabel: string | null
   stageLabel: string
-  nextActionLabel: string
-  nextIsAuto: boolean
-  missingNextAction: boolean
   criteriaLabel: string | null
   impactLabel: string | null
   evidenceLabel: string | null
   evidenceDescription: string
   dueLabel: string | null
-  statusLabel: string
+  /** 进行中 / 等待中 / 阻塞中 / 已完成; the row shows it while the task has no entered progress. */
+  statusWord: string
+  progressCurrent: number | null
+  progressTotal: number | null
   availability: AvailabilityInfo
   availabilityDescription: string
   predecessors: Array<{ id: string; title: string }>
@@ -46,6 +46,13 @@ export interface ExecutionRowData {
 }
 
 const STALE_EVIDENCE_MS = 3 * 86_400_000
+
+export const STATUS_WORDS: Record<Availability, string> = {
+  ready: '进行中',
+  waiting: '等待中',
+  blocked: '阻塞中',
+  inactive: '已完成',
+}
 
 export function localDay(now: Date): string {
   const year = now.getFullYear()
@@ -72,10 +79,10 @@ function goalLabel(selectors: SnapshotPerformanceSelectors, task: Task): string 
 
 function dueLabel(task: Task, future: boolean): string | null {
   const facts: string[] = []
-  if (task.hardDue) facts.push(`硬截止：${task.hardDue}`)
-  else if (task.softDue) facts.push(`软截止：${task.softDue}`)
-  else if (task.plannedEnd) facts.push(`计划结束：${task.plannedEnd}`)
-  if (future && task.plannedStart) facts.push(`未来 · 计划开始：${task.plannedStart}`)
+  if (task.hardDue) facts.push(`截止：${formatShortDate(task.hardDue)}`)
+  else if (task.softDue) facts.push(`软截止：${formatShortDate(task.softDue)}`)
+  else if (task.plannedEnd) facts.push(`计划结束：${formatShortDate(task.plannedEnd)}`)
+  if (future && task.plannedStart) facts.push(`未来 · 计划开始：${formatShortDate(task.plannedStart)}`)
   return facts.length > 0 ? facts.join(' · ') : null
 }
 
@@ -93,12 +100,6 @@ export function buildExecutionRow(
   const evidenceLabel = latestEvidence
     ? `${evidenceSource} · ${formatEvidenceAge(latestEvidence.observedAt, now)}${latestEvidence.conflict ? ' · 需人工核对' : ''}`
     : null
-  const derivedNextAction = deriveNextAction(snapshot, task)
-  // Closed lifecycle (done/archived/discarded) has no attention claim and no
-  // optional next-action hint; `auto: false` is the leaf branch of the derivation.
-  const missingNextAction = !isClosedLifecycle(task.lifecycle)
-    && !derivedNextAction.auto
-    && derivedNextAction.label === ''
   const today = localDay(now)
   const future = task.plannedStart !== null && task.plannedStart > today
   const evidenceTime = latestEvidence ? parseStrictIsoTimestamp(latestEvidence.observedAt) : null
@@ -134,15 +135,14 @@ export function buildExecutionRow(
     title: formatTaskTitle(task),
     goalLabel: goalLabel(selectors, task),
     stageLabel: formatTaskStage(task),
-    nextActionLabel: derivedNextAction.label,
-    nextIsAuto: derivedNextAction.auto,
-    missingNextAction,
     criteriaLabel: summary.criteriaRequired > 0 ? formatCriteriaProgress(summary) : null,
     impactLabel: item.reasons.find((reason) => reason.startsWith('验收或完成后可解锁 ')) ?? null,
     evidenceLabel,
     evidenceDescription: formatLatestEvidence(latestEvidence, now),
     dueLabel: dueLabel(task, future),
-    statusLabel: formatAvailabilityStatus(availability.status),
+    statusWord: STATUS_WORDS[availability.status],
+    progressCurrent: task.progressCurrent ?? null,
+    progressTotal: task.progressTotal ?? null,
     availability,
     availabilityDescription: availabilityReasons.join('；') || formatAvailabilityStatus(availability.status),
     predecessors,
@@ -153,7 +153,6 @@ export function buildExecutionRow(
 
 /** Attention band keys; ExecutionSectionKey and rank order derive from this shape. */
 export interface ExecutionSections {
-  focus: ExecutionRowData[]
   intervention: ExecutionRowData[]
   ready: ExecutionRowData[]
   waitingBlocked: ExecutionRowData[]
@@ -163,12 +162,11 @@ export interface ExecutionSections {
 export type ExecutionSectionKey = keyof ExecutionSections
 
 export const SECTION_ORDER: readonly ExecutionSectionKey[] = [
-  'focus', 'intervention', 'ready', 'waitingBlocked', 'future',
+  'intervention', 'ready', 'waitingBlocked', 'future',
 ]
 
 /** The single priority decision shared by band ranks, chip filters and badges. */
-export function classifyExecutionRow(row: ExecutionRowData, focusTaskIds: readonly string[]): ExecutionSectionKey {
-  if (focusTaskIds.includes(row.item.task.id)) return 'focus'
+export function classifyExecutionRow(row: ExecutionRowData): ExecutionSectionKey {
   if (row.intervention) return 'intervention'
   if (row.future) return 'future'
   if (row.availability.status === 'waiting' || row.availability.status === 'blocked') return 'waitingBlocked'
@@ -213,7 +211,6 @@ export function buildExecutionRows(
  */
 export function nestExecutionRows(
   rows: ExecutionRowData[],
-  focusTaskIds: readonly string[] = [],
 ): ExecutionRowData[] {
   const byId = new Map(rows.map((row) => [row.item.task.id, row]))
   const childrenByParent = new Map<string, ExecutionRowData[]>()
@@ -255,13 +252,13 @@ export function nestExecutionRows(
     else groups.push([row])
   }
   return groups.flatMap((group) => {
-    const attentionBand = attentionBandForRank(groupAttentionRank(group, focusTaskIds))
+    const attentionBand = attentionBandForRank(groupAttentionRank(group))
     return group.map((row) => ({ ...row, attentionBand }))
   })
 }
 
 const BAND_BY_RANK: Record<number, ExecutionSectionKey | 'closed'> = {
-  0: 'focus', 1: 'intervention', 2: 'ready', 3: 'waitingBlocked', 4: 'future', 5: 'closed',
+  0: 'intervention', 1: 'ready', 2: 'waitingBlocked', 3: 'future', 4: 'closed',
 }
 
 function attentionBandForRank(rank: number): ExecutionSectionKey | 'closed' {
@@ -269,14 +266,14 @@ function attentionBandForRank(rank: number): ExecutionSectionKey | 'closed' {
 }
 
 const ATTENTION_RANK: Record<ExecutionSectionKey, number> = {
-  focus: 0, intervention: 1, ready: 2, waitingBlocked: 3, future: 4,
+  intervention: 0, ready: 1, waitingBlocked: 2, future: 3,
 }
 const READY_RANK = ATTENTION_RANK.ready
 const CLOSED_RANK = SECTION_ORDER.length
 
-function rowAttentionRank(row: ExecutionRowData, focusTaskIds: readonly string[]): number {
+function rowAttentionRank(row: ExecutionRowData): number {
   if (row.availability.status === 'inactive') return CLOSED_RANK
-  return ATTENTION_RANK[classifyExecutionRow(row, focusTaskIds)]
+  return ATTENTION_RANK[classifyExecutionRow(row)]
 }
 
 /**
@@ -284,8 +281,8 @@ function rowAttentionRank(row: ExecutionRowData, focusTaskIds: readonly string[]
  * nor closed. Closed members stay visible (包含已完成) but never define the
  * band; a group whose members are ALL closed still ranks closed.
  */
-function groupAttentionRank(members: ExecutionRowData[], focusTaskIds: readonly string[]): number {
-  const ranks = members.map((row) => rowAttentionRank(row, focusTaskIds))
+function groupAttentionRank(members: ExecutionRowData[]): number {
+  const ranks = members.map((row) => rowAttentionRank(row))
   const open = ranks.filter((rank) => rank !== CLOSED_RANK)
   if (open.length === 0) return CLOSED_RANK
   const attention = open.filter((rank) => rank !== READY_RANK)

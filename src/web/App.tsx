@@ -170,6 +170,8 @@ function WorkspaceApp() {
   const inspectorOpenRef = useRef(false)
   inspectorOpenRef.current = inspectorOpen
   const snapshotReady = workbench.snapshot !== null
+  const snapshotReadyRef = useRef(false)
+  snapshotReadyRef.current = snapshotReady
   const captureCurrentViewScroll = useCallback(() => {
     const memory = scrollMemory.current
     if (!memory) return
@@ -321,7 +323,10 @@ function WorkspaceApp() {
 
   useEffect(() => {
     const capture = () => {
-      if (restoringScene.current) return
+      // Before the first snapshot the page is still laying out: the browser's own
+      // reload restoration clamps to a short document, and saving that clamped
+      // offset would overwrite the scene the restore effect is about to apply.
+      if (restoringScene.current || !snapshotReadyRef.current) return
       captureCurrentViewScroll()
     }
     window.addEventListener('scroll', capture, true)
@@ -743,6 +748,9 @@ function WorkspaceApp() {
       }
       if (command.type === 'inspector-escape') {
         if (event.target instanceof Element && event.target.closest('.task-inspector')) return
+        // Escape closes the innermost thing first: the inline progress editor
+        // cancels itself, so the card behind it stays open.
+        if (event.target instanceof Element && event.target.closest('.concise-progress-editor')) return
         const inspector = document.querySelector<HTMLElement>('.task-inspector')
         // An active action is dismissed by its OWN cancel control, not by any
         // entry button that carries the same action marker (the stage chip in

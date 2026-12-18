@@ -26,9 +26,9 @@ describe('computeGanttLayout explicit UTC calendar layout', () => {
     expect(layout?.ticks.map((tick) => ({
       date: tick.date, label: tick.label, x: tick.x, labelLeft: tick.labelLeft, labelWidth: tick.labelWidth,
     }))).toEqual([
-      { date: '2026-11-18', label: '2026-11-18', x: 0, labelLeft: 4, labelWidth: 64 },
-      { date: '2026-11-19', label: '2026-11-19', x: 72, labelLeft: 76, labelWidth: 64 },
-      { date: '2026-11-20', label: '2026-11-20', x: 144, labelLeft: 148, labelWidth: 64 },
+      { date: '2026-11-18', label: '11月18日', x: 0, labelLeft: 4, labelWidth: 64 },
+      { date: '2026-11-19', label: '11月19日', x: 72, labelLeft: 76, labelWidth: 64 },
+      { date: '2026-11-20', label: '11月20日', x: 144, labelLeft: 148, labelWidth: 64 },
     ])
   })
 
@@ -111,8 +111,8 @@ describe('computeGanttLayout explicit UTC calendar layout', () => {
       date: tick.date, label: tick.label, x: tick.x, width: tick.width,
       labelLeft: tick.labelLeft, labelWidth: tick.labelWidth,
     }))).toEqual([
-      { date: '0001-12-01', label: '0001-12-01', x: 0, width: 248, labelLeft: 4, labelWidth: 240 },
-      { date: '0002-01-01', label: '0002-01-01', x: 248, width: 248, labelLeft: 252, labelWidth: 240 },
+      { date: '0001-12-01', label: '12月1日', x: 0, width: 248, labelLeft: 4, labelWidth: 240 },
+      { date: '0002-01-01', label: '1月1日', x: 248, width: 248, labelLeft: 252, labelWidth: 240 },
     ])
     expect(layout?.bars).toEqual([
       { taskId: 'year-0001', x: 112, width: 216 },
@@ -133,8 +133,8 @@ describe('computeGanttLayout explicit UTC calendar layout', () => {
       date: tick.date, label: tick.label, x: tick.x, width: tick.width,
       labelLeft: tick.labelLeft, labelWidth: tick.labelWidth,
     }))).toEqual([
-      { date: '0099-12-01', label: '0099-12-01', x: 0, width: 248, labelLeft: 4, labelWidth: 240 },
-      { date: '0100-01-01', label: '0100-01-01', x: 248, width: 248, labelLeft: 252, labelWidth: 240 },
+      { date: '0099-12-01', label: '12月1日', x: 0, width: 248, labelLeft: 4, labelWidth: 240 },
+      { date: '0100-01-01', label: '1月1日', x: 248, width: 248, labelLeft: 252, labelWidth: 240 },
     ])
     expect(layout?.bars).toEqual([
       { taskId: 'year-0099', x: 112, width: 216 },

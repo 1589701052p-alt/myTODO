@@ -158,8 +158,8 @@ test.describe('stage chip completion entry on real SQLite', () => {
     const doneShot = await captureViewport(page, 'task2-b-done-card-ended.png')
     await page.goto('/')
     const downstreamRow = page.locator(`.concise-row[data-task-id="${downstream.id}"]`)
-    await expect(downstreamRow).toContainText('状态：可推进')
-    await expect(page.locator(`[data-graph-target="${downstream.id}"]`)).toHaveAttribute('aria-label', /可推进/)
+    await expect(downstreamRow).toContainText('进行中')
+    await expect(page.locator(`[data-graph-target="${downstream.id}"]`)).toHaveClass(/ready/)
     const completed = await snapshot(request)
     expect(getAvailability(completed, downstream.id)).toEqual({
       status: 'ready', reasons: [], blockingDependencyIds: [],

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeSet, EntityChange, Operation } from '../../shared/commands'
+import { formatShortDate, formatShortDateTime } from '../../shared/date-display'
 import { WORKFLOWS } from '../../shared/workflows'
 import { getChangeSets } from '../api'
 import { operationLabel, type Workbench } from '../useWorkbench'
@@ -28,10 +29,12 @@ const fieldLabels: Record<string, string> = {
   priority: '优先级',
   plannedStart: '计划开始',
   plannedEnd: '计划结束',
-  hardDue: '硬截止',
+  hardDue: '截止',
   softDue: '软提醒',
   estimateMinutes: '预计时长（分钟）',
   remainingMinutes: '剩余时长（分钟）',
+  progressCurrent: '进度当前值',
+  progressTotal: '进度总数',
   progressMode: '进度确认方式',
   allowAiStageAdvance: '允许 AI 推进阶段',
   waitingFor: '等待事项',
@@ -85,17 +88,7 @@ function actorLabel(changeSet: ChangeSet): string {
 }
 
 function formatTimestamp(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(date)
+  return formatShortDateTime(value, true)
 }
 
 function buildTaskTitles(changeSets: ChangeSet[]): Map<string, string> {
@@ -126,7 +119,7 @@ function formatObject(value: Record<string, unknown>): string {
   }
   if (typeof value.person === 'string') {
     const details = [
-      typeof value.since === 'string' ? `自 ${value.since}` : null,
+      typeof value.since === 'string' ? `自 ${formatShortDate(value.since)}` : null,
       typeof value.note === 'string' && value.note ? value.note : null,
     ].filter((detail): detail is string => detail !== null)
     return `${value.person}${details.length > 0 ? `（${details.join('；')}）` : ''}`
@@ -148,6 +141,10 @@ function formatValue(
     if (field === 'stageId' || field === 'observedStageId') {
       return stageLabels.get(value) ?? value
     }
+    if (field === 'plannedStart' || field === 'plannedEnd' || field === 'hardDue' || field === 'softDue') {
+      return formatShortDate(value)
+    }
+    if (field === 'observedAt') return formatShortDateTime(value)
     return valueLabels[value] ?? value
   }
   if (typeof value === 'boolean') return value ? '是' : '否'

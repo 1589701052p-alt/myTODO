@@ -192,26 +192,27 @@ describe('M2 nested containment edges (RED on 17f38c0)', () => {
 })
 
 describe('M3 band title overflow and M4 CSS duplicate (RED on 17f38c0)', () => {
-  it('clamps a long band title to the available strip, keeps a full-title tooltip and avoids meta overlap', () => {
-    renderGraph(longTitleSnapshot())
+  it('clamps a long band title to the available strip, keeps a full-title tooltip and avoids the progress bar', () => {
+    const input = longTitleSnapshot()
+    input.tasks[0] = { ...input.tasks[0], progressCurrent: 12, progressTotal: 345 }
+    renderGraph(input)
     const band = document.querySelector('[data-graph-band="goal"]')!
     const title = band.querySelector('.dependency-graph-band-title')!
-    const meta = band.querySelector('.dependency-graph-band-meta')!
     expect(band.querySelector('title')?.textContent).toBe(longTitle)
     expect(title.textContent).toContain('…')
     expect(title.textContent!.length).toBeLessThan(longTitle.length)
+    expect(band.querySelector('.dependency-graph-band-meta')).toBeNull()
 
     const titleX = Number(title.getAttribute('data-graph-band-title-x'))
     const titleWidth = Number(title.getAttribute('data-graph-band-title-width'))
     const maxWidth = Number(title.getAttribute('data-graph-band-title-max-width'))
-    const metaX = Number(meta.getAttribute('data-graph-band-meta-x'))
-    const metaWidth = Number(meta.getAttribute('data-graph-band-meta-width'))
+    const barX = Number(band.querySelector('.dependency-progress-track')!.getAttribute('x'))
     expect(Number.isFinite(titleX)).toBe(true)
     expect(Number.isFinite(titleWidth)).toBe(true)
     expect(Number.isFinite(maxWidth)).toBe(true)
     expect(titleWidth).toBeLessThanOrEqual(maxWidth)
-    expect(titleX + titleWidth + 8, 'title leaves a gap before end-anchored availability label')
-      .toBeLessThanOrEqual(metaX - metaWidth)
+    expect(titleX + titleWidth + 8, 'title leaves a gap before the progress bar')
+      .toBeLessThanOrEqual(barX)
   })
 
   it('keeps one .dependency-graph-node.is-dimmed CSS rule', () => {

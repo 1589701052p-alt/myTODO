@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Operation } from '../../shared/commands'
 import type { WorkspaceSnapshot } from '../../shared/model'
 import { VirtualTaskList, type VirtualTaskListHandle } from './VirtualTaskList'
@@ -12,7 +12,6 @@ import { buildListReorderOperations } from '../view-models/list-order'
 import { foldExecutionRows, hiddenAncestors } from '../view-models/execution-fold'
 import type { DependencyGraphTrace } from '../view-models/dependency-graph'
 import { getSnapshotPerformanceSelectors } from '../view-models/performance-selectors'
-import { readWipLimit, validWipLimit, writeWipLimit } from '../view-models/wip-limit'
 import { afterVirtualMount, type RegisterTaskNavigation } from '../workspace/task-navigation'
 import { useMediaQuery } from '../workspace/use-media-query'
 import { useWorkspace } from '../workspace/WorkspaceContext'
@@ -31,7 +30,7 @@ type ChipKey = typeof CHIPS[number]['key']
 function matchesChip(row: ExecutionRowData, chip: ChipKey): boolean {
   if (chip === 'all') return true
   if (row.availability.status === 'inactive') return chip === 'waiting'
-  const group = classifyExecutionRow(row, [])
+  const group = classifyExecutionRow(row)
   // Blocked tasks and overdue waiting/dates already set row.intervention;
   // a missing next action is only an optional field hint.
   if (chip === 'attention') return group === 'intervention'
@@ -46,7 +45,6 @@ export interface ConciseListProps {
   /** Notification after a row selects a task; Task 3 uses it for graph linkage. */
   onSelectTask?: (taskId: string) => void
   onRegisterTaskNavigation?: RegisterTaskNavigation
-  getNavigationSequence?: () => number
   /** Task 3 owns the neighborhood filter; this placeholder only exposes the toggle state. */
   relatedOnly?: boolean
   onRelatedOnlyChange?: (relatedOnly: boolean) => void
@@ -67,7 +65,6 @@ export function ConciseList({
   selectedTaskId,
   onSelectTask,
   onRegisterTaskNavigation,
-  getNavigationSequence,
   relatedOnly = false,
   onRelatedOnlyChange,
   trace,
@@ -77,14 +74,10 @@ export function ConciseList({
   onUnhideInGraph,
   submitting = false,
 }: ConciseListProps) {
-  const { state, preferences, setTaskFocused, setTaskCollapsed, setCollapsedTaskIds } = useWorkspace()
+  const { state, preferences, setTaskCollapsed, setCollapsedTaskIds } = useWorkspace()
   const viewRef = useRef<HTMLElement>(null)
   const listRef = useRef<VirtualTaskListHandle | null>(null)
-  const pendingFocusTaskId = useRef<string | null>(null)
-  const pendingFocusApplicationSequence = useRef<number | undefined>(undefined)
-  const focusSequence = useRef(0)
   const [chip, setChip] = useState<ChipKey>('all')
-  const [wipLimit, setWipLimit] = useState(readWipLimit)
   const [reorderError, setReorderError] = useState<string | null>(null)
   const draggingTaskId = useRef<string | null>(null)
   const resolvedSelectedId = selectedTaskId !== undefined ? selectedTaskId : state.selectedTask
@@ -102,8 +95,8 @@ export function ConciseList({
   // Manual task.order is the primary root order; attention stays in band
   // badges, row highlights and the chips below, never in row positioning.
   const nestedRows = useMemo(
-    () => nestExecutionRows(rows.filter((row) => matchesChip(row, chip)), preferences.focusTaskIds),
-    [rows, chip, preferences.focusTaskIds],
+    () => nestExecutionRows(rows.filter((row) => matchesChip(row, chip))),
+    [rows, chip],
   )
   // Phone / tablet widths show no fold controls (see styles.css), so nothing may
   // be folded there: rows hidden without a control to bring them back are lost.
@@ -135,10 +128,6 @@ export function ConciseList({
     }
     return groups
   }, [displayRows])
-  const focusCount = useMemo(
-    () => rows.filter((row) => preferences.focusTaskIds.includes(row.item.task.id)).length,
-    [rows, preferences.focusTaskIds],
-  )
 
   /** In the list but hidden under collapsed parents: expand them (remembered). */
   const expandTask = useCallback((taskId: string): boolean => {
@@ -180,16 +169,6 @@ export function ConciseList({
     onRegisterTaskNavigation({ taskIds: logicalTaskIds, revealTask, expandTask })
     return () => onRegisterTaskNavigation(null)
   }, [expandTask, logicalTaskIds, onRegisterTaskNavigation, revealTask])
-
-  useLayoutEffect(() => () => {
-    focusSequence.current += 1
-  }, [])
-
-  const toggleFocus = (taskId: string, focused: boolean) => {
-    pendingFocusTaskId.current = taskId
-    pendingFocusApplicationSequence.current = getNavigationSequence?.()
-    setTaskFocused(taskId, focused)
-  }
 
   const toggleCollapse = useCallback((taskId: string, collapsed: boolean) => {
     setTaskCollapsed(taskId, collapsed)
@@ -241,47 +220,6 @@ export function ConciseList({
     moveRow(taskId, toTaskId)
   }, [moveRow, siblingIdsByParent, snapshot.tasks, submitCommand, submitting])
 
-  useLayoutEffect(() => {
-    const taskId = pendingFocusTaskId.current
-    if (!taskId) return
-    pendingFocusTaskId.current = null
-    const applicationSequence = pendingFocusApplicationSequence.current
-    pendingFocusApplicationSequence.current = undefined
-    const sequence = ++focusSequence.current
-    const isCurrent = () => sequence === focusSequence.current
-      && (getNavigationSequence?.() ?? applicationSequence) === applicationSequence
-    const mountedRow = Array.from(viewRef.current?.querySelectorAll<HTMLElement>('.concise-row') ?? [])
-      .find((candidate) => candidate.dataset.taskId === taskId)
-    if (mountedRow) {
-      if (!isCurrent()) return
-      const active = document.activeElement
-      // Manual order keeps the row mounted, so do not steal a newer explicit
-      // focus (search, another control, keyboard reveal). Only the row's own
-      // focus toggle or an idle body may be restored to the toggle.
-      const mayRestore = !(active instanceof HTMLElement) || !active.isConnected
-        || active === document.body
-        || (active.classList.contains('focus-toggle') && mountedRow.contains(active))
-      if (!mayRestore) return
-      mountedRow.querySelector<HTMLElement>('.focus-toggle')?.focus({ preventScroll: true })
-      mountedRow.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-      return
-    }
-    void revealTask(taskId, isCurrent).then((row) => {
-      if (!isCurrent() || !row?.isConnected || !logicalTaskIds.includes(taskId)) return
-      const active = document.activeElement
-      if (active instanceof HTMLElement && active.isConnected && active !== document.body) return
-      row.querySelector<HTMLElement>('.focus-toggle')?.focus({ preventScroll: true })
-      row.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-    })
-  }, [preferences.focusTaskIds, revealTask, logicalTaskIds, getNavigationSequence])
-
-  const changeWipLimit = (event: ChangeEvent<HTMLInputElement>) => {
-    const nextLimit = event.currentTarget.valueAsNumber
-    if (!validWipLimit(nextLimit)) return
-    setWipLimit(nextLimit)
-    writeWipLimit(nextLimit)
-  }
-
   return (
     <section
       ref={viewRef}
@@ -317,24 +255,6 @@ export function ConciseList({
           <button type="button" className="concise-fold-action" onClick={() => setCollapsedTaskIds([])}>全部展开</button>
         </div>
       </div>
-      <div className="concise-list-wip">
-        <span className="concise-focus-count">当前聚焦 {focusCount} 项</span>
-        <label className="concise-wip-limit">
-          <span>WIP 上限</span>
-          <input
-            type="number"
-            min="1"
-            step="1"
-            value={wipLimit}
-            onChange={changeWipLimit}
-          />
-        </label>
-        {focusCount > wipLimit && (
-          <p className="concise-wip-warning" role="alert">
-            当前聚焦为 {focusCount} 项，超过 WIP 上限 {wipLimit} 项；请减少并行，其他工作仍保留在清单中。
-          </p>
-        )}
-      </div>
       {reorderError && <p className="concise-reorder-error" role="alert">{reorderError}</p>}
       {displayRows.length > 0
         ? (
@@ -342,7 +262,6 @@ export function ConciseList({
             ref={listRef}
             rows={displayRows}
             label="简洁清单"
-            onToggleFocus={toggleFocus}
             onSelectTask={onSelectTask}
             selectedTaskId={rowSelection}
             trace={trace}
@@ -355,6 +274,7 @@ export function ConciseList({
             onToggleCollapse={toggleCollapse}
             hiddenInGraphTaskIds={hiddenInGraphTaskIds}
             onUnhideInGraph={onUnhideInGraph}
+            submitCommand={submitCommand}
             submitting={submitting}
           />
         )

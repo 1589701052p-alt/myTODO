@@ -305,9 +305,9 @@ test.describe('real SQLite browser acceptance', () => {
     // MIGRATED CHECK: mr2 is at a non-acceptance stage (development/clarify),
     // so the confirmed dependency legitimately keeps mr3 blocked here; the
     // handoff assertion below pins the new semantics at the actual acceptance stage.
-    await expect(mr1Row).toContainText('状态：可推进')
-    await expect(mr2Row).toContainText('状态：等待中')
-    await expect(mr3Row).toContainText('状态：阻塞')
+    await expect(mr1Row).toContainText('进行中')
+    await expect(mr2Row).toContainText('等待中')
+    await expect(mr3Row).toContainText('阻塞中')
     await page.locator('.concise-chip').filter({ hasText: '等待' }).click()
     await expect(mr2Row).toBeVisible()
     await page.locator('.concise-chip').filter({ hasText: '需要处理' }).click()
@@ -321,7 +321,7 @@ test.describe('real SQLite browser acceptance', () => {
     await openCardSection(page, 'waiting')
     const waitingSection = page.locator('.task-card-section[data-section-id="waiting"]')
     await expect(waitingSection).toContainText('王检视')
-    await expect(waitingSection.locator('.card-row-when')).toHaveText('2026-11-21')
+    await expect(waitingSection.locator('.card-row-when')).toHaveText('11月21日')
     expect(taskByTitle(await snapshot(request), mr2Title).waitingFor).toMatchObject({ nextFollowUp: '2026-11-21' })
     await page.goto(`/?selected=${parent.id}&inspector=1`)
     await openCardMenu(page)
@@ -348,7 +348,10 @@ test.describe('real SQLite browser acceptance', () => {
 
     await page.goto('/?view=gantt')
     await expect(page.locator('.gantt-view')).toBeVisible()
-    expect(await page.locator('.gantt-bar[data-bar-task-id]').count()).toBe(4)
+    // One chart per level: the parent alone on level one, its three steps on level two.
+    expect(await page.locator('.gantt-bar[data-bar-task-id]').count()).toBe(1)
+    await page.getByRole('group', { name: '任务层级' }).getByRole('button', { name: '二级' }).click()
+    await expect(page.locator('.gantt-bar[data-bar-task-id]')).toHaveCount(3)
     expect(await page.locator('.gantt-axis-label, .gantt-axis-tick text').count()).toBeGreaterThan(0)
     await capture(page, testInfo, '05-real-gantt-1440x900.png')
 
@@ -386,7 +389,10 @@ test.describe('real SQLite browser acceptance', () => {
     })
     const dynamics = page.locator('.task-card-section[data-section-id="dynamics"]')
     await expect(dynamics).toContainText('CI 构建 #901（UTC 严格证据）')
-    await expect(dynamics).toContainText('2026-11-19T09:30:00.000Z')
+    // This suite runs the browser in UTC (test.use timezoneId), so the read-only time is UTC.
+    const observed = new Date('2026-11-19T09:30:00.000Z')
+    const observedText = `${observed.getUTCMonth() + 1}月${observed.getUTCDate()}日 ${String(observed.getUTCHours()).padStart(2, '0')}:${String(observed.getUTCMinutes()).padStart(2, '0')}`
+    await expect(dynamics).toContainText(observedText)
     await dynamics.scrollIntoViewIfNeeded()
     await capture(page, testInfo, '06-real-inspector-strict-evidence-1440x900.png')
 
@@ -407,8 +413,9 @@ test.describe('real SQLite browser acceptance', () => {
     await openDynamicsPanel(page)
     await expect(page.locator('.task-card-section[data-section-id="dynamics"]')).toContainText('CI 构建 #901（UTC 严格证据）')
     await page.goto('/')
-    await expect(page.locator(`.concise-row[data-task-id="${mr1.id}"] .concise-next-action`))
-      .toContainText('用严格 UTC 证据完成鉴权回归，再进入检视与返工闭环')
+    // The next action is no longer shown on the row; its status word takes the place.
+    await expect(page.locator(`.concise-row[data-task-id="${mr1.id}"] .concise-progress-status`)).toHaveText('进行中')
+    await expect(page.locator('.concise-row .concise-next-action')).toHaveCount(0)
     await page.goto(`/?selected=${mr1.id}&inspector=1`)
     await openDynamicsPanel(page)
     await expect(page.locator('.task-card-section[data-section-id="dynamics"]')).toContainText('CI 构建 #901（UTC 严格证据）')
@@ -751,7 +758,8 @@ test.describe('real SQLite browser acceptance', () => {
     })
     await page.getByRole('button', { name: '立即同步', exact: true }).click()
     await expect(page.getByRole('alert', { name: '刷新失败，显示旧数据' })).toContainText('模拟刷新故障，保留旧数据')
-    await expect(page.locator('.concise-row[data-task-id="read-recovery-task"]')).toContainText('保留真实旧数据')
+    await expect(page.locator('.concise-row[data-task-id="read-recovery-task"]')).toContainText('MR !919：旧数据与离线恢复')
+    await expect(page.locator('.concise-row[data-task-id="read-recovery-task"] .concise-progress-status')).toHaveText('进行中')
     await capture(page, testInfo, '16-real-stale-data-1440x900.png')
 
     await page.unroute('**/api/snapshot')

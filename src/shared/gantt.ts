@@ -1,4 +1,5 @@
 import type { Dependency, Task, WorkspaceSnapshot } from './model'
+import { formatShortDate } from './date-display'
 
 export interface GanttRow {
   task: Task
@@ -161,7 +162,7 @@ export function buildGantt(snapshot: WorkspaceSnapshot): GanttProjection {
       conflicts.push({
         kind: 'invalid-date',
         taskIds: [task.id],
-        message: `任务 ${task.id} 的硬截止日期无效：${task.hardDue}；应为真实的 YYYY-MM-DD 日期`,
+        message: `任务 ${task.id} 的截止日期无效：${task.hardDue}；应为真实的 YYYY-MM-DD 日期`,
       })
     }
 
@@ -170,7 +171,7 @@ export function buildGantt(snapshot: WorkspaceSnapshot): GanttProjection {
       conflicts.push({
         kind: 'date-order',
         taskIds: [task.id],
-        message: `任务 ${task.id} 的计划开始 ${start.value} 晚于计划结束 ${end.value}`,
+        message: `任务 ${task.id} 的计划开始 ${formatShortDate(start.value)} 晚于计划结束 ${formatShortDate(end.value)}`,
       })
     } else if (start !== null && end !== null && reasons.length === 0) {
       scheduledDates.set(task.id, { start, end })
@@ -184,7 +185,7 @@ export function buildGantt(snapshot: WorkspaceSnapshot): GanttProjection {
       conflicts.push({
         kind: 'deadline-overrun',
         taskIds: [task.id],
-        message: `任务 ${task.id} 的计划结束 ${end.value} 晚于硬截止 ${hardDue.value}`,
+        message: `任务 ${task.id} 的计划结束 ${formatShortDate(end.value)} 晚于截止 ${formatShortDate(hardDue.value)}`,
       })
     }
   }
@@ -206,7 +207,7 @@ export function buildGantt(snapshot: WorkspaceSnapshot): GanttProjection {
       conflicts.push({
         kind: 'dependency-order',
         taskIds: [dependency.predecessorId, dependency.successorId],
-        message: `后续任务 ${dependency.successorId} 的计划开始 ${successor.start.value} 未晚于前置任务 ${dependency.predecessorId} 的包含结束日 ${predecessor.end.value}`,
+        message: `后续任务 ${dependency.successorId} 的计划开始 ${formatShortDate(successor.start.value)} 未晚于前置任务 ${dependency.predecessorId} 的包含结束日 ${formatShortDate(predecessor.end.value)}`,
       })
     }
   }

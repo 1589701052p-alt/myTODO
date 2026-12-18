@@ -214,7 +214,7 @@ describe('P1 parent title bands (RED on 4af8c93)', () => {
       expect(band(parent).getAttribute('tabindex')).toBe('0')
       expect(band(parent).getAttribute('class')).toMatch(/\b(ready|waiting|blocked|inactive)\b/)
       expect(band(parent).querySelector('.dependency-graph-band-fill')).toBeTruthy()
-      expect(band(parent).textContent).toMatch(/可推进|等待|阻塞|已结束/)
+      expect(band(parent).textContent).not.toMatch(/可推进|等待|阻塞|已结束/)
     }
 
     const groupTitles = model.groups.map((group) => group.title)

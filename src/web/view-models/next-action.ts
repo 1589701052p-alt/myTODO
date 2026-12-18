@@ -14,13 +14,6 @@ export function orderedSteps(snapshot: WorkspaceSnapshot, parentId: string): Tas
     .sort((left, right) => left.order - right.order || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
 }
 
-/** The plain-language next-action display used by the concise list. */
-export function nextActionDisplayText(label: string, missing: boolean): string {
-  if (missing) return '下一行动：可选补一句'
-  if (!label) return '下一行动：—'
-  return `下一行动：${label}`
-}
-
 export function deriveNextAction(snapshot: WorkspaceSnapshot, task: Task): DerivedNextAction {
   const steps = orderedSteps(snapshot, task.id)
   if (steps.length > 0) {

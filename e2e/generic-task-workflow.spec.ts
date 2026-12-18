@@ -69,10 +69,16 @@ async function openLeaf(page: Page, title: string) {
 }
 
 async function openParent(page: Page, title: string) {
-  const node = page.getByRole('button', { name: new RegExp(`^图节点：${title}`) })
-  await node.focus()
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('complementary', { name: `任务检查器：${title}` })).toBeVisible()
+  const card = page.getByRole('complementary', { name: `任务检查器：${title}` })
+  // Enter is not a shortcut on a graph node; Space selects it from the keyboard.
+  if (!(await card.isVisible())) {
+    const node = page.getByRole('button', { name: new RegExp(`^图节点：${title}`) })
+    await node.focus()
+    // A node that is already traced with its card closed toggles off first.
+    if ((await node.getAttribute('aria-pressed')) === 'true') await page.keyboard.press('Space')
+    await page.keyboard.press('Space')
+  }
+  await expect(card).toBeVisible()
   await leaveDetails(page)
 }
 

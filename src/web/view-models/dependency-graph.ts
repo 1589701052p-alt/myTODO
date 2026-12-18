@@ -551,7 +551,8 @@ function taskFacts(snapshot: WorkspaceSnapshot, task: Task): TaskFacts {
   })
   return {
     title: formatTaskTitle(task),
-    stageLabel: formatTaskStage(task),
+    // A completed task reads as done, not as the stage it was completed at.
+    stageLabel: task.lifecycle === 'done' ? '已完成' : formatTaskStage(task),
     availability: availability.status,
     completed: task.lifecycle === 'done',
     blockers,

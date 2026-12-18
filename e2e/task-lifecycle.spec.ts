@@ -91,9 +91,11 @@ async function openLeaf(page: Page, title: string) {
 }
 
 async function openParent(page: Page, title: string) {
-  const node = page.getByRole('button', { name: new RegExp(`^图节点：${title}`) })
-  await node.focus()
-  await page.keyboard.press('Enter')
+  // Enter is not a shortcut on a graph node; Space selects it from the keyboard.
+  if (!(await inspector(page, title).isVisible())) {
+    await page.getByRole('button', { name: new RegExp(`^图节点：${title}`) }).focus()
+    await page.keyboard.press('Space')
+  }
   await expect(inspector(page, title)).toBeVisible()
   await leaveDetails(page)
   await openCardMenu(page)

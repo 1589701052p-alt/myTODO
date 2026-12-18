@@ -158,7 +158,8 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
     await expect(row(page, 'goal')).toBeVisible()
     await expect(row(page, 'a').locator('.concise-progress-text')).toHaveText('3/5')
 
-    // The graph draws the bar (node and parent band) and no status words.
+    // The graph draws the bar (node and parent band) and no status words; a
+    // completed task is labelled 已完成, not with the stage it was completed at.
     await expect(node(page, 'a').locator('.dependency-progress-fill')).toBeVisible()
     await expect(node(page, 'a').locator('.dependency-progress-text')).toHaveText('3/5')
     await expect(page.locator('[data-graph-band="goal"] .dependency-progress-text')).toHaveText('2/4')
@@ -166,8 +167,9 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
       .map((target) => `${target.textContent ?? ''} ${target.getAttribute('aria-label') ?? ''}`))
     expect(targetTexts.length).toBeGreaterThan(0)
     for (const text of targetTexts) {
-      expect(text).not.toMatch(/可推进|等待中?|阻塞中?|已结束|进行中|已完成/)
+      expect(text).not.toMatch(/可推进|等待中?|阻塞中?|已结束|进行中/)
     }
+    await expect(node(page, 'd').locator('.dependency-node-meta')).toHaveText('已完成')
     // The graph bar is a pill with the fraction inside it, and the keyboard hint is gone.
     const nodeTrack = await node(page, 'a').locator('.dependency-progress-track').boundingBox()
     const nodeText = await node(page, 'a').locator('.dependency-progress-text').boundingBox()

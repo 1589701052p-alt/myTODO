@@ -92,13 +92,13 @@ test('I1 explicit 打开所选任务详情 opens the full editor; cold node clic
   expect(new URL(page.url()).searchParams.get('action')).toBe('details')
 })
 
-test('I1 graph node Enter/详情 opens the full editor', async ({ page }) => {
+test('I1 graph node Enter does not open the full editor', async ({ page }) => {
   await openMockWorkspace(page, structuredClone(populatedExecutionSnapshot))
   const node = page.locator('[data-graph-target="layout-goal"]')
   await node.focus()
   await page.keyboard.press('Enter')
-  await expect(page.locator('.section-editor')).toBeVisible()
-  expect(new URL(page.url()).searchParams.get('action')).toBe('details')
+  await expect(page.locator('.section-editor')).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.get('action')).toBeNull()
 })
 
 test('I2 manual order keeps groups contiguous and chip bands visible', async ({ page }) => {

@@ -235,7 +235,7 @@ describe('P1 parent title bands (RED on 4af8c93)', () => {
     expect(css).toContain('.dependency-graph-band.inactive > .dependency-graph-band-fill')
   })
 
-  it('uses the cold parent open path on band click and preserves Enter/Space activation', () => {
+  it('uses the cold parent open path on band click and keeps Space activation', () => {
     const onSelectTask = vi.fn()
     const onEditTask = vi.fn()
     const onOpenDetails = vi.fn()
@@ -243,7 +243,7 @@ describe('P1 parent title bands (RED on 4af8c93)', () => {
     const goalBand = band('goal')
 
     expect(goalBand.getAttribute('aria-label')).toMatch(/^图节点：验收示例目标 /)
-    expect(goalBand.getAttribute('aria-label')).toContain('Enter 打开详情编辑器')
+    expect(goalBand.getAttribute('aria-label')).not.toContain('打开详情编辑器')
     expect(goalBand.getAttribute('aria-pressed')).toBe('false')
 
     fireEvent.click(goalBand)
@@ -257,8 +257,8 @@ describe('P1 parent title bands (RED on 4af8c93)', () => {
 
     onSelectTask.mockClear()
     fireEvent.keyDown(goalBand, { key: 'Enter' })
-    expect(onSelectTask).toHaveBeenCalledWith('goal')
-    expect(onOpenDetails).toHaveBeenCalledWith('goal')
+    expect(onSelectTask).not.toHaveBeenCalled()
+    expect(onOpenDetails).not.toHaveBeenCalled()
 
     fireEvent.focus(goalBand)
     expect(goalBand).toHaveClass('is-focused')

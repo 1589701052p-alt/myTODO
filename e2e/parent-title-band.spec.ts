@@ -356,9 +356,9 @@ test.describe('parent title band real-app self-verify', () => {
     await capture(page, '02-band-click-clean-card')
     await closeInspector(page)
 
-    // Enter retains the explicit details semantics; Arrow nudges the whole band subtree.
+    // Space selects the band from the keyboard; Arrow nudges the whole band subtree.
     await goalBand.focus()
-    await page.keyboard.press('Enter')
+    await page.keyboard.press('Space')
     await expect(page.getByRole('complementary', { name: `任务检查器：${goalTitle}` })).toBeVisible()
     await closeInspector(page)
     const keyboardAuto = await worldGeometry(page)

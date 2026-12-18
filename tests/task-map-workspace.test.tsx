@@ -270,7 +270,7 @@ describe('workspace graph and concise-list integration', () => {
     expect(parseWorkspaceUrl(window.location.href).activeAction).toBe('details')
   })
 
-  it('opens the full editor from the graph node Enter/详情 path', async () => {
+  it('keeps Enter on a graph node from opening the full editor', async () => {
     const goal = task({ id: 'enter-goal', title: 'Enter 目标', order: 0 })
     const child = task({ id: 'enter-child', parentId: goal.id, title: 'Enter 子任务', order: 0 })
     getSnapshotMock.mockResolvedValue(snapshot([goal, child]))
@@ -287,7 +287,7 @@ describe('workspace graph and concise-list integration', () => {
     const node = screen.getByRole('button', { name: /^图节点：Enter 目标/ })
     node.focus()
     await user.keyboard('{Enter}')
-    expect(await screen.findByRole('region', { name: '编辑任务：Enter 目标' }, { timeout: 5000 })).toBeInTheDocument()
-    expect(parseWorkspaceUrl(window.location.href).activeAction).toBe('details')
+    expect(screen.queryByRole('region', { name: '编辑任务：Enter 目标' })).not.toBeInTheDocument()
+    expect(parseWorkspaceUrl(window.location.href).activeAction).not.toBe('details')
   })
 })

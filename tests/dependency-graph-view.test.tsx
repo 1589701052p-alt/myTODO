@@ -206,8 +206,9 @@ describe('workspace dependency graph', () => {
 
     await user.click(screen.getByRole('button', { name: /图节点：采购食物/ }))
     expect(onSelectTask).toHaveBeenCalledWith('c')
+    // Enter is not a shortcut here: the click already opened the card.
     fireEvent.keyDown(screen.getByRole('button', { name: /图节点：采购食物/ }), { key: 'Enter' })
-    expect(onEditTask).toHaveBeenCalledWith('c')
+    expect(onEditTask).not.toHaveBeenCalled()
 
     expect(screen.getByRole('button', { name: /图节点：准备装备/ })).toHaveAttribute('aria-pressed', 'true')
     expect(document.querySelector('.concise-row[data-task-id="b"]')).toHaveClass('is-selected')
@@ -381,7 +382,7 @@ describe('workspace dependency graph', () => {
     }
     renderWorkspace({ snapshot: input, selectedTaskId: 'b' })
 
-    expect(screen.getByRole('button', { name: /^图节点：准备装备 执行 点击追溯/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^图节点：准备装备 执行/ })).toBeInTheDocument()
     expect(screen.getByText(/上游 0 · 下游 0/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'AI 建议前置任务：确认日期（不阻塞）' })).toBeInTheDocument()
     expect(document.querySelector('[data-edge-id="suggested"]')).toHaveClass('ai-suggested')
@@ -687,7 +688,7 @@ describe('trace task menu', () => {
 })
 
 describe('dependency graph progress and status words', () => {
-  const statusWords = /可推进|等待中?|阻塞中?|已结束|进行中|已完成/
+  const statusWords = /可推进|等待中?|阻塞中?|已结束|进行中/
 
   function progressSnapshot(): WorkspaceSnapshot {
     return {
@@ -757,7 +758,29 @@ describe('dependency graph progress and status words', () => {
     expect(document.querySelectorAll('.dependency-node-action')).toHaveLength(0)
     for (const node of document.querySelectorAll('[data-graph-node]')) {
       expect(node.textContent ?? '').not.toContain('打开详情编辑器')
+      expect(node.getAttribute('aria-label') ?? '').not.toContain('打开详情编辑器')
+      expect(node.getAttribute('aria-label') ?? '').not.toContain('点击追溯')
     }
+  })
+
+  it('labels a completed task 已完成 instead of its stage', () => {
+    const snapshot = progressSnapshot()
+    snapshot.tasks = snapshot.tasks.map((task) => (
+      task.id === 'plain' || task.id === 'plain-parent'
+        ? { ...task, templateId: 'development', stageId: 'acceptance', lifecycle: 'done' }
+        : task
+    ))
+    renderWorkspace({ snapshot })
+
+    const node = document.querySelector('[data-graph-node="plain"]')!
+    expect(node.querySelector('.dependency-node-meta')?.textContent).toBe('已完成')
+    expect(node.getAttribute('aria-label')).toContain('已完成')
+    expect(node.getAttribute('aria-label')).not.toContain('待验收')
+    const band = document.querySelector('[data-graph-band="plain-parent"]')!
+    expect(band.getAttribute('aria-label')).toContain('已完成')
+    expect(band.getAttribute('aria-label')).not.toContain('待验收')
+    // An open task still shows its stage.
+    expect(document.querySelector('[data-graph-node="plain-child"] .dependency-node-meta')?.textContent).toBe('执行')
   })
 
   it('draws no bar for tasks without progress', () => {

@@ -59,7 +59,7 @@ export interface DependencyGraphProps {
   onDeselectTask?: () => void
   /** Plain selection/edit paths (node click, blocker jump, task bar) stay cold. */
   onEditTask?: (taskId: string) => void
-  /** Explicit "details" request: Enter on a node or 打开所选任务详情. */
+  /** Explicit "details" request: 打开所选任务详情. */
   onOpenDetails?: (taskId: string) => void
   revealRequest?: { taskId: string; nonce: number }
   onRevealComplete?: () => void
@@ -709,13 +709,8 @@ export function DependencyGraph({
 
   /** The title band is a complete button: click/Enter details, Space select, Arrow nudge. */
   const handleBandKeyDown = (taskId: string) => (event: KeyboardEvent<SVGGElement>) => {
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      event.stopPropagation()
-      select(taskId, false)
-      openDetails(taskId)
-      return
-    }
+    // Enter is not a shortcut here: a click (or Space) already opens the card,
+    // and the full editor is one control away inside it.
     if (event.key === ' ') {
       event.preventDefault()
       event.stopPropagation()
@@ -1139,7 +1134,7 @@ export function DependencyGraph({
                     const pillY = group.y + (group.bandHeight - BAND_PILL_HEIGHT) / 2
                     const titleMaxWidth = Math.max(0, pillX - 8 - textX)
                     const fittedTitle = fitBandTitle(group.title, titleMaxWidth)
-                    const semanticName = `图节点：${group.title} ${group.stageLabel}${group.progress ? ` 进度 ${progressText(group.progress)}` : ''} 点击追溯 · Enter 打开详情编辑器`
+                    const semanticName = `图节点：${group.title} ${group.stageLabel}${group.progress ? ` 进度 ${progressText(group.progress)}` : ''}`
                     return (
                       <g
                         key={taskId}
@@ -1193,17 +1188,14 @@ export function DependencyGraph({
                       data-graph-node={taskId}
                       role="button"
                       tabIndex={0}
-                      aria-label={`图节点：${shortTitle(node.title)} ${node.stageLabel}${node.progress ? ` 进度 ${progressText(node.progress)}` : ''} 点击追溯 · Enter 打开详情编辑器`}
+                      aria-label={`图节点：${shortTitle(node.title)} ${node.stageLabel}${node.progress ? ` 进度 ${progressText(node.progress)}` : ''}`}
                       aria-pressed={effectiveSelected === taskId}
                       onClick={() => select(taskId)}
                       onDoubleClick={(event) => { event.stopPropagation(); resetOffset(taskId) }}
                       onKeyDown={(event) => {
-                        if (event.key === 'Enter') {
-                          event.preventDefault()
-                          event.stopPropagation()
-                          select(taskId, false)
-                          openDetails(taskId)
-                        } else if (event.key === ' ') {
+                        // Enter is not a shortcut here: a click (or Space) already
+                        // opens the card, and the full editor is one control away in it.
+                        if (event.key === ' ') {
                           event.preventDefault()
                           event.stopPropagation()
                           select(taskId)

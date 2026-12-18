@@ -636,7 +636,7 @@ function WorkspaceApp() {
     selectTask(taskId, { inspector: true, action: null })
   }, [selectTask])
 
-  /** The graph's explicit 详情 request (Enter on a node / 打开所选任务详情). */
+  /** The graph's explicit 详情 request (打开所选任务详情). */
   const openTaskDetails = useCallback((taskId: string) => {
     setCreationNotice(null)
     navigationSequence.current += 1

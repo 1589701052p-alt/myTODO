@@ -216,9 +216,11 @@ test.describe('dependency graph size controls', () => {
     }
 
     // The task card still opens above the fullscreen graph and is not inert.
-    await page.getByRole('button', { name: /图节点：第一步/ }).focus()
-    await page.keyboard.press('Enter')
     const card = page.getByRole('complementary', { name: '任务检查器：第一步' })
+    if (!(await card.isVisible())) {
+      await page.getByRole('button', { name: /图节点：第一步/ }).focus()
+      await page.keyboard.press('Space')
+    }
     await expect(card).toBeVisible()
     expect(await card.evaluate((element) => element.closest('[inert]') === null)).toBe(true)
     const cardBox = (await card.boundingBox())!

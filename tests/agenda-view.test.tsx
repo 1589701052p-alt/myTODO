@@ -55,17 +55,15 @@ describe('App workspace integration', () => {
 
     // The app focuses the first task row ASYNCHRONOUSLY after the snapshot
     // lands. Wait for that load-time pass before simulating the user: under the
-    // parallel full suite it can otherwise run between focus() and the keydown
-    // and move focus onto the row, so Enter opens the card cold (no editor).
+    // parallel full suite it can otherwise run between focus() and the keydown.
     await waitFor(() => expect(screen.getByRole('article', { name: '简洁项：集成任务' })).toHaveFocus())
+    // Enter is not a shortcut on a graph node: a click already opens the card,
+    // so Enter opens nothing at all (Space still selects the node).
     const node = screen.getByRole('button', { name: /图节点：集成任务/ })
     node.focus()
     await user.keyboard('{Enter}')
-    expect(screen.getByRole('complementary', { name: '任务检查器：集成任务' })).toBeInTheDocument()
-    // Node Enter is the explicit 详情 affordance: it opens the full editor,
-    // while a plain node/row click stays on the clean card.
-    expect(await screen.findByRole('region', { name: '编辑任务：集成任务' }, { timeout: 5000 })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '卡片更多操作' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('complementary', { name: '任务检查器：集成任务' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '编辑任务：集成任务' })).not.toBeInTheDocument()
   })
 
   it('resolves a filtered-out parent goal from the full snapshot in the inspector', async () => {

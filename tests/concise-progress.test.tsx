@@ -94,6 +94,24 @@ describe('concise row progress slot', () => {
     }
   })
 
+  it('offers the status word as the way to fill in progress', () => {
+    const snapshot = snapshotOf([makeTask({ id: 'ready', title: '可推进任务' })])
+    const { container } = renderRow(rowOf(snapshot, 'ready'), vi.fn())
+    const slot = container.querySelector<HTMLElement>('.concise-progress')!
+
+    expect(slot).toHaveAttribute('title', '点击填写进度')
+  })
+
+  it('puts the fraction inside the bar and leaves no fill hint on a row that has progress', () => {
+    const snapshot = snapshotOf([makeTask({ id: 'p', title: '有进度的任务', progressCurrent: 3, progressTotal: 5 })])
+    const { container } = renderRow(rowOf(snapshot, 'p'), vi.fn())
+    const slot = container.querySelector<HTMLElement>('.concise-progress')!
+    const bar = slot.querySelector('.concise-progress-bar')!
+
+    expect(bar.querySelector('.concise-progress-text')).toHaveTextContent('3/5')
+    expect(slot).not.toHaveAttribute('title')
+  })
+
   it('shows only the 已完成 pill on a done row without progress, and a bar when it has progress', () => {
     const snapshot = snapshotOf([
       makeTask({ id: 'done', title: '已完成任务', lifecycle: 'done' }),

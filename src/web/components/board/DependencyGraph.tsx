@@ -90,10 +90,12 @@ const minimumScale = 0.02
 const maximumScale = 2.5
 const nudgeStep = 16
 const nudgeShiftStep = 48
-/** Progress bar geometry, shared by leaf nodes and parent title bands. */
-const PROGRESS_BAR_WIDTH = 56
-const PROGRESS_BAR_HEIGHT = 4
-const PROGRESS_GAP = 6
+/** Progress pill geometry: the fraction sits inside the bar. */
+const NODE_PILL_WIDTH = 196
+const NODE_PILL_HEIGHT = 16
+const NODE_PILL_Y = 55
+const BAND_PILL_WIDTH = 84
+const BAND_PILL_HEIGHT = 14
 /** Grip sizes are SCREEN pixels: world geometry is inverse-scaled at render. */
 const gripHitScreen = 24
 const gripVisualScreen = 16
@@ -116,11 +118,6 @@ function shortTitle(title: string): string {
 
 function progressText(progress: DependencyGraphProgress): string {
   return `${progress.current}/${progress.total}`
-}
-
-/** Left edge of the bar whose number is right-anchored at `textRight`. */
-function progressBarX(textRight: number, progress: DependencyGraphProgress): number {
-  return textRight - measureBandText(progressText(progress), 10, 600) - PROGRESS_GAP - PROGRESS_BAR_WIDTH
 }
 
 function compareIds(left: string, right: string): number {
@@ -1138,8 +1135,9 @@ export function DependencyGraph({
                     const reservedRight = hitWorld + insetWorld + 6
                       + (hidden && group.completed ? hitWorld + 4 / gripScale : 0)
                     const metaX = group.x + group.width - reservedRight
-                    const barX = group.progress ? progressBarX(metaX, group.progress) : metaX
-                    const titleMaxWidth = Math.max(0, barX - 8 - textX)
+                    const pillX = group.progress ? metaX - BAND_PILL_WIDTH : metaX
+                    const pillY = group.y + (group.bandHeight - BAND_PILL_HEIGHT) / 2
+                    const titleMaxWidth = Math.max(0, pillX - 8 - textX)
                     const fittedTitle = fitBandTitle(group.title, titleMaxWidth)
                     const semanticName = `图节点：${group.title} ${group.stageLabel}${group.progress ? ` 进度 ${progressText(group.progress)}` : ''} 点击追溯 · Enter 打开详情编辑器`
                     return (
@@ -1174,9 +1172,9 @@ export function DependencyGraph({
                         >{fittedTitle.text}</text>
                         {group.progress && (
                           <>
-                            <rect className="dependency-progress-track" x={barX} y={textY - PROGRESS_BAR_HEIGHT} width={PROGRESS_BAR_WIDTH} height={PROGRESS_BAR_HEIGHT} rx={2} />
-                            <rect className="dependency-progress-fill" x={barX} y={textY - PROGRESS_BAR_HEIGHT} width={(PROGRESS_BAR_WIDTH * group.progress.current) / group.progress.total} height={PROGRESS_BAR_HEIGHT} rx={2} />
-                            <text aria-hidden="true" className="dependency-progress-text" x={metaX} y={textY} textAnchor="end">{progressText(group.progress)}</text>
+                            <rect className="dependency-progress-track" x={pillX} y={pillY} width={BAND_PILL_WIDTH} height={BAND_PILL_HEIGHT} rx={BAND_PILL_HEIGHT / 2} />
+                            <rect className="dependency-progress-fill" x={pillX} y={pillY} width={(BAND_PILL_WIDTH * group.progress.current) / group.progress.total} height={BAND_PILL_HEIGHT} rx={BAND_PILL_HEIGHT / 2} />
+                            <text aria-hidden="true" className="dependency-progress-text is-band" x={pillX + BAND_PILL_WIDTH / 2} y={pillY + BAND_PILL_HEIGHT / 2 + 3.5} textAnchor="middle">{progressText(group.progress)}</text>
                           </>
                         )}
                       </g>
@@ -1219,12 +1217,11 @@ export function DependencyGraph({
                       <text aria-hidden="true" className="dependency-node-meta" x="12" y="49">{node.stageLabel}</text>
                       {node.progress && (
                         <>
-                          <rect className="dependency-progress-track" x={progressBarX(node.width - 12, node.progress)} y={49 - PROGRESS_BAR_HEIGHT} width={PROGRESS_BAR_WIDTH} height={PROGRESS_BAR_HEIGHT} rx={2} />
-                          <rect className="dependency-progress-fill" x={progressBarX(node.width - 12, node.progress)} y={49 - PROGRESS_BAR_HEIGHT} width={(PROGRESS_BAR_WIDTH * node.progress.current) / node.progress.total} height={PROGRESS_BAR_HEIGHT} rx={2} />
-                          <text aria-hidden="true" className="dependency-progress-text" x={node.width - 12} y="49" textAnchor="end">{progressText(node.progress)}</text>
+                          <rect className="dependency-progress-track" x="12" y={NODE_PILL_Y} width={NODE_PILL_WIDTH} height={NODE_PILL_HEIGHT} rx={NODE_PILL_HEIGHT / 2} />
+                          <rect className="dependency-progress-fill" x="12" y={NODE_PILL_Y} width={(NODE_PILL_WIDTH * node.progress.current) / node.progress.total} height={NODE_PILL_HEIGHT} rx={NODE_PILL_HEIGHT / 2} />
+                          <text aria-hidden="true" className="dependency-progress-text" x={12 + NODE_PILL_WIDTH / 2} y={NODE_PILL_Y + NODE_PILL_HEIGHT / 2 + 4} textAnchor="middle">{progressText(node.progress)}</text>
                         </>
                       )}
-                      <text aria-hidden="true" className="dependency-node-action" x="12" y="66">点击追溯 · Enter 打开详情编辑器</text>
                     </g>
                   )
                 })}

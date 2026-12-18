@@ -102,6 +102,13 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
     await expect(row(page, 'a').locator('.concise-progress-status')).toHaveText('进行中')
     await expect(row(page, 'b').locator('.concise-progress-status')).toHaveText('阻塞中')
     await expect(row(page, 'c').locator('.concise-progress-status')).toHaveText('等待中')
+    // The status word reads as an empty slot to fill: a dashed pill that says so on hover.
+    const wordStyle = await row(page, 'a').locator('.concise-progress-status').evaluate((el) => {
+      const style = getComputedStyle(el)
+      return { borderStyle: style.borderTopStyle, radius: style.borderTopLeftRadius }
+    })
+    expect(wordStyle).toMatchObject({ borderStyle: 'dashed' })
+    await expect(row(page, 'a').locator('.concise-progress')).toHaveAttribute('title', '点击填写进度')
     await expect(row(page, 'd').locator('.concise-progress')).toHaveCount(0)
     await expect(row(page, 'd').locator('.concise-lifecycle-pill')).toHaveText('已完成')
     await expect(page.locator('.concise-row', { hasText: '下一行动' })).toHaveCount(0)
@@ -117,6 +124,15 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
     await page.keyboard.press('Enter')
     await saved
     await expect(row(page, 'a').locator('.concise-progress-text')).toHaveText('3/5')
+    // The fraction sits inside a bar big enough to read at a glance.
+    const barBox = await row(page, 'a').locator('.concise-progress-bar').boundingBox()
+    const textBox = await row(page, 'a').locator('.concise-progress-text').boundingBox()
+    expect(barBox!.width).toBeGreaterThanOrEqual(96)
+    expect(barBox!.height).toBeGreaterThanOrEqual(16)
+    expect(textBox!.x).toBeGreaterThanOrEqual(barBox!.x)
+    expect(textBox!.x + textBox!.width).toBeLessThanOrEqual(barBox!.x + barBox!.width + 1)
+    expect(textBox!.y).toBeGreaterThanOrEqual(barBox!.y)
+    expect(textBox!.y + textBox!.height).toBeLessThanOrEqual(barBox!.y + barBox!.height + 1)
     await expect(page.getByLabel('进度当前值')).toHaveCount(0)
     await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
     expect(taskById(await snapshot(request), 'a')).toMatchObject({ progressCurrent: 3, progressTotal: 5 })
@@ -152,6 +168,28 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
     for (const text of targetTexts) {
       expect(text).not.toMatch(/可推进|等待中?|阻塞中?|已结束|进行中|已完成/)
     }
+    // The graph bar is a pill with the fraction inside it, and the keyboard hint is gone.
+    const nodeTrack = await node(page, 'a').locator('.dependency-progress-track').boundingBox()
+    const nodeText = await node(page, 'a').locator('.dependency-progress-text').boundingBox()
+    expect(nodeTrack!.height).toBeGreaterThanOrEqual(14)
+    expect(nodeText!.x).toBeGreaterThanOrEqual(nodeTrack!.x)
+    expect(nodeText!.x + nodeText!.width).toBeLessThanOrEqual(nodeTrack!.x + nodeTrack!.width + 1)
+    // The node's own outline colors must not paint over the pill.
+    const pillColors = await node(page, 'a').evaluate((el) => {
+      const read = (selector: string) => {
+        const style = getComputedStyle(el.querySelector(selector)!)
+        return { fill: style.fill, stroke: style.stroke }
+      }
+      return { track: read('.dependency-progress-track'), fill: read('.dependency-progress-fill') }
+    })
+    expect(pillColors.fill.fill).not.toBe(pillColors.track.fill)
+    expect(pillColors.track.stroke).toBe('none')
+    expect(pillColors.fill.stroke).toBe('none')
+    const bandTrack = await page.locator('[data-graph-band="goal"] .dependency-progress-track').boundingBox()
+    // The graph is fitted to its canvas, so the band pill measures a hair under its 14 units.
+    expect(bandTrack!.height).toBeGreaterThanOrEqual(12)
+    await expect(page.locator('.dependency-node-action')).toHaveCount(0)
+    await expect(node(page, 'a')).not.toContainText('打开详情编辑器')
 
     // Escape discards what was typed.
     await row(page, 'a').locator('.concise-progress').click()

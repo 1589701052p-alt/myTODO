@@ -2961,28 +2961,36 @@ details.gantt-critical-summary {
   user-select: none;
 }
 
-.dependency-node-meta,
-.dependency-node-action {
+.dependency-node-meta {
   fill: #52637e;
   font-size: 11px;
   pointer-events: none;
   user-select: none;
 }
 
-.dependency-node-action {
-  font-size: 9px;
+/* The fraction sits inside the bar, as it does on a list row. The node's own
+   rect colors (availability, trace, selection) must not paint over the pill. */
+.dependency-progress-track,
+.dependency-graph-target.dependency-graph-node > rect.dependency-progress-track {
+  fill: #eef0f5;
+  stroke: none;
 }
 
-.dependency-progress-track {
-  fill: #dfe5ec;
-}
-
-.dependency-progress-fill {
-  fill: #2370cd;
+.dependency-progress-fill,
+.dependency-graph-target.dependency-graph-node > rect.dependency-progress-fill {
+  fill: #a5b4fc;
+  stroke: none;
 }
 
 .dependency-progress-text {
-  fill: #5b6472;
+  fill: #1f2937;
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+  user-select: none;
+}
+
+.dependency-progress-text.is-band {
   font-size: 10px;
 }
 
@@ -5304,7 +5312,7 @@ details.gantt-critical-summary {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 2px 6px;
+  padding: 2px;
   color: var(--text-2);
   background: transparent;
   border: 1px solid transparent;
@@ -5323,22 +5331,48 @@ button.concise-progress:hover {
   border-color: var(--border);
 }
 
+/* The fraction sits inside the bar, so the bar is the whole readout. */
 .concise-progress-bar {
-  width: 56px;
-  height: 4px;
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  justify-content: center;
+  width: 112px;
+  /* A long title or due label may take a little, never the fraction's room. */
+  min-width: 96px;
+  height: 18px;
   overflow: hidden;
-  background: #dfe5ec;
-  border-radius: 2px;
+  background: #eef0f5;
+  border-radius: 9px;
 }
 
 .concise-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
   display: block;
   height: 100%;
-  background: #2370cd;
+  background: #a5b4fc;
 }
 
 .concise-progress-text {
+  position: relative;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #1f2937;
   font-variant-numeric: tabular-nums;
+}
+
+/* No progress yet: the status word is the way in, so it reads as an empty slot. */
+.concise-progress-status {
+  padding: 1px 8px;
+  border: 1px dashed #b8c0cc;
+  border-radius: 999px;
+}
+
+button.concise-progress:hover .concise-progress-status {
+  border-color: #8a93a0;
 }
 
 .concise-row.is-nested .concise-progress-status {

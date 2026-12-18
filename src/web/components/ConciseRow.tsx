@@ -112,12 +112,10 @@ export function ConciseRow({
     ? `进度 ${progress.current}/${progress.total}：${data.title}`
     : `${data.statusWord}，填写进度：${data.title}`
   const progressContent = progress ? (
-    <>
-      <span className="concise-progress-bar" aria-hidden="true">
-        <span className="concise-progress-fill" style={{ width: `${(progress.current / progress.total) * 100}%` }} />
-      </span>
+    <span className="concise-progress-bar" aria-hidden="true">
+      <span className="concise-progress-fill" style={{ width: `${(progress.current / progress.total) * 100}%` }} />
       <span className="concise-progress-text">{progress.current}/{progress.total}</span>
-    </>
+    </span>
   ) : (
     <span className="concise-progress-status">{data.statusWord}</span>
   )
@@ -335,6 +333,7 @@ export function ConciseRow({
           ref={slotRef}
           className="concise-progress"
           aria-label={progressLabel}
+          title={progress ? undefined : '点击填写进度'}
           onClick={openEditor}
         >{progressContent}</button>
       ) : (

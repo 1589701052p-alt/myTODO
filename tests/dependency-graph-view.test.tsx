@@ -720,9 +720,18 @@ describe('dependency graph progress and status words', () => {
     const node = document.querySelector('[data-graph-node="child"]')!
     const fill = node.querySelector('.dependency-progress-fill')!
     const track = node.querySelector('.dependency-progress-track')!
-    expect(Number(fill.getAttribute('width'))).toBeCloseTo(33.6, 5)
-    expect(Number(track.getAttribute('width'))).toBe(56)
-    expect(node.querySelector('.dependency-progress-text')?.textContent).toBe('3/5')
+    const text = node.querySelector('.dependency-progress-text')!
+    const trackX = Number(track.getAttribute('x'))
+    const trackWidth = Number(track.getAttribute('width'))
+    // A pill big enough to read, with the fraction centred inside it.
+    expect(trackWidth).toBeGreaterThanOrEqual(96)
+    expect(Number(track.getAttribute('height'))).toBeGreaterThanOrEqual(14)
+    expect(Number(fill.getAttribute('width'))).toBeCloseTo(trackWidth * 0.6, 5)
+    expect(text.textContent).toBe('3/5')
+    expect(text.getAttribute('text-anchor')).toBe('middle')
+    expect(Number(text.getAttribute('x'))).toBeCloseTo(trackX + trackWidth / 2, 5)
+    // The bar has its own line under the stage row.
+    expect(Number(track.getAttribute('y'))).toBeGreaterThanOrEqual(52)
     expect(node.getAttribute('aria-label')).toContain('进度 3/5')
     expect(node.querySelector('.dependency-node-meta')?.textContent).toBe('执行')
   })
@@ -731,9 +740,24 @@ describe('dependency graph progress and status words', () => {
     renderWorkspace({ snapshot: progressSnapshot() })
     const band = document.querySelector('[data-graph-band="parent"]')!
     const fill = band.querySelector('.dependency-progress-fill')!
-    expect(Number(fill.getAttribute('width'))).toBe(28)
-    expect(band.querySelector('.dependency-progress-text')?.textContent).toBe('2/4')
+    const track = band.querySelector('.dependency-progress-track')!
+    const text = band.querySelector('.dependency-progress-text')!
+    const trackWidth = Number(track.getAttribute('width'))
+    expect(trackWidth).toBeGreaterThanOrEqual(72)
+    expect(Number(track.getAttribute('height'))).toBeGreaterThanOrEqual(14)
+    expect(Number(fill.getAttribute('width'))).toBeCloseTo(trackWidth * 0.5, 5)
+    expect(text.textContent).toBe('2/4')
+    expect(text.getAttribute('text-anchor')).toBe('middle')
+    expect(Number(text.getAttribute('x'))).toBeCloseTo(Number(track.getAttribute('x')) + trackWidth / 2, 5)
     expect(band.getAttribute('aria-label')).toContain('进度 2/4')
+  })
+
+  it('shows no keyboard hint text on graph nodes', () => {
+    renderWorkspace({ snapshot: progressSnapshot() })
+    expect(document.querySelectorAll('.dependency-node-action')).toHaveLength(0)
+    for (const node of document.querySelectorAll('[data-graph-node]')) {
+      expect(node.textContent ?? '').not.toContain('打开详情编辑器')
+    }
   })
 
   it('draws no bar for tasks without progress', () => {

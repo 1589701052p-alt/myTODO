@@ -66,7 +66,7 @@ The left navigation's third tab, **每日完成情况** (shortcut `3`, `?view=da
 
 ## Progress, dates and Gantt levels
 
-**Progress is entered by the user.** A task has two optional whole numbers, 进度当前值 and 进度总数 (both empty = no progress; otherwise the total is at least 1 and the current value is between 0 and the total). Progress is display-only: it never affects completion, stage advance or ordering, and it is not drawn in the Gantt chart. It is saved through `task.update`, so Ctrl+Z / Ctrl+Y undo and redo it. The same two fields are in the task card's full editor.
+**Progress is entered by the user.** A task has two optional whole numbers, 进度当前值 and 进度总数 (both empty = no progress; otherwise the total is at least 1 and the current value is between 0 and the total). Progress is display-only: it never affects completion, stage advance or ordering, and it is not drawn in the Gantt chart. It is saved through `task.update`, so Ctrl+Z / Ctrl+Y undo and redo it. The same two fields are in the task card's full editor. On a list row the status word (进行中 / 等待中 / 阻塞中) is the entry: clicking it opens the two number inputs in place. Once filled, the row and the dependency-graph node or parent band show a pill bar with the fraction inside it.
 
 **Read-only dates have no year.** Dates and times shown as text read `11月28日` (or `11月28日 17:12`); editable date inputs keep the full `YYYY-MM-DD` value. The hard deadline is called **截止** everywhere in the interface (the soft deadline is still 软截止).
 

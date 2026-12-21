@@ -51,7 +51,7 @@ describe('evidence names and de-duplicated e2e assertions', () => {
 
   it('reads the waiting reason once, explicitly in the ⋯ expanded state', () => {
     const acceptance = read('e2e/acceptance-unblock-stage-reason.spec.ts')
-    const waitingRead = 'await expect(waitingSection).toContainText(`前置任务 ${firstTitle} 尚未完成（当前：执行）`)'
+    const waitingRead = 'await expect(waitingSection).toContainText(`前置任务 ${firstTitle} 尚未完成（当前：进行中）`)'
     expect(acceptance.split(waitingRead)).toHaveLength(2) // exactly one occurrence
     expect(acceptance).toContain('⋯ 展开态')
     expect(acceptance.indexOf(waitingRead)).toBeGreaterThan(acceptance.indexOf('⋯ 展开态'))

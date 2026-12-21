@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation } from '../src/shared/commands'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
+import type { AutoSaveItem, AutoSaveStatus } from '../src/web/auto-save-queue'
 import { makeTask } from './factories'
 
 function successfulSubmit() {
@@ -119,6 +120,8 @@ function allDoneDevelopmentCard(): CardFixture {
 interface RenderOptions {
   fixture?: CardFixture
   submitCommand?: ReturnType<typeof successfulSubmit>
+  autoSave?: (item: AutoSaveItem) => void
+  autoSaveStatus?: Readonly<Record<string, AutoSaveStatus>>
   submitting?: boolean
   onActionChange?: (action: string | null) => void
   onShowHistory?: () => void
@@ -132,6 +135,8 @@ function cardElement(fixture: CardFixture, submitCommand: ReturnType<typeof succ
       snapshot={fixture.snapshot}
       activeAction={null}
       submitCommand={submitCommand}
+      autoSave={options.autoSave ?? vi.fn()}
+      autoSaveStatus={options.autoSaveStatus ?? {}}
       submitting={options.submitting}
       onActionChange={options.onActionChange ?? vi.fn()}
       onClose={options.onClose ?? vi.fn()}
@@ -144,8 +149,9 @@ function cardElement(fixture: CardFixture, submitCommand: ReturnType<typeof succ
 function renderCard(options: RenderOptions = {}) {
   const fixture = options.fixture ?? readyGoal()
   const submitCommand = options.submitCommand ?? successfulSubmit()
-  const utils = render(cardElement(fixture, submitCommand, options))
-  return { ...utils, fixture, submitCommand, options }
+  const autoSave = options.autoSave ?? vi.fn<(item: AutoSaveItem) => void>()
+  const utils = render(cardElement(fixture, submitCommand, { ...options, autoSave }))
+  return { ...utils, fixture, submitCommand, autoSave, options }
 }
 
 /** Re-render with the saved snapshot; the real app refreshes task data only after a successful command. */
@@ -360,16 +366,6 @@ describe('visible-is-editable hero', () => {
     expect(sectionsSource).toContain('onExpandedChange?.(next.size > 1)')
   })
 
-  it('reports a truthful no-change notice instead of silently ignoring an unchanged wait', async () => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    renderCard({ fixture: waitingCard(), submitCommand })
-    await user.click(screen.getByRole('button', { name: '保存等待' }))
-
-    expect(await screen.findByText('等待信息没有变化，未提交修改。')).toHaveAttribute('role', 'status')
-    expect(submitCommand).not.toHaveBeenCalled()
-  })
-
   it('renders a black description token and compact in-place add affordances for empty fields', async () => {
     const css = readFileSync('src/web/styles.css', 'utf8')
     expect(css).toMatch(/\.task-card-desc\s*\{[^}]*color:\s*var\(--text\)/)
@@ -393,140 +389,132 @@ describe('visible-is-editable hero', () => {
     // The affordances are real edit targets, not placeholder text: each opens the existing hero editor.
     await user.click(addDescription)
     expect(screen.getByLabelText('任务描述')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '取消描述' }))
+    await user.keyboard('{Escape}')
     await user.click(addDue)
     expect(screen.getByLabelText('截止日期')).toBeInTheDocument()
   })
 
   it('edits the title in place through task.update', async () => {
-    const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    renderCard({ submitCommand })
+    renderCard({ autoSave })
     await user.click(card().querySelector<HTMLElement>('.task-card-title')!)
     const editor = screen.getByLabelText('卡片标题') as HTMLInputElement
     expect(editor).toHaveValue('库存接口 MR')
     await user.clear(editor)
     await user.type(editor, '库存接口 MR 修订')
-    await user.click(screen.getByRole('button', { name: '保存标题' }))
-    expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'task.update', taskId: 'card-task', patch: { title: '库存接口 MR 修订' },
-    }], '编辑任务标题')
+    expect(autoSave.mock.calls.at(-1)![0]).toMatchObject({
+      operations: [{ type: 'task.update', taskId: 'card-task', patch: { title: '库存接口 MR 修订' } }],
+      reason: '编辑任务标题',
+    })
+    expect(screen.queryByRole('button', { name: '保存标题' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '取消标题' })).toBeNull()
   })
 
   it('edits the due date in place and marks an overdue due in red', async () => {
-    const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    renderCard({ submitCommand })
+    renderCard({ autoSave })
     const due = card().querySelector<HTMLElement>('.task-card-due')!
     expect(due).toHaveTextContent('截止 12月5日')
     await user.click(due)
     const editor = screen.getByLabelText('截止日期')
     await user.clear(editor)
     await user.type(editor, '2026-12-20')
-    await user.click(screen.getByRole('button', { name: '保存截止' }))
-    expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'task.update', taskId: 'card-task', patch: { hardDue: '2026-12-20' },
-    }], '编辑任务截止')
+    expect(autoSave.mock.calls.at(-1)![0]).toMatchObject({
+      operations: [{ type: 'task.update', taskId: 'card-task', patch: { hardDue: '2026-12-20' } }],
+      reason: '编辑任务截止',
+    })
+    expect(screen.queryByRole('button', { name: '保存截止' })).toBeNull()
   })
 
-  it('asks once before a dirty hero draft is swapped for another hero field', async () => {
+  it('swaps hero fields without asking: the draft was saved as it was typed', async () => {
     const confirm = vi.spyOn(window, 'confirm')
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    renderCard()
+    renderCard({ autoSave })
     await user.click(card().querySelector<HTMLElement>('.task-card-desc-trigger')!)
     await user.clear(screen.getByLabelText('任务描述'))
-    await user.type(screen.getByLabelText('任务描述'), '未保存的描述草稿')
+    await user.type(screen.getByLabelText('任务描述'), '已自动保存的描述')
 
-    // Cancel keeps BOTH the draft and the field; no editor swap may happen.
-    confirm.mockReturnValue(false)
+    // Nothing is unsaved, so the due editor opens straight away.
     await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(screen.getByLabelText('任务描述')).toHaveValue('未保存的描述草稿')
-    expect(screen.queryByLabelText('截止日期')).not.toBeInTheDocument()
-
-    // Accept proceeds: the old draft is discarded and the due editor opens.
-    confirm.mockReturnValue(true)
-    await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
-    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(confirm).not.toHaveBeenCalled()
     expect(screen.getByLabelText('截止日期')).toBeInTheDocument()
     expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
-    expect(card().querySelector('form.card-composer[data-composer-dirty="true"]')).toBeNull()
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'task.update', taskId: 'card-task', patch: { description: '已自动保存的描述' },
+    }])
   })
 
   it('writes a displayed soft reminder back to softDue instead of promoting it to hardDue', async () => {
-    const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
     const task = makeTask({ id: 'soft-due', title: '软提醒任务', hardDue: null, softDue: '2026-12-06' })
-    renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, submitCommand })
+    renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, autoSave })
     const due = card().querySelector<HTMLElement>('.task-card-due')!
     expect(due).toHaveTextContent('软提醒 12月6日')
     await user.click(due)
     expect(screen.getByLabelText('截止日期')).toHaveValue('2026-12-06')
     await user.clear(screen.getByLabelText('截止日期'))
     await user.type(screen.getByLabelText('截止日期'), '2026-12-20')
-    await user.click(screen.getByRole('button', { name: '保存截止' }))
-    expect(submitCommand).toHaveBeenCalledWith([{
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
       type: 'task.update', taskId: 'soft-due', patch: { softDue: '2026-12-20' },
-    }], '编辑任务截止')
+    }])
   })
 
   it('writes a displayed 计划结束 back to plannedEnd and clears it in place', async () => {
-    const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
     const task = makeTask({ id: 'planned-end', title: '计划结束任务', hardDue: null, plannedEnd: '2026-12-06' })
-    renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, submitCommand })
+    renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, autoSave })
     expect(card().querySelector<HTMLElement>('.task-card-due')!).toHaveTextContent('计划结束 12月6日')
     await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
     expect(screen.getByLabelText('截止日期')).toHaveValue('2026-12-06')
     await user.clear(screen.getByLabelText('截止日期'))
-    await user.click(screen.getByRole('button', { name: '保存截止' }))
-    expect(submitCommand).toHaveBeenCalledWith([{
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
       type: 'task.update', taskId: 'planned-end', patch: { plannedEnd: null },
-    }], '编辑任务截止')
+    }])
   })
 
   it('writes a displayed 未来 · 计划开始 back to plannedStart, not hardDue', async () => {
-    const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
     const task = makeTask({ id: 'planned-start', title: '未来计划任务', hardDue: null, plannedStart: '2999-12-31' })
-    renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, submitCommand })
+    renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, autoSave })
     expect(card().querySelector<HTMLElement>('.task-card-due')!).toHaveTextContent('未来 · 计划开始：12月31日')
     await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
     expect(screen.getByLabelText('截止日期')).toHaveValue('2999-12-31')
     await user.clear(screen.getByLabelText('截止日期'))
-    await user.click(screen.getByRole('button', { name: '保存截止' }))
-    expect(submitCommand).toHaveBeenCalledWith([{
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
       type: 'task.update', taskId: 'planned-start', patch: { plannedStart: null },
-    }], '编辑任务截止')
+    }])
   })
 
   it('writes a displayed 跟进 date back to waitingFor.nextFollowUp only', async () => {
-    const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
     const task = makeTask({
       id: 'follow-up', title: '跟进任务', hardDue: null, softDue: null,
       waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-12-06', note: '第二轮意见' },
     })
-    renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, submitCommand })
+    renderCard({ fixture: { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }, autoSave })
     expect(card().querySelector<HTMLElement>('.task-card-due')!).toHaveTextContent('跟进 12月6日')
     await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
     expect(screen.getByLabelText('截止日期')).toHaveValue('2026-12-06')
     await user.clear(screen.getByLabelText('截止日期'))
     await user.type(screen.getByLabelText('截止日期'), '2026-12-20')
-    await user.click(screen.getByRole('button', { name: '保存截止' }))
-    expect(submitCommand).toHaveBeenCalledWith([{
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
       type: 'task.update', taskId: 'follow-up',
       patch: { waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-12-20', note: '第二轮意见' } },
-    }], '编辑任务截止')
+    }])
 
     // Clearing the 跟进 date clears exactly that field; hardDue stays untouched.
-    await user.click(card().querySelector<HTMLElement>('.task-card-due')!)
     await user.clear(screen.getByLabelText('截止日期'))
-    await user.click(screen.getByRole('button', { name: '保存截止' }))
-    expect(submitCommand).toHaveBeenLastCalledWith([{
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
       type: 'task.update', taskId: 'follow-up',
       patch: { waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: null, note: '第二轮意见' } },
-    }], '编辑任务截止')
+    }])
   })
 
   it('flags an overdue due date with a token-based red class', () => {
@@ -554,15 +542,15 @@ describe('visible-is-editable hero', () => {
 
     await user.click(card().querySelector<HTMLElement>('.task-card-title')!)
     expect(screen.getByLabelText('卡片标题')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '取消标题' }))
+    await user.keyboard('{Escape}')
 
     await user.click(screen.getByRole('button', { name: /添加描述/ }))
     expect(screen.getByLabelText('任务描述')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '取消描述' }))
+    await user.keyboard('{Escape}')
 
     await user.click(screen.getByRole('button', { name: /添加截止/ }))
     expect(screen.getByLabelText('截止日期')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '取消截止' }))
+    await user.keyboard('{Escape}')
     expect(card()).not.toHaveClass('is-dragging')
   })
 })
@@ -572,7 +560,7 @@ describe('stage chip target preview and one-confirm gate', () => {
     renderCard({ fixture: simpleGateCard() })
     const chip = card().querySelector<HTMLElement>('.task-card-stage-chip')!
     expect(chip).toHaveAttribute('title', '点击推进到：待验收')
-    expect(chip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
+    expect(chip).toHaveAttribute('aria-label', '推进阶段：进行中 → 待验收')
   })
 
   it('previews the concrete ordinary development target in title and aria-label', () => {
@@ -599,7 +587,7 @@ describe('stage chip target preview and one-confirm gate', () => {
     expect(submitCommand).not.toHaveBeenCalled()
     expect(onActionChange).not.toHaveBeenCalled()
     // Dual-state (non-gate): cancel keeps the exact 执行 chip label and its caret.
-    expect(chip.textContent).toBe('阶段：执行 ▾')
+    expect(chip.textContent).toBe('阶段：进行中 ▾')
 
     confirm.mockReturnValue(true)
     await user.click(chip)
@@ -625,7 +613,7 @@ describe('stage chip target preview and one-confirm gate', () => {
     expect(message).not.toContain('个步骤未完成')
     expect(submitCommand).not.toHaveBeenCalled()
     // Dual-state (non-gate): cancel keeps the exact 执行 chip label and its caret.
-    expect(chip.textContent).toBe('阶段：执行 ▾')
+    expect(chip.textContent).toBe('阶段：进行中 ▾')
 
     confirm.mockReturnValue(true)
     await user.click(chip)
@@ -779,24 +767,7 @@ describe('four visible-is-editable sections and a folded dynamics panel', () => 
     expect(dynamicsPanel()).toHaveAttribute('hidden')
   })
 
-  it('submits an open dirty dynamics draft with Ctrl+S and clears it only after a saved command', async () => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    renderCard({ submitCommand })
-    openDynamics()
-    expect(dynamicsEntry()).toHaveAttribute('aria-expanded', 'true')
-    expect(dynamicsPanel()).not.toHaveAttribute('hidden')
-    const note = screen.getByLabelText('记进展')
-    await user.type(note, '键盘保存的折叠进展')
-    fireEvent.keyDown(note, { key: 's', ctrlKey: true })
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'progress.add', taskId: 'card-task', moveToStage: false,
-      entry: { kind: 'human-report', summary: '键盘保存的折叠进展', observedStageId: 'implement' },
-    }], '记进展'))
-    await waitFor(() => expect(screen.getByLabelText('记进展')).toHaveValue(''))
-  })
-
-  it('keeps a collapsed dynamics draft through one close confirm and resets it after a confirmed discard', async () => {
+  it('keeps a collapsed dynamics draft and closes without asking', async () => {
     const onClose = vi.fn()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
@@ -811,30 +782,9 @@ describe('four visible-is-editable sections and a folded dynamics panel', () => 
     expect(note).toHaveValue('折叠后仍保留的草稿')
 
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onClose).not.toHaveBeenCalled()
-    expect(note).toHaveValue('折叠后仍保留的草稿')
-
-    confirm.mockReturnValue(true)
-    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(confirm).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledTimes(1)
-    expect(screen.getByLabelText('记进展')).toHaveValue('')
-    expect(card().querySelectorAll('form.card-composer[data-composer-dirty="true"]')).toHaveLength(0)
-  })
-
-  it('does not submit a hidden dynamics draft with Ctrl+S while the panel is collapsed', async () => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    renderCard({ submitCommand })
-    openDynamics()
-    await user.type(screen.getByLabelText('记进展'), '隐藏的进展草稿')
-    await user.click(dynamicsEntry()!)
-    const cleanStep = screen.getByLabelText('添加步骤')
-    cleanStep.focus()
-    fireEvent.keyDown(cleanStep, { key: 's', ctrlKey: true })
-    await waitFor(() => expect(screen.getByLabelText('记进展')).toHaveValue('隐藏的进展草稿'))
-    expect(submitCommand).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('记进展')).toHaveValue('折叠后仍保留的草稿')
   })
 
   it.each([
@@ -939,14 +889,12 @@ describe('four visible-is-editable sections and a folded dynamics panel', () => 
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
     expect(screen.getByLabelText('添加步骤')).toHaveValue('失败后保留的新步骤')
-    expect(section('steps').querySelector('form.card-composer[data-composer-dirty="true"]')).not.toBeNull()
 
     // A retry with the retained draft succeeds and only then empties the composer.
     submitCommand.mockResolvedValue(true)
     fireEvent.keyDown(screen.getByLabelText('添加步骤'), { key: 'Enter' })
     await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(screen.getByLabelText('添加步骤')).toHaveValue(''))
-    expect(section('steps').querySelector('form.card-composer[data-composer-dirty="true"]')).toBeNull()
   })
 
   it('keeps a typed acceptance criterion on a failed command and clears it only after success', async () => {
@@ -966,39 +914,39 @@ describe('four visible-is-editable sections and a folded dynamics panel', () => 
     await waitFor(() => expect(screen.getByLabelText('添加验收条件')).toHaveValue(''))
   })
 
-  it('keeps an inline rename draft open on failure and closes it only after success', async () => {
-    const submitCommand = failingSubmit()
+  it('saves a renamed step as it is typed and closes on Enter', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    renderCard({ submitCommand })
+    renderCard({ autoSave })
     await user.click(screen.getByRole('button', { name: '编辑步骤：权限检视' }))
     const editor = screen.getByLabelText('步骤名称')
     await user.clear(editor)
     await user.type(editor, '失败后保留的重命名')
-    await user.keyboard('{Enter}')
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
-    expect(screen.getByLabelText('步骤名称')).toHaveValue('失败后保留的重命名')
-    expect(section('steps').querySelector('form.card-composer[data-composer-dirty="true"]')).not.toBeNull()
+    // Every keystroke is queued.
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      { type: 'task.update', taskId: 'step-b', patch: { title: '失败后保留的重命名' } },
+    ])
 
-    submitCommand.mockResolvedValue(true)
     await user.keyboard('{Enter}')
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(screen.queryByLabelText('步骤名称')).not.toBeInTheDocument())
+    expect(screen.queryByLabelText('步骤名称')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '编辑步骤：权限检视' })).toBeInTheDocument()
   })
 
   it('sets and clears an external wait from the always-inline inputs', async () => {
     const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
     const fixture = waitingCard()
-    renderCard({ fixture, submitCommand })
+    renderCard({ fixture, submitCommand, autoSave })
     expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('王检视')
     await user.clear(screen.getByLabelText('跟进日期'))
     await user.type(screen.getByLabelText('跟进日期'), '2026-12-10')
-    await user.click(screen.getByRole('button', { name: '保存等待' }))
-    expect(submitCommand).toHaveBeenLastCalledWith([{
+    // The date is queued as it is typed; there is no save button.
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
       type: 'task.update', taskId: 'wait-task',
       patch: { waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-12-10', note: '' } },
-    }], '更新等待与跟进')
+    }])
+    expect(screen.queryByRole('button', { name: '保存等待' })).toBeNull()
     await user.click(screen.getByRole('button', { name: '解除等待' }))
     expect(submitCommand).toHaveBeenLastCalledWith([{
       type: 'task.update', taskId: 'wait-task', patch: { waitingFor: null },
@@ -1022,13 +970,14 @@ describe('four visible-is-editable sections and a folded dynamics panel', () => 
 
   it('toggles and renames acceptance criteria inline with the existing operations', async () => {
     const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
     const fixture = readyGoal()
     fixture.task = {
       ...fixture.task,
       criteria: [{ id: 'c1', text: '代码已检视', required: true, satisfied: false }],
     }
-    renderCard({ fixture, submitCommand })
+    renderCard({ fixture, submitCommand, autoSave })
     expand('acceptance')
     const progress = section('acceptance')
     expect(within(progress).getByText('验收 0/1 满足')).toBeInTheDocument()
@@ -1045,10 +994,11 @@ describe('four visible-is-editable sections and a folded dynamics panel', () => 
     const editor = screen.getByLabelText('验收条件名称')
     await user.clear(editor)
     await user.type(editor, '代码已双人检视')
-    await user.keyboard('{Enter}')
-    expect(submitCommand).toHaveBeenLastCalledWith([{
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
       type: 'criterion.upsert', taskId: 'card-task', criterion: { id: 'c1', text: '代码已双人检视', required: true },
-    }], '更新验收条件')
+    }])
+    await user.keyboard('{Enter}')
+    expect(screen.queryByLabelText('验收条件名称')).not.toBeInTheDocument()
   })
 
   it('deletes a saved acceptance criterion with criterion.remove, then drops the row and refreshes the badge', async () => {
@@ -1174,17 +1124,17 @@ describe('current-blocker highlight and drag reorder', () => {
   })
 
   it('renames a step in place through task.update', async () => {
-    const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    renderCard({ submitCommand })
+    renderCard({ autoSave })
     await user.click(screen.getByRole('button', { name: '编辑步骤：权限检视' }))
     const editor = screen.getByLabelText('步骤名称')
     await user.clear(editor)
     await user.type(editor, '双人权限检视')
     await user.keyboard('{Enter}')
-    expect(submitCommand).toHaveBeenLastCalledWith([{
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
       type: 'task.update', taskId: 'step-b', patch: { title: '双人权限检视' },
-    }], '编辑步骤')
+    }])
   })
 
   it('reorders steps by dragging the ⋮ handle using the existing task.move operation', async () => {
@@ -1219,7 +1169,7 @@ describe('current-blocker highlight and drag reorder', () => {
   })
 })
 
-describe('full history and dirty composer preservation', () => {
+describe('full history and inline add row drafts', () => {
   it('reaches the real change history through the ⋯ menu', async () => {
     const onShowHistory = vi.fn()
     const user = userEvent.setup()
@@ -1229,114 +1179,76 @@ describe('full history and dirty composer preservation', () => {
     expect(onShowHistory).toHaveBeenCalledTimes(1)
   })
 
-  it('guards a dirty inline add row on close with one confirm', async () => {
+  it('closes without asking when an inline add row has text', async () => {
     const onClose = vi.fn()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
     renderCard({ onClose })
     expand('dynamics')
-    await user.type(screen.getByLabelText('记进展'), '未保存的进展草稿')
+    await user.type(screen.getByLabelText('记进展'), '未提交的进展草稿')
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onClose).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('记进展')).toHaveValue('未保存的进展草稿')
-  })
-
-  it('submits a dirty inline add row with Ctrl+S', async () => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    renderCard({ submitCommand })
-    expand('dynamics')
-    const note = screen.getByLabelText('记进展')
-    await user.type(note, '键盘保存的进展')
-    fireEvent.keyDown(note, { key: 's', ctrlKey: true })
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'progress.add', taskId: 'card-task', moveToStage: false,
-      entry: { kind: 'human-report', summary: '键盘保存的进展', observedStageId: 'implement' },
-    }], '记进展'))
-  })
-
-  it('empties inline drafts after a confirmed discard and reports clean sections', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const onActionChange = vi.fn()
-    const onClose = vi.fn()
-    const user = userEvent.setup()
-    renderCard({ onActionChange, onClose })
-    expand('dynamics')
-    const note = screen.getByLabelText('记进展')
-    await user.type(note, '未保存的进展草稿')
-    expect(note).toHaveValue('未保存的进展草稿')
-    expect(card().querySelector('form.card-composer[data-composer-dirty="true"]')).not.toBeNull()
-
-    // The ⋯ stage editor still switches actions, so the dirty-draft broker must run.
-    await openStageAction(user)
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onActionChange).toHaveBeenCalledWith('stage')
-    expect(screen.getByLabelText('记进展')).toHaveValue('')
-    expect(card().querySelectorAll('form.card-composer[data-composer-dirty="true"]')).toHaveLength(0)
-
-    // sectionsDirty is false: a later close must not raise a second confirm.
-    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('记进展')).toHaveValue('未提交的进展草稿')
   })
 
-  it('empties a dirty waiting draft on a confirmed discard too', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  it('keeps an inline add draft when another action opens', async () => {
     const onActionChange = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
     renderCard({ onActionChange })
+    expand('dynamics')
+    const note = screen.getByLabelText('记进展')
+    await user.type(note, '未提交的进展草稿')
+
+    await openStageAction(user)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onActionChange).toHaveBeenCalledWith('stage')
+    expect(screen.getByLabelText('记进展')).toHaveValue('未提交的进展草稿')
+  })
+
+  it('keeps the waiting fields when another action opens: they were saved as they were typed', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const onActionChange = vi.fn()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    renderCard({ onActionChange, autoSave })
     expand('waiting')
     const person = screen.getByLabelText('等待谁（人名）')
     await user.type(person, '等王检视')
     expect(person).toHaveValue('等王检视')
+    expect(autoSave).toHaveBeenCalled()
     await openStageAction(user)
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('')
-    expect(card().querySelectorAll('form.card-composer[data-composer-dirty="true"]')).toHaveLength(0)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('等王检视')
   })
 
-  it('saves a collapsed STACK draft with Ctrl+S instead of silently no-oping', async () => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    renderCard({ submitCommand })
-    expand('acceptance')
-    const criterion = screen.getByLabelText('添加验收条件')
-    await user.type(criterion, '折叠栈分区草稿')
-    await user.click(head('acceptance'))
-    expect(head('acceptance')).toHaveAttribute('aria-expanded', 'false')
-    expect(criterion).not.toBeVisible()
+})
 
-    // An explicit save shortcut must still reach drafts in collapsed stack bodies.
-    fireEvent.keyDown(card(), { key: 's', ctrlKey: true })
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'criterion.upsert', taskId: 'card-task',
-      criterion: { id: expect.any(String), text: '折叠栈分区草稿', required: true },
-    }], '添加验收条件'))
+describe('waiting fields with an unsaved change', () => {
+  it('marks the waiting fields when their save failed', async () => {
+    const user = userEvent.setup()
+    renderCard({ autoSaveStatus: { 'card-task:waiting:0': 'failed' } })
+    expand('waiting')
+
+    await user.type(screen.getByLabelText('等待谁（人名）'), '王检视')
+
+    expect(screen.getByRole('status')).toHaveTextContent('未保存')
   })
+})
 
-  it('keeps a collapsed DYNAMICS draft out of Ctrl+S while close still confirms once', async () => {
-    const submitCommand = successfulSubmit()
-    const onClose = vi.fn()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+describe('inline rename with an unsaved change', () => {
+  it('keeps the rename editor open while its change is unsaved', async () => {
     const user = userEvent.setup()
-    renderCard({ submitCommand, onClose })
-    openDynamics()
-    const note = screen.getByLabelText('记进展')
-    await user.type(note, '折叠动态草稿')
-    await user.click(dynamicsEntry()!)
-    expect(dynamicsPanel()).toHaveAttribute('hidden')
+    renderCard({ autoSaveStatus: { 'step-name-step-b:0': 'failed' } })
 
-    // Focus the hidden draft itself: the folded panel is still not a save target.
-    note.focus()
-    fireEvent.keyDown(note, { key: 's', ctrlKey: true })
-    expect(submitCommand).not.toHaveBeenCalled()
-    expect(note).toHaveValue('折叠动态草稿')
+    await user.click(screen.getByRole('button', { name: '编辑步骤：权限检视' }))
+    const editor = screen.getByLabelText('步骤名称')
+    await user.type(editor, '还没保存')
+    expect(screen.getByRole('status')).toHaveTextContent('未保存')
 
-    // The same hidden draft remains in the one-confirm close broker.
-    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onClose).not.toHaveBeenCalled()
-    expect(note).toHaveValue('折叠动态草稿')
+    fireEvent.keyDown(editor, { key: 'Escape' })
+    expect(screen.getByLabelText('步骤名称')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('未保存')
   })
 })

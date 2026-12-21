@@ -93,7 +93,7 @@ test.describe('create template picker standing journey', () => {
     await expect(devCard.locator('.template-picker-stage-chain')).toHaveText(developmentChain)
     await expect(simpleCard).toContainText('简单流程')
     await expect(simpleCard).toContainText('2 个阶段')
-    await expect(simpleCard.locator('.template-picker-stage-chain')).toHaveText('执行 → 待验收')
+    await expect(simpleCard.locator('.template-picker-stage-chain')).toHaveText('进行中 → 待验收')
 
     // Arrow keys switch the radio group; Enter submits the selected template.
     await development.focus()

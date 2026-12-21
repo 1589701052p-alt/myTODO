@@ -1,5 +1,6 @@
 import { getAvailability, type Availability } from '../../shared/availability'
 import type { Dependency, Task, WorkspaceSnapshot } from '../../shared/model'
+import { hasProgress } from '../../shared/progress-pair'
 import { formatTaskStage, formatTaskTitle } from './task-display'
 
 export interface DependencyGraphBlocker {
@@ -556,9 +557,10 @@ function taskFacts(snapshot: WorkspaceSnapshot, task: Task): TaskFacts {
     availability: availability.status,
     completed: task.lifecycle === 'done',
     blockers,
-    // Tasks stored before progress existed have no fields at all.
-    progress: task.progressCurrent != null && task.progressTotal != null
-      ? { current: task.progressCurrent, total: task.progressTotal }
+    // A bar exists only while a total exists; tasks stored before progress
+    // existed have no fields at all.
+    progress: hasProgress(task.progressTotal)
+      ? { current: task.progressCurrent ?? 0, total: task.progressTotal }
       : null,
   }
 }

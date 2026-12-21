@@ -5,7 +5,6 @@ import { formatShortDate } from '../../shared/date-display'
 import { getSnapshotPerformanceSelectors } from '../view-models/performance-selectors'
 import {
   formatAvailabilityReasons,
-  formatAvailabilityStatus,
   formatTaskStage,
   formatTaskTitle,
 } from '../view-models/task-display'
@@ -56,7 +55,7 @@ export function GanttTaskList({
               : `未排期：${reasons.join('；')}`
             const statusText = [
               formatTaskStage(task),
-              formatAvailabilityStatus(availability.status),
+              '进行中',
               scheduled?.critical ? '关键路径' : null,
               conflictCount > 0 ? `${conflictCount} 项排期冲突` : null,
             ].filter(Boolean).join(' · ')

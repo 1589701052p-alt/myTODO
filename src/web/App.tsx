@@ -111,10 +111,6 @@ function WorkspaceApp() {
     clearFilters,
     updateState,
     setView,
-    registerSelectionGuard,
-    consumeConfirmedActionChange,
-    markConfirmedActionChange,
-    clearConfirmedActionChange,
     removeDeletedTasksFromWorkspace,
   } = useWorkspace()
   const online = useOnlineStatus()
@@ -767,14 +763,10 @@ function WorkspaceApp() {
         return
       }
       if (command.type === 'save-section') {
-        const form = document.querySelector<HTMLFormElement>('.task-inspector form.inspector-action-form')
-        if (!form) return
+        // Ctrl+S sends what is still waiting; with nothing waiting it does nothing.
         event.preventDefault()
         event.stopPropagation()
-        if (event.repeat) return
-        const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')
-        if (typeof form.requestSubmit === 'function') form.requestSubmit(submit ?? undefined)
-        else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        void workbench.flushAutoSave()
         return
       }
       if (command.type === 'focus-search') {
@@ -852,7 +844,7 @@ function WorkspaceApp() {
     }
     document.addEventListener('keydown', handleKeyboard, true)
     return () => document.removeEventListener('keydown', handleKeyboard, true)
-  }, [changeView, createRequest, deleteDialogOpen, focusRegisteredTask, mobileInspectorOpen, openTask, state.activeAction, state.inspector, state.selectedTask, state.view, templatePickerOpen])
+  }, [changeView, createRequest, deleteDialogOpen, focusRegisteredTask, mobileInspectorOpen, openTask, state.activeAction, state.inspector, state.selectedTask, state.view, templatePickerOpen, workbench.flushAutoSave])
 
   useLayoutEffect(() => {
     if (createRequest || deleteDialogOpen || !workbench.snapshot || inspectorOpen) return
@@ -914,6 +906,8 @@ function WorkspaceApp() {
             onRegisterTaskNavigation={registerTaskNavigation}
             getNavigationSequence={getNavigationSequence}
             submitCommand={workbench.submitCommand}
+            autoSave={workbench.autoSave}
+            autoSaveStatus={workbench.autoSaveStatus}
             submitting={workbench.submitting}
           />
         )
@@ -984,7 +978,7 @@ function WorkspaceApp() {
               {workbench.snapshot && <FilterBar tasks={workbench.snapshot.tasks} />}
 
               <div className="workspace-statuses">
-                {workbench.submitting && <StatusMessage kind="saving" />}
+                {(workbench.submitting || workbench.autoSaveSlow) && <StatusMessage kind="saving" />}
                 {workbench.error && workbench.errorKind === 'command' && !inspectorOpen && (
                   <StatusMessage kind="save-error" detail={workbench.error} />
                 )}
@@ -1093,15 +1087,13 @@ function WorkspaceApp() {
                 snapshot={workbench.snapshot}
                 activeAction={state.activeAction}
                 submitCommand={workbench.submitCommand}
+                autoSave={workbench.autoSave}
+                autoSaveStatus={workbench.autoSaveStatus}
                 submitting={workbench.submitting}
                 commandError={workbench.errorKind === 'command' ? workbench.error : null}
                 lastUndoable={workbench.lastUndoable}
                 undoStatus={workbench.undoStatus}
                 onUndo={() => { void workbench.undoLast() }}
-                registerSelectionGuard={registerSelectionGuard}
-                consumeConfirmedActionChange={consumeConfirmedActionChange}
-                markConfirmedActionChange={markConfirmedActionChange}
-                clearConfirmedActionChange={clearConfirmedActionChange}
                 onActionChange={(action) => {
                   const expectedTaskId = state.selectedTask
                   const expectedAction = state.activeAction

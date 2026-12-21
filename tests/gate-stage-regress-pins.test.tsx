@@ -37,7 +37,7 @@ function LiveCard({
       onClose={vi.fn()}
       onSelectTask={vi.fn()}
       onShowHistory={vi.fn()}
-    />
+     autoSave={vi.fn()} autoSaveStatus={{}} />
   )
 }
 
@@ -134,7 +134,7 @@ describe('gate stage picker and directional stage form', () => {
     const work = renderLiveCard({ task: workTask() })
     expect(pickers()).toHaveLength(0)
     expect(chips()).toHaveLength(1)
-    expect(chips()[0].textContent).toBe('阶段：执行 ▾')
+    expect(chips()[0].textContent).toBe('阶段：进行中 ▾')
     work.unmount()
 
     const closed = renderLiveCard({ task: gateTask({ lifecycle: 'done' }) })
@@ -152,16 +152,14 @@ describe('gate stage picker and directional stage form', () => {
     const { task } = renderLiveCard({ task: gateTask(), submitCommand })
 
     await user.click(pickers()[0])
+    // Choosing the stage IS the action: it applies at once, with no confirm button.
     await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'work')
     expect(confirm).not.toHaveBeenCalled()
-    const submit = screen.getByRole('button', { name: '确认退回' })
-    expect(submit.textContent).toBe('确认退回')
-    await user.click(submit)
     expect(submitCommand).toHaveBeenCalledWith([{
       type: 'task.stage.change', taskId: task.id, stageId: 'work',
-      source: 'human-report', summary: '退回至执行',
+      source: 'human-report', summary: '退回至进行中',
     }], '人工退回阶段')
-    expect(await screen.findByText('任务阶段已退回。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '确认退回' })).toBeNull()
   })
 
   it('keeps forward wording byte-identical under the neutral label', async () => {
@@ -172,14 +170,11 @@ describe('gate stage picker and directional stage form', () => {
     await user.click(screen.getByRole('button', { name: '卡片更多操作' }))
     await user.click(screen.getByRole('button', { name: /^推进阶段$/ }))
     await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'acceptance')
-    const submit = screen.getByRole('button', { name: '确认推进' })
-    expect(submit.textContent).toBe('确认推进')
-    await user.click(submit)
     expect(submitCommand).toHaveBeenCalledWith([{
       type: 'task.stage.change', taskId: task.id, stageId: 'acceptance',
       source: 'human-report', summary: '推进至待验收',
     }], '人工推进阶段')
-    expect(await screen.findByText('任务阶段已推进。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '确认推进' })).toBeNull()
   })
 
   it('submits nothing when the stage is unchanged', async () => {
@@ -188,8 +183,9 @@ describe('gate stage picker and directional stage form', () => {
     renderLiveCard({ task: gateTask(), submitCommand })
 
     await user.click(pickers()[0])
-    // An unchanged selection is not a regression, so the forward label stays.
-    await user.click(screen.getByRole('button', { name: '确认推进' }))
+    // Choosing the stage the task is already in is not a change: nothing is submitted.
+    const select = screen.getByLabelText('调整阶段', { selector: 'select' }) as HTMLSelectElement
+    await user.selectOptions(select, select.value)
     expect(submitCommand).not.toHaveBeenCalled()
   })
 })

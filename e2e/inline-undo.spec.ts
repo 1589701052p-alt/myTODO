@@ -144,7 +144,7 @@ test.describe('inline undo strip and Ctrl+Z on the real workbench', () => {
     await page.goto(`/?selected=${ids.stage}&inspector=1`)
     const card = page.getByRole('complementary', { name: `任务检查器：${titles.stage}` })
     await expect(card).toBeVisible()
-    await expect(card.locator('.task-card-stage-chip')).toHaveText('阶段：执行 ▾')
+    await expect(card.locator('.task-card-stage-chip')).toHaveText('阶段：进行中 ▾')
 
     // (a) A successful card-originated mutation shows the quiet strip.
     await advanceThroughChip(page)
@@ -174,10 +174,10 @@ test.describe('inline undo strip and Ctrl+Z on the real workbench', () => {
     const undoResponse = commandResponse(page)
     await strip.getByRole('button', { name: /撤销 \(Ctrl\+Z\)/ }).click()
     expect((await clickRequest).operations)
-      .toEqual([{ type: 'changeset.undo', changeSetId: stageSet!.id }])
+      .toEqual([{ type: 'changeset.undo', changeSetId: stageSet!.id, fromStack: 'undo' }])
     await undoResponse
     await expect.poll(async () => taskById(await snapshot(request), ids.stage).stageId).toBe('work')
-    await expect(card.locator('.task-card-stage-chip')).toHaveText('阶段：执行 ▾')
+    await expect(card.locator('.task-card-stage-chip')).toHaveText('阶段：进行中 ▾')
     await expect(strip).toHaveCount(0)
     const revertedShot = await capture(page, 'b-stage-reverted-after-click.png')
 
@@ -188,17 +188,12 @@ test.describe('inline undo strip and Ctrl+Z on the real workbench', () => {
     await expect.poll(async () => taskById(await snapshot(request), ids.stage).stageId).toBe('work')
     const shortcutShot = await capture(page, 'c-ctrl-z-reverted.png')
 
-    // A second Ctrl+Z must submit nothing: lastUndoable was cleared, no redo.
+    // Native text undo still belongs to the browser inside editable controls.
     let extraCommands = 0
     const countExtra = (response: Response) => {
       if (response.url().endsWith('/api/commands') && response.request().method() === 'POST') extraCommands += 1
     }
     page.on('response', countExtra)
-    await page.locator('.task-card-stage-chip').focus()
-    await page.keyboard.press('Control+z')
-    await settleCommandWindow(page)
-    expect(extraCommands).toBe(0)
-    // Native text undo still belongs to the browser inside editable controls.
     const search = page.locator('.workspace-search input[type="search"]')
     await search.fill('撤销')
     await page.keyboard.press('Control+z')
@@ -214,14 +209,23 @@ test.describe('inline undo strip and Ctrl+Z on the real workbench', () => {
       { type: 'task.update', taskId: ids.stage, patch: { nextAction: '冲突后的下一行动' } },
     ], '制造撤销冲突')
     const afterConflict = await snapshot(request)
+    // This window sees the new snapshot, but its undo target is still the older
+    // step: hold the stack read back so the press below really is stale.
+    await page.route('**/api/undo-state', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      await route.continue()
+    })
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await expect(page.getByText(`当前快照版本：${afterConflict.revision}，共 1 项任务`)).toBeVisible()
     await page.locator('.task-card-stage-chip').focus()
     const conflictResponse = commandResponse(page, 409)
     await page.keyboard.press('Control+z')
     await conflictResponse
+    await page.unroute('**/api/undo-state')
+    // The older step is no longer the top of the persistent stack: the server
+    // refuses instead of undoing something else, and says so.
     const notice = card.locator('.task-card-undo-notice')
-    await expect(notice).toContainText('无法撤销')
+    await expect(notice).toContainText('撤销记录已变化，请再按一次')
     await expect(strip).toBeVisible()
     expect(taskById(await snapshot(request), ids.stage).stageId).toBe('acceptance')
     const conflictShot = await capture(page, 'c-undo-conflict-notice.png')

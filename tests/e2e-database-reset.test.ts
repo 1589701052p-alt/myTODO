@@ -291,6 +291,7 @@ describe('real dedicated E2E SQLite reset and reseed', () => {
     expect(store.read().dependencies).toHaveLength(1)
     expect(store.read().progressEntries).toHaveLength(1)
     expect(store.listChangeSets()).toHaveLength(2)
+    expect(store.getStack('undo')).toHaveLength(2)
 
     expect(resetE2EDatabase(e2eEnvironment(process.cwd()), process.cwd())).toEqual({
       path: e2eDatabasePath,
@@ -298,6 +299,8 @@ describe('real dedicated E2E SQLite reset and reseed', () => {
     })
     expect(store.read()).toEqual({ revision: 0, tasks: [], dependencies: [], progressEntries: [] })
     expect(store.listChangeSets()).toEqual([])
+    expect(store.getStack('undo')).toEqual([])
+    expect(store.getStack('redo')).toEqual([])
 
     const reseeded = service.execute({ type: 'human', id: 'local-owner' }, {
       expectedRevision: 0,

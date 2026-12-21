@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
@@ -37,7 +37,8 @@ afterEach(cleanup)
 describe('every task picker is a cascading menu', () => {
   it('card ＋ 添加关系: 选择任务 lists top-level tasks only and expands on hover', async () => {
     const user = userEvent.setup()
-    render(<InspectorRelations snapshot={snapshot} task={current} onSelectTask={vi.fn()} onAddRelation={vi.fn().mockResolvedValue(true)} />)
+    const onAddRelation = vi.fn().mockResolvedValue(true)
+    render(<InspectorRelations snapshot={snapshot} task={current} onSelectTask={vi.fn()} onAddRelation={onAddRelation} />)
     await user.click(screen.getByRole('button', { name: '＋ 添加关系' }))
     await user.click(taskTrigger('选择任务'))
     // The task itself is not offered; its step moves up to the top level.
@@ -49,9 +50,12 @@ describe('every task picker is a cascading menu', () => {
     await user.hover(item(1, 'A1 子任务'))
     expect(titles(2)).toEqual(['A1x 孙任务'])
 
+    // Choosing a task links it at once and closes the control.
     await user.click(item(2, 'A1x 孙任务'))
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
-    expect(taskTrigger('选择任务')).toHaveTextContent('A1x 孙任务')
+    await waitFor(() => expect(onAddRelation).toHaveBeenCalledWith('a1x', 'depends-on'))
+    expect(screen.queryByLabelText(/^选择任务：/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '＋ 添加关系' })).toBeInTheDocument()
   })
 
   it('card 更改上级: 上级任务 lists top-level tasks only, without the task and its descendants', async () => {

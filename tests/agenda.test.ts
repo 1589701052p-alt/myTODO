@@ -59,7 +59,7 @@ describe('buildAgenda eligibility', () => {
     expect(agenda.waiting.map((item) => item.task.id)).toEqual(['waiting'])
     expect(agenda.waiting[0]?.reasons).toContain('等待 Reviewer')
     expect(agenda.blocked.map((item) => item.task.id)).toEqual(['blocked'])
-    expect(agenda.blocked[0]?.reasons).toContain('前置任务 predecessor 尚未完成（当前：执行）')
+    expect(agenda.blocked[0]?.reasons).toContain('前置任务 predecessor 尚未完成（当前：进行中）')
     const visibleIds = [...agenda.ready, ...agenda.waiting, ...agenda.blocked].map((item) => item.task.id)
     expect(visibleIds).not.toContain('parent')
     expect(visibleIds).not.toContain('done')

@@ -382,7 +382,7 @@ describe('workspace dependency graph', () => {
     }
     renderWorkspace({ snapshot: input, selectedTaskId: 'b' })
 
-    expect(screen.getByRole('button', { name: /^图节点：准备装备 执行/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^图节点：准备装备 进行中/ })).toBeInTheDocument()
     expect(screen.getByText(/上游 0 · 下游 0/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'AI 建议前置任务：确认日期（不阻塞）' })).toBeInTheDocument()
     expect(document.querySelector('[data-edge-id="suggested"]')).toHaveClass('ai-suggested')
@@ -688,7 +688,7 @@ describe('trace task menu', () => {
 })
 
 describe('dependency graph progress and status words', () => {
-  const statusWords = /可推进|等待中?|阻塞中?|已结束|进行中/
+  const statusWords = /可推进|等待中?|阻塞中?|已结束/
 
   function progressSnapshot(): WorkspaceSnapshot {
     return {
@@ -733,8 +733,14 @@ describe('dependency graph progress and status words', () => {
     expect(Number(text.getAttribute('x'))).toBeCloseTo(trackX + trackWidth / 2, 5)
     // The bar has its own line under the stage row.
     expect(Number(track.getAttribute('y'))).toBeGreaterThanOrEqual(52)
+    // An outline is drawn over the pill so an empty bar stays visible.
+    const outline = node.querySelector('.dependency-progress-outline')!
+    expect(outline).not.toBeNull()
+    for (const attribute of ['x', 'y', 'width', 'height']) {
+      expect(outline.getAttribute(attribute)).toBe(track.getAttribute(attribute))
+    }
     expect(node.getAttribute('aria-label')).toContain('进度 3/5')
-    expect(node.querySelector('.dependency-node-meta')?.textContent).toBe('执行')
+    expect(node.querySelector('.dependency-node-meta')?.textContent).toBe('进行中')
   })
 
   it('draws a progress bar on a parent band that has progress', () => {
@@ -780,7 +786,18 @@ describe('dependency graph progress and status words', () => {
     expect(band.getAttribute('aria-label')).toContain('已完成')
     expect(band.getAttribute('aria-label')).not.toContain('待验收')
     // An open task still shows its stage.
-    expect(document.querySelector('[data-graph-node="plain-child"] .dependency-node-meta')?.textContent).toBe('执行')
+    expect(document.querySelector('[data-graph-node="plain-child"] .dependency-node-meta')?.textContent).toBe('进行中')
+  })
+
+  it('draws no bar for a current value stored without a total', () => {
+    const snapshot = progressSnapshot()
+    snapshot.tasks = snapshot.tasks.map((task) => (
+      task.id === 'plain' ? { ...task, progressCurrent: 3, progressTotal: null } : task
+    ))
+    renderWorkspace({ snapshot })
+    const node = document.querySelector('[data-graph-node="plain"]')!
+    expect(node.querySelector('.dependency-progress-track')).toBeNull()
+    expect(node.getAttribute('aria-label')).not.toContain('进度')
   })
 
   it('draws no bar for tasks without progress', () => {
@@ -789,6 +806,7 @@ describe('dependency graph progress and status words', () => {
       const target = document.querySelector(selector)!
       expect(target.querySelector('.dependency-progress-track')).toBeNull()
       expect(target.querySelector('.dependency-progress-fill')).toBeNull()
+      expect(target.querySelector('.dependency-progress-outline')).toBeNull()
       expect(target.querySelector('.dependency-progress-text')).toBeNull()
       expect(target.getAttribute('aria-label')).not.toContain('进度')
     }

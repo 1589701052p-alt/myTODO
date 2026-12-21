@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation } from '../src/shared/commands'
 import type { Task, WorkspaceSnapshot } from '../src/shared/model'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
+import type { AutoSaveItem } from '../src/web/auto-save-queue'
 import { makeTask } from './factories'
 
 const MULTILINE = '第一行\n第二行\n\n第四行'
@@ -28,13 +29,19 @@ function multilineCard(): CardFixture {
   return { task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] } }
 }
 
-function cardElement(fixture: CardFixture, submitCommand: ReturnType<typeof successfulSubmit>) {
+function cardElement(
+  fixture: CardFixture,
+  submitCommand: ReturnType<typeof successfulSubmit>,
+  autoSave: (item: AutoSaveItem) => void,
+) {
   return (
     <TaskInspector
       task={fixture.task}
       snapshot={fixture.snapshot}
       activeAction={null}
       submitCommand={submitCommand}
+      autoSave={autoSave}
+      autoSaveStatus={{}}
       onActionChange={vi.fn()}
       onClose={vi.fn()}
       onSelectTask={vi.fn()}
@@ -43,17 +50,12 @@ function cardElement(fixture: CardFixture, submitCommand: ReturnType<typeof succ
   )
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((settle) => { resolve = settle })
-  return { promise, resolve }
-}
-
 /** Same render harness as tests/card-visible-editable.test.tsx (renderCard is not exported). */
 function renderCard(submitCommand = successfulSubmit()) {
   const fixture = multilineCard()
-  const view = render(cardElement(fixture, submitCommand))
-  return { fixture, submitCommand, view }
+  const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+  const view = render(cardElement(fixture, submitCommand, autoSave))
+  return { fixture, submitCommand, autoSave, view }
 }
 
 function descriptionElement(): HTMLElement {
@@ -162,39 +164,43 @@ describe('card description field', () => {
     expect(editor().selectionStart).toBe(MULTILINE.length)
     expect(editor().selectionEnd).toBe(MULTILINE.length)
 
-    await user.click(screen.getByRole('button', { name: '取消描述' }))
+    await user.keyboard('{Escape}')
     fireEvent.keyDown(descriptionElement(), { key: 'F2' })
     expect(editor().selectionStart).toBe(MULTILINE.length)
     expect(editor().selectionEnd).toBe(MULTILINE.length)
   })
 
-  it('saves with Ctrl+Enter and keeps inner line breaks', async () => {
-    const submitCommand = successfulSubmit()
+  it('saves as it is typed and trims on Ctrl+Enter, keeping inner line breaks', async () => {
+    const { submitCommand, autoSave } = renderCard()
     const user = userEvent.setup()
-    renderCard(submitCommand)
 
     await user.click(descriptionElement())
     fireEvent.change(editor(), { target: { value: '  第一行\n第二行  ' } })
+    // The typed text is queued at once; leaving the editor queues the trimmed text.
+    expect(autoSave).toHaveBeenCalledTimes(1)
+    expect(autoSave.mock.calls[0][0].operations).toEqual([{
+      type: 'task.update', taskId: 'desc-task', patch: { description: '  第一行\n第二行  ' },
+    }])
     fireEvent.keyDown(editor(), { key: 'Enter', ctrlKey: true })
 
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
-    expect(submitCommand).toHaveBeenCalledWith([{
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
       type: 'task.update', taskId: 'desc-task', patch: { description: '第一行\n第二行' },
-    }], '编辑任务描述')
+    }])
+    expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
+    expect(submitCommand).not.toHaveBeenCalled()
   })
 
-  it('cancels with Escape without submitting', async () => {
-    const submitCommand = successfulSubmit()
+  it('closes with Escape without submitting a command', async () => {
+    const { submitCommand, autoSave } = renderCard()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
-    renderCard(submitCommand)
 
     await user.click(descriptionElement())
-    fireEvent.change(editor(), { target: { value: '未保存的描述草稿' } })
+    fireEvent.change(editor(), { target: { value: '已自动保存的描述草稿' } })
     await user.keyboard('{Escape}')
 
     expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
-    expect(descriptionElement().textContent).toBe(MULTILINE)
+    expect(autoSave).toHaveBeenCalledTimes(1)
     expect(confirm).not.toHaveBeenCalled()
     expect(submitCommand).not.toHaveBeenCalled()
   })
@@ -269,35 +275,33 @@ describe('card description field', () => {
   })
 
   it('hands focus to ＋ 添加描述 when an edit ends on an empty description', async () => {
-    const submission = deferred<boolean>()
-    const submitCommand = successfulSubmit()
-    submitCommand.mockReturnValue(submission.promise)
-    const { fixture, view } = renderCard(submitCommand)
+    const { fixture, submitCommand, autoSave, view } = renderCard()
     const user = userEvent.setup()
 
     await user.click(descriptionElement())
     fireEvent.change(editor(), { target: { value: '' } })
     fireEvent.keyDown(editor(), { key: 'Enter', ctrlKey: true })
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'task.update', taskId: 'desc-task', patch: { description: '' },
+    }])
 
-    // submitCommand refreshes the snapshot BEFORE it resolves (real ordering).
+    // The saved snapshot arrives with the empty description.
     const emptied = makeTask({ ...fixture.task, description: '' })
     const emptyFixture = { task: emptied, snapshot: { revision: 2, tasks: [emptied], dependencies: [], progressEntries: [] } }
-    await act(async () => { view.rerender(cardElement(emptyFixture, submitCommand)) })
-    await act(async () => { submission.resolve(true); await submission.promise })
+    await act(async () => { view.rerender(cardElement(emptyFixture, submitCommand, autoSave)) })
 
     expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '添加描述' }))
   })
 
   it('hands focus to ＋ 添加描述 when an undo empties a focused description', async () => {
-    const { fixture, submitCommand, view } = renderCard()
+    const { fixture, submitCommand, autoSave, view } = renderCard()
     descriptionElement().focus()
     expect(document.activeElement).toBe(descriptionElement())
 
     const emptied = makeTask({ ...fixture.task, description: '' })
     const emptyFixture = { task: emptied, snapshot: { revision: 2, tasks: [emptied], dependencies: [], progressEntries: [] } }
-    await act(async () => { view.rerender(cardElement(emptyFixture, submitCommand)) })
+    await act(async () => { view.rerender(cardElement(emptyFixture, submitCommand, autoSave)) })
 
     expect(screen.queryByRole('textbox', { name: /任务描述/ })).not.toBeInTheDocument()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '添加描述' }))

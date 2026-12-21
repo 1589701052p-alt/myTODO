@@ -8,13 +8,7 @@ import {
   buildCompletionOperation,
   buildEvidenceOperation,
   buildProgressOperation,
-  buildTaskEditOperations,
-  hasWaitingInput,
-  localDateInput,
   localDateTimeInput,
-  makeEditorDraft,
-  validateWaitingDraft,
-  type EditorDraft,
 } from './inspector-operations'
 import { useInspectorSubmission } from './useInspectorSubmission'
 
@@ -26,8 +20,6 @@ export interface QuickActionsProps {
   blocked?: boolean
   onCancel: () => void
   onSaved: () => void
-  onDirtyChange: (dirty: boolean) => void
-  registerForm: (form: HTMLFormElement | null) => void
 }
 
 interface ActionFormProps extends Omit<QuickActionsProps, 'action'> {
@@ -35,16 +27,48 @@ interface ActionFormProps extends Omit<QuickActionsProps, 'action'> {
   action: WorkspaceAction
 }
 
+/**
+ * Typed but unsubmitted text of the three record forms, kept per task and form
+ * for this page session: closing the card or switching away never loses it.
+ * A successful submit or 「取消操作」 clears it.
+ */
+const recordDrafts = new Map<string, Record<string, unknown>>()
+
+/** The store is module-level, so a test file must not leak drafts between its cases. */
+export function clearRecordDrafts(): void {
+  recordDrafts.clear()
+}
+
+function readDraft(key: string): Record<string, unknown> {
+  return recordDrafts.get(key) ?? {}
+}
+
+function draftText(draft: Record<string, unknown>, field: string, fallback = ''): string {
+  const value = draft[field]
+  return typeof value === 'string' ? value : fallback
+}
+
+function draftFlag(draft: Record<string, unknown>, field: string, fallback: boolean): boolean {
+  const value = draft[field]
+  return typeof value === 'boolean' ? value : fallback
+}
+
+function isExternalKind(value: unknown): value is ExternalRef['kind'] {
+  return value === 'ci' || value === 'merge-request' || value === 'repository' || value === 'other'
+}
+
 function StageOptions({ task }: { task: Task }) {
   return <>{getWorkflow(task.templateId).stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}</>
 }
 
 function ProgressForm(props: ActionFormProps) {
-  const { task, submitCommand, submitting, blocked = false, onDirtyChange, registerForm, headingId } = props
-  const [summary, setSummary] = useState('')
-  const [stageId, setStageId] = useState(task.stageId)
-  const [stageTouched, setStageTouched] = useState(false)
-  const [moveToStage, setMoveToStage] = useState(true)
+  const { task, submitCommand, submitting, blocked = false, headingId } = props
+  const draftKey = `${task.id}:progress`
+  const draft = useRef(readDraft(draftKey)).current
+  const [summary, setSummary] = useState(() => draftText(draft, 'summary'))
+  const [stageId, setStageId] = useState(() => draftText(draft, 'stageId', task.stageId))
+  const [stageTouched, setStageTouched] = useState(() => draftFlag(draft, 'stageTouched', false))
+  const [moveToStage, setMoveToStage] = useState(() => draftFlag(draft, 'moveToStage', true))
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
@@ -54,9 +78,14 @@ function ProgressForm(props: ActionFormProps) {
     if (!stageTouched) setStageId(task.stageId)
   }, [task.stageId, stageTouched])
 
+  // The typed text follows the form: kept while it is open or reopened, gone once it is back to empty.
   useEffect(() => {
-    onDirtyChange(summary.length > 0 || stageTouched || !moveToStage)
-  }, [summary, stageTouched, moveToStage, onDirtyChange])
+    if (summary.length > 0 || stageTouched || !moveToStage) {
+      recordDrafts.set(draftKey, { summary, stageId, stageTouched, moveToStage })
+    } else {
+      recordDrafts.delete(draftKey)
+    }
+  }, [draftKey, summary, stageId, stageTouched, moveToStage])
 
   const save = async (event: FormEvent) => {
     event.preventDefault()
@@ -79,7 +108,7 @@ function ProgressForm(props: ActionFormProps) {
   }
 
   return (
-    <form ref={registerForm} className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
+    <form className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
       <label>
         汇报所达阶段
         <select value={stageId} disabled={controlsDisabled} onChange={(event) => {
@@ -104,7 +133,7 @@ function ProgressForm(props: ActionFormProps) {
       {notice && <p className="inspector-notice" role="status">{notice}</p>}
       <div className="inspector-form-actions">
         <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '提交人工汇报'}</button>
-        <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={props.onCancel}>取消操作</button>
+        <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={() => { recordDrafts.delete(draftKey); props.onCancel() }}>取消操作</button>
       </div>
       <span className="visually-hidden" id={headingId}>记录进展</span>
     </form>
@@ -112,17 +141,19 @@ function ProgressForm(props: ActionFormProps) {
 }
 
 function EvidenceForm(props: ActionFormProps) {
-  const { task, submitCommand, submitting, blocked = false, onDirtyChange, registerForm } = props
-  const [summary, setSummary] = useState('')
-  const [label, setLabel] = useState('')
-  const [kind, setKind] = useState<ExternalRef['kind']>('ci')
-  const [url, setUrl] = useState('')
-  const [externalId, setExternalId] = useState('')
-  const [observedAt, setObservedAt] = useState(() => localDateTimeInput(new Date()))
+  const { task, submitCommand, submitting, blocked = false } = props
+  const draftKey = `${task.id}:evidence`
+  const draft = useRef(readDraft(draftKey)).current
+  const [summary, setSummary] = useState(() => draftText(draft, 'summary'))
+  const [label, setLabel] = useState(() => draftText(draft, 'label'))
+  const [kind, setKind] = useState<ExternalRef['kind']>(() => isExternalKind(draft.kind) ? draft.kind : 'ci')
+  const [url, setUrl] = useState(() => draftText(draft, 'url'))
+  const [externalId, setExternalId] = useState(() => draftText(draft, 'externalId'))
+  const [observedAt, setObservedAt] = useState(() => draftText(draft, 'observedAt', localDateTimeInput(new Date())))
   const initialObservedAt = useRef(observedAt)
-  const [stageId, setStageId] = useState(task.stageId)
-  const [stageTouched, setStageTouched] = useState(false)
-  const [moveToStage, setMoveToStage] = useState(false)
+  const [stageId, setStageId] = useState(() => draftText(draft, 'stageId', task.stageId))
+  const [stageTouched, setStageTouched] = useState(() => draftFlag(draft, 'stageTouched', false))
+  const [moveToStage, setMoveToStage] = useState(() => draftFlag(draft, 'moveToStage', false))
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
@@ -132,15 +163,17 @@ function EvidenceForm(props: ActionFormProps) {
     if (!stageTouched) setStageId(task.stageId)
   }, [task.stageId, stageTouched])
 
+  // The typed text follows the form: kept while it is open or reopened, gone once it is back to empty.
   useEffect(() => {
-    onDirtyChange(
-      Boolean(summary || label || url || externalId)
-      || observedAt !== initialObservedAt.current
-      || kind !== 'ci'
-      || stageTouched
-      || moveToStage,
-    )
-  }, [summary, label, url, externalId, observedAt, kind, stageTouched, moveToStage, onDirtyChange])
+    if (summary || label || url || externalId
+      || observedAt !== initialObservedAt.current || kind !== 'ci' || stageTouched || moveToStage) {
+      recordDrafts.set(draftKey, {
+        summary, label, kind, url, externalId, observedAt, stageId, stageTouched, moveToStage,
+      })
+    } else {
+      recordDrafts.delete(draftKey)
+    }
+  }, [draftKey, summary, label, kind, url, externalId, observedAt, stageId, stageTouched, moveToStage])
 
   const clearMessages = () => {
     setError('')
@@ -182,7 +215,7 @@ function EvidenceForm(props: ActionFormProps) {
   }
 
   return (
-    <form ref={registerForm} className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
+    <form className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
       <label>进展说明<textarea required autoFocus disabled={controlsDisabled} value={summary} onChange={(event) => { setSummary(event.target.value); clearMessages() }} /></label>
       <label>进展来源<input required disabled={controlsDisabled} value={label} onChange={(event) => { setLabel(event.target.value); clearMessages() }} placeholder="例如：CI 构建 #99" /></label>
       <label>来源类型<select value={kind} disabled={controlsDisabled} onChange={(event) => setKind(event.target.value as ExternalRef['kind'])}>
@@ -199,127 +232,43 @@ function EvidenceForm(props: ActionFormProps) {
       {notice && <p className="inspector-notice" role="status">{notice}</p>}
       <div className="inspector-form-actions">
         <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '提交进展记录'}</button>
-        <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={props.onCancel}>取消操作</button>
-      </div>
-    </form>
-  )
-}
-
-function WaitingForm(props: ActionFormProps) {
-  const { task, submitCommand, submitting, onDirtyChange, registerForm } = props
-  const [openingTask, setOpeningTask] = useState(() => structuredClone(task))
-  const [draft, setDraft] = useState<EditorDraft>(() => {
-    const initial = makeEditorDraft(task)
-    if (!task.waitingFor) initial.waitingSince = localDateInput(new Date())
-    return initial
-  })
-  const initialDraft = useRef(structuredClone(draft))
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
-  const controlsDisabled = pending
-  const operations = buildTaskEditOperations(openingTask, draft, openingTask.criteria, openingTask.checklist, ['waitingFor'])
-  const hasWaiting = hasWaitingInput(draft)
-
-  useEffect(() => {
-    onDirtyChange(JSON.stringify(draft) !== JSON.stringify(initialDraft.current))
-  }, [draft, onDirtyChange])
-
-  const update = (key: keyof Pick<EditorDraft, 'waitingPerson' | 'waitingSince' | 'waitingNextFollowUp' | 'waitingNote'>, value: string) => {
-    setDraft((current) => ({ ...current, [key]: value }))
-    setError('')
-    setNotice('')
-  }
-
-  const save = async (event: FormEvent) => {
-    event.preventDefault()
-    setError('')
-    setNotice('')
-    const waitingError = validateWaitingDraft(draft)
-    if (waitingError) {
-      setError(waitingError)
-      return
-    }
-    if (operations.length === 0) {
-      setNotice('没有需要保存的修改')
-      return
-    }
-    if (await submit(operations, '更新等待与跟进')) {
-      const nextOpening = structuredClone(openingTask)
-      const update = operations.find((operation) => operation.type === 'task.update')
-      if (update?.type === 'task.update') Object.assign(nextOpening, update.patch)
-      setOpeningTask(nextOpening)
-      initialDraft.current = structuredClone(draft)
-      onDirtyChange(false)
-      setNotice('等待与跟进已更新。')
-      props.onSaved()
-    }
-  }
-
-  return (
-    <form ref={registerForm} className="inspector-action-form" noValidate={hasWaiting} onSubmit={(event) => { void save(event) }}>
-      <p className="inspector-field-help">只用于等待系统外的人或事，例如等待客户回复或物品送达；系统内任务请建立依赖。</p>
-      <label>等待对象<input required={hasWaiting} autoFocus disabled={controlsDisabled} value={draft.waitingPerson} onChange={(event) => update('waitingPerson', event.target.value)} placeholder="等待谁或什么" /></label>
-      <label>等待开始<input type="date" required={hasWaiting} disabled={controlsDisabled} value={draft.waitingSince} onChange={(event) => update('waitingSince', event.target.value)} /></label>
-      <label>下次跟进<input type="date" disabled={controlsDisabled} value={draft.waitingNextFollowUp} onChange={(event) => update('waitingNextFollowUp', event.target.value)} /></label>
-      <p className="inspector-field-help">下次跟进用于提醒你再次确认，不会自动完成任务。</p>
-      <label>等待说明（可选）<textarea aria-label="等待说明" disabled={controlsDisabled} value={draft.waitingNote} onChange={(event) => update('waitingNote', event.target.value)} /></label>
-      <p className="inspector-field-help">清空全部等待字段后保存，即可解除外部等待。</p>
-      {error && <p className="field-error" role="alert">{error}</p>}
-      {notice && <p className="inspector-notice" role="status">{notice}</p>}
-      <div className="inspector-form-actions">
-        <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在保存…' : '保存等待设置'}</button>
-        <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={props.onCancel}>取消操作</button>
+        <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={() => { recordDrafts.delete(draftKey); props.onCancel() }}>取消操作</button>
       </div>
     </form>
   )
 }
 
 function StageForm(props: ActionFormProps) {
-  const { task, submitCommand, submitting, blocked = false, onDirtyChange, registerForm, headingId } = props
-  const [stageId, setStageId] = useState(task.stageId)
-  const [notice, setNotice] = useState('')
+  const { task, submitCommand, submitting, blocked = false, headingId } = props
   const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
-  const controlsDisabled = pending
-  // The form is direction-aware: choosing an earlier stage is a regression, not
-  // a forward push. Keep the forward wording and its one-confirm gate untouched.
-  const regressing = getStageRank(task.templateId, stageId) < getStageRank(task.templateId, task.stageId)
 
-  useEffect(() => {
-    onDirtyChange(stageId !== task.stageId)
-  }, [stageId, task.stageId, onDirtyChange])
-
-  const save = async (event: FormEvent) => {
-    event.preventDefault()
-    setNotice('')
-    if (stageId === task.stageId) {
-      setNotice('阶段未变化，无需推进。')
-      return
-    }
-    if (getStageRank(task.templateId, stageId) > getStageRank(task.templateId, task.stageId)
-      && !confirmBlockedException('推进', blocked)) return
+  /** Choosing a stage IS the action: it is applied at once, never staged behind a confirm button. */
+  const apply = async (stageId: string) => {
+    if (stageId === task.stageId || pending) return
+    const rank = getStageRank(task.templateId, stageId)
+    const currentRank = getStageRank(task.templateId, task.stageId)
+    if (rank > currentRank && !confirmBlockedException('推进', blocked)) return
     const stage = getWorkflow(task.templateId).stages.find((candidate) => candidate.id === stageId)
     if (!stage) return
+    // Choosing an earlier stage is a regression, not a forward push.
+    const regressing = rank < currentRank
     if (await submit([{
       type: 'task.stage.change', taskId: task.id, stageId, source: 'human-report',
       summary: `${regressing ? '退回' : '推进'}至${stage.label}`,
     }], regressing ? '人工退回阶段' : '人工推进阶段')) {
-      setNotice(regressing ? '任务阶段已退回。' : '任务阶段已推进。')
+      props.onSaved()
     }
   }
 
   return (
-    <form ref={registerForm} className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
+    <form className="inspector-action-form" noValidate onSubmit={(event) => { event.preventDefault() }}>
       <label>
         调整阶段
-        <select autoFocus disabled={controlsDisabled} value={stageId} onChange={(event) => { setStageId(event.target.value); setNotice('') }}>
+        <select autoFocus disabled={pending} value={task.stageId} onChange={(event) => { void apply(event.target.value) }}>
           <StageOptions task={task} />
         </select>
       </label>
-      <p className="inspector-field-help">推进到更高阶段会记录一次人工阶段变更；被阻塞时推进需确认异常。完成验收请用「完成」。选择更早的阶段会记录一次退回。</p>
-      {notice && <p className="inspector-notice" role="status">{notice}</p>}
       <div className="inspector-form-actions">
-        <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : regressing ? '确认退回' : '确认推进'}</button>
         <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={props.onCancel}>取消操作</button>
       </div>
       <span className="visually-hidden" id={headingId}>调整阶段</span>
@@ -328,17 +277,23 @@ function StageForm(props: ActionFormProps) {
 }
 
 function CompleteForm(props: ActionFormProps) {
-  const { task, submitCommand, submitting, blocked = false, onDirtyChange, registerForm } = props
-  const [overrideReason, setOverrideReason] = useState('')
+  const { task, submitCommand, submitting, blocked = false } = props
+  const draftKey = `${task.id}:complete`
+  const [overrideReason, setOverrideReason] = useState(() => draftText(readDraft(draftKey), 'overrideReason'))
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
   const controlsDisabled = pending
   const needsOverride = task.criteria.some((criterion) => criterion.required && !criterion.satisfied)
 
+  // The typed text follows the form: kept while it is open or reopened, gone once it is back to empty.
   useEffect(() => {
-    onDirtyChange(overrideReason.length > 0)
-  }, [overrideReason, onDirtyChange])
+    if (overrideReason.length > 0) {
+      recordDrafts.set(draftKey, { overrideReason })
+    } else {
+      recordDrafts.delete(draftKey)
+    }
+  }, [draftKey, overrideReason])
 
   const save = async (event: FormEvent) => {
     event.preventDefault()
@@ -356,7 +311,7 @@ function CompleteForm(props: ActionFormProps) {
   }
 
   return (
-    <form ref={registerForm} className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
+    <form className="inspector-action-form" noValidate onSubmit={(event) => { void save(event) }}>
       <p className="inspector-field-help">完成只能由本地所有者确认；必需完成条件未满足时须填写覆盖原因。</p>
       {needsOverride && (
         <label>
@@ -368,14 +323,14 @@ function CompleteForm(props: ActionFormProps) {
       {notice && <p className="inspector-notice" role="status">{notice}</p>}
       <div className="inspector-form-actions">
         <button type="submit" className="primary-button" disabled={submitting || pending}>{pending ? '正在提交…' : '确认完成任务'}</button>
-        <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={props.onCancel}>取消操作</button>
+        <button type="button" className="secondary-button" data-inspector-action={props.action} onClick={() => { recordDrafts.delete(draftKey); props.onCancel() }}>取消操作</button>
       </div>
     </form>
   )
 }
 
 const actionHeadings: Record<Exclude<WorkspaceAction, 'details'>, string> = {
-  progress: '记录进展', evidence: '记进展（外部来源）', waiting: '设置等待与跟进', stage: '调整阶段', complete: '确认完成',
+  progress: '记录进展', evidence: '记进展（外部来源）', stage: '调整阶段', complete: '确认完成',
 }
 
 export function QuickActions(props: QuickActionsProps) {
@@ -386,7 +341,6 @@ export function QuickActions(props: QuickActionsProps) {
       <h3 id={headingId}>{heading}</h3>
       {props.action === 'progress' && <ProgressForm {...props} headingId={`${headingId}-form`} />}
       {props.action === 'evidence' && <EvidenceForm {...props} headingId={`${headingId}-form`} />}
-      {props.action === 'waiting' && <WaitingForm {...props} headingId={`${headingId}-form`} />}
       {props.action === 'stage' && <StageForm {...props} headingId={`${headingId}-form`} />}
       {props.action === 'complete' && <CompleteForm {...props} headingId={`${headingId}-form`} />}
     </section>

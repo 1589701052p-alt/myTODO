@@ -74,7 +74,7 @@ describe('create template picker', () => {
     expect(cardFor('开发流程')).toHaveTextContent('明确目标与拆分')
     expect(cardFor('开发流程')).toHaveTextContent('待验收')
     expect(cardFor('简单流程')).toHaveTextContent('2 个阶段')
-    expect(cardFor('简单流程')).toHaveTextContent('执行')
+    expect(cardFor('简单流程')).toHaveTextContent('进行中')
     expect(cardFor('简单流程')).toHaveTextContent('待验收')
     expect(within(dialog).getByRole('button', { name: '下一步' })).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: '取消' })).toBeInTheDocument()

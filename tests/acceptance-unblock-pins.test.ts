@@ -54,7 +54,7 @@ describe('acceptance-stage handoff unblocks downstream', () => {
       successor.id,
     )).toEqual({
       status: 'blocked',
-      reasons: ['前置任务 prepare-1 尚未完成（当前：执行）'],
+      reasons: ['前置任务 prepare-1 尚未完成（当前：进行中）'],
       blockingDependencyIds: ['sequence'],
     })
   })
@@ -243,8 +243,8 @@ describe('stage-aware blocking reasons remain safely localizable', () => {
     ])
 
     expect(formatAvailabilityReasons(input, successor.id)).toEqual([
-      '前置任务 准备接口 一 尚未完成（当前：执行）',
-      '前置任务 包含 task-1 文本的前置十 尚未完成（当前：执行）',
+      '前置任务 准备接口 一 尚未完成（当前：进行中）',
+      '前置任务 包含 task-1 文本的前置十 尚未完成（当前：进行中）',
     ])
   })
 
@@ -255,7 +255,7 @@ describe('stage-aware blocking reasons remain safely localizable', () => {
     const input = snapshot([predecessor, successor], [dependency('edge', predecessor.id, successor.id)])
 
     expect(formatAvailabilityReasons(input, successor.id)).toEqual([
-      `前置任务 ${title} 尚未完成（当前：执行）`,
+      `前置任务 ${title} 尚未完成（当前：进行中）`,
     ])
   })
 })

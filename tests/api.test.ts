@@ -116,6 +116,58 @@ describe('local workbench API', () => {
     expect(response.json().result.changedTaskIds).toEqual(['allowed'])
   })
 
+  it('reports the undo stack tops', async () => {
+    const { app } = createApi([makeTask({ id: 'task-1', title: '原标题' })])
+    const posted = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      payload: {
+        expectedRevision: 0,
+        reason: '编辑任务',
+        operations: [{ type: 'task.update', taskId: 'task-1', patch: { title: '新标题' } }],
+      },
+    })
+    expect(posted.statusCode).toBe(200)
+    expect(posted.json().result.undoState).toEqual({
+      undo: {
+        changeSetId: posted.json().result.changeSetId,
+        reason: '编辑任务',
+        operationCount: 1,
+        operationTypes: ['task.update'],
+      },
+      redo: null,
+    })
+
+    const state = await app.inject({ method: 'GET', url: '/api/undo-state' })
+    expect(state.statusCode).toBe(200)
+    expect(state.json()).toEqual(posted.json().result.undoState)
+  })
+
+  it('refuses a stack undo that is no longer on top', async () => {
+    const { app } = createApi([makeTask({ id: 'task-1', title: '原标题' })])
+    const first = (await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      payload: { expectedRevision: 0, operations: [{ type: 'task.update', taskId: 'task-1', patch: { title: '一' } }] },
+    })).json().result
+    await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      payload: { expectedRevision: 1, operations: [{ type: 'task.update', taskId: 'task-1', patch: { title: '二' } }] },
+    })
+
+    const stale = await app.inject({
+      method: 'POST',
+      url: '/api/commands',
+      payload: {
+        expectedRevision: 2,
+        operations: [{ type: 'changeset.undo', changeSetId: first.changeSetId, fromStack: 'undo' }],
+      },
+    })
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json().error).toBe('撤销记录已变化，请再按一次')
+  })
+
   it('returns the current workspace snapshot', async () => {
     const task = makeTask({ title: 'Snapshot task' })
     const { app, store } = createApi([task])
@@ -159,7 +211,7 @@ describe('local workbench API', () => {
 
     expect(response.statusCode).toBe(200)
     expect(response.json()).toEqual({
-      result: { revision: 1, changeSetId: 'change-set-1', changedTaskIds: ['browser-task'] },
+      result: { revision: 1, changeSetId: 'change-set-1', changedTaskIds: ['browser-task'], undoState: expect.any(Object) },
       snapshot: {
         revision: 1,
         tasks: [expect.objectContaining({ id: 'browser-task', title: 'Browser task', revision: 1 })],

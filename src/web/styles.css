@@ -411,6 +411,13 @@ button:disabled {
   color: #8b261f;
 }
 
+.field-unsaved {
+  flex: none;
+  color: #8b261f;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .view-panel {
   padding: 24px;
   background: #ffffff;
@@ -2982,6 +2989,14 @@ details.gantt-critical-summary {
   stroke: none;
 }
 
+.dependency-progress-outline,
+.dependency-graph-target.dependency-graph-node > rect.dependency-progress-outline {
+  fill: none;
+  stroke: #8a93a0;
+  stroke-width: 1;
+  pointer-events: none;
+}
+
 .dependency-progress-text {
   fill: #1f2937;
   font-size: 11px;
@@ -4339,6 +4354,21 @@ details.gantt-critical-summary {
   font-size: 13.5px;
 }
 
+/* The inline rename input, with no form or buttons around it. */
+.card-inline-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 8px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
 .card-inline-cancel {
   flex: none;
   min-height: 36px;
@@ -4630,6 +4660,14 @@ details.gantt-critical-summary {
   border-radius: 8px;
 }
 
+/* A field and its 未保存 marker share one grid cell; the marker sits outside the
+   label so it never becomes part of the field's accessible name. */
+.editor-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
 .inspector-checkbox-label {
   display: flex;
   align-items: center;
@@ -4791,6 +4829,7 @@ details.gantt-critical-summary {
 .inspector-action-form > label,
 .inspector-form-grid > label,
 .section-editor fieldset > label,
+.editor-field > label,
 .completion-panel > label {
   display: grid;
   gap: 5px;
@@ -5345,6 +5384,9 @@ button.concise-progress:hover {
   overflow: hidden;
   background: #eef0f5;
   border-radius: 9px;
+  /* An outline, so a bar at zero is still visibly a bar. */
+  outline: 1px solid #8a93a0;
+  outline-offset: -1px;
 }
 
 .concise-progress-fill {

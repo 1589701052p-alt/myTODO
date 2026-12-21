@@ -85,6 +85,36 @@ describe('SQLiteStore', () => {
     rmSync(path, { force: true })
   })
 
+  it('keeps both stacks across a reopen', () => {
+    const dataDirectory = join(process.cwd(), 'data')
+    mkdirSync(dataDirectory, { recursive: true })
+    const path = join(dataDirectory, `sqlite-stacks-${process.pid}.db`)
+    const store = new SQLiteStore(path)
+    store.commit(0, makeChangeSet('changeset-1', 1, initialEntities()), { undoStack: ['changeset-1'], redoStack: [] })
+    store.close()
+
+    const reopened = new SQLiteStore(path)
+    expect(reopened.getStack('undo')).toEqual(['changeset-1'])
+    expect(reopened.getStack('redo')).toEqual([])
+    reopened.close()
+    rmSync(path, { force: true })
+  })
+
+  it('keeps only the newest change sets and drops pruned ids from the stacks', () => {
+    const store = new SQLiteStore(':memory:', { changeSetRetention: 3 })
+    const ids: string[] = []
+    for (let index = 1; index <= 5; index += 1) {
+      ids.push(`changeset-${index}`)
+      store.commit(index - 1, makeChangeSet(`changeset-${index}`, index, []), {
+        undoStack: [...ids],
+        redoStack: [],
+      })
+    }
+
+    expect(store.listChangeSets().map((changeSet) => changeSet.id)).toEqual(['changeset-3', 'changeset-4', 'changeset-5'])
+    expect(store.getStack('undo')).toEqual(['changeset-3', 'changeset-4', 'changeset-5'])
+  })
+
   it('reads committed task, dependency, and progress entities back', () => {
     const store = new SQLiteStore(':memory:')
     const changeSet = makeChangeSet('changeset-1', 1, initialEntities())

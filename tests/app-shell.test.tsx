@@ -109,6 +109,49 @@ describe('application shell', () => {
   })
 })
 
+describe('Ctrl+S flushes pending auto-saves', () => {
+  // An earlier case may have left the app on another view through the URL.
+  beforeEach(() => { window.history.replaceState(null, '', '/') })
+
+  it('retries a failed auto-save at once instead of waiting out its retry delay', async () => {
+    getSnapshotMock.mockResolvedValue(makeSnapshot())
+    executeCommandMock
+      .mockRejectedValueOnce(new ApiError('服务暂时不可用', 503))
+      .mockResolvedValue({
+        result: { revision: 1, changeSetId: 'change-set-1', changedTaskIds: ['task-1'], undoState: { undo: null, redo: null } },
+        snapshot: makeSnapshot(1, '改过的标题'),
+      })
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('article', { name: '简洁项：原始任务' }))
+    await user.click(document.querySelector<HTMLElement>('.task-card-title')!)
+    // One keystroke: the failed save is the only item, so it waits for its retry delay.
+    await user.type(screen.getByLabelText('卡片标题'), '！')
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(1))
+    expect(screen.getByText('未保存')).toBeInTheDocument()
+
+    fireEvent.keyDown(document, { key: 's', ctrlKey: true })
+
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
+  })
+
+  it('shows the saving indicator only after one auto-save has been in flight for two seconds', async () => {
+    getSnapshotMock.mockResolvedValue(makeSnapshot())
+    executeCommandMock.mockReturnValue(new Promise(() => {}))
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('article', { name: '简洁项：原始任务' }))
+    await user.click(document.querySelector<HTMLElement>('.task-card-title')!)
+    await user.type(screen.getByLabelText('卡片标题'), '改过的标题')
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText('正在保存修改')).toBeNull()
+
+    await waitFor(() => expect(screen.getByText('正在保存修改')).toBeInTheDocument(), { timeout: 4000 })
+  })
+})
+
 describe('shared workbench synchronization', () => {
   it('submits the current revision and refreshes the snapshot after a successful command', async () => {
     const refreshed = makeSnapshot(1, '服务器刷新后的任务')
@@ -116,7 +159,7 @@ describe('shared workbench synchronization', () => {
       .mockResolvedValueOnce(makeSnapshot())
       .mockResolvedValueOnce(refreshed)
     executeCommandMock.mockResolvedValue({
-      result: { revision: 1, changeSetId: 'change-set-1', changedTaskIds: ['task-1'] },
+      result: { revision: 1, changeSetId: 'change-set-1', changedTaskIds: ['task-1'], undoState: { undo: null, redo: null } },
       snapshot: refreshed,
     })
     const user = userEvent.setup()
@@ -270,7 +313,7 @@ describe('typed HTTP API client', () => {
       operations: [updateOperation],
     }
     const payload = {
-      result: { revision: 1, changeSetId: 'change-set-1', changedTaskIds: ['task-1'] },
+      result: { revision: 1, changeSetId: 'change-set-1', changedTaskIds: ['task-1'], undoState: { undo: null, redo: null } },
       snapshot: makeSnapshot(1, '更新后的任务'),
     }
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), {

@@ -68,6 +68,8 @@ function renderCard(task: Task, snapshot: WorkspaceSnapshot): void {
       snapshot={snapshot}
       entries={[]}
       submitCommand={submitCommand}
+      autoSave={vi.fn()}
+      autoSaveStatus={{}}
       submitting={false}
       onSelectTask={vi.fn()}
       dynamicsOpen={false}

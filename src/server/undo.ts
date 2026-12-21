@@ -1,4 +1,5 @@
 import type { ChangeSet, EntityChange } from '../shared/commands'
+import { STALE_UNDO_MESSAGE } from '../shared/commands'
 import type {
   Dependency,
   ProgressEntry,
@@ -28,6 +29,14 @@ export class UndoConflict extends Error {
   ) {
     super(`无法撤销变更集 ${changeSetId} 的${entityLabels[entityType]} ${entityId}：${reason}`)
     this.name = 'UndoConflict'
+  }
+}
+
+/** Ctrl+Z / Ctrl+Y targeted a step that is no longer the top of its stack. */
+export class UndoStackChanged extends Error {
+  constructor() {
+    super(STALE_UNDO_MESSAGE)
+    this.name = 'UndoStackChanged'
   }
 }
 

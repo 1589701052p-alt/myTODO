@@ -34,7 +34,6 @@ export interface LifecycleActionsProps {
   submitting: boolean
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
   onRequestDelete: (taskId: string) => void
-  onDirtyChange: (dirty: boolean) => void
 }
 
 export function LifecycleActions({
@@ -42,7 +41,6 @@ export function LifecycleActions({
   submitting,
   submitCommand,
   onRequestDelete,
-  onDirtyChange,
 }: LifecycleActionsProps) {
   const headingId = useId()
   const dangerHeadingId = useId()
@@ -55,10 +53,6 @@ export function LifecycleActions({
   const { pending, submit } = useInspectorSubmission(submitCommand, submitting)
   const disabled = submitting || pending
   const { canArchive, canDiscard, canRestore, canReopen } = lifecyclePermissions(task)
-
-  useEffect(() => {
-    onDirtyChange(reason.length > 0)
-  }, [reason, onDirtyChange])
 
   useEffect(() => {
     if (!canDiscard) {

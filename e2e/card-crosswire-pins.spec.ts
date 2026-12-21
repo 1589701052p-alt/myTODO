@@ -104,7 +104,7 @@ async function openMockWorkspace(page: Page, initial: WorkspaceSnapshot): Promis
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        result: { revision: current.revision, changeSetId: 'e2e-crosswire', changedTaskIds: [] },
+        result: { revision: current.revision, changeSetId: 'e2e-crosswire', changedTaskIds: [], undoState: { undo: null, redo: null } },
         snapshot: current,
       }),
     })
@@ -274,10 +274,10 @@ test('R6 operation journey never cross-wires the legacy wall or ⋯ menu', async
 
   // edit title inline → real command, still a clean card
   await page.locator('.task-card-title').click()
-  await page.getByLabel('卡片标题').fill('旅程目标（已改）')
   const savedTitle = commandResponse(page)
-  await page.getByRole('button', { name: '保存标题' }).click()
+  await page.getByLabel('卡片标题').fill('旅程目标（已改）')
   await savedTitle
+  await page.getByLabel('卡片标题').press('Enter')
   await expect(page.locator('.task-card-title')).toContainText('旅程目标（已改）')
   await expectCleanCard(page)
 
@@ -344,7 +344,7 @@ test('R7 simple 执行 chip previews 待验收 and asks ONE gate confirm; cancel
   await expect(page.locator('.task-card')).toBeVisible()
   const chip = page.locator('.task-card-stage-chip')
   await expect(chip).toHaveAttribute('title', '点击推进到：待验收')
-  await expect(chip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
+  await expect(chip).toHaveAttribute('aria-label', '推进阶段：进行中 → 待验收')
 
   const dialogs: string[] = []
   page.on('dialog', async (dialog) => { dialogs.push(dialog.message()); await dialog.dismiss() })
@@ -354,7 +354,7 @@ test('R7 simple 执行 chip previews 待验收 and asks ONE gate confirm; cancel
   expect(dialogs[0]).toContain('该阶段为验收关口')
   expect(dialogs[0]).toContain('仍有 1 个步骤未完成')
   // Dual-state (non-gate): cancel keeps the exact 执行 label and its caret.
-  await expect(chip).toHaveText('阶段：执行 ▾')
+  await expect(chip).toHaveText('阶段：进行中 ▾')
   expect(commands).toHaveLength(0)
   page.removeAllListeners('dialog')
 

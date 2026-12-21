@@ -170,7 +170,7 @@ test('submits the exact stage command from a keyboard-operated inspector stage a
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        result: { revision: 43, changeSetId: 'e2e-inspector-stage', changedTaskIds: ['layout-task-1'] },
+        result: { revision: 43, changeSetId: 'e2e-inspector-stage', changedTaskIds: ['layout-task-1'], undoState: { undo: null, redo: null } },
         snapshot: responseSnapshot,
       }),
     })
@@ -199,16 +199,14 @@ test('submits the exact stage command from a keyboard-operated inspector stage a
   await page.getByRole('button', { name: '取消操作' }).click()
   await openCardAction(page, '推进阶段')
   const stageSelect = page.getByRole('combobox', { name: '调整阶段', exact: true })
-  await stageSelect.selectOption('verify')
-  // MIGRATED (equal-or-stronger, user ruling): 待验收 → 合入后验证 is an earlier
-  // stage, so the exact submit label and command wording are the 退回 variant.
-  // The 44px keyboard-target measurement and exact payload assertions stay.
-  const submit = page.getByRole('button', { name: '确认退回' })
-  await submit.focus()
+  await stageSelect.focus()
   await page.screenshot({ path: testInfo.outputPath('workspace-mobile-stage-action-390x844.png') })
 
+  // MIGRATED: choosing a stage IS the action — 待验收 → 合入后验证 is an earlier
+  // stage, so the command wording is the 退回 variant. The 44px keyboard-target
+  // measurement and exact payload assertions stay.
   const commandRequest = page.waitForRequest('**/api/commands')
-  await page.keyboard.press('Enter')
+  await stageSelect.selectOption('verify')
   await commandRequest
   await expect(page.getByText('当前快照版本：43，共 19 项任务')).toBeVisible()
   await attach(testInfo, 'mobile-stage-command', { payload: commandPayload, commandCount, actionBounds })

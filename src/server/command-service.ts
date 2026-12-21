@@ -8,6 +8,8 @@ import {
   type EntityChange,
   type Operation,
   type TaskPatch,
+  type UndoState,
+  type UndoStep,
 } from '../shared/commands'
 import { getAvailability } from '../shared/availability'
 import {
@@ -18,14 +20,15 @@ import {
   type Dependency,
   type ProgressEntry,
   type Task,
+  type WorkspaceSnapshot,
 } from '../shared/model'
 import { getTaskDeletionImpact } from '../shared/task-deletion'
-import { progressPairError } from '../shared/progress-pair'
+import { normalizeProgressPair } from '../shared/progress-pair'
 import { isParallelSibling, orderAfterOpenSiblings, orderBelowSiblings } from '../shared/sibling-order'
 import { getStageRank, getWorkflow } from '../shared/workflows'
 import type { Store } from './store'
 import { assertAcyclicDependencies, ValidationError } from './invariants'
-import { buildUndoPlan } from './undo'
+import { buildUndoPlan, UndoStackChanged } from './undo'
 
 // Re-exported so existing server imports keep the same source and behaviour.
 export { ValidationError }
@@ -122,10 +125,29 @@ function assertValidPlannedRange(task: Task): void {
   }
 }
 
-/** The pair is checked on the merged task, so a patch may carry either or both sides. */
-function assertValidProgress(task: Task): void {
-  const error = progressPairError(task.progressCurrent, task.progressTotal)
-  if (error) throw new ValidationError(error)
+/** A typing burst may keep merging into its step for this long after the last edit. */
+const MERGE_WINDOW_MS = 5 * 60_000
+
+function entityKey(change: EntityChange): string {
+  return `${change.entityType}:${change.entityId}`
+}
+
+function sameEntities(left: ChangeSet, right: ChangeSet): boolean {
+  if (left.changes.length !== right.changes.length) return false
+  const keys = new Set(left.changes.map(entityKey))
+  return right.changes.every((change) => keys.has(entityKey(change)))
+}
+
+/** Nothing has touched the step's entities since the step was written. */
+function untouchedSince(snapshot: WorkspaceSnapshot, changeSet: ChangeSet): boolean {
+  return changeSet.changes.every((change) => {
+    const list = change.entityType === 'task' ? snapshot.tasks
+      : change.entityType === 'dependency' ? snapshot.dependencies
+        : snapshot.progressEntries
+    const current = list.find((entity) => entity.id === change.entityId) ?? null
+    if (change.after === null) return current === null
+    return current !== null && current.revision === change.after.revision
+  })
 }
 
 export class CommandService {
@@ -178,7 +200,14 @@ export class CommandService {
       if (original.actor.type === 'human' && !isLocalOwner(actor)) {
         throw new PermissionDenied('Only the local owner may undo human changes')
       }
-      const operationIndex = undoOperation.operationIndex
+      // Ctrl+Z / Ctrl+Y undo the top of a stack, and only while it is the top.
+      const undoStack = this.store.getStack('undo')
+      const redoStack = this.store.getStack('redo')
+      if (undoOperation.fromStack !== undefined) {
+        const stack = undoOperation.fromStack === 'undo' ? undoStack : redoStack
+        if (stack.at(-1) !== undoOperation.changeSetId) throw new UndoStackChanged()
+      }
+      const operationIndex = undoOperation.fromStack === undefined ? undoOperation.operationIndex : undefined
       let changesToUndo = original.changes
       if (operationIndex !== undefined) {
         if (operationIndex >= original.operations.length) {
@@ -214,11 +243,26 @@ export class CommandService {
         undoOf: original.id,
         ...(operationIndex !== undefined ? { undoOperationIndex: operationIndex } : {}),
       }
-      this.store.commit(parsed.expectedRevision, changeSet)
+      let nextUndo = undoStack
+      let nextRedo = redoStack
+      if (undoOperation.fromStack === 'undo') {
+        nextUndo = undoStack.slice(0, -1)
+        // Redo re-applies the original change by undoing this undo record.
+        nextRedo = [...redoStack, changeSet.id]
+      } else if (undoOperation.fromStack === 'redo') {
+        nextRedo = redoStack.slice(0, -1)
+        nextUndo = original.undoOf ? [...undoStack, original.undoOf] : undoStack
+      } else {
+        // A history-page undo of any record: it leaves the stack, redo is dropped.
+        nextUndo = undoStack.filter((id) => id !== original.id)
+        nextRedo = []
+      }
+      this.store.commit(parsed.expectedRevision, changeSet, { undoStack: nextUndo, redoStack: nextRedo })
       return {
         revision,
         changeSetId: changeSet.id,
         changedTaskIds: undo.changedTaskIds,
+        undoState: this.undoState(),
       }
     }
 
@@ -434,7 +478,10 @@ export class CommandService {
         ...definedPatch(editableInput),
       }
       assertValidPlannedRange(task)
-      assertValidProgress(task)
+      // A task stored before progress existed keeps its shape until progress is set.
+      if (task.progressCurrent !== undefined || task.progressTotal !== undefined) {
+        Object.assign(task, normalizeProgressPair(task.progressCurrent, task.progressTotal))
+      }
       draft.tasks.push(task)
       taskChanges.set(id, attributed({
         entityType: 'task',
@@ -489,7 +536,10 @@ export class CommandService {
           recordTask(task, (draftTask) => {
             Object.assign(draftTask, definedPatch(operation.patch))
             assertValidPlannedRange(draftTask)
-            assertValidProgress(draftTask)
+            // A task stored before progress existed keeps its shape until progress is set.
+            if (draftTask.progressCurrent !== undefined || draftTask.progressTotal !== undefined) {
+              Object.assign(draftTask, normalizeProgressPair(draftTask.progressCurrent, draftTask.progressTotal))
+            }
           })
           break
         }
@@ -818,13 +868,68 @@ export class CommandService {
         ...Array.from(progressChanges.values(), (change) => clone(change)),
       ],
       createdAt: timestamp,
+      ...(parsed.coalesceKey === undefined ? {} : { coalesceKey: parsed.coalesceKey }),
     }
-    this.store.commit(parsed.expectedRevision, changeSet)
+    const changedTaskIds = Array.from(taskChanges.keys())
+    const undoStack = this.store.getStack('undo')
+    const top = undoStack.at(-1)
+    const topSet = top === undefined ? undefined : this.store.getChangeSet(top)
+    const merge = parsed.coalesceKey !== undefined && topSet !== undefined && topSet.undoOf === undefined
+      && topSet.coalesceKey === parsed.coalesceKey
+      && topSet.actor.type === actor.type && topSet.actor.id === actor.id
+      && Date.parse(timestamp) - Date.parse(topSet.updatedAt ?? topSet.createdAt) <= MERGE_WINDOW_MS
+      && sameEntities(topSet, changeSet)
+      && untouchedSince(snapshot, topSet)
+    if (merge && top !== undefined && topSet !== undefined) {
+      // One typing burst stays one undo step: the top step grows to the latest state.
+      const beforeByEntity = new Map(topSet.changes.map((change) => [entityKey(change), change.before]))
+      const merged: ChangeSet = {
+        ...topSet,
+        workspaceRevision: revision,
+        operations: clone(changeSet.operations),
+        changes: changeSet.changes.map((change) => ({
+          entityType: change.entityType,
+          entityId: change.entityId,
+          before: beforeByEntity.get(entityKey(change)) ?? change.before,
+          after: change.after,
+        })),
+        updatedAt: timestamp,
+        coalesceKey: parsed.coalesceKey,
+      }
+      this.store.commit(parsed.expectedRevision, merged, {
+        replaceChangeSetId: top,
+        undoStack,
+        redoStack: [],
+      })
+      return { revision, changeSetId: top, changedTaskIds, undoState: this.undoState() }
+    }
+
+    this.store.commit(parsed.expectedRevision, changeSet, {
+      undoStack: [...undoStack, changeSet.id],
+      redoStack: [],
+    })
 
     return {
       revision,
       changeSetId: changeSet.id,
-      changedTaskIds: Array.from(taskChanges.keys()),
+      changedTaskIds,
+      undoState: this.undoState(),
     }
+  }
+
+  /** The top of each persistent stack, for the client's Ctrl+Z / Ctrl+Y. */
+  undoState(): UndoState {
+    const step = (id: string | undefined): UndoStep | null => {
+      if (id === undefined) return null
+      const changeSet = this.store.getChangeSet(id)
+      if (!changeSet) return null
+      return {
+        changeSetId: id,
+        reason: changeSet.reason ?? '',
+        operationCount: changeSet.operations.length,
+        operationTypes: Array.from(new Set(changeSet.operations.map((operation) => operation.type))),
+      }
+    }
+    return { undo: step(this.store.getStack('undo').at(-1)), redo: step(this.store.getStack('redo').at(-1)) }
   }
 }

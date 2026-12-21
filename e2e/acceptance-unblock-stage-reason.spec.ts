@@ -157,7 +157,7 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     expect(errors).toEqual([])
   })
 
-  test('[acceptance-unblock] a work-stage predecessor names 执行 in reason consumers and keeps the graph title list', async ({ page, request }) => {
+  test('[acceptance-unblock] a work-stage predecessor names 进行中 in reason consumers and keeps the graph title list', async ({ page, request }) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -178,10 +178,10 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     // is expanded (the pre-menu duplicate was removed); the reason formatter and
     // the graph remain the other two consumers checked below.
     await openCardMenu(page)
-    await expect(waitingSection).toContainText(`前置任务 ${firstTitle} 尚未完成（当前：执行）`)
-    expect(formatAvailabilityReasons(created, second.id).join('；')).toContain('（当前：执行）')
+    await expect(waitingSection).toContainText(`前置任务 ${firstTitle} 尚未完成（当前：进行中）`)
+    expect(formatAvailabilityReasons(created, second.id).join('；')).toContain('（当前：进行中）')
     await expect(page.locator('.dependency-graph-blockers')).toContainText(firstTitle)
-    await expect(page.locator('.dependency-graph-blockers')).not.toContainText('（当前：执行）')
+    await expect(page.locator('.dependency-graph-blockers')).not.toContainText('（当前：进行中）')
     await expect(page.locator(`[data-graph-target="${second.id}"]`)).toHaveClass(/blocked/)
     await capture(page, 'b-work-stage-blocker-reason.png')
 
@@ -213,7 +213,7 @@ test.describe('acceptance-stage handoff on real SQLite', () => {
     // Each level is its own chart: the step lives in the level-two chart.
     await page.getByRole('group', { name: '任务层级' }).getByRole('button', { name: '二级' }).click()
     await expect(page.locator(`.gantt-task-list-row[data-task-id="${second.id}"] .gantt-task-status`))
-      .toHaveAttribute('title', /（当前：执行）/)
+      .toHaveAttribute('title', /（当前：进行中）/)
 
     expect(errors).toEqual([])
   })

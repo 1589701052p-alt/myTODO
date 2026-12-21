@@ -114,7 +114,8 @@ test('restores deep-link state and retains it through navigation and browser bac
   expect(navigated.searchParams.get('selected')).toBe('task-2')
   expect(navigated.searchParams.get('inspector')).toBe('1')
   expect(navigated.searchParams.get('action')).toBe('evidence')
-  expect(navigated.searchParams.get('mr')).toBe('1')
+  // The merge-request filter is gone: a stale link still opens, without the flag.
+  expect(navigated.searchParams.get('mr')).toBeNull()
 
   await page.goBack()
   await expect(page.getByRole('button', { name: '任务工作台', exact: true })).toHaveAttribute('aria-current', 'page')

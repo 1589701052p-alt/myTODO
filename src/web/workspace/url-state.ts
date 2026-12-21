@@ -57,8 +57,6 @@ export function parseWorkspaceUrl(input: string | URL): WorkspaceViewState {
       goalId: params.get('goal'),
       deadline: params.get('deadline'),
       evidenceOlderThanDays: parsedEvidence,
-      missingNextAction: params.get('missingNext') === '1',
-      hasMergeRequest: params.get('mr') === '1',
       waitingOverdue: params.get('waitingOverdue') === '1',
       // Absent and ?completed=1 both include; ?completed=0 is the explicit hide flag.
       includeCompleted: params.get('completed') !== '0',
@@ -90,8 +88,6 @@ export function serializeWorkspaceUrl(
   if (filter.deadline !== 'all') params.set('deadline', filter.deadline)
   if (filter.evidenceOlderThanDays !== null) params.set('evidence', String(filter.evidenceOlderThanDays))
   if (filter.templateId !== 'all') params.set('workflow', filter.templateId)
-  if (filter.missingNextAction) params.set('missingNext', '1')
-  if (filter.hasMergeRequest) params.set('mr', '1')
   if (filter.waitingOverdue) params.set('waitingOverdue', '1')
   if (!filter.includeCompleted) params.set('completed', '0')
   if (selectedTask) params.set('selected', selectedTask)

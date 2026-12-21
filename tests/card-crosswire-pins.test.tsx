@@ -58,7 +58,7 @@ function renderCard(snapshot: WorkspaceSnapshot, overrides: {
       onSelectTask={vi.fn()}
       onShowHistory={vi.fn()}
       onCreateRelated={overrides.onCreateRelated}
-    />,
+     autoSave={vi.fn()} autoSaveStatus={{}} />,
   )
   return { ...view, submitCommand, task }
 }
@@ -118,7 +118,7 @@ describe('R2 — an action never pops the ⋯ menu', () => {
         onClose={vi.fn()}
         onSelectTask={vi.fn()}
         onShowHistory={vi.fn()}
-      />,
+       autoSave={vi.fn()} autoSaveStatus={{}} />,
     )
     await waitFor(() => expect(more).toHaveAttribute('aria-expanded', 'false'))
     expect(screen.getByLabelText('调整阶段', { selector: 'select' })).toBeInTheDocument()

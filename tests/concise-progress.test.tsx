@@ -4,8 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation } from '../src/shared/commands'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
-import { PROGRESS_PAIR_ERROR } from '../src/shared/progress-pair'
+import { PROGRESS_VALUE_ERROR } from '../src/shared/progress-pair'
 import { ConciseRow } from '../src/web/components/ConciseRow'
+import type { AutoSaveItem, AutoSaveStatus } from '../src/web/auto-save-queue'
 import { buildExecutionRow, type ExecutionRowData } from '../src/web/view-models/execution-row'
 import { getSnapshotPerformanceSelectors } from '../src/web/view-models/performance-selectors'
 import { WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
@@ -33,12 +34,25 @@ function renderRow(
   data: ExecutionRowData,
   submitCommand?: SubmitCommand,
   onSelectTask?: (taskId: string) => void,
+  autoSave?: (item: AutoSaveItem) => void,
+  autoSaveStatus?: Readonly<Record<string, AutoSaveStatus>>,
 ) {
   return render(
     <WorkspaceProvider>
-      <ConciseRow data={data} submitCommand={submitCommand} onSelectTask={onSelectTask} />
+      <ConciseRow
+        data={data}
+        submitCommand={submitCommand}
+        onSelectTask={onSelectTask}
+        autoSave={autoSave}
+        autoSaveStatus={autoSaveStatus}
+      />
     </WorkspaceProvider>,
   )
+}
+
+/** The operations of the most recent queued edit. */
+function lastQueued(autoSave: ReturnType<typeof vi.fn<(item: AutoSaveItem) => void>>) {
+  return autoSave.mock.calls.at(-1)![0].operations
 }
 
 function openEditor() {
@@ -142,112 +156,212 @@ describe('concise row progress slot', () => {
     expect(slot.querySelector('.concise-progress-status')).toBeNull()
   })
 
-  it('opens the two-number editor with the current values and saves on Enter', async () => {
+  it('opens the two-number editor with the current values', () => {
     const submitCommand = vi.fn<SubmitCommand>().mockResolvedValue(true)
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     renderRow(rowOf(snapshotOf([
       makeTask({ id: 'p', title: '排查任务', progressCurrent: 3, progressTotal: 5 }),
-    ]), 'p'), submitCommand)
+    ]), 'p'), submitCommand, undefined, autoSave)
 
     const { current, total } = openEditor()
     expect(current).toHaveValue(3)
     expect(total).toHaveValue(5)
-    fill(current, total, '4', '6')
+    // Opening it sends nothing, and Enter only closes it.
+    expect(autoSave).not.toHaveBeenCalled()
     fireEvent.keyDown(total, { key: 'Enter' })
-
-    await waitFor(() => expect(screen.queryByLabelText('进度当前值')).toBeNull())
-    expect(submitCommand).toHaveBeenCalledWith([
-      { type: 'task.update', taskId: 'p', patch: { progressCurrent: 4, progressTotal: 6 } },
-    ], '更新进度')
+    expect(screen.queryByLabelText('进度当前值')).toBeNull()
+    expect(submitCommand).not.toHaveBeenCalled()
     // A keyboard user keeps their place: focus returns to the slot.
     expect(screen.getByRole('button', { name: /进度/ })).toHaveFocus()
   })
 
-  it('removes progress when both fields are cleared and saved', async () => {
-    const submitCommand = vi.fn<SubmitCommand>().mockResolvedValue(true)
+  it('saves each typed number without Enter', () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    renderRow(rowOf(snapshotOf([makeTask({ id: 'p', title: '排查任务' })]), 'p'), vi.fn(), undefined, autoSave)
+
+    const { current, total } = openEditor()
+    fireEvent.change(current, { target: { value: '3' } })
+    expect(lastQueued(autoSave)).toEqual([
+      { type: 'task.update', taskId: 'p', patch: { progressCurrent: 3, progressTotal: null } },
+    ])
+    fireEvent.change(total, { target: { value: '5' } })
+    expect(lastQueued(autoSave)).toEqual([
+      { type: 'task.update', taskId: 'p', patch: { progressCurrent: 3, progressTotal: 5 } },
+    ])
+    // Typing never needs Enter: the editor is still open.
+    expect(screen.getByLabelText('进度当前值')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('removes progress when both fields are cleared', () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     renderRow(rowOf(snapshotOf([
       makeTask({ id: 'p', title: '排查任务', progressCurrent: 3, progressTotal: 5 }),
-    ]), 'p'), submitCommand)
+    ]), 'p'), vi.fn(), undefined, autoSave)
 
     const { current, total } = openEditor()
     fill(current, total, '', '')
-    fireEvent.keyDown(current, { key: 'Enter' })
 
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([
+    expect(lastQueued(autoSave)).toEqual([
       { type: 'task.update', taskId: 'p', patch: { progressCurrent: null, progressTotal: null } },
-    ], '更新进度'))
+    ])
+  })
+
+  it('keeps a current typed without a total', () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    renderRow(rowOf(snapshotOf([makeTask({ id: 'p', title: '排查任务' })]), 'p'), vi.fn(), undefined, autoSave)
+
+    const { current, total } = openEditor()
+    fill(current, total, '3', '')
+
+    expect(lastQueued(autoSave)).toEqual([
+      { type: 'task.update', taskId: 'p', patch: { progressCurrent: 3, progressTotal: null } },
+    ])
+  })
+
+  it('opens the editor with a kept current and no total', () => {
+    const submitCommand = vi.fn<SubmitCommand>().mockResolvedValue(true)
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    renderRow(rowOf(snapshotOf([
+      makeTask({ id: 'p', title: '排查任务', progressCurrent: 3, progressTotal: null }),
+    ]), 'p'), submitCommand, undefined, autoSave)
+
+    const { current, total } = openEditor()
+    expect(current).toHaveValue(3)
+    expect(total).toHaveValue(null)
+    fireEvent.keyDown(total, { key: 'Enter' })
+    expect(screen.queryByLabelText('进度当前值')).toBeNull()
+    expect(autoSave).not.toHaveBeenCalled()
+    expect(submitCommand).not.toHaveBeenCalled()
+  })
+
+  it('brings the kept current back when only the total is typed', () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    renderRow(rowOf(snapshotOf([
+      makeTask({ id: 'p', title: '排查任务', progressCurrent: 3, progressTotal: null }),
+    ]), 'p'), vi.fn(), undefined, autoSave)
+
+    const { total } = openEditor()
+    fireEvent.change(total, { target: { value: '5' } })
+
+    expect(lastQueued(autoSave)).toEqual([
+      { type: 'task.update', taskId: 'p', patch: { progressCurrent: 3, progressTotal: 5 } },
+    ])
+  })
+
+  it('shows zero once only the total is typed', () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    renderRow(rowOf(snapshotOf([makeTask({ id: 'p', title: '排查任务' })]), 'p'), vi.fn(), undefined, autoSave)
+
+    const { total } = openEditor()
+    fireEvent.change(total, { target: { value: '5' } })
+
+    expect(lastQueued(autoSave)).toEqual([
+      { type: 'task.update', taskId: 'p', patch: { progressCurrent: 0, progressTotal: 5 } },
+    ])
+  })
+
+  it('keeps a current above the total', () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    renderRow(rowOf(snapshotOf([makeTask({ id: 'p', title: '排查任务' })]), 'p'), vi.fn(), undefined, autoSave)
+
+    const { current, total } = openEditor()
+    fill(current, total, '7', '5')
+
+    expect(lastQueued(autoSave)).toEqual([
+      { type: 'task.update', taskId: 'p', patch: { progressCurrent: 7, progressTotal: 5 } },
+    ])
   })
 
   it('refuses unparseable input instead of treating it as empty', () => {
-    const submitCommand = vi.fn<SubmitCommand>().mockResolvedValue(true)
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     renderRow(rowOf(snapshotOf([
       makeTask({ id: 'p', title: '排查任务', progressCurrent: 3, progressTotal: 5 }),
-    ]), 'p'), submitCommand)
+    ]), 'p'), vi.fn(), undefined, autoSave)
 
     const { current, total } = openEditor()
     // A number input reports an empty value for text it cannot parse (a pasted "3/5").
-    fill(current, total, '', '')
     for (const input of [current, total]) {
       Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } })
     }
-    fireEvent.keyDown(total, { key: 'Enter' })
+    fill(current, total, '', '')
 
-    expect(screen.getByRole('alert')).toHaveTextContent(PROGRESS_PAIR_ERROR)
-    expect(submitCommand).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent(PROGRESS_VALUE_ERROR)
+    expect(autoSave).not.toHaveBeenCalled()
     expect(screen.getByLabelText('进度当前值')).toBeInTheDocument()
   })
 
-  it('rejects invalid pairs without submitting', () => {
-    const pairs: Array<[string, string]> = [['7', '5'], ['3', '0'], ['3', ''], ['', '5'], ['1.5', '5']]
+  it('rejects values that are not whole numbers', () => {
+    const pairs: Array<[string, string]> = [['1.5', '5'], ['-1', '5'], ['3', '2.5']]
     for (const [currentValue, totalValue] of pairs) {
-      const submitCommand = vi.fn<SubmitCommand>().mockResolvedValue(true)
+      const autoSave = vi.fn<(item: AutoSaveItem) => void>()
       const { unmount } = renderRow(rowOf(snapshotOf([
         makeTask({ id: 'p', title: '排查任务' }),
-      ]), 'p'), submitCommand)
+      ]), 'p'), vi.fn(), undefined, autoSave)
 
       const { current, total } = openEditor()
       fill(current, total, currentValue, totalValue)
-      fireEvent.keyDown(total, { key: 'Enter' })
 
-      expect(screen.getByRole('alert')).toHaveTextContent(PROGRESS_PAIR_ERROR)
-      expect(submitCommand).not.toHaveBeenCalled()
+      expect(screen.getByRole('alert')).toHaveTextContent(PROGRESS_VALUE_ERROR)
+      // A keystroke that is whole on its own may be queued; the invalid text never is.
+      for (const [item] of autoSave.mock.calls) {
+        expect(JSON.stringify(item.operations)).not.toMatch(/[.-]\d/)
+      }
       expect(screen.getByLabelText('进度当前值')).toBeInTheDocument()
       unmount()
     }
   })
 
-  it('cancels on Escape and on leaving the editor', () => {
+  it('hints without saving when the text is not a whole number', () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    renderRow(rowOf(snapshotOf([
+      makeTask({ id: 'p', title: '排查任务', progressCurrent: 3, progressTotal: 5 }),
+    ]), 'p'), vi.fn(), undefined, autoSave)
+
+    const { current, total } = openEditor()
+    fill(current, total, '1.5', '5')
+    expect(screen.getByRole('alert')).toHaveTextContent(PROGRESS_VALUE_ERROR)
+    expect(autoSave).not.toHaveBeenCalled()
+
+    // Leaving the editor closes it; the slot shows the last saved value.
+    fireEvent.blur(total, { relatedTarget: document.body })
+    expect(screen.queryByLabelText('进度当前值')).toBeNull()
+    expect(screen.getByRole('button', { name: '进度 3/5：排查任务' })).toBeInTheDocument()
+  })
+
+  it('closes on Enter, Escape and blur without discarding', () => {
     const submitCommand = vi.fn<SubmitCommand>().mockResolvedValue(true)
-    renderRow(rowOf(snapshotOf([makeTask({ id: 'p', title: '排查任务' })]), 'p'), submitCommand)
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    renderRow(rowOf(snapshotOf([makeTask({ id: 'p', title: '排查任务' })]), 'p'), submitCommand, undefined, autoSave)
 
     const first = openEditor()
     fill(first.current, first.total, '4', '6')
-    fireEvent.keyDown(first.current, { key: 'Escape' })
+    fireEvent.keyDown(first.total, { key: 'Enter' })
     expect(screen.queryByLabelText('进度当前值')).toBeNull()
-    expect(screen.getByRole('button', { name: '进行中，填写进度：排查任务' })).toHaveFocus()
-    expect(submitCommand).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /进度|填写进度/ })).toHaveFocus()
 
     const second = openEditor()
     fill(second.current, second.total, '4', '6')
-    // Moving between the two inputs keeps the editor open.
-    fireEvent.blur(second.current, { relatedTarget: second.total })
-    expect(screen.getByLabelText('进度当前值')).toBeInTheDocument()
-    // Leaving the editor discards what was typed and never steals focus back.
-    fireEvent.blur(second.total, { relatedTarget: document.body })
+    fireEvent.keyDown(second.current, { key: 'Escape' })
     expect(screen.queryByLabelText('进度当前值')).toBeNull()
-    expect(screen.getByRole('button', { name: '进行中，填写进度：排查任务' })).not.toHaveFocus()
-    expect(submitCommand).not.toHaveBeenCalled()
-  })
+    expect(screen.getByRole('button', { name: /进度|填写进度/ })).toHaveFocus()
 
-  it('keeps the editor open when the save fails', async () => {
-    const submitCommand = vi.fn<SubmitCommand>().mockResolvedValue(false)
-    renderRow(rowOf(snapshotOf([makeTask({ id: 'p', title: '排查任务' })]), 'p'), submitCommand)
-
-    const { current, total } = openEditor()
-    fill(current, total, '3', '5')
-    fireEvent.keyDown(total, { key: 'Enter' })
-
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('进度未保存，请重试。'))
+    const third = openEditor()
+    fill(third.current, third.total, '4', '6')
+    // Moving between the two inputs keeps the editor open.
+    fireEvent.blur(third.current, { relatedTarget: third.total })
     expect(screen.getByLabelText('进度当前值')).toBeInTheDocument()
+    // Leaving the editor closes it and never steals focus back.
+    fireEvent.blur(third.total, { relatedTarget: document.body })
+    expect(screen.queryByLabelText('进度当前值')).toBeNull()
+    expect(screen.getByRole('button', { name: /进度|填写进度/ })).not.toHaveFocus()
+
+    // Every close kept what was typed: it was queued, never submitted or discarded.
+    expect(autoSave.mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(lastQueued(autoSave)).toEqual([
+      { type: 'task.update', taskId: 'p', patch: { progressCurrent: 4, progressTotal: 6 } },
+    ])
+    expect(submitCommand).not.toHaveBeenCalled()
   })
 
   it('never opens the task card from the progress control', () => {
@@ -278,5 +392,21 @@ describe('concise row progress slot', () => {
     expect(slot.tagName).toBe('SPAN')
     expect(slot).toHaveTextContent('进行中')
     expect(screen.queryByRole('button', { name: /进度/ })).toBeNull()
+  })
+})
+
+describe('concise progress editor with an unsaved change', () => {
+  it('keeps the editor open while its change is unsaved', () => {
+    const snapshot = snapshotOf([makeTask({ id: 'ready', title: '可推进任务' })])
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    renderRow(rowOf(snapshot, 'ready'), vi.fn(), undefined, autoSave, { 'ready:progress:0': 'failed' })
+
+    const { current, total } = openEditor()
+    fill(current, total, '3', '5')
+    expect(screen.getByRole('status')).toHaveTextContent('未保存')
+
+    fireEvent.keyDown(current, { key: 'Escape' })
+    expect(screen.getByLabelText('进度当前值')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('未保存')
   })
 })

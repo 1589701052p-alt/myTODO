@@ -187,9 +187,9 @@ test.describe('stage chip completion entry on real SQLite', () => {
     await expect(workCard).toBeVisible()
     const workChip = workCard.locator('.task-card-stage-chip')
     // Dual-state (non-gate): exact advance label and caret, byte-identical.
-    await expect(workChip).toHaveText('阶段：执行 ▾')
+    await expect(workChip).toHaveText('阶段：进行中 ▾')
     await expect(workChip).toHaveAttribute('title', '点击推进到：待验收')
-    await expect(workChip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
+    await expect(workChip).toHaveAttribute('aria-label', '推进阶段：进行中 → 待验收')
     await expect(workChip).toHaveAttribute('data-inspector-action', 'stage')
     expect(new URL(page.url()).searchParams.get('action')).toBeNull()
     const nonGateShot = await captureViewport(page, 'task2-c-non-gate-chip.png')

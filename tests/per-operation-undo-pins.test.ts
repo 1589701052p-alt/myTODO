@@ -106,6 +106,7 @@ describe('per-operation undo', () => {
 
     expect(result).toEqual({
       revision: 2, changeSetId: 'change-set-2', changedTaskIds: ['created'],
+      undoState: expect.any(Object),
     })
     const snapshot = harness.store.read()
     expect(snapshot.tasks).toEqual(reference.store.read().tasks)
@@ -369,6 +370,7 @@ describe('per-operation undo', () => {
 
     expect(result).toEqual({
       revision: 2, changeSetId: 'change-set-2', changedTaskIds: ['anchor', 'created'],
+      undoState: expect.any(Object),
     })
     expect(harness.store.read().tasks).toEqual([
       expect.objectContaining({ id: 'anchor', title: 'Anchor before', revision: 2 }),

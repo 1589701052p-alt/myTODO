@@ -53,7 +53,6 @@ const customFilter: FilterState = {
   ...DEFAULT_FILTER_STATE,
   deadline: 'today',
   evidenceOlderThanDays: 7,
-  missingNextAction: true,
 }
 
 describe('workspace preferences', () => {
@@ -62,11 +61,9 @@ describe('workspace preferences', () => {
     const preferences = createDefaultPreferences()
 
     expect(preferences.savedFilters.map((filter) => filter.name)).toEqual([
-      '未合入 MR',
       '本周截止',
       '等待超期',
       '进展超过 3 天',
-      '缺下一行动',
     ])
     expect(BUILT_IN_FILTERS.every((filter) => filter.builtIn)).toBe(true)
     expect(savePreferences(preferences, storage)).toBe(true)
@@ -162,7 +159,7 @@ describe('workspace preferences', () => {
     const editedUrlState = {
       ...DEFAULT_WORKSPACE_VIEW_STATE,
       search: '本地新条件',
-      filter: { ...customFilter, missingNextAction: false },
+      filter: { ...customFilter, evidenceOlderThanDays: 2 },
     }
     expect(renamed.savedFilters.find((filter) => filter.id === 'custom-1')?.search).toBe('MR-42')
 
@@ -178,7 +175,7 @@ describe('workspace preferences', () => {
     expect(renamed.savedFilters.at(-1)?.name).toBe('今日跟进')
     expect(updated.savedFilters.at(-1)).toMatchObject({
       search: '本地新条件',
-      filter: { ...customFilter, missingNextAction: false },
+      filter: { ...customFilter, evidenceOlderThanDays: 2 },
     })
     expect(deleted.savedFilters).toHaveLength(BUILT_IN_FILTERS.length)
   })

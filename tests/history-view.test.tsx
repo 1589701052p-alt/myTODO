@@ -352,7 +352,7 @@ describe('change history', () => {
         createdAt: '2026-02-01T10:00:00.000Z',
       }])
     executeCommandMock.mockResolvedValue({
-      result: { revision: 2, changeSetId: 'change-undo', changedTaskIds: ['task-1'] },
+      result: { revision: 2, changeSetId: 'change-undo', changedTaskIds: ['task-1'], undoState: { undo: null, redo: null } },
       snapshot: makeSnapshot(2),
     })
     const user = userEvent.setup()

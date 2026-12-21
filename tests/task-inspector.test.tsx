@@ -17,7 +17,9 @@ import { TaskInspector, dueLine } from '../src/web/components/inspector/TaskInsp
 import type { CreateRelatedTask } from '../src/web/components/inspector/types'
 import { buildSequenceReorderOperations } from '../src/web/components/create/create-operations'
 import { useInspectorSubmission } from '../src/web/components/inspector/useInspectorSubmission'
-import { makeEditorDraft } from '../src/web/components/inspector/inspector-operations'
+import { clearRecordDrafts } from '../src/web/components/inspector/QuickActions'
+import type { AutoSaveItem, AutoSaveStatus } from '../src/web/auto-save-queue'
+import { localDateInput, makeEditorDraft } from '../src/web/components/inspector/inspector-operations'
 import type { WorkspaceAction } from '../src/web/workspace/types'
 import {
   WorkspaceProvider,
@@ -25,8 +27,8 @@ import {
   type WorkspaceContextValue,
 } from '../src/web/workspace/WorkspaceContext'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
-import { PROGRESS_PAIR_ERROR } from '../src/shared/progress-pair'
 import { makeTask } from './factories'
+import { pickTask } from './task-menu-actions'
 
 function localStamp(iso: string): string {
   const date = new Date(iso)
@@ -204,7 +206,7 @@ function pointerCancel(target: Element, clientX: number, clientY: number) {
 
 function commandResponse(snapshot: WorkspaceSnapshot, changedTaskIds: string[]) {
   return {
-    result: { revision: snapshot.revision, changeSetId: `change-set-${snapshot.revision}`, changedTaskIds },
+    result: { revision: snapshot.revision, changeSetId: `change-set-${snapshot.revision}`, changedTaskIds, undoState: { undo: null, redo: null } },
     snapshot,
   }
 }
@@ -292,6 +294,8 @@ interface RenderInspectorOptions {
   onRequestDelete?: (taskId: string) => void
   onCreateRelated?: CreateRelatedTask
   openMenu?: boolean
+  autoSave?: (item: AutoSaveItem) => void
+  autoSaveStatus?: Readonly<Record<string, AutoSaveStatus>>
 }
 
 function renderInspector(options: RenderInspectorOptions = {}) {
@@ -299,12 +303,16 @@ function renderInspector(options: RenderInspectorOptions = {}) {
   const task = options.task === undefined ? fixture.task : options.task
   const snapshot = options.snapshot ?? fixture.snapshot
   const submitCommand = options.submitCommand ?? successfulSubmit()
+  const autoSave = options.autoSave ?? vi.fn<(item: AutoSaveItem) => void>()
+  const autoSaveStatus = options.autoSaveStatus ?? {}
   const utils = render(
     <TaskInspector
       task={task}
       snapshot={snapshot}
       activeAction={options.action ?? null}
       submitCommand={submitCommand}
+      autoSave={autoSave}
+      autoSaveStatus={autoSaveStatus}
       submitting={options.submitting}
       commandError={options.commandError}
       onActionChange={options.onActionChange ?? vi.fn()}
@@ -320,7 +328,7 @@ function renderInspector(options: RenderInspectorOptions = {}) {
     const more = screen.queryByRole('button', { name: '卡片更多操作' })
     if (more && more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more)
   }
-  return { ...utils, fixture, task, snapshot, submitCommand }
+  return { ...utils, fixture, task, snapshot, submitCommand, autoSave }
 }
 
 /** Mimics the URL-driven action prop: deep links bypass the card, and onActionChange reverts it. */
@@ -329,12 +337,14 @@ function DeepLinkInspector({
   task,
   snapshot,
   submitCommand,
+  autoSave,
   onActionChange,
 }: {
   deepLinkAction: WorkspaceAction | null
   task: Task | null
   snapshot: WorkspaceSnapshot
   submitCommand: ReturnType<typeof successfulSubmit>
+  autoSave?: (item: AutoSaveItem) => void
   onActionChange: (action: WorkspaceAction | null) => void
 }) {
   const [action, setAction] = useState(deepLinkAction)
@@ -349,6 +359,8 @@ function DeepLinkInspector({
       snapshot={snapshot}
       activeAction={action}
       submitCommand={submitCommand}
+      autoSave={autoSave ?? vi.fn()}
+      autoSaveStatus={{}}
       onActionChange={(next) => { setAction(next); onActionChange(next) }}
       onClose={vi.fn()}
       onSelectTask={vi.fn()}
@@ -434,6 +446,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  clearRecordDrafts()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   resizeObserverCallbacks.clear()
@@ -442,6 +455,709 @@ afterEach(() => {
   window.history.replaceState(null, '', '/')
   document.body.style.overflow = ''
   document.documentElement.style.overflow = ''
+})
+
+describe('task card hero auto-save', () => {
+  const titleElement = () => document.querySelector<HTMLElement>('.task-card-title')!
+
+  /** One IME composition update: the browser fires `input` with isComposing. */
+  function composingInput(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
+    const prototype = element instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value)
+    element.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+  }
+
+  it('saves the committed text of an IME composition, not its half-typed letters', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ openMenu: false, autoSave })
+
+    await user.click(titleElement())
+    const editor = screen.getByLabelText('卡片标题') as HTMLInputElement
+    await user.clear(editor)
+    fireEvent.compositionStart(editor)
+    composingInput(editor, 'xie')
+    composingInput(editor, 'xieda')
+    // The browser commits the candidate text with a composing input event, then ends.
+    composingInput(editor, '写下')
+    expect(autoSave).not.toHaveBeenCalled()
+    expect(editor).toHaveValue('写下')
+
+    fireEvent.compositionEnd(editor)
+    expect(autoSave).toHaveBeenCalledTimes(1)
+    expect(autoSave.mock.calls[0][0].operations).toEqual([
+      { type: 'task.update', taskId: task!.id, patch: { title: '写下' } },
+    ])
+  })
+
+  it('saves each typed title character without a save button', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ openMenu: false, autoSave })
+
+    await user.click(titleElement())
+    const editor = screen.getByLabelText('卡片标题')
+    await user.clear(editor)
+    await user.type(editor, '新的标题')
+
+    expect(autoSave).toHaveBeenCalledTimes(4)
+    expect(autoSave.mock.calls.map(([item]) => item.operations)).toEqual(
+      ['新', '新的', '新的标', '新的标题'].map((title) => [
+        { type: 'task.update', taskId: task!.id, patch: { title } },
+      ]),
+    )
+    for (const [item] of autoSave.mock.calls) {
+      expect(item.coalesceKey.startsWith(`${task!.id}:title:`)).toBe(true)
+      expect(item.reason).toBe('编辑任务标题')
+      expect(item.retryable).toBe(true)
+    }
+    expect(screen.queryByRole('button', { name: '保存标题' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '取消标题' })).toBeNull()
+    // Typing never needs a save click: the editor is still open.
+    expect(screen.getByLabelText('卡片标题')).toHaveValue('新的标题')
+  })
+
+  it('keeps the last saved title when the field is cleared and left', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ openMenu: false, autoSave })
+
+    await user.click(titleElement())
+    await user.clear(screen.getByLabelText('卡片标题'))
+    await user.click(document.body)
+
+    expect(autoSave).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText('卡片标题')).toBeNull()
+    expect(titleElement()).toHaveTextContent(task!.title)
+  })
+
+  it('sends the trimmed title when the field is left with spaces', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ openMenu: false, autoSave })
+
+    await user.click(titleElement())
+    const editor = screen.getByLabelText('卡片标题')
+    await user.clear(editor)
+    await user.type(editor, '  新标题  ')
+    await user.click(document.body)
+
+    // Every keystroke saved the raw text; leaving saved the trimmed title once more.
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      { type: 'task.update', taskId: task!.id, patch: { title: '新标题' } },
+    ])
+    expect(screen.queryByLabelText('卡片标题')).toBeNull()
+  })
+
+  it('saves the description as it is typed', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ openMenu: false, autoSave })
+
+    await user.click(descriptionTrigger())
+    await user.type(screen.getByLabelText('任务描述'), '补充')
+
+    expect(autoSave.mock.calls.map(([item]) => item.operations)).toEqual(
+      ['联调真实鉴权链路补', '联调真实鉴权链路补充'].map((description) => [
+        { type: 'task.update', taskId: task!.id, patch: { description } },
+      ]),
+    )
+    for (const [item] of autoSave.mock.calls) {
+      expect(item.coalesceKey.startsWith(`${task!.id}:description:`)).toBe(true)
+      expect(item.reason).toBe('编辑任务描述')
+    }
+    expect(screen.queryByRole('button', { name: '保存描述' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '取消描述' })).toBeNull()
+  })
+
+  it('saves a changed due date at once', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ openMenu: false, autoSave })
+
+    await user.click(document.querySelector<HTMLElement>('.task-card-due')!)
+    fireEvent.change(screen.getByLabelText('截止日期'), { target: { value: '2026-12-31' } })
+
+    expect(autoSave).toHaveBeenCalledTimes(1)
+    expect(autoSave.mock.calls[0][0]).toMatchObject({
+      operations: [{ type: 'task.update', taskId: task!.id, patch: { hardDue: '2026-12-31' } }],
+      reason: '编辑任务截止',
+    })
+    expect(autoSave.mock.calls[0][0].coalesceKey.startsWith(`${task!.id}:due:`)).toBe(true)
+    expect(screen.queryByRole('button', { name: '保存截止' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '取消截止' })).toBeNull()
+  })
+})
+
+describe('task card full editor auto-save', () => {
+  it('saves each field as it changes', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ action: 'details', openMenu: false, autoSave })
+
+    const title = screen.getByLabelText('任务标题')
+    await user.clear(title)
+    await user.type(title, '新标题')
+    expect(autoSave.mock.calls.at(-1)![0]).toMatchObject({
+      operations: [{ type: 'task.update', taskId: task!.id, patch: { title: '新标题' } }],
+      reason: '编辑任务',
+    })
+    expect(autoSave.mock.calls[0][0].coalesceKey.startsWith(`${task!.id}:title:`)).toBe(true)
+
+    await user.selectOptions(screen.getByLabelText('优先级'), 'high')
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      { type: 'task.update', taskId: task!.id, patch: { priority: 'high' } },
+    ])
+
+    // Inside the planned range (2026-11-18 → 2026-11-24); a start after the end is held back instead.
+    fireEvent.change(screen.getByLabelText('计划开始'), { target: { value: '2026-11-20' } })
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      { type: 'task.update', taskId: task!.id, patch: { plannedStart: '2026-11-20' } },
+    ])
+
+    expect(screen.queryByRole('button', { name: '保存修改' })).toBeNull()
+    expect(screen.queryByText('Ctrl/Cmd+S 保存，Esc 取消')).toBeNull()
+  })
+
+  it('saves a criterion text as it is typed', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ action: 'details', openMenu: false, autoSave })
+
+    const input = screen.getByLabelText('完成条件 1')
+    await user.clear(input)
+    await user.type(input, '代码已检视两遍')
+
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'criterion.upsert', taskId: task!.id,
+      criterion: { id: 'criterion-required', text: '代码已检视两遍', required: true },
+    }])
+  })
+
+  it('marks a criterion satisfied as soon as it is toggled', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ action: 'details', openMenu: false, autoSave })
+
+    await user.click(screen.getByLabelText('条件 1 已满足'))
+
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'criterion.mark', taskId: task!.id, criterionId: 'criterion-required',
+      satisfied: true, source: 'human-report',
+    }])
+  })
+
+  it('adds a criterion only when asked', async () => {
+    const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ action: 'details', openMenu: false, submitCommand, autoSave })
+
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(autoSave).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '添加完成条件' }))
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+    expect(submitCommand.mock.calls[0][0]).toEqual([{
+      type: 'criterion.upsert', taskId: task!.id,
+      criterion: { id: expect.any(String), text: '', required: true },
+    }])
+
+    await user.type(screen.getByLabelText('完成条件 3'), '新条件')
+    // Typing goes to the save queue, never to the command channel.
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'criterion.upsert', taskId: task!.id,
+      criterion: { id: expect.any(String), text: '新条件', required: true },
+    }])
+  })
+
+  it('shows the whole-number hint without saving', () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    renderInspector({ action: 'details', openMenu: false, autoSave })
+
+    fireEvent.change(screen.getByLabelText('进度当前值'), { target: { value: '1.5' } })
+
+    expect(screen.getByText('请输入非负整数')).toBeVisible()
+    expect(autoSave).not.toHaveBeenCalled()
+  })
+
+  it('keeps the last saved title when it is cleared and the editor is left', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ action: 'details', openMenu: false, autoSave })
+
+    await user.clear(screen.getByLabelText('任务标题'))
+    expect(autoSave).not.toHaveBeenCalled()
+
+    await user.click(document.body)
+    expect(screen.getByLabelText('任务标题')).toHaveValue(task!.title)
+  })
+})
+
+describe('task card waiting fields and stage choice', () => {
+  function waitingTask(overrides: Partial<Task> = {}): Task {
+    return makeTask({ id: 'inline-wait', title: '内联等待', nextAction: '跟进', ...overrides })
+  }
+
+  function renderWaiting(task: Task, options: { autoSave?: (item: AutoSaveItem) => void; submitCommand?: ReturnType<typeof successfulSubmit> } = {}) {
+    renderInspector({
+      task, openMenu: false,
+      autoSave: options.autoSave,
+      submitCommand: options.submitCommand,
+      snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
+    })
+    expandCardSection('等待与阻塞')
+  }
+
+  it('saves the waiting fields as they are typed', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    renderWaiting(waitingTask(), { autoSave })
+    const update = (waitingFor: Record<string, unknown>) => ({
+      type: 'task.update', taskId: 'inline-wait', patch: { waitingFor },
+    })
+
+    await user.type(screen.getByLabelText('等待谁（人名）'), '王检视')
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      update({ person: '王检视', since: localDateInput(new Date()), nextFollowUp: null, note: '' }),
+    ])
+
+    fireEvent.change(screen.getByLabelText('等待开始'), { target: { value: '2026-12-01' } })
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      update({ person: '王检视', since: '2026-12-01', nextFollowUp: null, note: '' }),
+    ])
+
+    await user.type(screen.getByLabelText('等待说明'), '第二轮意见')
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      update({ person: '王检视', since: '2026-12-01', nextFollowUp: null, note: '第二轮意见' }),
+    ])
+
+    expect(autoSave.mock.calls[0][0].coalesceKey.startsWith('inline-wait:waiting:')).toBe(true)
+    expect(screen.queryByRole('button', { name: '保存等待' })).toBeNull()
+  })
+
+  it('waits for the person before saving the rest', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    renderWaiting(waitingTask(), { autoSave })
+
+    fireEvent.change(screen.getByLabelText('跟进日期'), { target: { value: '2026-12-05' } })
+    expect(autoSave).not.toHaveBeenCalled()
+
+    await user.type(screen.getByLabelText('等待谁（人名）'), '王检视')
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'task.update', taskId: 'inline-wait',
+      patch: { waitingFor: { person: '王检视', since: localDateInput(new Date()), nextFollowUp: '2026-12-05', note: '' } },
+    }])
+  })
+
+  it('clears the wait at once', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderWaiting(waitingTask({
+      waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-12-06', note: '' },
+    }), { submitCommand })
+
+    await user.click(screen.getByRole('button', { name: '解除等待' }))
+
+    expect(submitCommand).toHaveBeenCalledWith([
+      { type: 'task.update', taskId: 'inline-wait', patch: { waitingFor: null } },
+    ], '更新等待与跟进')
+  })
+
+  it('applies a chosen stage at once', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ action: 'stage', submitCommand })
+
+    // The fixture task sits at 待验收; choosing an earlier stage records a 退回.
+    await user.selectOptions(screen.getByRole('combobox', { name: '调整阶段' }), 'implement')
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'task.stage.change', taskId: task!.id, stageId: 'implement', source: 'human-report',
+      summary: '退回至实现',
+    }], '人工退回阶段')
+    expect(screen.queryByRole('button', { name: '确认推进' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '确认退回' })).toBeNull()
+  })
+
+  it('has no 设置等待与跟进 action', () => {
+    renderInspector()
+
+    expect(screen.queryByRole('button', { name: /等待与跟进/ })).toBeNull()
+    expect(screen.queryByRole('heading', { name: '设置等待与跟进' })).toBeNull()
+  })
+})
+
+describe('task card relations and inline rename', () => {
+  it('applies a chosen parent at once', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    // The fixture's other tasks are its parent, a descendant or dependencies: none may become its parent.
+    const fixture = richFixture()
+    const other = makeTask({ id: 'other-goal', title: '另一个目标' })
+    renderInspector({
+      openMenu: false, submitCommand,
+      snapshot: { ...fixture.snapshot, tasks: [...fixture.snapshot.tasks, other] },
+    })
+    expandCardSection('关系')
+
+    await user.click(screen.getByRole('button', { name: '更改上级' }))
+    expect(screen.queryByRole('button', { name: '确认' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '取消' })).toBeNull()
+    await pickTask(user, '上级任务', 'other-goal')
+
+    expect(submitCommand).toHaveBeenCalledWith([
+      { type: 'task.move', taskId: 'task-inspected', parentId: 'other-goal', order: 0 },
+    ], '更改上级任务')
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('adds a relation at once', async () => {
+    const submitCommand = successfulSubmit()
+    const user = userEvent.setup()
+    renderInspector({ openMenu: false, submitCommand })
+    expandCardSection('关系')
+
+    await user.click(screen.getByRole('button', { name: '＋ 添加关系' }))
+    expect(screen.queryByRole('button', { name: '确认' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '取消' })).toBeNull()
+    // A child of the current task: no dependency type is safe, so it is linked as 关联.
+    await pickTask(user, '选择任务', 'child')
+
+    expect(submitCommand).toHaveBeenCalledWith([{
+      type: 'dependency.add', predecessorId: 'task-inspected', successorId: 'child',
+      kind: 'related', role: 'manual', source: 'human-report',
+    }], '添加任务关系')
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('saves a step name as it is typed', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    renderInspector({ openMenu: false, autoSave })
+    expandCardSection('步骤')
+
+    await user.click(screen.getByRole('button', { name: '编辑步骤：补齐联调记录' }))
+    const input = screen.getByLabelText('步骤名称')
+    await user.clear(input)
+    await user.type(input, '补齐联调记录与回滚预案')
+
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      { type: 'task.update', taskId: 'child', patch: { title: '补齐联调记录与回滚预案' } },
+    ])
+    expect(screen.queryByRole('button', { name: '取消' })).toBeNull()
+    // Enter collapses the editor; nothing is submitted by it.
+    await user.keyboard('{Enter}')
+    expect(screen.queryByLabelText('步骤名称')).toBeNull()
+    expect(screen.getByRole('button', { name: '编辑步骤：补齐联调记录' })).toBeInTheDocument()
+  })
+
+  it('saves a criterion name as it is typed', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    renderInspector({ openMenu: false, autoSave })
+    expandCardSection('验收')
+
+    await user.click(screen.getByRole('button', { name: '编辑验收条件：代码已检视' }))
+    const input = screen.getByLabelText('验收条件名称')
+    await user.clear(input)
+    await user.type(input, '代码已检视两遍')
+
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'criterion.upsert', taskId: 'task-inspected',
+      criterion: { id: 'criterion-required', text: '代码已检视两遍', required: true },
+    }])
+  })
+
+  it('keeps the last saved step name when it is cleared and left', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    renderInspector({ openMenu: false, autoSave })
+    expandCardSection('步骤')
+
+    await user.click(screen.getByRole('button', { name: '编辑步骤：补齐联调记录' }))
+    await user.clear(screen.getByLabelText('步骤名称'))
+    await user.click(document.body)
+
+    expect(autoSave).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText('步骤名称')).toBeNull()
+    expect(screen.getByRole('button', { name: '编辑步骤：补齐联调记录' })).toBeInTheDocument()
+  })
+})
+
+describe('task card without unsaved confirms, and record drafts', () => {
+  it('closes without asking when a record form has text', async () => {
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    renderInspector({ action: 'progress', onClose })
+
+    await user.type(screen.getByLabelText('汇报说明'), '还没提交的进展')
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('switches task without asking', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    const fixture = richFixture()
+    const other = makeTask({ id: 'other-task', title: '另一个任务' })
+    const tasks = [fixture.task, other]
+    const snapshot: WorkspaceSnapshot = { ...fixture.snapshot, tasks }
+    const submitCommand = successfulSubmit()
+
+    // The real switch path: the workspace replaces the selection while the card is open.
+    function SwitchHarness() {
+      const workspace = useWorkspace()
+      const selected = tasks.find((candidate) => candidate.id === workspace.state.selectedTask) ?? null
+      const { selectTask } = workspace
+      useEffect(() => {
+        selectTask(fixture.task.id, { inspector: true, action: 'progress' })
+      }, [selectTask])
+      return (
+        <>
+          <button type="button" onClick={() => selectTask(other.id, { inspector: true })}>切到另一个任务</button>
+          <TaskInspector
+            task={selected}
+            snapshot={snapshot}
+            activeAction={workspace.state.activeAction}
+            submitCommand={submitCommand}
+            autoSave={vi.fn()}
+            autoSaveStatus={{}}
+            onActionChange={vi.fn()}
+            onClose={vi.fn()}
+            onSelectTask={vi.fn()}
+            onShowHistory={vi.fn()}
+          />
+        </>
+      )
+    }
+    render(<WorkspaceProvider><SwitchHarness /></WorkspaceProvider>)
+
+    await user.type(await screen.findByLabelText('汇报说明'), '还没提交的进展')
+    await user.click(screen.getByRole('button', { name: '切到另一个任务' }))
+
+    expect(confirm).not.toHaveBeenCalled()
+    expect(screen.getByRole('complementary', { name: '任务检查器：另一个任务' })).toBeInTheDocument()
+  })
+
+  it('keeps a record draft across close and reopen', async () => {
+    const user = userEvent.setup()
+    const first = renderInspector({ action: 'progress' })
+    await user.type(screen.getByLabelText('汇报说明'), '关掉再打开还在的草稿')
+    // Closing the card unmounts it; the typed text stays with the task's record form.
+    first.unmount()
+
+    const second = renderInspector({ action: 'progress' })
+    expect(screen.getByLabelText('汇报说明')).toHaveValue('关掉再打开还在的草稿')
+    await user.click(screen.getByRole('button', { name: '取消操作' }))
+    second.unmount()
+
+    renderInspector({ action: 'progress' })
+    expect(screen.getByLabelText('汇报说明')).toHaveValue('')
+  })
+
+  it('keeps an editor open while its change is unsaved', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    renderInspector({
+      openMenu: false,
+      autoSave,
+      autoSaveStatus: { 'task-inspected:title:0': 'failed' },
+    })
+
+    await user.click(document.querySelector<HTMLElement>('.task-card-title')!)
+    const editor = screen.getByLabelText('卡片标题')
+    await user.type(editor, '未保存的标题')
+    expect(screen.getByRole('status')).toHaveTextContent('未保存')
+
+    fireEvent.keyDown(editor, { key: 'Escape' })
+    expect(screen.getByLabelText('卡片标题')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('未保存')
+  })
+})
+
+describe('hero editor when another action opens', () => {
+  it('closes an open hero editor when another action opens', async () => {
+    const onActionChange = vi.fn()
+    const user = userEvent.setup()
+    renderInspector({ onActionChange })
+
+    await user.click(document.querySelector<HTMLElement>('.task-card-title')!)
+    await user.type(screen.getByLabelText('卡片标题'), '已保存的标题')
+    await user.click(screen.getByRole('button', { name: '打开完整编辑器' }))
+
+    expect(onActionChange).toHaveBeenCalledWith('details')
+    expect(screen.queryByLabelText('卡片标题')).not.toBeInTheDocument()
+  })
+
+  it('keeps an unsaved hero editor open when another action opens', async () => {
+    const onActionChange = vi.fn()
+    const user = userEvent.setup()
+    renderInspector({ onActionChange, autoSaveStatus: { 'task-inspected:title:0': 'failed' } })
+
+    await user.click(document.querySelector<HTMLElement>('.task-card-title')!)
+    await user.type(screen.getByLabelText('卡片标题'), '未保存的标题')
+    await user.click(screen.getByRole('button', { name: '打开完整编辑器' }))
+
+    expect(onActionChange).toHaveBeenCalledWith('details')
+    expect(screen.getByLabelText('卡片标题')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('未保存')
+  })
+})
+
+describe('hero editor while another control is pressed', () => {
+  it('stays in place until a press that started on another hero control is released', async () => {
+    const user = userEvent.setup()
+    renderInspector({ openMenu: false })
+    await user.click(descriptionTrigger())
+    const editor = screen.getByLabelText('任务描述')
+    await user.type(editor, '已保存的描述')
+    const due = document.querySelector<HTMLElement>('.task-card-due')!
+
+    // A real press: pointerdown, focus moves (blur), pointerup, click. Collapsing
+    // on the blur would move the button before its click lands.
+    fireEvent.pointerDown(due)
+    fireEvent.blur(editor, { relatedTarget: due })
+    expect(screen.getByLabelText('任务描述')).toBeInTheDocument()
+
+    fireEvent.pointerUp(due)
+    fireEvent.click(due)
+    expect(screen.getByLabelText('截止日期')).toBeInTheDocument()
+    expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
+  })
+
+  it('collapses after a press elsewhere is released', async () => {
+    const user = userEvent.setup()
+    renderInspector({ openMenu: false })
+    await user.click(descriptionTrigger())
+    const editor = screen.getByLabelText('任务描述')
+    const elsewhere = document.querySelector<HTMLElement>('.task-card-section-head')!
+
+    fireEvent.pointerDown(elsewhere)
+    fireEvent.blur(editor, { relatedTarget: null })
+    expect(screen.getByLabelText('任务描述')).toBeInTheDocument()
+
+    fireEvent.pointerUp(elsewhere)
+    await waitFor(() => expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument())
+  })
+
+  it('collapses at once when the keyboard moves focus away', async () => {
+    const user = userEvent.setup()
+    renderInspector({ openMenu: false })
+    await user.click(descriptionTrigger())
+    const editor = screen.getByLabelText('任务描述')
+
+    fireEvent.blur(editor, { relatedTarget: document.querySelector<HTMLElement>('.task-card-section-head') })
+    expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
+  })
+})
+
+describe('planned range and non-retryable edits', () => {
+  it('hints and sends nothing when the planned start would fall after the planned end', () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    renderInspector({ action: 'details', autoSave })
+    // richFixture: plannedStart 2026-11-18, plannedEnd 2026-11-24.
+
+    fireEvent.change(screen.getByLabelText('计划开始'), { target: { value: '2026-12-01' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('计划开始不能晚于计划结束')
+    expect(autoSave).not.toHaveBeenCalled()
+
+    // Fixing the other date sends both: the first edit was still unsent.
+    fireEvent.change(screen.getByLabelText('计划结束'), { target: { value: '2026-12-20' } })
+    expect(screen.queryByText('计划开始不能晚于计划结束')).not.toBeInTheDocument()
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'task.update', taskId: 'task-inspected',
+      patch: { plannedStart: '2026-12-01', plannedEnd: '2026-12-20' },
+    }])
+  })
+
+  it('hints and sends nothing when the hero date would break the planned range', () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const fixture = richFixture()
+    // The only date fact is 计划结束, so the hero edits plannedEnd.
+    const task = { ...fixture.task, hardDue: null, softDue: null, plannedEnd: '2026-11-24' }
+    renderInspector({
+      task,
+      snapshot: { ...fixture.snapshot, tasks: fixture.snapshot.tasks.map((candidate) => candidate.id === task.id ? task : candidate) },
+      autoSave,
+    })
+    fireEvent.click(document.querySelector<HTMLElement>('.task-card-due')!)
+
+    fireEvent.change(screen.getByLabelText('截止日期'), { target: { value: '2026-11-01' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('计划开始不能晚于计划结束')
+    expect(autoSave).not.toHaveBeenCalled()
+  })
+
+  it('queues a criterion satisfaction as a non-retryable edit', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    renderInspector({ action: 'details', autoSave })
+
+    await user.click(screen.getByRole('checkbox', { name: '条件 1 已满足' }))
+
+    expect(autoSave).toHaveBeenCalledTimes(1)
+    expect(autoSave.mock.calls[0][0]).toMatchObject({ retryable: false })
+  })
+})
+
+describe('unsaved auto-save keeps its editor open', () => {
+  it('keeps the full editor open while a field is unsaved', async () => {
+    const onActionChange = vi.fn()
+    const user = userEvent.setup()
+    renderInspector({
+      action: 'details',
+      onActionChange,
+      autoSaveStatus: { 'task-inspected:nextAction:0': 'failed' },
+    })
+
+    const field = screen.getByLabelText('下一行动')
+    await user.type(field, '还没保存')
+    expect(screen.getByRole('status')).toHaveTextContent('未保存')
+
+    await user.click(screen.getByRole('button', { name: '关闭编辑器' }))
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(onActionChange).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('下一行动')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('未保存')
+  })
+})
+
+describe('record drafts of the other two record forms', () => {
+  it('keeps an evidence draft across close and reopen', async () => {
+    const user = userEvent.setup()
+    const first = renderInspector({ action: 'evidence' })
+    await user.type(screen.getByLabelText('进展说明'), '外部来源的草稿')
+    first.unmount()
+
+    const second = renderInspector({ action: 'evidence' })
+    expect(screen.getByLabelText('进展说明')).toHaveValue('外部来源的草稿')
+    await user.click(screen.getByRole('button', { name: '取消操作' }))
+    second.unmount()
+
+    renderInspector({ action: 'evidence' })
+    expect(screen.getByLabelText('进展说明')).toHaveValue('')
+  })
+
+  it('keeps a completion override draft across close and reopen', async () => {
+    const user = userEvent.setup()
+    const first = renderInspector({ action: 'complete' })
+    await user.type(screen.getByLabelText('完成覆盖原因'), '先上线再补测试')
+    first.unmount()
+
+    const second = renderInspector({ action: 'complete' })
+    expect(screen.getByLabelText('完成覆盖原因')).toHaveValue('先上线再补测试')
+    await user.click(screen.getByRole('button', { name: '取消操作' }))
+    second.unmount()
+
+    renderInspector({ action: 'complete' })
+    expect(screen.getByLabelText('完成覆盖原因')).toHaveValue('')
+  })
 })
 
 describe('floating task card shell', () => {
@@ -533,13 +1249,13 @@ describe('floating task card shell', () => {
     expect(dynamics.querySelector('.card-dyn-row')!.textContent).not.toContain('acceptance')
   })
 
-  it('keeps a dirty always-inline composer draft through section collapse and re-expand', async () => {
+  it('keeps an inline add draft through section collapse and re-expand', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
     renderInspector({ openMenu: false, onClose })
     expandCardSection('最近动态')
     const note = screen.getByLabelText('记进展')
-    await user.type(note, '未保存的进展草稿')
+    await user.type(note, '未提交的进展草稿')
 
     // There is no edit-reveal toggle: the form stays mounted-but-hidden while collapsed.
     expect(document.querySelector('.card-section-edit-toggle')).toBeNull()
@@ -547,15 +1263,15 @@ describe('floating task card shell', () => {
     await user.click(head)
     expect(head).toHaveAttribute('aria-expanded', 'false')
     expect(note).not.toBeVisible()
-    expect(note).toHaveValue('未保存的进展草稿')
+    expect(note).toHaveValue('未提交的进展草稿')
     await user.click(head)
     expect(note).toBeVisible()
-    expect(note).toHaveValue('未保存的进展草稿')
+    expect(note).toHaveValue('未提交的进展草稿')
 
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalled()
-    expect(onClose).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('shows four real section summaries at rest, one auto-open, and a folded dynamics panel on demand', async () => {
@@ -654,17 +1370,17 @@ describe('floating task card shell', () => {
     expect(card.querySelector('.task-card-due-add')).toBe(addDue)
     await user.click(addDescription)
     expect(screen.getByLabelText('任务描述')).toBeVisible()
-    await user.click(screen.getByRole('button', { name: '取消描述' }))
+    await user.keyboard('{Escape}')
     await user.click(addDue)
     expect(screen.getByLabelText('截止日期')).toBeVisible()
-    await user.click(screen.getByRole('button', { name: '取消截止' }))
+    await user.keyboard('{Escape}')
     expect(cardSectionNames()).toEqual(['步骤', '等待与阻塞', '验收', '关系'])
     expect(cardBadges()).toContain('＋ 添加')
 
     // 可见即可改: the title is a click-to-edit field, and every empty section is an add row.
     await user.click(card.querySelector<HTMLElement>('.task-card-title')!)
     expect(screen.getByLabelText('卡片标题')).toBeVisible()
-    await user.click(screen.getByRole('button', { name: '取消标题' }))
+    await user.keyboard('{Escape}')
     expandCardSection('等待与阻塞')
     expect(screen.getByLabelText('等待谁（人名）')).toBeVisible()
     expandCardSection('验收')
@@ -684,7 +1400,6 @@ describe('floating task card shell', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
     expect(screen.getByLabelText('添加步骤')).toHaveValue('失败后必须保留的步骤')
-    expect(document.querySelector('form.card-composer[data-composer-dirty="true"]')).not.toBeNull()
 
     submitCommand.mockResolvedValue(true)
     fireEvent.keyDown(screen.getByLabelText('添加步骤'), { key: 'Enter' })
@@ -693,14 +1408,14 @@ describe('floating task card shell', () => {
   })
 
   it('writes the displayed hero date back to the field it came from', async () => {
-    const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
     const task = makeTask({
       id: 'soft-due-inspector', title: '软提醒任务', description: '软提醒日期',
       hardDue: null, softDue: '2026-12-06',
     })
     renderInspector({
-      task, openMenu: false, submitCommand,
+      task, openMenu: false, autoSave,
       snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
     })
     const due = document.querySelector<HTMLElement>('.task-card .task-card-due')!
@@ -709,10 +1424,11 @@ describe('floating task card shell', () => {
     expect(screen.getByLabelText('截止日期')).toHaveValue('2026-12-06')
     await user.clear(screen.getByLabelText('截止日期'))
     await user.type(screen.getByLabelText('截止日期'), '2026-12-20')
-    await user.click(screen.getByRole('button', { name: '保存截止' }))
-    expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'task.update', taskId: 'soft-due-inspector', patch: { softDue: '2026-12-20' },
-    }], '编辑任务截止')
+    expect(autoSave.mock.calls.at(-1)![0]).toMatchObject({
+      operations: [{ type: 'task.update', taskId: 'soft-due-inspector', patch: { softDue: '2026-12-20' } }],
+      reason: '编辑任务截止',
+    })
+    expect(screen.queryByRole('button', { name: '保存截止' })).toBeNull()
   })
 
   it('uses the shared local day and omits the due line when no date fact exists', () => {
@@ -763,70 +1479,77 @@ describe('floating task card shell', () => {
     expect(screen.getByRole('button', { name: '查看完整修改历史' })).toBeVisible()
   })
 
-  it('edits the hero description inline through the existing task.update command', async () => {
-    const submitCommand = successfulSubmit()
+  it('edits the hero description inline through the auto-save queue', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    const { fixture } = renderInspector({ submitCommand })
+    const { fixture } = renderInspector({ autoSave })
 
     await user.click(descriptionTrigger())
     const editor = screen.getByLabelText('任务描述')
     expect(editor).toHaveValue('联调真实鉴权链路')
     await user.clear(editor)
     await user.type(editor, '联调真实鉴权链路与回滚预案')
-    await user.click(screen.getByRole('button', { name: '保存描述' }))
 
-    expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'task.update', taskId: fixture.task.id,
-      patch: { description: '联调真实鉴权链路与回滚预案' },
-    }], '编辑任务描述')
+    expect(autoSave.mock.calls.at(-1)![0]).toMatchObject({
+      operations: [{
+        type: 'task.update', taskId: fixture.task.id,
+        patch: { description: '联调真实鉴权链路与回滚预案' },
+      }],
+      reason: '编辑任务描述',
+    })
+    expect(screen.queryByRole('button', { name: '保存描述' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '取消描述' })).toBeNull()
+  })
+
+  it('closes without asking when the description was saved as it was typed', async () => {
+    const onClose = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    renderInspector({ onClose, autoSave })
+
+    await user.click(descriptionTrigger())
+    await user.type(screen.getByLabelText('任务描述'), '已自动保存的草稿')
+    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'task.update', taskId: 'task-inspected',
+      patch: { description: '联调真实鉴权链路已自动保存的草稿' },
+    }])
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('never asks about the inline description while the full editor is used', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    renderInspector({ action: 'details', autoSave })
+
+    await user.click(descriptionTrigger())
+    await user.type(screen.getByLabelText('任务描述'), '已自动保存的描述草稿')
+    await user.type(screen.getByLabelText('任务标题'), '刚改好的标题')
+
+    expect(confirm).not.toHaveBeenCalled()
+    // The description was queued as it was typed; moving into the form closed its editor.
+    expect(autoSave.mock.calls.some(([item]) => JSON.stringify(item.operations)
+      .includes('联调真实鉴权链路已自动保存的描述草稿'))).toBe(true)
     expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
   })
 
-  it('guards an unsaved inline description when the card closes', async () => {
-    const onClose = vi.fn()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const user = userEvent.setup()
-    renderInspector({ onClose })
-
-    await user.click(descriptionTrigger())
-    await user.type(screen.getByLabelText('任务描述'), '未保存草稿')
-    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onClose).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('任务描述')).toHaveValue('联调真实鉴权链路未保存草稿')
-  })
-
-  it('confirms before a successful legacy save discards a dirty inline description, keeping the draft and action on cancel', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const submitCommand = successfulSubmit()
-    const onActionChange = vi.fn()
-    const user = userEvent.setup()
-    renderInspector({ action: 'details', submitCommand, onActionChange })
-
-    await user.click(descriptionTrigger())
-    await user.type(screen.getByLabelText('任务描述'), '未保存的描述草稿')
-    await user.type(screen.getByLabelText('任务标题'), '刚改好的标题')
-    await user.click(screen.getByRole('button', { name: '保存修改' }))
-
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
-    expect(onActionChange).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('任务描述')).toHaveValue('联调真实鉴权链路未保存的描述草稿')
-    expect(screen.getByLabelText('任务标题')).toBeInTheDocument()
-  })
-
-  it('confirms a deep-link action change before discarding a dirty inline description, keeping the draft and action on cancel', async () => {
+  it('accepts a deep-link action change without asking: the inline description was saved as it was typed', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const onActionChange = vi.fn()
     const user = userEvent.setup()
     const fixture = richFixture()
     const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const renderWithDeepLink = (deepLinkAction: WorkspaceAction | null) => (
       <DeepLinkInspector
         deepLinkAction={deepLinkAction}
         task={fixture.task}
         snapshot={fixture.snapshot}
         submitCommand={submitCommand}
+        autoSave={autoSave}
         onActionChange={onActionChange}
       />
     )
@@ -839,22 +1562,22 @@ describe('floating task card shell', () => {
     }
 
     await rerenderWithAction('progress')
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onActionChange).toHaveBeenCalledWith(null)
-    expect(screen.getByLabelText('任务描述')).toHaveValue('联调真实鉴权链路深链草稿')
-    await waitFor(() => expect(screen.queryByLabelText('汇报说明')).not.toBeInTheDocument())
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onActionChange).not.toHaveBeenCalled()
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'task.update', taskId: 'task-inspected', patch: { description: '联调真实鉴权链路深链草稿' },
+    }])
+    await waitFor(() => expect(screen.getByLabelText('汇报说明')).toBeVisible())
+    expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
 
-    confirm.mockReturnValue(true)
     await rerenderWithAction('evidence')
-    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(confirm).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument())
     expect(screen.getByLabelText('进展来源')).toBeVisible()
   })
 
-  it('leaves no stale focus hand-back or offset when a description save resolves after its draft was dropped', async () => {
-    const submission = deferred<boolean>()
+  it('leaves no stale focus hand-back or offset when an open description editor is dropped', async () => {
     const submitCommand = successfulSubmit()
-    submitCommand.mockReturnValue(submission.promise)
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const setter = vi.spyOn(Element.prototype, 'scrollTop', 'set')
     const fixture = richFixture()
@@ -874,16 +1597,13 @@ describe('floating task card shell', () => {
     const editor = screen.getByLabelText('任务描述') as HTMLTextAreaElement
     Object.defineProperty(editor, 'scrollTop', { configurable: true, writable: true, value: 240 })
     fireEvent.scroll(editor)
-    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
 
-    // While the command is in flight, open the full editor and accept the discard.
+    // An action change drops the open editor; nothing is unsaved, so nothing is asked.
     await act(async () => { view.rerender(renderWith('details')) })
-    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm).not.toHaveBeenCalled()
     expect(screen.getByLabelText('任务标题')).toBeInTheDocument()
     expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument()
 
-    await act(async () => { submission.resolve(true); await submission.promise })
     setter.mockClear()
     ;(document.activeElement as HTMLElement | null)?.blur()
     const other = makeTask({ id: 'other-task', title: '另一个任务', description: '另一段描述' })
@@ -903,7 +1623,7 @@ describe('floating task card shell', () => {
       <TaskInspector
         task={task} snapshot={fixture} activeAction={null} submitCommand={submitCommand}
         onActionChange={vi.fn()} onClose={vi.fn()} onSelectTask={vi.fn()} onShowHistory={vi.fn()}
-      />
+       autoSave={vi.fn()} autoSaveStatus={{}} />
     )
     const view = render(renderWith(first))
     const user = userEvent.setup()
@@ -927,7 +1647,7 @@ describe('floating task card shell', () => {
     probe.remove()
   })
 
-  it('confirms a programmatic action change before dropping a dirty legacy form without a description draft', async () => {
+  it('switches a programmatic action change without asking and keeps the draft of the form it leaves', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const onActionChange = vi.fn()
     const user = userEvent.setup()
@@ -944,40 +1664,19 @@ describe('floating task card shell', () => {
     )
     const view = render(renderWithDeepLink('progress'))
 
-    const summary = screen.getByLabelText('汇报说明')
-    await user.type(summary, '未保存的进展草稿')
+    await user.type(screen.getByLabelText('汇报说明'), '未提交的进展草稿')
     const rerenderWithAction = async (action: WorkspaceAction | null) => {
       await act(async () => { view.rerender(renderWithDeepLink(action)) })
     }
 
     await rerenderWithAction('evidence')
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onActionChange).toHaveBeenCalledWith('progress')
-    expect(screen.getByLabelText('汇报说明')).toHaveValue('未保存的进展草稿')
-
-    confirm.mockReturnValue(true)
-    await rerenderWithAction('waiting')
-    expect(confirm).toHaveBeenCalledTimes(2)
-    await waitFor(() => expect(screen.getByLabelText('等待说明')).toBeVisible())
-  })
-
-  it('confirms before a successful legacy save drops an unrelated lifecycle draft, keeping it on cancel', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const submitCommand = successfulSubmit()
-    const onActionChange = vi.fn()
-    const user = userEvent.setup()
-    renderInspector({ action: 'details', submitCommand, onActionChange, onRequestDelete: vi.fn() })
-
-    await user.click(screen.getByRole('button', { name: '废弃' }))
-    await user.type(screen.getByLabelText('废弃原因（可选）'), '未提交的废弃原因')
-    await user.type(screen.getByLabelText('任务标题'), '刚改好的标题')
-    await user.click(screen.getByRole('button', { name: '保存修改' }))
-
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    expect(confirm).not.toHaveBeenCalled()
     expect(onActionChange).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('废弃原因（可选）')).toHaveValue('未提交的废弃原因')
-    expect(screen.getByLabelText('任务标题')).toBeInTheDocument()
+    expect(screen.getByLabelText('进展说明')).toBeInTheDocument()
+
+    await rerenderWithAction('progress')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('汇报说明')).toHaveValue('未提交的进展草稿')
   })
 
   it('leaves no consumable confirmation marker after a clean guarded selection change', () => {
@@ -997,51 +1696,27 @@ describe('floating task card shell', () => {
     expect(workspace!.consumeConfirmedActionChange(null, null)).toBe(false)
   })
 
-  it('keeps a dirty legacy form guarded and keyboard-submittable after cancelling inline description', async () => {
+  it('leaves the inline description open on Ctrl+S and submits nothing', async () => {
     const submitCommand = successfulSubmit()
-    const onClose = vi.fn()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    const { fixture } = renderInspector({ action: 'progress', submitCommand, onClose })
+    renderInspector({ action: 'progress', submitCommand, autoSave })
 
     const summary = screen.getByLabelText('汇报说明')
-    await user.type(summary, '未保存的进展草稿')
-    await user.click(descriptionTrigger())
-    await user.click(screen.getByRole('button', { name: '取消描述' }))
-    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onClose).not.toHaveBeenCalled()
-    expect(summary).toHaveValue('未保存的进展草稿')
-
-    fireEvent.keyDown(summary, { key: 's', ctrlKey: true })
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'progress.add',
-      taskId: fixture.task.id,
-      moveToStage: true,
-      entry: { kind: 'human-report', summary: '未保存的进展草稿', observedStageId: 'acceptance' },
-    }], '提交人工阶段汇报'))
-  })
-
-  it('submits the inline description with Ctrl+S while a dirty legacy form remains active', async () => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    const { fixture } = renderInspector({ action: 'progress', submitCommand })
-
-    const summary = screen.getByLabelText('汇报说明')
-    await user.type(summary, '未保存的进展草稿')
+    await user.type(summary, '未提交的进展草稿')
     await user.click(descriptionTrigger())
     const descriptionEditor = screen.getByLabelText('任务描述')
     await user.clear(descriptionEditor)
-    await user.type(descriptionEditor, '键盘保存的描述')
+    await user.type(descriptionEditor, '键盘收起的描述')
 
     fireEvent.keyDown(descriptionEditor, { key: 's', ctrlKey: true })
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'task.update', taskId: fixture.task.id, patch: { description: '键盘保存的描述' },
-    }], '编辑任务描述'))
-    expect(submitCommand).toHaveBeenCalledTimes(1)
-    expect(summary).toHaveValue('未保存的进展草稿')
-    await waitFor(() => expect(screen.queryByLabelText('任务描述')).not.toBeInTheDocument())
+    // The text was queued as it was typed; Ctrl+S neither submits the record form nor ends the edit.
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'task.update', taskId: 'task-inspected', patch: { description: '键盘收起的描述' },
+    }])
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(summary).toHaveValue('未提交的进展草稿')
+    expect(screen.getByLabelText('任务描述')).toBeInTheDocument()
   })
 
   it('shows only hero, ⋯ and collapsed sections at rest, with a real 关系 summary badge', async () => {
@@ -1101,7 +1776,7 @@ describe('floating task card shell', () => {
     expect(screen.getByRole('group', { name: '高级操作' })).toBeInTheDocument()
     for (const label of [
       '最近动态', '重置位置', '打开完整编辑器', '查看完整修改历史', '完成任务', '归档任务',
-      '记录进展', '记进展（外部来源）', '设置等待', '推进阶段',
+      '记录进展', '记进展（外部来源）', '推进阶段',
     ]) expect(screen.getByRole('button', { name: label }), label).toBeVisible()
     expect(screen.getByRole('heading', { name: '生命周期' })).toBeVisible()
     expect(document.querySelector('.task-card-dynamics-panel')).toBeInTheDocument()
@@ -1199,7 +1874,7 @@ describe('floating task card shell', () => {
         onClose={vi.fn()}
         onSelectTask={vi.fn()}
         onShowHistory={vi.fn()}
-      />,
+       autoSave={vi.fn()} autoSaveStatus={{}} />,
     )
     await user.click(screen.getByRole('button', { name: '恢复任务' }))
     expect(submitCommand).toHaveBeenCalledWith([{ type: 'task.restore', taskId: 'archived-card' }], '恢复任务')
@@ -1399,7 +2074,6 @@ describe('truthful inspector reading and deep-linked sections', () => {
   it.each([
     { action: 'progress' as const, label: '汇报说明', heading: '记录进展' },
     { action: 'evidence' as const, label: '进展来源', heading: '记进展（外部来源）' },
-    { action: 'waiting' as const, label: '下次跟进', heading: '设置等待与跟进' },
     { action: 'details' as const, label: '任务标题', heading: '编辑任务详情' },
   ])('reveals the real $action section immediately for a deep link', ({ action, label, heading }) => {
     renderInspector({ action })
@@ -1491,35 +2165,6 @@ describe('quick action command payloads', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('updates waiting and follow-up without emitting unrelated task fields', async () => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    const task = makeTask({
-      id: 'waiting-task', title: '等待检视', nextAction: '处理反馈',
-      waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-11-19', note: '第一轮' },
-    })
-    renderInspector({
-      action: 'waiting', task, submitCommand,
-      snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
-    })
-
-    await user.clear(screen.getByLabelText('下次跟进'))
-    await user.type(screen.getByLabelText('下次跟进'), '2026-11-21')
-    await user.clear(screen.getByLabelText('等待说明'))
-    await user.type(screen.getByLabelText('等待说明'), '等待第二轮意见')
-    await user.click(screen.getByRole('button', { name: '保存等待设置' }))
-
-    expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'task.update',
-      taskId: task!.id,
-      patch: {
-        waitingFor: {
-          person: '王检视', since: '2026-11-18', nextFollowUp: '2026-11-21', note: '等待第二轮意见',
-        },
-      },
-    }], '更新等待与跟进')
-  })
-
   it('shows one acceptance progress line with inline-editable criteria rows', () => {
     renderInspector({ openMenu: false })
     expandCardSection('验收')
@@ -1557,7 +2202,6 @@ describe('stage-advance and completion quick actions', () => {
     renderInspector({ action: 'stage', task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }, submitCommand })
 
     await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'review')
-    await user.click(screen.getByRole('button', { name: '确认推进' }))
 
     expect(submitCommand).toHaveBeenCalledWith([{
       type: 'task.stage.change', taskId: 'stage-task', stageId: 'review', source: 'human-report', summary: '推进至他人检视',
@@ -1578,7 +2222,6 @@ describe('stage-advance and completion quick actions', () => {
     renderInspector({ action: 'stage', task, snapshot, submitCommand })
 
     await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'review')
-    await user.click(screen.getByRole('button', { name: '确认推进' }))
 
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(submitCommand).not.toHaveBeenCalled()
@@ -1598,7 +2241,6 @@ describe('stage-advance and completion quick actions', () => {
     const view = renderInspector({ action: 'stage', task, snapshot, submitCommand })
 
     await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'review')
-    await user.click(screen.getByRole('button', { name: '确认推进' }))
 
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(submitCommand).toHaveBeenCalledTimes(1)
@@ -1618,14 +2260,12 @@ describe('stage-advance and completion quick actions', () => {
         onClose={vi.fn()}
         onSelectTask={vi.fn()}
         onShowHistory={vi.fn()}
-      />,
+       autoSave={vi.fn()} autoSaveStatus={{}} />,
     )
 
-    // MIGRATED (equal-or-stronger, user ruling): a backward choice is now a
-    // regression — exact button, summary and reason change to the truthful 退回
-    // wording while the no-second-confirm pin and every exact assertion stay.
+    // A backward choice is a regression: the summary and reason carry the truthful
+    // 退回 wording, and no second confirm is asked for it.
     await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'rework')
-    await user.click(screen.getByRole('button', { name: '确认退回' }))
 
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(submitCommand).toHaveBeenCalledTimes(2)
@@ -1641,7 +2281,6 @@ describe('stage-advance and completion quick actions', () => {
     renderInspector({ action: 'stage', task, snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }, submitCommand })
 
     await user.selectOptions(screen.getByLabelText('调整阶段', { selector: 'select' }), 'acceptance')
-    await user.click(screen.getByRole('button', { name: '确认推进' }))
 
     expect(submitCommand).toHaveBeenCalledWith([{
       type: 'task.stage.change', taskId: 'acc-task', stageId: 'acceptance', source: 'human-report', summary: '推进至待验收',
@@ -1744,7 +2383,7 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
       task: makeTask({ id: 'label-work', title: '执行任务', templateId: 'simple', stageId: 'work' }),
     })
     expect(chip().tagName).toBe('BUTTON')
-    expect(chip().textContent).toBe('阶段：执行 ▾')
+    expect(chip().textContent).toBe('阶段：进行中 ▾')
     expect(chip()).toHaveAttribute('data-inspector-action', 'stage')
     work.unmount()
 
@@ -1835,9 +2474,9 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     const task = makeTask({ id: 'work-task', title: '执行任务', templateId: 'simple', stageId: 'work' })
     renderLiveCard({ task, submitCommand, onActionChange })
     expect(chip().tagName).toBe('BUTTON')
-    expect(chip().textContent).toBe('阶段：执行 ▾')
+    expect(chip().textContent).toBe('阶段：进行中 ▾')
     expect(chip()).toHaveAttribute('title', '点击推进到：待验收')
-    expect(chip()).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
+    expect(chip()).toHaveAttribute('aria-label', '推进阶段：进行中 → 待验收')
     expect(chip()).toHaveAttribute('data-inspector-action', 'stage')
     await user.click(chip())
     expect(confirm).toHaveBeenCalledTimes(1)
@@ -1864,7 +2503,7 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     expect(screen.queryByRole('button', { name: '完成任务' })).not.toBeInTheDocument()
   })
 
-  it('spends exactly ONE confirm on a dirty draft when the gate chip opens completion', async () => {
+  it('opens completion from the gate chip without asking and keeps the inline draft', async () => {
     const user = userEvent.setup()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const submitCommand = successfulSubmit()
@@ -1875,15 +2514,15 @@ describe('stage chip as the visible completion entry at the owner gate', () => {
     renderLiveCard({ task, submitCommand, onActionChange })
     openCardMoreMenuSync()
     await user.click(screen.getByRole('button', { name: '最近动态' }))
-    await user.type(screen.getByLabelText('记进展'), '未保存的进展草稿')
+    await user.type(screen.getByLabelText('记进展'), '未提交的进展草稿')
 
     await user.click(chip())
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(String(confirm.mock.calls[0][0])).toContain('当前操作有未保存修改，确定放弃吗？')
+    expect(confirm).not.toHaveBeenCalled()
     expect(onActionChange).toHaveBeenCalledWith('complete')
     expect(screen.getByRole('heading', { name: '确认完成' })).toBeVisible()
+    expect(screen.getByLabelText('记进展')).toHaveValue('未提交的进展草稿')
     await user.click(screen.getByRole('button', { name: '确认完成任务' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm).not.toHaveBeenCalled()
     expect(submitCommand).toHaveBeenCalledWith([{ type: 'task.complete', taskId: 'gate-task' }], '确认任务完成')
   })
 })
@@ -2009,7 +2648,6 @@ describe('read-only default detail and more menu', () => {
     expect(screen.getByRole('group', { name: '高级操作' })).toBeVisible()
     expect(screen.getByRole('button', { name: '记录进展' })).toBeVisible()
     expect(screen.getByRole('button', { name: '记进展（外部来源）' })).toBeVisible()
-    expect(screen.getByRole('button', { name: '设置等待' })).toBeVisible()
     expect(screen.getByRole('button', { name: '推进阶段' })).toBeVisible()
   })
 
@@ -2027,7 +2665,7 @@ describe('read-only default detail and more menu', () => {
   })
 })
 
-describe('lifecycle entry gating and shared dirty guard', () => {
+describe('lifecycle entry gating', () => {
   it('renders no lifecycle entries when the delete callback is absent', () => {
     renderInspector()
 
@@ -2037,7 +2675,7 @@ describe('lifecycle entry gating and shared dirty guard', () => {
     }
   })
 
-  it('guards close while a discard draft is dirty', async () => {
+  it('closes without asking while a discard reason is drafted', async () => {
     const onClose = vi.fn()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
@@ -2047,19 +2685,15 @@ describe('lifecycle entry gating and shared dirty guard', () => {
     await user.type(screen.getByLabelText('废弃原因（可选）'), '尚未确认的废弃原因')
 
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onClose).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('废弃原因（可选）')).toHaveValue('尚未确认的废弃原因')
-
-    confirm.mockReturnValue(true)
-    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('废弃原因（可选）')).toHaveValue('尚未确认的废弃原因')
   })
 
-  it('clears lifecycle dirty state when a quick action replaces the non-edit view', async () => {
+  it('opens a quick action over a discard draft without asking', async () => {
     const onActionChange = vi.fn()
     const onClose = vi.fn()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
     const view = renderInspector({ onActionChange, onClose, onRequestDelete: vi.fn() })
 
@@ -2067,7 +2701,7 @@ describe('lifecycle entry gating and shared dirty guard', () => {
     await user.type(screen.getByLabelText('废弃原因（可选）'), '切换行动前的草稿')
     await openCardAction(user, '记录进展')
 
-    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm).not.toHaveBeenCalled()
     expect(onActionChange).toHaveBeenCalledWith('progress')
 
     const rerenderWithAction = (action: WorkspaceAction | null) => view.rerender(
@@ -2081,6 +2715,8 @@ describe('lifecycle entry gating and shared dirty guard', () => {
         onSelectTask={vi.fn()}
         onShowHistory={vi.fn()}
         onRequestDelete={vi.fn()}
+        autoSave={vi.fn()}
+        autoSaveStatus={{}}
       />,
     )
     rerenderWithAction('progress')
@@ -2088,50 +2724,49 @@ describe('lifecycle entry gating and shared dirty guard', () => {
     rerenderWithAction(null)
     expect(screen.queryByLabelText('废弃原因（可选）')).not.toBeInTheDocument()
 
-    confirm.mockReturnValue(false)
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 })
 
 describe('section editing, keyboard, and concurrency', () => {
-  it.each([{ key: 's', ctrlKey: true }, { key: 's', metaKey: true }])('saves the active section with $ctrlKey$metaKey keyboard modifier', async (modifier) => {
+  it.each([{ key: 's', ctrlKey: true }, { key: 's', metaKey: true }])('sends no command for $ctrlKey$metaKey in the full editor: the edit is already queued', async (modifier) => {
     const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    const { task } = renderInspector({ action: 'details', submitCommand })
+    const { task } = renderInspector({ action: 'details', submitCommand, autoSave })
     const nextAction = screen.getByLabelText('下一行动')
     await user.clear(nextAction)
     await user.type(nextAction, '键盘保存的新行动')
 
     fireEvent.keyDown(nextAction, { key: modifier.key, ctrlKey: modifier.ctrlKey, metaKey: modifier.metaKey })
 
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
       type: 'task.update', taskId: task!.id, patch: { nextAction: '键盘保存的新行动' },
-    }], '编辑任务'))
+    }])
+    expect(submitCommand).not.toHaveBeenCalled()
   })
 
-  it('gives no-change feedback and prevents duplicate submissions', async () => {
-    let resolve!: (value: boolean) => void
-    const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
-      .mockReturnValue(new Promise<boolean>((resolvePromise) => { resolve = resolvePromise }))
+  it('queues nothing until a field changes, and keeps one step per field', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    renderInspector({ action: 'details', submitCommand })
+    renderInspector({ action: 'details', autoSave })
 
-    await user.click(screen.getByRole('button', { name: '保存修改' }))
-    expect(screen.getByRole('status')).toHaveTextContent('没有需要保存的修改')
-    expect(submitCommand).not.toHaveBeenCalled()
+    // Opening the editor saves nothing and shows no notice.
+    expect(autoSave).not.toHaveBeenCalled()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '保存修改' })).toBeNull()
 
     const nextAction = screen.getByLabelText('下一行动')
     await user.clear(nextAction)
     await user.type(nextAction, '只提交一次')
-    const save = screen.getByRole('button', { name: '保存修改' })
-    fireEvent.click(save)
-    fireEvent.click(save)
-    expect(submitCommand).toHaveBeenCalledTimes(1)
-    expect(save).toBeDisabled()
-    resolve(true)
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
+    // Every keystroke is queued at once, under the one key of this typing burst.
+    expect(autoSave.mock.calls.length).toBeGreaterThan(0)
+    for (const [item] of autoSave.mock.calls) {
+      expect(item.coalesceKey).toMatch(/:nextAction:0$/)
+      expect(item.operations).toHaveLength(1)
+    }
   })
 
   it('ignores composition Escape before section exit, close, or dirty confirmation', async () => {
@@ -2151,23 +2786,19 @@ describe('section editing, keyboard, and concurrency', () => {
     expect(screen.getByRole('complementary', { name: /任务检查器/ })).toBeInTheDocument()
   })
 
-  it('requires confirmation for dirty cancel and close, while clean Escape closes', async () => {
+  it('leaves the full editor with Escape without asking: the title was saved as it was typed', async () => {
     const onActionChange = vi.fn()
     const onClose = vi.fn()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    renderInspector({ action: 'details', onActionChange, onClose })
+    renderInspector({ action: 'details', onActionChange, onClose, autoSave })
 
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
-    await user.type(title, '尚未保存的标题')
+    await user.type(title, '已自动保存的标题')
     fireEvent.keyDown(title, { key: 'Escape' })
-    expect(confirm).toHaveBeenCalled()
-    expect(onActionChange).not.toHaveBeenCalled()
-    expect(onClose).not.toHaveBeenCalled()
-
-    confirm.mockReturnValue(true)
-    fireEvent.keyDown(title, { key: 'Escape' })
+    expect(confirm).not.toHaveBeenCalled()
     expect(onActionChange).toHaveBeenCalledWith(null)
     expect(onClose).not.toHaveBeenCalled()
 
@@ -2181,28 +2812,30 @@ describe('section editing, keyboard, and concurrency', () => {
     expect(cleanClose).toHaveBeenCalledTimes(1)
   })
 
-  it('protects deliberate evidence time and source-type edits from accidental close', async () => {
+  it('keeps deliberate evidence time and source-type edits as a draft and closes without asking', async () => {
     const onClose = vi.fn()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
-    renderInspector({ action: 'evidence', onClose })
+    const view = renderInspector({ action: 'evidence', onClose })
     const observedAt = screen.getByLabelText('进展记录时间')
     const originalTime = (observedAt as HTMLInputElement).value
+    expect(originalTime).not.toBe('2026-11-20T09:30')
 
     fireEvent.change(observedAt, { target: { value: '2026-11-20T09:30' } })
-    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onClose).not.toHaveBeenCalled()
-
-    fireEvent.change(observedAt, { target: { value: originalTime } })
     await user.selectOptions(screen.getByLabelText('来源类型'), 'repository')
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(2)
-    expect(onClose).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    // Reopening the form brings the deliberate edits back.
+    view.unmount()
+    renderInspector({ action: 'evidence' })
+    expect(screen.getByLabelText('进展记录时间')).toHaveValue('2026-11-20T09:30')
+    expect(screen.getByLabelText('来源类型')).toHaveValue('repository')
   })
 
-  it('keeps concurrent fields and items outside the active edit unemitted', async () => {
-    const submitCommand = successfulSubmit()
+  it('never sends fields the edit did not touch', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
     const opening = makeTask({
       id: 'concurrent', title: '原始标题', description: '原始说明', outcome: '原始结果', nextAction: '原始行动',
@@ -2210,11 +2843,12 @@ describe('section editing, keyboard, and concurrency', () => {
       checklist: [{ id: 'item', text: '原始清单', done: false }],
     })
     const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [opening], dependencies: [], progressEntries: [] }
-    const view = renderInspector({ action: 'details', task: opening, snapshot, submitCommand })
+    const view = renderInspector({ action: 'details', task: opening, snapshot, autoSave })
     const nextAction = screen.getByLabelText('下一行动')
     await user.clear(nextAction)
     await user.type(nextAction, '本地修改的行动')
 
+    // Another window saved its own changes to every other field meanwhile.
     const refreshed = makeTask({
       ...opening,
       title: '其他窗口标题', description: '其他窗口说明', outcome: '其他窗口结果', revision: 2,
@@ -2226,19 +2860,27 @@ describe('section editing, keyboard, and concurrency', () => {
         task={refreshed}
         snapshot={{ ...snapshot, revision: 2, tasks: [refreshed] }}
         activeAction="details"
-        submitCommand={submitCommand}
+        submitCommand={view.submitCommand}
+        autoSave={autoSave}
+        autoSaveStatus={{}}
         onActionChange={vi.fn()}
         onClose={vi.fn()}
         onSelectTask={vi.fn()}
         onShowHistory={vi.fn()}
       />,
     )
-    expect(screen.getByLabelText('补充说明（可选）')).toHaveValue('原始说明')
-    await user.click(screen.getByRole('button', { name: '保存修改' }))
+    await user.type(screen.getByLabelText('补充说明（可选）'), '本地修改的说明')
 
-    expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'task.update', taskId: opening.id, patch: { nextAction: '本地修改的行动' },
-    }], '编辑任务')
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'task.update', taskId: opening.id, patch: { description: '原始说明本地修改的说明' },
+    }])
+    // Each edit carried its own field only: the other window's work is never overwritten.
+    const sent = autoSave.mock.calls.map(([item]) => {
+      const operation = item.operations[0]
+      return operation.type === 'task.update' ? Object.keys(operation.patch) : [operation.type]
+    })
+    expect(sent.every((keys) => keys.length === 1)).toBe(true)
+    expect([...new Set(sent.map((keys) => keys[0]))]).toEqual(['nextAction', 'description'])
   })
 
   it('uses the latest stage for an untouched progress target after polling', async () => {
@@ -2254,7 +2896,7 @@ describe('section editing, keyboard, and concurrency', () => {
         task={refreshed} snapshot={{ ...snapshot, revision: 2, tasks: [refreshed] }} activeAction="progress"
         submitCommand={submitCommand} onActionChange={vi.fn()} onClose={vi.fn()}
         onSelectTask={vi.fn()} onShowHistory={vi.fn()}
-      />,
+       autoSave={vi.fn()} autoSaveStatus={{}} />,
     )
     await user.type(screen.getByLabelText('汇报说明'), '同步新阶段')
     await user.click(screen.getByRole('button', { name: '提交人工汇报' }))
@@ -2280,7 +2922,7 @@ describe('section editing, keyboard, and concurrency', () => {
         task={refreshed} snapshot={{ ...snapshot, revision: 2, tasks: [refreshed] }} activeAction="progress"
         submitCommand={submitCommand} commandError="保存失败，草稿已保留"
         onActionChange={vi.fn()} onClose={vi.fn()} onSelectTask={vi.fn()} onShowHistory={vi.fn()}
-      />,
+       autoSave={vi.fn()} autoSaveStatus={{}} />,
     )
     await user.click(screen.getByRole('button', { name: '提交人工汇报' }))
 
@@ -2324,37 +2966,6 @@ describe('round-one submission and navigation regressions', () => {
     expect(submitCommand).toHaveBeenCalledTimes(1)
   })
 
-  it.each([
-    { action: 'details' as const, label: '任务标题', initial: '提交时标题', submit: '保存修改' },
-    { action: 'waiting' as const, label: '等待说明', initial: '提交时等待说明', submit: '保存等待设置' },
-  ])('does not erase or accept post-submit edits in $action', async ({ action, label, initial, submit }) => {
-    const submission = deferred<boolean>()
-    const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
-      .mockReturnValue(submission.promise)
-    const onActionChange = vi.fn()
-    const user = userEvent.setup()
-    const task = action === 'waiting'
-      ? makeTask({ waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: null, note: '' } })
-      : undefined
-    renderInspector({ action, task, submitCommand, onActionChange })
-    const input = screen.getByLabelText(label)
-    if (action === 'details') await user.clear(input)
-    await user.type(input, initial)
-    const save = screen.getByRole('button', { name: submit })
-    fireEvent.click(save)
-    fireEvent.click(save)
-    expect(submitCommand).toHaveBeenCalledTimes(1)
-
-    await waitFor(() => expect(input).toBeDisabled())
-    await user.type(input, '提交后不应写入')
-    expect(input).toHaveValue(initial)
-    await act(async () => { submission.resolve(true); await submission.promise })
-    await waitFor(() => expect(onActionChange).toHaveBeenCalledWith(null))
-    expect(onActionChange).toHaveBeenCalledTimes(1)
-    expect(input).toHaveValue(initial)
-    expect(submitCommand).toHaveBeenCalledTimes(1)
-  })
-
   it('freezes the completion override and ignores duplicate completion while pending', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const submission = deferred<boolean>()
@@ -2377,8 +2988,9 @@ describe('round-one submission and navigation regressions', () => {
     expect(submitCommand).toHaveBeenCalledTimes(1)
   })
 
-  it('restores criteria and checklist authoring with opening-baseline operations only', async () => {
+  it('saves each criterion and checklist edit as it is made, and adds only when asked', async () => {
     const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
     const task = makeTask({
       id: 'authoring-task',
@@ -2389,32 +3001,61 @@ describe('round-one submission and navigation regressions', () => {
     const uuid = vi.spyOn(crypto, 'randomUUID')
       .mockReturnValueOnce('new-criterion' as ReturnType<typeof crypto.randomUUID>)
       .mockReturnValueOnce('new-item' as ReturnType<typeof crypto.randomUUID>)
-    renderInspector({ action: 'details', task, submitCommand })
+    renderInspector({ action: 'details', task, submitCommand, autoSave })
+    const lastQueued = () => autoSave.mock.calls.at(-1)![0].operations
 
     await user.clear(screen.getByLabelText('完成条件 1'))
     await user.type(screen.getByLabelText('完成条件 1'), '修改后的条件')
+    expect(lastQueued()).toEqual([
+      { type: 'criterion.upsert', taskId: task.id, criterion: { id: 'existing-criterion', text: '修改后的条件', required: true } },
+    ])
     await user.click(screen.getByLabelText('条件 1 为必需'))
+    expect(lastQueued()).toEqual([
+      { type: 'criterion.upsert', taskId: task.id, criterion: { id: 'existing-criterion', text: '修改后的条件', required: false } },
+    ])
     await user.click(screen.getByLabelText('条件 1 已满足'))
+    expect(lastQueued()).toEqual([
+      { type: 'criterion.mark', taskId: task.id, criterionId: 'existing-criterion', satisfied: true, source: 'human-report' },
+    ])
     await user.clear(screen.getByLabelText('清单项 1'))
     await user.type(screen.getByLabelText('清单项 1'), '修改后的清单')
+    expect(lastQueued()).toEqual([
+      { type: 'checklist.upsert', taskId: task.id, item: { id: 'existing-item', text: '修改后的清单', done: false } },
+    ])
     await user.click(screen.getByLabelText('清单项 1 已完成'))
-    await user.click(screen.getByRole('button', { name: '添加完成条件' }))
-    await user.type(screen.getByLabelText('完成条件 2'), '新增条件')
-    await user.click(screen.getByLabelText('条件 2 已满足'))
-    await user.click(screen.getByRole('button', { name: '添加清单项' }))
-    await user.type(screen.getByLabelText('清单项 2'), '新增清单')
-    await user.click(screen.getByLabelText('清单项 2 已完成'))
-    await user.click(screen.getByRole('button', { name: '保存修改' }))
-
-    expect(uuid).toHaveBeenCalledTimes(2)
-    expect(submitCommand).toHaveBeenCalledWith([
-      { type: 'criterion.upsert', taskId: task.id, criterion: { id: 'existing-criterion', text: '修改后的条件', required: false } },
-      { type: 'criterion.mark', taskId: task.id, criterionId: 'existing-criterion', satisfied: true, source: 'human-report' },
-      { type: 'criterion.upsert', taskId: task.id, criterion: { id: 'new-criterion', text: '新增条件', required: true } },
-      { type: 'criterion.mark', taskId: task.id, criterionId: 'new-criterion', satisfied: true, source: 'human-report' },
+    expect(lastQueued()).toEqual([
       { type: 'checklist.upsert', taskId: task.id, item: { id: 'existing-item', text: '修改后的清单', done: true } },
-      { type: 'checklist.upsert', taskId: task.id, item: { id: 'new-item', text: '新增清单', done: true } },
+    ])
+
+    // Adding a record is an explicit command; the text typed afterwards is auto-saved.
+    expect(submitCommand).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '添加完成条件' }))
+    expect(submitCommand).toHaveBeenCalledTimes(1)
+    expect(submitCommand).toHaveBeenLastCalledWith([
+      { type: 'criterion.upsert', taskId: task.id, criterion: { id: 'new-criterion', text: '', required: true } },
     ], '编辑任务')
+    await user.type(screen.getByLabelText('完成条件 2'), '新增条件')
+    expect(lastQueued()).toEqual([
+      { type: 'criterion.upsert', taskId: task.id, criterion: { id: 'new-criterion', text: '新增条件', required: true } },
+    ])
+    await user.click(screen.getByLabelText('条件 2 已满足'))
+    expect(lastQueued()).toEqual([
+      { type: 'criterion.mark', taskId: task.id, criterionId: 'new-criterion', satisfied: true, source: 'human-report' },
+    ])
+    await user.click(screen.getByRole('button', { name: '添加清单项' }))
+    expect(submitCommand).toHaveBeenCalledTimes(2)
+    expect(submitCommand).toHaveBeenLastCalledWith([
+      { type: 'checklist.upsert', taskId: task.id, item: { id: 'new-item', text: '', done: false } },
+    ], '编辑任务')
+    await user.type(screen.getByLabelText('清单项 2'), '新增清单')
+    expect(lastQueued()).toEqual([
+      { type: 'checklist.upsert', taskId: task.id, item: { id: 'new-item', text: '新增清单', done: false } },
+    ])
+    await user.click(screen.getByLabelText('清单项 2 已完成'))
+    expect(lastQueued()).toEqual([
+      { type: 'checklist.upsert', taskId: task.id, item: { id: 'new-item', text: '新增清单', done: true } },
+    ])
+    expect(uuid).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -2444,19 +3085,6 @@ describe('live responsive editor continuity', () => {
         expect(screen.getByLabelText('进展记录时间')).toHaveValue('2030-01-02T03:04')
       },
     },
-    {
-      action: 'waiting' as const,
-      edit: async () => {
-        await userEvent.type(screen.getByLabelText('等待对象'), '跨断点检视人')
-        fireEvent.change(screen.getByLabelText('等待开始'), { target: { value: '2030-01-02' } })
-        await userEvent.type(screen.getByLabelText('等待说明'), '跨断点等待草稿')
-      },
-      assert: () => {
-        expect(screen.getByLabelText('等待对象')).toHaveValue('跨断点检视人')
-        expect(screen.getByLabelText('等待开始')).toHaveValue('2030-01-02')
-        expect(screen.getByLabelText('等待说明')).toHaveValue('跨断点等待草稿')
-      },
-    },
   ])('keeps one mounted $action form and exact dirty values across desktop/mobile transitions', async ({ action, edit, assert }) => {
     const setMobile = liveMedia(false)
     renderInspector({ action })
@@ -2474,14 +3102,11 @@ describe('live responsive editor continuity', () => {
     expect(document.querySelector('.task-inspector form.inspector-action-form')).toBe(originalForm)
   })
 
-  it('preserves the opening baseline, criteria, checklist and pending identity across live transitions', async () => {
+  it('keeps one mounted full editor and its exact values across live transitions', async () => {
     const setMobile = liveMedia(false)
-    const submission = deferred<boolean>()
-    const submitCommand = vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>()
-      .mockReturnValue(submission.promise)
-    const onActionChange = vi.fn()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    const view = renderInspector({ action: 'details', submitCommand, onActionChange })
+    const view = renderInspector({ action: 'details', autoSave })
     const originalForm = document.querySelector('.task-inspector form.inspector-action-form')!
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
@@ -2509,30 +3134,24 @@ describe('live responsive editor continuity', () => {
         task={refreshed}
         snapshot={{ ...view.snapshot, revision: 8, tasks: view.snapshot.tasks.map((task) => task.id === refreshed.id ? refreshed : task) }}
         activeAction="details"
-        submitCommand={submitCommand}
-        onActionChange={onActionChange}
+        submitCommand={view.submitCommand}
+        autoSave={autoSave}
+        autoSaveStatus={{}}
+        onActionChange={vi.fn()}
         onClose={vi.fn()}
         onSelectTask={vi.fn()}
         onShowHistory={vi.fn()}
       />,
     )
+    // A snapshot arriving from elsewhere never resets what the user typed.
     expect(screen.getByLabelText('任务标题')).toHaveValue('跨断点本地标题')
-    await user.click(screen.getByRole('button', { name: '保存修改' }))
-    setMobile(true)
-    expect(screen.getByLabelText('任务标题')).toBeDisabled()
-    fireEvent.keyDown(screen.getByLabelText('任务标题'), { key: 's', ctrlKey: true })
-    setMobile(false)
-    fireEvent.keyDown(screen.getByLabelText('任务标题'), { key: 's', metaKey: true })
-    expect(submitCommand).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('任务标题')).not.toBeDisabled()
 
-    await act(async () => { submission.resolve(true); await submission.promise })
-    await waitFor(() => expect(onActionChange).toHaveBeenCalledWith(null))
-    expect(onActionChange).toHaveBeenCalledTimes(1)
-    expect(submitCommand).toHaveBeenCalledWith([
-      { type: 'task.update', taskId: view.fixture.task.id, patch: { title: '跨断点本地标题' } },
-      { type: 'criterion.upsert', taskId: view.fixture.task.id, criterion: { id: 'criterion-required', text: '跨断点完成条件', required: true } },
-      { type: 'checklist.upsert', taskId: view.fixture.task.id, item: { id: 'checklist-test', text: '跨断点清单', done: false } },
-    ], '编辑任务')
+    // Only the edited fields were ever queued, one operation each.
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'checklist.upsert', taskId: view.fixture.task.id, item: { id: 'checklist-test', text: '跨断点清单', done: false },
+    }])
+    for (const [item] of autoSave.mock.calls) expect(item.operations).toHaveLength(1)
   })
 })
 
@@ -2567,13 +3186,13 @@ describe('late completion identity at the application boundary', () => {
     await openTaskEditor(user, '任务 A')
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
-    await user.type(title, '任务 A 的已提交标题')
-    await user.click(screen.getByRole('button', { name: '保存修改' }))
+    await user.type(title, '任务 A 的已排队标题')
+    // The first keystroke is in flight; the rest waits behind it.
     expect(executeCommandMock).toHaveBeenCalledTimes(1)
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
     expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument()
 
-    const saved = { ...snapshot, revision: 1, tasks: [{ ...task, title: '任务 A 的已提交标题', revision: 1 }] }
+    const saved = { ...snapshot, revision: 1, tasks: [{ ...task, title: '任务 A 的已排队标题', revision: 1 }] }
     await act(async () => { submission.resolve(commandResponse(saved, [task.id])); await submission.promise })
     await waitFor(() => expect(screen.queryByRole('complementary', { name: /任务检查器/ })).not.toBeInTheDocument())
     expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: null, inspector: false, activeAction: null })
@@ -2593,7 +3212,7 @@ describe('late completion identity at the application boundary', () => {
     const firstTitle = screen.getByLabelText('任务标题')
     await user.clear(firstTitle)
     await user.type(firstTitle, '任务 A 的首次提交标题')
-    await user.click(screen.getByRole('button', { name: '保存修改' }))
+    // The first keystroke is in flight; the rest waits behind it.
     expect(executeCommandMock).toHaveBeenCalledTimes(1)
 
     await openCardAction(user, '记进展（外部来源）')
@@ -2631,7 +3250,6 @@ describe('late completion identity at the application boundary', () => {
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
     await user.type(title, '任务 A 的已提交标题')
-    await user.click(screen.getByRole('button', { name: '保存修改' }))
     if (!sameTask) {
       await user.click(screen.getByRole('article', { name: '简洁项：任务 B' }))
     }
@@ -2712,7 +3330,7 @@ describe('global Escape dismissal is scoped to the action cancel control', () =>
     await screen.findByRole('heading', { name: '调整阶段' })
     const chip = document.querySelector<HTMLElement>('.task-card-stage-chip')!
     expect(chip).toHaveAttribute('title', '点击推进到：待验收')
-    expect(chip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
+    expect(chip).toHaveAttribute('aria-label', '推进阶段：进行中 → 待验收')
     expect(chip).toHaveAttribute('data-inspector-action', 'stage')
     expect(document.querySelectorAll('.task-card-stage-chip')).toHaveLength(1)
     const search = backgroundSearch()
@@ -2722,14 +3340,14 @@ describe('global Escape dismissal is scoped to the action cancel control', () =>
     await waitFor(() => expect(screen.queryByRole('heading', { name: '调整阶段' })).not.toBeInTheDocument())
     expect(parseWorkspaceUrl(window.location.href).activeAction).toBeNull()
     expect(screen.queryByLabelText('调整阶段')).not.toBeInTheDocument()
-    expect(chip).toHaveAttribute('aria-label', '推进阶段：执行 → 待验收')
+    expect(chip).toHaveAttribute('aria-label', '推进阶段：进行中 → 待验收')
     expect(confirm).not.toHaveBeenCalled()
     expect(executeCommandMock).not.toHaveBeenCalled()
   })
 })
 
-describe('dirty selection guards and origin restoration', () => {
-  it('guards an external concise-row selection without losing a canceled draft', async () => {
+describe('selection switches and origin restoration', () => {
+  it('switches to an external concise-row selection without asking after a typed title', async () => {
     const taskA = makeTask({ id: 'task-a', title: '任务 A', nextAction: '行动 A' })
     const taskB = makeTask({ id: 'task-b', title: '任务 B', nextAction: '行动 B' })
     getSnapshotMock.mockResolvedValue({ revision: 0, tasks: [taskA, taskB], dependencies: [], progressEntries: [] })
@@ -2740,16 +3358,11 @@ describe('dirty selection guards and origin restoration', () => {
     await openTaskEditor(user, '任务 A')
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
-    await user.type(title, '尚未保存的任务 A')
+    await user.type(title, '已自动保存的任务 A')
+    // The title was queued as it was typed, so nothing is unsaved: switching asks nothing.
     const targetRow = screen.getByRole('article', { name: '简洁项：任务 B' })
     await user.click(targetRow)
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(title).toHaveValue('尚未保存的任务 A')
-    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: taskA.id, activeAction: 'details' })
-
-    confirm.mockReturnValue(true)
-    await user.click(targetRow)
-    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(confirm).not.toHaveBeenCalled()
     if (!screen.queryByLabelText('任务标题')) {
       await openCardAction(user, '打开完整编辑器')
     }
@@ -2760,7 +3373,7 @@ describe('dirty selection guards and origin restoration', () => {
   it.each([
     { route: 'relation' as const, button: '上级任务：目标 B' },
     { route: 'history' as const, button: '查看完整修改历史' },
-  ])('guards $route navigation exactly once and preserves the draft on cancel', async ({ route, button }) => {
+  ])('navigates by $route without asking while a discard reason is drafted', async ({ route, button }) => {
     const goal = makeTask({ id: 'goal-b', title: '目标 B' })
     const task = makeTask({
       id: 'task-a', parentId: goal.id, title: '任务 A', nextAction: '行动 A',
@@ -2773,20 +3386,14 @@ describe('dirty selection guards and origin restoration', () => {
     render(<App />)
 
     await openTaskEditor(user, '任务 A')
-    await user.click(screen.getByRole('button', { name: '取消编辑' }))
+    await user.click(screen.getByRole('button', { name: '关闭编辑器' }))
     await openCardMenu(user)
     await user.click(screen.getByRole('button', { name: '废弃' }))
     // MIGRATED: relation navigation starts from the visible 关系 section.
     if (route === 'relation') expandCardSection('关系')
     await user.type(screen.getByLabelText('废弃原因（可选）'), '尚未提交的废弃原因')
     await user.click(screen.getByRole('button', { name: button }))
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(screen.getByLabelText('废弃原因（可选）')).toHaveValue('尚未提交的废弃原因')
-    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: task.id, inspector: true, activeAction: null, view: 'workspace' })
-
-    confirm.mockReturnValue(true)
-    await user.click(screen.getByRole('button', { name: button }))
-    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(confirm).not.toHaveBeenCalled()
     if (route === 'relation') {
       expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: goal.id, inspector: true, activeAction: null })
       expect(screen.getByRole('complementary', { name: '任务检查器：目标 B' })).toBeInTheDocument()
@@ -2826,7 +3433,7 @@ describe('dirty selection guards and origin restoration', () => {
     render(<App />)
 
     await openTaskEditor(user, '来源任务 A')
-    await user.click(screen.getByRole('button', { name: '取消编辑' }))
+    await user.click(screen.getByRole('button', { name: '关闭编辑器' }))
     // Keep the card open for the focus-origin test by filtering without an outside pointer click.
     fireEvent.change(screen.getByLabelText('搜索任务'), { target: { value: '保留任务 B' } })
     expect(screen.queryByRole('article', { name: '简洁项：来源任务 A' })).not.toBeInTheDocument()
@@ -2938,67 +3545,33 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     })
   })
 
-  it('guards an inline progress draft independently of the description editor', async () => {
+  it('closes without asking with an inline progress draft open', async () => {
     const onClose = vi.fn()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
-    const { task } = renderInspector({ onClose, openMenu: false })
+    renderInspector({ onClose, openMenu: false })
     await revealCardComposer(user, '进展与验收', '记进展')
     const note = screen.getByLabelText('记进展')
-    await user.type(note, '未保存的进展')
+    await user.type(note, '未提交的进展')
 
     await user.click(descriptionTrigger())
-    await user.click(screen.getByRole('button', { name: '取消描述' }))
+    await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onClose).not.toHaveBeenCalled()
-    expect(note).toHaveValue('未保存的进展')
-    expect(task).not.toBeNull()
-
-    await user.clear(note)
-    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledTimes(1)
+    expect(note).toHaveValue('未提交的进展')
   })
 
-  it('saves and clears an external wait through the inline waiting editor', async () => {
+  it('follows an external waitingFor change in the inline waiting fields', async () => {
     const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    const task = makeTask({ id: 'inline-wait', title: '内联等待', nextAction: '跟进' })
-    renderInspector({
-      task, submitCommand, openMenu: false,
-      snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
-    })
-    await revealCardComposer(user, '等待与阻塞', '设置等待')
-
-    await user.type(screen.getByLabelText('等待谁（人名）'), '王检视')
-    await user.type(screen.getByLabelText('跟进日期'), '2026-12-05')
-    await user.click(screen.getByRole('button', { name: '保存等待' }))
-    expect(submitCommand).toHaveBeenLastCalledWith([{
-      type: 'task.update',
-      taskId: 'inline-wait',
-      patch: {
-        waitingFor: {
-          person: '王检视', since: expect.any(String), nextFollowUp: '2026-12-05', note: '',
-        },
-      },
-    }], '更新等待与跟进')
-
-    await user.click(screen.getByRole('button', { name: '解除等待' }))
-    expect(submitCommand).toHaveBeenLastCalledWith([{
-      type: 'task.update', taskId: 'inline-wait', patch: { waitingFor: null },
-    }], '更新等待与跟进')
-  })
-
-  it('resyncs a clean inline waiting editor to external waitingFor changes and inline save does not revert', async () => {
-    const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
     const initial = makeTask({
       id: 'resync-wait', title: '等待同步', nextAction: '跟进',
       waitingFor: { person: '原等待人', since: '2026-11-18', nextFollowUp: '2026-11-20', note: '' },
     })
     const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [initial], dependencies: [], progressEntries: [] }
-    const view = renderInspector({ task: initial, snapshot, submitCommand, openMenu: false })
+    const view = renderInspector({ task: initial, snapshot, submitCommand, autoSave, openMenu: false })
     await revealCardComposer(user, '等待与阻塞', '设置等待')
     expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('原等待人')
 
@@ -3012,6 +3585,8 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
         snapshot={snapshot}
         activeAction={null}
         submitCommand={submitCommand}
+        autoSave={autoSave}
+        autoSaveStatus={{}}
         onActionChange={vi.fn()}
         onClose={vi.fn()}
         onSelectTask={vi.fn()}
@@ -3020,23 +3595,26 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
     )
     expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('外部更新人')
     expect(screen.getByLabelText('跟进日期')).toHaveValue('2026-12-06')
-    await user.click(screen.getByRole('button', { name: '保存等待' }))
+    expect(screen.getByLabelText('等待说明')).toHaveValue('外部表单更新')
+    // The external change is already saved: nothing is queued or submitted for it.
+    expect(autoSave).not.toHaveBeenCalled()
     expect(submitCommand).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('外部更新人')
   })
 
-  it('keeps a dirty inline waiting draft when external waitingFor changes', async () => {
+  it('follows an external waitingFor change even while a newer wait is queued', async () => {
     const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
     const initial = makeTask({
       id: 'dirty-wait', title: '等待草稿', nextAction: '跟进',
       waitingFor: { person: '原等待人', since: '2026-11-18', nextFollowUp: '2026-11-20', note: '' },
     })
     const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [initial], dependencies: [], progressEntries: [] }
-    const view = renderInspector({ task: initial, snapshot, submitCommand, openMenu: false })
+    const view = renderInspector({ task: initial, snapshot, submitCommand, autoSave, openMenu: false })
     await revealCardComposer(user, '等待与阻塞', '设置等待')
     await user.clear(screen.getByLabelText('等待谁（人名）'))
     await user.type(screen.getByLabelText('等待谁（人名）'), '内联草稿人')
+    expect(autoSave).toHaveBeenCalled()
 
     const external = {
       ...initial,
@@ -3048,69 +3626,34 @@ describe('card inline editing, gated lifecycle menu and relation management', ()
         snapshot={snapshot}
         activeAction={null}
         submitCommand={submitCommand}
+        autoSave={autoSave}
+        autoSaveStatus={{}}
         onActionChange={vi.fn()}
         onClose={vi.fn()}
         onSelectTask={vi.fn()}
         onShowHistory={vi.fn()}
       />,
     )
-    expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('内联草稿人')
-    await user.click(screen.getByRole('button', { name: '保存等待' }))
-    expect(submitCommand).toHaveBeenCalledTimes(1)
-    expect(JSON.stringify(submitCommand.mock.calls[0][0])).toContain('内联草稿人')
-    expect(JSON.stringify(submitCommand.mock.calls[0][0])).not.toContain('原等待人')
+    // The fields show what the task holds now; the queued edit is the server's to land.
+    expect(screen.getByLabelText('等待谁（人名）')).toHaveValue('外部更新人')
+    expect(screen.getByLabelText('等待说明')).toHaveValue('外部表单更新')
+    expect(submitCommand).not.toHaveBeenCalled()
   })
 
   it.each([
     { name: 'Ctrl', keyOptions: { ctrlKey: true } },
     { name: 'Cmd', keyOptions: { metaKey: true } },
-  ])('submits a focused inline composer with $name+S', async ({ keyOptions }) => {
+  ])('does not submit a focused inline composer with $name+S', async ({ keyOptions }) => {
     const submitCommand = successfulSubmit()
     const user = userEvent.setup()
-    const { task } = renderInspector({ submitCommand, openMenu: false })
+    renderInspector({ submitCommand, openMenu: false })
     await revealCardComposer(user, '进展与验收', '记进展')
     const note = screen.getByLabelText('记进展')
     await user.type(note, '键盘保存的进展')
 
     fireEvent.keyDown(note, { key: 's', ...keyOptions })
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'progress.add',
-      taskId: task!.id,
-      moveToStage: false,
-      entry: { kind: 'human-report', summary: '键盘保存的进展', observedStageId: task!.stageId },
-    }], '记进展'))
-  })
-
-  it('submits a dirty inline composer with Cmd+S when focus is outside the form', async () => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    const { task } = renderInspector({ submitCommand, openMenu: false })
-    await revealCardComposer(user, '进展与验收', '记进展')
-    await user.type(screen.getByLabelText('记进展'), '失焦键盘保存')
-
-    fireEvent.keyDown(document.querySelector<HTMLElement>('.task-card')!, { key: 's', metaKey: true })
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([{
-      type: 'progress.add',
-      taskId: task!.id,
-      moveToStage: false,
-      entry: { kind: 'human-report', summary: '失焦键盘保存', observedStageId: task!.stageId },
-    }], '记进展'))
-  })
-
-  it('targets the dirty composer when two inline composers are open with Ctrl+S', async () => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
-    renderInspector({ submitCommand, openMenu: false })
-    await revealCardComposer(user, '进展与验收', '记进展')
-    await revealCardComposer(user, '等待与阻塞', '设置等待')
-    const cleanNote = screen.getByLabelText('记进展')
-    await user.type(screen.getByLabelText('等待谁（人名）'), '王检视')
-
-    cleanNote.focus()
-    fireEvent.keyDown(cleanNote, { key: 's', ctrlKey: true })
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledTimes(1))
-    expect(submitCommand.mock.calls[0][1]).toBe('更新等待与跟进')
-    expect(JSON.stringify(submitCommand.mock.calls[0][0])).toContain('王检视')
+    expect(submitCommand).not.toHaveBeenCalled()
+    expect(note).toHaveValue('键盘保存的进展')
   })
 
   it('reorders goal steps by dragging the ⋮ handle that still emits task.move', () => {
@@ -3728,59 +4271,70 @@ describe('task card progress fields', () => {
     return makeTask({ id: 'progress-card', title: '排查任务', ...overrides })
   }
 
-  function renderProgressEditor(task: Task, submitCommand: ReturnType<typeof successfulSubmit>) {
+  function renderProgressEditor(task: Task, autoSave: (item: AutoSaveItem) => void) {
     renderInspector({
       action: 'details',
       openMenu: false,
       task,
-      submitCommand,
+      autoSave,
       snapshot: { revision: 1, tasks: [task], dependencies: [], progressEntries: [] },
     })
     return screen.getByRole('region', { name: `编辑任务：${task.title}` })
   }
 
   it('edits progress in the task card', async () => {
-    const submitCommand = successfulSubmit()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    const editor = renderProgressEditor(progressTask(), submitCommand)
+    const editor = renderProgressEditor(progressTask(), autoSave)
 
     const current = within(editor).getByLabelText('进度当前值')
     const total = within(editor).getByLabelText('进度总数')
     expect(current).toHaveValue(null)
     expect(total).toHaveValue(null)
     await user.type(current, '3')
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      { type: 'task.update', taskId: 'progress-card', patch: { progressCurrent: 3 } },
+    ])
     await user.type(total, '5')
-    await user.click(within(editor).getByRole('button', { name: '保存修改' }))
-
-    await waitFor(() => expect(submitCommand).toHaveBeenCalledWith([
-      { type: 'task.update', taskId: 'progress-card', patch: { progressCurrent: 3, progressTotal: 5 } },
-    ], '编辑任务'))
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      { type: 'task.update', taskId: 'progress-card', patch: { progressTotal: 5 } },
+    ])
   })
 
-  it('leaves a task stored without progress fields unchanged in the full editor', async () => {
-    const submitCommand = successfulSubmit()
-    const user = userEvent.setup()
+  it('leaves a task stored without progress fields unchanged in the full editor', () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const task = makeTask({ id: 'legacy-card', title: '旧任务' })
     delete (task as Partial<Task>).progressCurrent
     delete (task as Partial<Task>).progressTotal
-    const editor = renderProgressEditor(task, submitCommand)
+    const editor = renderProgressEditor(task, autoSave)
 
-    await user.click(within(editor).getByRole('button', { name: '保存修改' }))
-
-    expect(submitCommand).not.toHaveBeenCalled()
-    expect(within(editor).getByRole('status')).toHaveTextContent('没有需要保存的修改')
+    expect(within(editor).getByLabelText('进度当前值')).toHaveValue(null)
+    expect(autoSave).not.toHaveBeenCalled()
+    expect(within(editor).queryByRole('status')).not.toBeInTheDocument()
   })
 
-  it('refuses an invalid progress pair in the task card', async () => {
-    const submitCommand = successfulSubmit()
+  it('sends the total alone when the current is empty; the server pairs it with zero', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
     const user = userEvent.setup()
-    const editor = renderProgressEditor(progressTask(), submitCommand)
+    const editor = renderProgressEditor(progressTask(), autoSave)
 
-    await user.type(within(editor).getByLabelText('进度当前值'), '7')
     await user.type(within(editor).getByLabelText('进度总数'), '5')
-    await user.click(within(editor).getByRole('button', { name: '保存修改' }))
 
-    expect(await within(editor).findByRole('alert')).toHaveTextContent(PROGRESS_PAIR_ERROR)
-    expect(submitCommand).not.toHaveBeenCalled()
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      { type: 'task.update', taskId: 'progress-card', patch: { progressTotal: 5 } },
+    ])
+  })
+
+  it('hints without saving when a progress value cannot be parsed', () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const editor = renderProgressEditor(progressTask({ progressCurrent: 3, progressTotal: 5 }), autoSave)
+
+    // A number input reads as empty for text it cannot parse (a typed "3e").
+    const current = within(editor).getByLabelText('进度当前值')
+    Object.defineProperty(current, 'validity', { configurable: true, value: { badInput: true } })
+    fireEvent.change(current, { target: { value: '' } })
+
+    expect(within(editor).getByRole('alert')).toHaveTextContent('请输入非负整数')
+    expect(autoSave).not.toHaveBeenCalled()
   })
 })

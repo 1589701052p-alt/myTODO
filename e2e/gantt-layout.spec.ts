@@ -175,6 +175,16 @@ for (const scenario of [
   })
 }
 
+test('shows 进行中 as the execution status of every task row', async ({ page }) => {
+  await openGantt(page)
+  const statuses = await page.locator('.gantt-task-status').allTextContents()
+  expect(statuses.length).toBeGreaterThan(0)
+  for (const status of statuses) {
+    expect(status).toContain('进行中')
+    expect(status).not.toMatch(/可推进|等待中|阻塞|已结束/)
+  }
+})
+
 test('keeps headers fixed and rows synchronized while scrolling and reuses Inspector navigation and origin focus', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))

@@ -56,8 +56,15 @@ async function createThroughUi(
 }
 
 async function leaveDetails(page: Page) {
-  const cancel = page.getByRole('button', { name: '取消编辑', exact: true })
-  if (await cancel.isVisible()) await cancel.click()
+  const close = page.getByRole('button', { name: '关闭编辑器', exact: true })
+  if (await close.isVisible()) await close.click()
+}
+
+/** A late POST would land after the action returns; give the page a real window to send one. */
+async function settleCommandWindow(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 250)))
+  }))
 }
 
 async function openLeaf(page: Page, title: string) {
@@ -91,7 +98,6 @@ async function completeLeaf(page: Page, title: string, request: APIRequestContex
   await submitCommand(page, async () => {
     await openStageForm(page)
     await page.getByRole('combobox', { name: '调整阶段', exact: true }).selectOption('acceptance')
-    await page.getByRole('button', { name: '确认推进' }).click()
   })
   await openCardMenu(page)
   await expect(page.getByRole('button', { name: '完成任务', exact: true })).toBeVisible()
@@ -250,33 +256,26 @@ test.describe('generic guided tasks on real SQLite', () => {
 
     // Waiting is external-only, starts today, can be followed up and cleared.
     await openLeaf(page, related.title)
-    await openCardAction(page, '设置等待')
-    await expect(page.getByLabel('等待开始')).toHaveValue(today)
-    await page.getByLabel('等待对象').fill('同行伙伴')
-    await page.getByLabel('下次跟进').fill('2026-11-30')
+    await openCardSection(page, 'waiting')
+    await page.getByLabel('等待谁（人名）').fill('同行伙伴')
+    await page.getByLabel('跟进日期').fill('2026-11-30')
     await page.getByLabel('等待说明').fill('确认是否多带一把椅子')
-    await submitCommand(page, () => page.getByRole('button', { name: '保存等待设置' }).click())
-    expect(taskByTitle(await snapshot(request), related.title).waitingFor).toEqual({
+    await expect.poll(async () => taskByTitle(await snapshot(request), related.title).waitingFor).toEqual({
       person: '同行伙伴', since: today, nextFollowUp: '2026-11-30', note: '确认是否多带一把椅子',
     })
-    await openCardAction(page, '设置等待')
-    await page.getByLabel('等待对象').clear()
-    await page.getByLabel('等待开始').clear()
-    await page.getByLabel('下次跟进').clear()
-    await page.getByLabel('等待说明').clear()
-    await submitCommand(page, () => page.getByRole('button', { name: '保存等待设置' }).click())
-    expect(taskByTitle(await snapshot(request), related.title).waitingFor).toBeNull()
+    await page.getByRole('button', { name: '解除等待' }).click()
+    await expect.poll(async () => taskByTitle(await snapshot(request), related.title).waitingFor).toBeNull()
     await closeInspector(page)
 
     // A blocked forward move needs explicit confirmation; dismissing writes nothing.
     await openLeaf(page, '确认日期')
     await openStageForm(page)
+    // Choosing the stage IS the action; a blocked one asks once, and dismissing writes nothing.
+    const dismissed = page.waitForEvent('dialog').then((confirmation) => confirmation.dismiss())
     await page.getByRole('combobox', { name: '调整阶段', exact: true }).selectOption('acceptance')
-    page.once('dialog', (confirmation) => confirmation.dismiss())
-    await page.getByRole('button', { name: '确认推进' }).click()
+    await dismissed
+    await settleCommandWindow(page)
     expect(taskByTitle(await snapshot(request), '确认日期').stageId).toBe('work')
-    // The stage select made the form dirty; accept the discard confirm on cancel.
-    page.once('dialog', (confirmation) => confirmation.accept())
     await page.getByRole('button', { name: '取消操作', exact: true }).click()
     await closeInspector(page)
     // The added step inherits the parent's upstream edge (确认假期 → 父目标):

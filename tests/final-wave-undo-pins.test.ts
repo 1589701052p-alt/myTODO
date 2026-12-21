@@ -180,6 +180,7 @@ describe('final wave: content-based undo preflight (F3)', () => {
     const result = harness.execute([undo(batch.changeSetId, 0)])
     expect(result).toEqual({
       revision: 4, changeSetId: 'change-set-4', changedTaskIds: ['t'],
+      undoState: expect.any(Object),
     })
     expect(harness.store.getChangeSet(result.changeSetId))
       .toMatchObject({ undoOf: batch.changeSetId, undoOperationIndex: 0 })
@@ -211,6 +212,7 @@ describe('final wave: content-based undo preflight (F3)', () => {
     const result = harness.execute([undo(batch.changeSetId)])
     expect(result).toEqual({
       revision: 4, changeSetId: 'change-set-4', changedTaskIds: ['anchor', 'created'],
+      undoState: expect.any(Object),
     })
     expect(harness.store.read().tasks).toEqual([
       expect.objectContaining({ id: 'anchor', title: 'Anchor before', revision: 4 }),

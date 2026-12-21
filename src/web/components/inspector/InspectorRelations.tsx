@@ -1,4 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import {
+  useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type RefObject,
+} from 'react'
 import { isClosedLifecycle, type Dependency, type Task, type WorkspaceSnapshot } from '../../../shared/model'
 import { formatTaskReference, formatTaskTitle } from '../../view-models/task-display'
 import { taskMenuTree } from '../../view-models/task-options'
@@ -8,7 +10,6 @@ import {
   conflictingReparentIds,
   relatedTaskIds, relationOptions, type RelationOption, type RelationType,
 } from '../../view-models/relation-candidates'
-import { useComposerDirty } from './composer-dirty'
 import type { CreateRelatedTask } from './types'
 
 export interface InspectorRelationsProps {
@@ -45,6 +46,31 @@ function excludedCandidateIds(snapshot: WorkspaceSnapshot, taskId: string): Set<
   return excluded
 }
 
+/**
+ * A press outside an open inline form dismisses it, as the removed 取消 button
+ * did: there is nothing to save, so nothing is asked.
+ */
+function useDismissOnOutsidePress(
+  open: boolean,
+  formRef: RefObject<HTMLElement | null>,
+  dismiss: () => void,
+): void {
+  const dismissRef = useRef(dismiss)
+  dismissRef.current = dismiss
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Element)) return
+      // The task menu's list is portalled to the body: it belongs to the control.
+      if (formRef.current?.contains(target) || target.closest('.task-menu-layer')) return
+      dismissRef.current()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [open, formRef])
+}
+
 interface ParentChangeControlProps {
   snapshot: WorkspaceSnapshot
   task: Task
@@ -52,7 +78,7 @@ interface ParentChangeControlProps {
   onChangeParent: (parentId: string | null, order: number) => Promise<boolean>
 }
 
-/** A quiet inline form that changes only the parent; dependencies are never touched. */
+/** A quiet inline control that changes only the parent; dependencies are never touched. */
 function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: ParentChangeControlProps) {
   const currentParentId = task.parentId ?? ''
   const excluded = excludedCandidateIds(snapshot, task.id)
@@ -72,6 +98,7 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   const helpId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const selectRef = useRef<HTMLButtonElement>(null)
+  const formRef = useRef<HTMLFormElement>(null)
   const restoreFocus = useRef(false)
   const disabled = submitting || saving
   // One shared precedence rule decides every parent candidate; memoised while
@@ -94,7 +121,6 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
   const normalized = selection === '' || candidateIds.has(selection) ? selection : cleanSelection
   const selectedCandidate = snapshot.tasks.find((candidate) => candidate.id === normalized)
 
-  useComposerDirty('relation:change-parent', open && normalized !== cleanSelection)
   useEffect(() => { if (open) selectRef.current?.focus({ preventScroll: true }) }, [open])
   useEffect(() => { if (!open) setSelection(cleanSelection) }, [cleanSelection, open])
   useLayoutEffect(() => {
@@ -104,30 +130,33 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
     }
   }, [open])
 
-  const closeWithFocus = () => {
+  const close = (handBackFocus: boolean) => {
     setSelection(cleanSelection)
     setError('')
-    restoreFocus.current = true
+    restoreFocus.current = handBackFocus
     setOpen(false)
   }
-  const confirm = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
+  useDismissOnOutsidePress(open, formRef, () => { close(false) })
+
+  /** Choosing a parent IS the action: it is applied at once, never staged behind a confirm button. */
+  const apply = async (taskId: string) => {
     if (disabled) return
-    if (normalized === cleanSelection) { closeWithFocus(); return }
+    const picked = taskId === '' || candidateIds.has(taskId) ? taskId : cleanSelection
+    setSelection(picked)
+    setError('')
+    if (picked === cleanSelection) { close(true); return }
     // The snapshot can change while the form is open; a conflict discovered
     // then must refuse the move in place rather than send task.move.
-    if (normalized && conflicting.has(normalized)) {
+    if (picked && conflicting.has(picked)) {
       setError(PARENT_CONFLICT_MESSAGE)
       return
     }
-    setError('')
-    const parentId = normalized || null
-    const order = nextOrder(parentId)
+    const parentId = picked || null
     setSaving(true)
     try {
       // Only a successful command closes the form: a rejected move keeps the selection.
-      if (!await onChangeParent(parentId, order)) return
-      closeWithFocus()
+      if (!await onChangeParent(parentId, nextOrder(parentId))) return
+      close(true)
     } finally {
       setSaving(false)
     }
@@ -145,7 +174,7 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
     )
   }
   return (
-    <form className="inspector-parent-form" noValidate onSubmit={(event) => { void confirm(event) }}>
+    <form ref={formRef} className="inspector-parent-form" noValidate onSubmit={(event) => { event.preventDefault() }}>
       <TaskMenu
         ref={selectRef}
         label="上级任务"
@@ -156,10 +185,8 @@ function ParentChangeControl({ snapshot, task, submitting, onChangeParent }: Par
         selectedLabel={selectedCandidate ? formatTaskTitle(selectedCandidate) : undefined}
         options={menuOptions}
         disabled={disabled}
-        onSelect={(taskId) => { setSelection(taskId); setError('') }}
+        onSelect={(taskId) => { void apply(taskId) }}
       />
-      <button type="submit" className="secondary-button" disabled={disabled}>确认</button>
-      <button type="button" className="secondary-button" disabled={disabled} onClick={closeWithFocus}>取消</button>
       {error && <p className="field-error" role="alert">{error}</p>}
       <p className="inspector-field-help inspector-parent-help" id={helpId}>只改归属，依赖关系不变</p>
     </form>
@@ -173,7 +200,7 @@ interface RelationAddControlProps {
   onAddRelation: (otherId: string, type: RelationType) => Promise<boolean>
 }
 
-/** A quiet inline form that links an EXISTING task; unsafe types are greyed out with a reason. */
+/** A quiet inline control that links an EXISTING task; unsafe types are greyed out with a reason. */
 function RelationAddControl({ snapshot, task, submitting, onAddRelation }: RelationAddControlProps) {
   const excluded = relatedTaskIds(snapshot, task.id)
   excluded.add(task.id)
@@ -183,12 +210,14 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
   const menuOptions = taskMenuTree(snapshot.tasks, { exclude: excluded })
   const [open, setOpen] = useState(false)
   const [selection, setSelection] = useState('')
+  /** The type picked for the link; until one is picked, the first safe type is used. */
   const [type, setType] = useState<RelationType>('depends-on')
-  /** Explicitly chosen type for the currently selected task. */
-  const [chosen, setChosen] = useState<{ taskId: string; type: RelationType } | null>(null)
+  const [typeTouched, setTypeTouched] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
   const triggerRef = useRef<HTMLButtonElement>(null)
   const selectRef = useRef<HTMLButtonElement>(null)
+  const formRef = useRef<HTMLFormElement>(null)
   const restoreFocus = useRef(false)
   const disabled = submitting || saving
   // A selected task can disappear while the form is open (delete / undo); never
@@ -198,18 +227,9 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
     ? relationOptions(snapshot, task.id, normalized)
     : null
   const firstEnabled = options?.find((option) => !option.disabled)?.type ?? 'depends-on'
-  // Switching tasks falls back to the first available type when the old one is unsafe.
-  const cleanType = options?.some((option) => option.type === type && !option.disabled)
-    ? type : firstEnabled
-  // A snapshot change can make an EXPLICITLY chosen type unavailable. Only the
-  // user switching tasks resets that choice; the form must never submit a
-  // substitute type on its own.
-  const staleOption = chosen?.taskId === normalized
-    ? options?.find((option) => option.type === chosen.type)
-    : undefined
-  const needsTypeChoice = Boolean(staleOption?.disabled)
+  // An explicitly picked type is never replaced by a different one on its own.
+  const wanted = typeTouched ? type : (normalized ? firstEnabled : type)
 
-  useComposerDirty('relation:add', open && Boolean(normalized))
   useEffect(() => { if (open) selectRef.current?.focus({ preventScroll: true }) }, [open])
   useLayoutEffect(() => {
     if (!open && restoreFocus.current) {
@@ -218,23 +238,41 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
     }
   }, [open])
 
-  const closeWithFocus = () => {
+  const close = (handBackFocus: boolean) => {
     setSelection('')
     setType('depends-on')
-    setChosen(null)
-    restoreFocus.current = true
+    setTypeTouched(false)
+    setError('')
+    restoreFocus.current = handBackFocus
     setOpen(false)
   }
-  const confirm = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (disabled || !normalized || !options || needsTypeChoice) return
-    const chosen = options.find((option) => option.type === cleanType)
-    if (!chosen || chosen.disabled) return
+  useDismissOnOutsidePress(open, formRef, () => { close(false) })
+
+  /**
+   * Choosing a task IS the action: it is linked at once. Without a picked type
+   * the first safe one is used; a picked type is never replaced by another.
+   */
+  const apply = async (taskId: string, pickedType: RelationType | null) => {
+    if (disabled || !candidateIds.has(taskId)) return
+    setSelection(taskId)
+    const available = relationOptions(snapshot, task.id, taskId)
+    const wantedType = pickedType ?? available.find((option) => !option.disabled)?.type
+    if (wantedType === undefined) {
+      setError('所选任务没有可用的关系类型。')
+      return
+    }
+    const chosen = available.find((option) => option.type === wantedType)
+    if (!chosen || chosen.disabled) {
+      const reason = chosen?.reason ? `（${chosen.reason}）` : ''
+      setError(`「${RELATION_TYPE_LABELS[wantedType]}」对所选任务不可用${reason}，请改选关系类型。`)
+      return
+    }
+    setError('')
     setSaving(true)
     try {
       // Only a successful command closes the form: a rejected link keeps the selection.
-      if (!await onAddRelation(normalized, cleanType)) return
-      closeWithFocus()
+      if (!await onAddRelation(taskId, chosen.type)) return
+      close(true)
     } finally {
       setSaving(false)
     }
@@ -252,7 +290,7 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
     )
   }
   return (
-    <form className="inspector-relation-add-form" noValidate onSubmit={(event) => { void confirm(event) }}>
+    <form ref={formRef} className="inspector-relation-add-form" noValidate onSubmit={(event) => { event.preventDefault() }}>
       <TaskMenu
         ref={selectRef}
         label="选择任务"
@@ -261,21 +299,21 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
         selectedLabel={normalized ? formatTaskReference(snapshot, normalized) : undefined}
         options={menuOptions}
         disabled={disabled}
-        onSelect={(taskId) => { setSelection(taskId); setChosen(null) }}
+        onSelect={(taskId) => { void apply(taskId, typeTouched ? type : null) }}
       />
       <select
         aria-label="关系类型"
-        value={needsTypeChoice ? '' : cleanType}
-        disabled={disabled || !normalized}
+        value={wanted}
+        disabled={disabled}
         onChange={(event) => {
           const picked = event.target.value as RelationType
           if (!picked) return
           setType(picked)
-          setChosen({ taskId: normalized, type: picked })
+          setTypeTouched(true)
+          // With a task already chosen (a refused or rejected link), the new type applies to it.
+          if (normalized) void apply(normalized, picked)
         }}
       >
-        {/* While stale nothing is preselected, so ONE pick of the wanted type fires change. */}
-        {needsTypeChoice && <option value="" disabled>请重新选择…</option>}
         {(Object.keys(RELATION_TYPE_LABELS) as RelationType[]).map((candidate) => {
           const reason = options?.find((option) => option.type === candidate)?.reason ?? ''
           return (
@@ -285,13 +323,7 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
           )
         })}
       </select>
-      <button type="submit" className="secondary-button" disabled={disabled || !normalized || needsTypeChoice}>确认</button>
-      <button type="button" className="secondary-button" disabled={disabled} onClick={closeWithFocus}>取消</button>
-      {needsTypeChoice && (
-        <p className="field-error" role="alert">
-          {`之前选择的「${RELATION_TYPE_LABELS[chosen!.type]}」已不可用（${staleOption!.reason}），请重新选择关系类型。`}
-        </p>
-      )}
+      {error && <p className="field-error" role="alert">{error}</p>}
     </form>
   )
 }
@@ -333,15 +365,13 @@ function RelationRow({
   const [saving, setSaving] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const selectRef = useRef<HTMLSelectElement>(null)
+  const formRef = useRef<HTMLFormElement>(null)
   const restoreFocus = useRef(false)
   const disabled = submitting || saving
   const enabledTypes = options.filter((option) => !option.disabled).map((option) => option.type)
   // A type that became unsafe while the form was open falls back to the current one.
   const cleanType = enabledTypes.includes(selected) ? selected : currentType
-  const chosen = options.find((option) => option.type === cleanType)
-  const hasAlternative = options.some((option) => option.type !== currentType && !option.disabled)
 
-  useComposerDirty(`relation:adjust:${dependency.id}`, editing && cleanType !== currentType)
   useEffect(() => { if (editing) selectRef.current?.focus({ preventScroll: true }) }, [editing])
   useLayoutEffect(() => {
     if (!editing && restoreFocus.current) {
@@ -355,22 +385,27 @@ function RelationRow({
     setSelected(currentType)
     onBeginEdit()
   }
-  const closeWithFocus = () => {
+  const close = (handBackFocus: boolean) => {
     setSelected(currentType)
-    restoreFocus.current = true
+    restoreFocus.current = handBackFocus
     // The parent state survives the row unmounting on a successful adjustment.
     onEndEdit()
   }
-  const confirm = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (disabled || !onAdjustRelation || !chosen || chosen.disabled) return
-    if (cleanType === currentType) { closeWithFocus(); return }
+  useDismissOnOutsidePress(editing, formRef, () => { close(false) })
+
+  /** Choosing a type IS the action: it is applied at once, never staged behind a confirm button. */
+  const apply = async (picked: RelationType) => {
+    if (disabled || !onAdjustRelation) return
+    setSelected(picked)
+    if (picked === currentType) return
+    const chosen = options.find((option) => option.type === picked)
+    if (!chosen || chosen.disabled) return
     setSaving(true)
     try {
       // Only a successful command closes the form: a rejected change keeps the selection.
-      if (!await onAdjustRelation(dependency.id, cleanType)) return
-      onAdjusted(otherId, cleanType)
-      closeWithFocus()
+      if (!await onAdjustRelation(dependency.id, picked)) return
+      onAdjusted(otherId, picked)
+      close(true)
     } finally {
       setSaving(false)
     }
@@ -392,13 +427,13 @@ function RelationRow({
   if (editing) {
     return (
       <li className="inspector-relation-row">
-        <form className="inspector-relation-adjust-form" noValidate onSubmit={(event) => { void confirm(event) }}>
+        <form ref={formRef} className="inspector-relation-adjust-form" noValidate onSubmit={(event) => { event.preventDefault() }}>
           <select
             ref={selectRef}
             aria-label="调整关系类型"
             value={cleanType}
             disabled={disabled}
-            onChange={(event) => setSelected(event.target.value as RelationType)}
+            onChange={(event) => { void apply(event.target.value as RelationType) }}
           >
             {options.map((option) => (
               <option key={option.type} value={option.type} disabled={option.disabled}>
@@ -406,8 +441,6 @@ function RelationRow({
               </option>
             ))}
           </select>
-          <button type="submit" className="secondary-button" disabled={disabled || !hasAlternative}>确认</button>
-          <button type="button" className="secondary-button" disabled={disabled} onClick={closeWithFocus}>取消</button>
         </form>
         {aiSuggested && <span className="inspector-muted">AI 建议</span>}
       </li>

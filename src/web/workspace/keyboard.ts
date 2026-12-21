@@ -40,9 +40,7 @@ export function resolveWorkspaceShortcut(
     return null
   }
   if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 's' && !event.altKey) {
-    return context.inspectorOpen && context.activeAction
-      ? { type: 'save-section' }
-      : null
+    return { type: 'save-section' }
   }
   if (event.ctrlKey || event.metaKey || event.altKey || isEditedTarget(event.target)) return null
   if (key === '/') return { type: 'focus-search' }

@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 
 const e2eDatabaseSegments = ['data', 'workbench.e2e.db'] as const
 const workflowTables = ['tasks', 'dependencies', 'progress_entries', 'changesets'] as const
+const stackTables = ['undo_stack', 'redo_stack'] as const
 
 export interface E2EResetResult {
   path: string
@@ -74,11 +75,16 @@ interface SQLiteColumn {
 }
 
 function assertKnownSchema(database: DatabaseSync, names: ReadonlySet<string>): void {
-  const knownTables = ['meta', ...workflowTables]
-  if (names.size !== knownTables.length || knownTables.some((table) => !names.has(table))) {
+  // Either the current schema or the one before the undo stacks existed; the
+  // server creates the stack tables when it opens a database without them.
+  const baseTables = ['meta', ...workflowTables]
+  const knownTables = [...baseTables, ...stackTables]
+  const isExactly = (tables: string[]) => names.size === tables.length && tables.every((table) => names.has(table))
+  if (!isExactly(baseTables) && !isExactly(knownTables)) {
     throw guardError('only the exact complete known workbench table set may be reset')
   }
   for (const table of knownTables) {
+    if (!names.has(table)) continue
     const columns = database.prepare(`PRAGMA table_info(${table})`).all() as unknown as SQLiteColumn[]
     const actual = columns.map(({ name, type, notnull, pk }) => ({ name, type: type.toUpperCase(), notnull, pk }))
     const expected = table === 'meta'
@@ -86,10 +92,15 @@ function assertKnownSchema(database: DatabaseSync, names: ReadonlySet<string>): 
           { name: 'key', type: 'TEXT', notnull: 0, pk: 1 },
           { name: 'value', type: 'INTEGER', notnull: 1, pk: 0 },
         ]
-      : [
-          { name: 'id', type: 'TEXT', notnull: 0, pk: 1 },
-          { name: 'json', type: 'TEXT', notnull: 1, pk: 0 },
-        ]
+      : table === 'undo_stack' || table === 'redo_stack'
+        ? [
+            { name: 'position', type: 'INTEGER', notnull: 0, pk: 1 },
+            { name: 'changeset_id', type: 'TEXT', notnull: 1, pk: 0 },
+          ]
+        : [
+            { name: 'id', type: 'TEXT', notnull: 0, pk: 1 },
+            { name: 'json', type: 'TEXT', notnull: 1, pk: 0 },
+          ]
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
       throw guardError(`incompatible known-schema columns for ${table}`)
     }
@@ -128,6 +139,9 @@ export function resetE2EDatabase(
     transactionOpen = true
     for (const table of ['changesets', 'progress_entries', 'dependencies', 'tasks']) {
       database.prepare(`DELETE FROM ${table}`).run()
+    }
+    for (const table of stackTables) {
+      if (names.has(table)) database.prepare(`DELETE FROM ${table}`).run()
     }
     const revision = database.prepare("UPDATE meta SET value = 0 WHERE key = 'workspace_revision'").run()
     if (revision.changes !== 1) throw guardError('workspace_revision must exist exactly once')

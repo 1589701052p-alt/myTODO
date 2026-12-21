@@ -16,10 +16,12 @@ import {
   executeCommand,
   getChangeSets,
   getSnapshot,
+  getUndoState,
   type CommandResponse,
 } from '../src/web/api'
 import { useWorkbench } from '../src/web/useWorkbench'
 import { makeTask } from './factories'
+import { FakeUndoStacks } from './harness'
 
 vi.mock('../src/web/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/web/api')>()
@@ -28,12 +30,14 @@ vi.mock('../src/web/api', async (importOriginal) => {
     getSnapshot: vi.fn(),
     getChangeSets: vi.fn(),
     executeCommand: vi.fn(),
+    getUndoState: vi.fn(),
   }
 })
 
 const getSnapshotMock = vi.mocked(getSnapshot)
 const getChangeSetsMock = vi.mocked(getChangeSets)
 const executeCommandMock = vi.mocked(executeCommand)
+const getUndoStateMock = vi.mocked(getUndoState)
 
 const NOW = '2026-02-01T10:00:00.000Z'
 const SHARED_MESSAGE = '该操作与其他操作修改了同一实体，无法单独撤销'
@@ -96,8 +100,10 @@ function installServer(options: ServerOptions = {}) {
   let revision = 1
   let undoCount = 0
   const changeSets: ChangeSet[] = structuredClone(options.changeSets ?? [batchChangeSet])
+  const stacks = new FakeUndoStacks()
   getSnapshotMock.mockImplementation(async () => makeSnapshot(revision))
   getChangeSetsMock.mockImplementation(async () => structuredClone(changeSets))
+  getUndoStateMock.mockImplementation(async () => stacks.state())
   executeCommandMock.mockImplementation(async (envelope: CommandEnvelope): Promise<CommandResponse> => {
     const operation: Operation | undefined = envelope.operations[0]
     if (operation?.type === 'task.stage.change') {
@@ -107,13 +113,17 @@ function installServer(options: ServerOptions = {}) {
         reason: '人工推进阶段', operations: envelope.operations, changes: [], createdAt: NOW,
       })
       return {
-        result: { revision, changeSetId: 'change-stage', changedTaskIds: ['task-1'] },
+        result: {
+          revision,
+          changeSetId: 'change-stage',
+          changedTaskIds: ['task-1'],
+          undoState: stacks.push('change-stage', envelope.operations, envelope.reason),
+        },
         snapshot: makeSnapshot(revision),
       }
     }
     if (operation?.type === 'changeset.undo') {
-      const isRedo = changeSets.some((changeSet) =>
-        changeSet.id === operation.changeSetId && changeSet.undoOf !== undefined)
+      const isRedo = operation.fromStack === 'redo'
       if (operation.operationIndex !== undefined && options.failPerOperation) throw options.failPerOperation
       if (isRedo && options.failRedo) throw options.failRedo
       undoCount += 1
@@ -128,7 +138,12 @@ function installServer(options: ServerOptions = {}) {
           : {}),
       })
       return {
-        result: { revision, changeSetId, changedTaskIds: ['task-1'] },
+        result: {
+          revision,
+          changeSetId,
+          changedTaskIds: ['task-1'],
+          undoState: stacks.apply(operation, changeSetId, envelope.operations, envelope.reason),
+        },
         snapshot: makeSnapshot(revision),
       }
     }
@@ -140,7 +155,12 @@ function installServer(options: ServerOptions = {}) {
       operations: envelope.operations, changes: [], createdAt: NOW,
     })
     return {
-      result: { revision, changeSetId, changedTaskIds: ['task-1'] },
+      result: {
+        revision,
+        changeSetId,
+        changedTaskIds: ['task-1'],
+        undoState: stacks.push(changeSetId, envelope.operations, envelope.reason),
+      },
       snapshot: makeSnapshot(revision),
     }
   })
@@ -255,6 +275,7 @@ beforeEach(() => {
   getSnapshotMock.mockReset()
   getChangeSetsMock.mockReset()
   executeCommandMock.mockReset()
+  getUndoStateMock.mockReset()
   vi.spyOn(window, 'confirm').mockReturnValue(true)
   installServer()
 })
@@ -291,7 +312,7 @@ describe('修改历史: 逐条操作撤销', () => {
     expect(within(entry).getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()
   })
 
-  it('submits a SOLE changeset.undo carrying operationIndex and exposes the redo notice', async () => {
+  it('submits a SOLE changeset.undo carrying operationIndex and promises no redo', async () => {
     const user = await renderHistory()
     const entry = historyEntry('批量编辑与进展')
     const buttons = within(entry).getAllByRole('button', { name: /^撤销此操作/ })
@@ -302,7 +323,9 @@ describe('修改历史: 逐条操作撤销', () => {
       reason: undefined,
       operations: [{ type: 'changeset.undo', changeSetId: 'change-batch', operationIndex: 1 }],
     }))
-    expect(await screen.findByText('已撤销 · 重做 (Ctrl+Y)')).toBeInTheDocument()
+    // A history-page undo drops the redo stack: the notice must not promise Ctrl+Y.
+    expect(await screen.findByText('已撤销此操作', { selector: '.undo-feedback p' })).toBeInTheDocument()
+    expect(screen.queryByText('已撤销 · 重做 (Ctrl+Y)')).not.toBeInTheDocument()
     expect(await screen.findByText(`当前快照版本：2，共 1 项任务`)).toBeInTheDocument()
     // The compensated operation has no second button; the other one still does.
     await waitFor(() => expect(within(historyEntry('批量编辑与进展'))
@@ -573,8 +596,8 @@ describe('撤销条: 含 N 条操作', () => {
     }
     const mounted = { changeSetId: 'change-mounted', label: '装载' } as UndoTarget
     const batch = { changeSetId: 'change-batch', label: '批量', operationCount: 3 } as UndoTarget
-    const { rerender } = render(<TaskInspector {...props} lastUndoable={mounted} />)
-    rerender(<TaskInspector {...props} lastUndoable={batch} />)
+    const { rerender } = render(<TaskInspector {...props} lastUndoable={mounted}  autoSave={vi.fn()} autoSaveStatus={{}} />)
+    rerender(<TaskInspector {...props} lastUndoable={batch}  autoSave={vi.fn()} autoSaveStatus={{}} />)
 
     const button = await screen.findByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })
     const strip = button.closest('.task-card-undo-strip')!
@@ -602,8 +625,8 @@ describe('撤销条: 含 N 条操作', () => {
       changeSetId: 'change-batch', label: '批量', operationCount: 2,
       operationLabels: ['编辑任务', '记录进展'],
     } as UndoTarget
-    const { rerender } = render(<TaskInspector {...props} lastUndoable={mounted} />)
-    rerender(<TaskInspector {...props} lastUndoable={batch} />)
+    const { rerender } = render(<TaskInspector {...props} lastUndoable={mounted}  autoSave={vi.fn()} autoSaveStatus={{}} />)
+    rerender(<TaskInspector {...props} lastUndoable={batch}  autoSave={vi.fn()} autoSaveStatus={{}} />)
 
     const suffix = document.querySelector('.task-card-undo-count')
     expect(suffix?.textContent).toBe('含 2 条操作：编辑任务、记录进展')
@@ -627,8 +650,8 @@ describe('撤销条: 含 N 条操作', () => {
       changeSetId: 'change-batch', label: '批量', operationCount: 6,
       operationLabels: ['删除依赖', '添加依赖', '编辑任务', '记录进展', '完成任务'],
     } as UndoTarget
-    const { rerender } = render(<TaskInspector {...props} lastUndoable={null} />)
-    rerender(<TaskInspector {...props} lastUndoable={batch} />)
+    const { rerender } = render(<TaskInspector {...props} lastUndoable={null}  autoSave={vi.fn()} autoSaveStatus={{}} />)
+    rerender(<TaskInspector {...props} lastUndoable={batch}  autoSave={vi.fn()} autoSaveStatus={{}} />)
 
     expect(document.querySelector('.task-card-undo-count')?.textContent)
       .toBe('含 6 条操作：删除依赖、添加依赖、编辑任务 等')
@@ -713,7 +736,7 @@ describe('Ctrl+Y 重做', () => {
     ctrlY(chip)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(3))
     expect(executeCommandMock.mock.calls[2][0].operations)
-      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-undo-1' }])
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-undo-1', fromStack: 'redo' }])
     expect(await screen.findByText('已重做')).toBeInTheDocument()
     // A second Ctrl+Y submits nothing: redoTarget was consumed.
     ctrlY(document.body)
@@ -739,10 +762,12 @@ describe('Ctrl+Y 重做', () => {
 
     expect(executeCommandMock.mock.calls.map(([envelope]) => envelope.operations)).toEqual([
       [expect.objectContaining({ type: 'task.stage.change' })],
-      [{ type: 'changeset.undo', changeSetId: 'change-stage' }],
-      [{ type: 'changeset.undo', changeSetId: 'change-undo-1' }],
-      [{ type: 'changeset.undo', changeSetId: 'change-undo-2' }],
-      [{ type: 'changeset.undo', changeSetId: 'change-undo-3' }],
+      [{ type: 'changeset.undo', changeSetId: 'change-stage', fromStack: 'undo' }],
+      [{ type: 'changeset.undo', changeSetId: 'change-undo-1', fromStack: 'redo' }],
+      [{ type: 'changeset.undo', changeSetId: 'change-stage', fromStack: 'undo' }],
+      // Every undo call writes a record, the redo (call 3) included: the second
+      // undo of the stage change is `change-undo-3`, and that is what redo targets.
+      [{ type: 'changeset.undo', changeSetId: 'change-undo-3', fromStack: 'redo' }],
     ])
   })
 
@@ -762,7 +787,7 @@ describe('Ctrl+Y 重做', () => {
     ctrlY(document.body)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(4))
     expect(executeCommandMock.mock.calls[3][0].operations)
-      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-undo-1' }])
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-undo-1', fromStack: 'redo' }])
   })
 })
 

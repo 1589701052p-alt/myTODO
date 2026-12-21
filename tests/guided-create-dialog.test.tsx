@@ -839,7 +839,7 @@ describe('guided creation in App', () => {
     expect(store.read().tasks).toHaveLength(2)
   })
 
-  it('guards a creation-success selection replace with exactly one dirty-draft confirm', async () => {
+  it('replaces the selection on creation success without asking: the full-editor text was saved as it was typed', async () => {
     const taskA = makeTask({ id: 'task-a', title: '任务 A', nextAction: '行动 A', templateId: 'simple' })
     const store = appWith([taskA])
     window.history.replaceState(null, '', '/?selected=task-a&inspector=1&action=details')
@@ -848,10 +848,10 @@ describe('guided creation in App', () => {
     const view = render(<App />)
     const title = await screen.findByLabelText('任务标题')
     await user.clear(title)
-    await user.type(title, '任务 A 未保存草稿')
+    await user.type(title, '任务 A 已自动保存')
 
     // Open the header creation flow without letting the desktop click-away guard
-    // close the dirty card first. React's root listener runs before this one.
+    // close the card first. React's root listener runs before this one.
     const openCreate = () => {
       const stop = (event: Event) => {
         event.stopPropagation()
@@ -868,23 +868,13 @@ describe('guided creation in App', () => {
     openCreate()
     await user.type(screen.getByLabelText('要做什么？'), '创建任务 B')
     await user.click(screen.getByRole('button', { name: '创建并查看' }))
-    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
-    expect(parseWorkspaceUrl(window.location.href).selectedTask).toBe('task-a')
-    expect(parseWorkspaceUrl(window.location.href).activeAction).toBe('details')
-    expect(screen.getByLabelText('任务标题')).toHaveValue('任务 A 未保存草稿')
     await waitFor(() => expect(store.read().tasks).toHaveLength(2))
 
-    confirm.mockReturnValue(true)
-    openCreate()
-    await user.type(screen.getByLabelText('要做什么？'), '创建任务 C')
-    await user.click(screen.getByRole('button', { name: '创建并查看' }))
-    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2))
+    // Nothing was unsaved, so the new task's clean card opens at once (no full editor).
+    expect(confirm).not.toHaveBeenCalled()
+    expect(store.read().tasks.find((task) => task.id === 'task-a')!.title).toBe('任务 A 已自动保存')
     await waitFor(() => expect(parseWorkspaceUrl(window.location.href).selectedTask).not.toBe('task-a'))
+    expect(await screen.findByRole('complementary', { name: '任务检查器：创建任务 B' })).toBeInTheDocument()
     expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
-    // Accepting the one broker confirm opens the NEW task's clean card, not a
-    // selection-only state (and no full editor).
-    expect(await screen.findByRole('complementary', { name: '任务检查器：创建任务 C' })).toBeInTheDocument()
-    expect(screen.queryByLabelText('任务标题')).not.toBeInTheDocument()
-    await waitFor(() => expect(store.read().tasks).toHaveLength(3))
   })
 })

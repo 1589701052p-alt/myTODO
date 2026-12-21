@@ -219,7 +219,7 @@ describe('workspace graph and concise-list integration', () => {
     expect(graphNode('predecessor')).not.toHaveClass('is-selected')
   })
 
-  it('uses the existing dirty-selection guard and restores focus to the originating concise row', async () => {
+  it('restores focus to the originating concise row after the full editor is closed', async () => {
     const first = task({ id: 'map-a', title: '地图任务甲', order: 0 })
     const second = task({ id: 'map-b', title: '地图任务乙', order: 1 })
     getSnapshotMock.mockResolvedValue(snapshot([first, second]))
@@ -233,15 +233,11 @@ describe('workspace graph and concise-list integration', () => {
     const originRow = await openConciseEditor(user, '地图任务甲')
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
-    await user.type(title, '尚未保存的地图任务甲')
+    await user.type(title, '已自动保存的地图任务甲')
+    // Nothing is unsaved, so another row is selected without a confirm.
     const targetRow = screen.getByRole('article', { name: '简洁项：地图任务乙' })
     await user.click(targetRow)
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(title).toHaveValue('尚未保存的地图任务甲')
-    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'map-a', activeAction: 'details' })
-
-    confirm.mockReturnValue(true)
-    await user.click(targetRow)
+    expect(confirm).not.toHaveBeenCalled()
     if (!screen.queryByLabelText('任务标题')) {
       await openCardAction(user, '打开完整编辑器')
     }

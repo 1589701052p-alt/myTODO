@@ -142,11 +142,10 @@ test.describe('changing an existing task parent on real SQLite', () => {
     await expect(changeButton).toHaveCount(0)
     const formShot = await capture(page, 'reparent-b-inline-form.png')
 
-    // (2) Confirming issues exactly one task.move and only changes the parent.
+    // (2) Choosing the parent issues exactly one task.move and only changes the parent.
     const moveRequest = commandRequest(page)
     const moveSaved = commandResponse(page)
     await pickTask(page, select, ids.p2)
-    await card.getByRole('button', { name: '确认', exact: true }).click()
     await moveSaved
     expect((await moveRequest).reason).toBe('更改上级任务')
     expect((await moveRequest).operations).toEqual([{
@@ -164,6 +163,7 @@ test.describe('changing an existing task parent on real SQLite', () => {
     const afterShot = await capture(page, 'reparent-c-after-move.png')
 
     // (3) Ctrl+Z restores the old parent from real SQLite; dependencies still intact.
+    await card.getByRole('button', { name: `上级任务：${titles.p2}` }).focus()
     const undoSaved = commandResponse(page)
     await page.keyboard.press('Control+z')
     await undoSaved
@@ -187,8 +187,6 @@ test.describe('changing an existing task parent on real SQLite', () => {
     await mobileCard.getByRole('button', { name: '更改上级', exact: true }).click()
     for (const control of [
       taskTrigger(mobileCard, '上级任务'),
-      mobileCard.getByRole('button', { name: '确认', exact: true }),
-      mobileCard.getByRole('button', { name: '取消', exact: true }),
     ]) {
       const bounds = await control.boundingBox()
       expect(bounds?.height ?? 0, 'mobile control height').toBeGreaterThanOrEqual(44)

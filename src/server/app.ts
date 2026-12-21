@@ -12,7 +12,7 @@ import {
 import { RevisionConflict, type Store } from './store'
 import { exportJson, exportMarkdown } from './export'
 import type { Liveness } from './liveness'
-import { UndoConflict } from './undo'
+import { UndoConflict, UndoStackChanged } from './undo'
 
 export interface CreateAppOptions {
   store: Store
@@ -135,6 +135,7 @@ export function createApp({ store, service, webRoot, liveness }: CreateAppOption
       .send(exportMarkdown(store.read()))
   })
   app.get('/api/changesets', () => store.listChangeSets())
+  app.get('/api/undo-state', () => service.undoState())
   app.post('/api/commands', (request) => {
     const result = service.execute(HUMAN_ACTOR, request.body as CommandEnvelope)
     return { result, snapshot: store.read() }
@@ -170,6 +171,9 @@ export function createApp({ store, service, webRoot, liveness }: CreateAppOption
       })
     }
     if (error instanceof UndoConflict) {
+      return reply.status(409).send({ error: error.message })
+    }
+    if (error instanceof UndoStackChanged) {
       return reply.status(409).send({ error: error.message })
     }
     if (error instanceof Error && 'statusCode' in error

@@ -33,6 +33,14 @@ function progress(id: string, taskId: string, observedAt: string, kind: Progress
   }
 }
 
+describe('removed filter flags', () => {
+  it('ignores the removed missing-next-action and merge-request flags', () => {
+    const task = makeTask({ id: 't', title: '任务', nextAction: '' })
+    const state = { ...DEFAULT_FILTER_STATE, missingNextAction: true, hasMergeRequest: true } as unknown as FilterState
+    expect(applyTaskFilter(makeSnapshot([task]), { search: '', filter: state }, now)).toEqual([task])
+  })
+})
+
 function query(snapshot: WorkspaceSnapshot, search: string, overrides: Partial<FilterState> = {}): Task[] {
   return applyTaskFilter(snapshot, {
     search,
@@ -162,15 +170,11 @@ describe('task search and filters', () => {
     ])
   })
 
-  it('筛选缺下一行动、活动 MR 和等待超期', () => {
-    const missing = makeTask({ id: 'missing', nextAction: '  ' })
-    const mergeRequest = makeTask({ id: 'mr', nextAction: '评审', externalRefs: [{ kind: 'merge-request', label: 'MR 9' }] })
+  it('筛选等待超期', () => {
     const overdueWaiting = makeTask({ id: 'waiting', nextAction: '跟进', waitingFor: { person: '李雷', since: '2026-11-10', nextFollowUp: '2026-11-19T11:00:00', note: '' } })
     const futureWaiting = makeTask({ id: 'future', nextAction: '跟进', waitingFor: { person: '韩梅', since: '2026-11-10', nextFollowUp: '2026-11-20T11:00:00', note: '' } })
-    const snapshot = makeSnapshot([missing, mergeRequest, overdueWaiting, futureWaiting])
+    const snapshot = makeSnapshot([overdueWaiting, futureWaiting])
 
-    expect(query(snapshot, '', { missingNextAction: true }).map((task) => task.id)).toEqual(['missing'])
-    expect(query(snapshot, '', { hasMergeRequest: true }).map((task) => task.id)).toEqual(['mr'])
     expect(query(snapshot, '', { waitingOverdue: true }).map((task) => task.id)).toEqual(['waiting'])
   })
 
@@ -224,13 +228,11 @@ describe('task search and filters', () => {
       return applyTaskFilter(snapshot, { search, filter: saved.filter }, now).map((task) => task.id)
     }
 
-    expect(idsFor('unmerged-mrs')).toEqual(['mr'])
     expect(idsFor('due-this-week')).toEqual(['mr'])
     expect(idsFor('waiting-overdue')).toEqual(['waiting'])
     expect(idsFor('stale-evidence-3-days')).toEqual(['mr', 'waiting', 'stale', 'missing'])
-    expect(idsFor('missing-next-action')).toEqual(['missing'])
-    expect(idsFor('unmerged-mrs', '支付')).toEqual(['mr'])
-    expect(idsFor('unmerged-mrs', '不存在')).toEqual([])
+    expect(idsFor('due-this-week', '支付')).toEqual(['mr'])
+    expect(idsFor('due-this-week', '不存在')).toEqual([])
   })
 
   it('目标链损坏时确定性回退且不会循环', () => {

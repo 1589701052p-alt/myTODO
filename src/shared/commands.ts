@@ -46,13 +46,35 @@ export type Operation =
   | { type: 'progress.add'; taskId: string; moveToStage?: boolean
       entry: { kind: ProgressKind; summary: string; observedStageId?: string
         externalRef?: ExternalRef; observedAt?: string } }
-  | { type: 'changeset.undo'; changeSetId: string; operationIndex?: number }
+  | { type: 'changeset.undo'; changeSetId: string; operationIndex?: number; fromStack?: 'undo' | 'redo' }
 
 export interface CommandEnvelope {
-  expectedRevision: number; reason?: string; operations: Operation[]
+  expectedRevision: number; reason?: string
+  /** Edits of one typing burst share a key and are merged into one undo step. */
+  coalesceKey?: string
+  operations: Operation[]
 }
+/** One end of the persistent undo or redo stack. */
+export interface UndoStep {
+  changeSetId: string
+  reason: string
+  operationCount: number
+  /** Distinct operation types in first-appearance order. */
+  operationTypes: string[]
+}
+
+export interface UndoState {
+  undo: UndoStep | null
+  redo: UndoStep | null
+}
+
+/** A stack undo targeted a step that is no longer the top of its stack. */
+export const STALE_UNDO_MESSAGE = '撤销记录已变化，请再按一次'
+
 export interface CommandResult {
   revision: number; changeSetId: string; changedTaskIds: string[]
+  /** The stack tops after this command, so the client never has to ask again. */
+  undoState: UndoState
 }
 export interface EntityChange {
   entityType: 'task' | 'dependency' | 'progress-entry'; entityId: string
@@ -66,6 +88,10 @@ export interface ChangeSet {
   operations: Operation[]; changes: EntityChange[]; createdAt: string; undoOf?: string
   /** Set when this changeset compensated exactly one operation of the original batch. */
   undoOperationIndex?: number
+  /** Edits of one typing burst share a key and are merged into one undo step. */
+  coalesceKey?: string
+  /** When a merged step last grew. */
+  updatedAt?: string
 }
 
 const entityIdSchema = z.string().min(1)
@@ -199,11 +225,15 @@ export const operationSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('changeset.undo'), changeSetId: entityIdSchema,
     operationIndex: z.number().int().nonnegative().optional(),
+    /** Ctrl+Z / Ctrl+Y: the target must still be the top of this stack. */
+    fromStack: z.enum(['undo', 'redo']).optional(),
   }).strict(),
 ])
 
 export const commandEnvelopeSchema = z.object({
   expectedRevision: z.number().int().nonnegative(),
   reason: z.string().optional(),
+  /** Edits of one typing burst share a key and are merged into one undo step. */
+  coalesceKey: z.string().min(1).max(120).optional(),
   operations: z.array(operationSchema).min(1),
 }).strict()

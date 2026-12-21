@@ -38,7 +38,7 @@ describe('dependency commands', () => {
       source: 'human-report',
     }])
 
-    expect(result).toEqual({ revision: 1, changeSetId: 'change-set-1', changedTaskIds: [] })
+    expect(result).toEqual({ revision: 1, changeSetId: 'change-set-1', changedTaskIds: [], undoState: expect.any(Object) })
     expect(harness.store.read().dependencies).toEqual([{
       id: 'dependency-1', predecessorId: 'predecessor', successorId: 'successor',
       kind: 'finish-to-start', source: 'human-report', revision: 1,
@@ -158,7 +158,7 @@ describe('task availability', () => {
 
     expect(getAvailability(snapshot([predecessor, successor], [confirmed]), successor.id)).toEqual({
       status: 'blocked',
-      reasons: ['前置任务 predecessor 尚未完成（当前：执行）'],
+      reasons: ['前置任务 predecessor 尚未完成（当前：进行中）'],
       blockingDependencyIds: ['confirmed'],
     })
     expect(getAvailability(snapshot([predecessor, successor], [suggested]), successor.id)).toEqual({

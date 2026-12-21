@@ -136,8 +136,6 @@ export function applyTaskFilter(
     const goal = resolveGoal(task)
     if (filter.templateId !== 'all' && task.templateId !== filter.templateId) return false
     if (filter.goalId !== null && goal.id !== filter.goalId) return false
-    if (filter.missingNextAction && task.nextAction.trim()) return false
-    if (filter.hasMergeRequest && !task.externalRefs.some((reference) => reference.kind === 'merge-request')) return false
     if (filter.waitingOverdue && !waitingIsOverdue(task, now)) return false
     if (!deadlineMatches(task, filter, now)) return false
     if (!evidenceMatches(task.id, filter.evidenceOlderThanDays, latestEvidence, now)) return false

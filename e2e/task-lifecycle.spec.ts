@@ -73,8 +73,8 @@ async function createThroughUi(
 }
 
 async function leaveDetails(page: Page) {
-  const cancel = page.getByRole('button', { name: '取消编辑', exact: true })
-  if (await cancel.isVisible()) await cancel.click()
+  const close = page.getByRole('button', { name: '关闭编辑器', exact: true })
+  if (await close.isVisible()) await close.click()
 }
 
 function inspector(page: Page, title: string) {
@@ -305,10 +305,11 @@ test.describe('task lifecycle and permanent deletion on real SQLite', () => {
 
     await openLeaf(page, lifecycleTitle)
     await openStageForm(page)
-    await page.getByRole('combobox', { name: '调整阶段', exact: true }).selectOption('acceptance')
-    await submitCommand(page, intendedBrowserCommands, () => page.getByRole('button', { name: '确认推进', exact: true }).click())
-    await expect(page.getByText('任务阶段已推进。')).toBeVisible()
-    await inspector(page, lifecycleTitle).getByRole('button', { name: '取消操作', exact: true }).click()
+    // Choosing the stage IS the action: it applies at once and the form closes itself.
+    await submitCommand(page, intendedBrowserCommands, async () => {
+      await page.getByRole('combobox', { name: '调整阶段', exact: true }).selectOption('acceptance')
+    })
+    await expect(page.getByLabel('调整阶段')).toHaveCount(0)
     await openCardMenu(page)
     await expect(inspector(page, lifecycleTitle).getByRole('button', { name: '完成任务', exact: true })).toBeVisible()
     await submitCommand(page, intendedBrowserCommands, async () => {

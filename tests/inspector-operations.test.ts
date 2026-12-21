@@ -7,12 +7,12 @@ import {
   buildProgressOperation,
   buildTaskEditOperations,
   editableTaskKeys,
-  editorProgressError,
+  editorProgressValueError,
   makeEditorDraft,
   validateWaitingDraft,
 } from '../src/web/components/inspector/inspector-operations'
 import type { Task } from '../src/shared/model'
-import { PROGRESS_PAIR_ERROR } from '../src/shared/progress-pair'
+import { PROGRESS_VALUE_ERROR } from '../src/shared/progress-pair'
 import { makeTask } from './factories'
 
 describe('inspector opening-baseline operation builders', () => {
@@ -184,11 +184,25 @@ describe('inspector progress fields', () => {
     expect(buildTaskEditOperations(opening, makeEditorDraft(opening), opening.criteria, opening.checklist)).toEqual([])
   })
 
-  it('reports an invalid progress pair in the draft', () => {
+  it('reports a progress value that is not a whole number', () => {
     const draft = makeEditorDraft(makeTask())
-    expect(editorProgressError(draft)).toBeNull()
-    expect(editorProgressError({ ...draft, progressCurrent: '3', progressTotal: '5' })).toBeNull()
-    expect(editorProgressError({ ...draft, progressCurrent: '7', progressTotal: '5' })).toBe(PROGRESS_PAIR_ERROR)
-    expect(editorProgressError({ ...draft, progressCurrent: '3', progressTotal: '' })).toBe(PROGRESS_PAIR_ERROR)
+    expect(editorProgressValueError(draft)).toBeNull()
+    expect(editorProgressValueError({ ...draft, progressCurrent: '3', progressTotal: '5' })).toBeNull()
+    expect(editorProgressValueError({ ...draft, progressCurrent: '7', progressTotal: '5' })).toBeNull()
+    expect(editorProgressValueError({ ...draft, progressCurrent: '3', progressTotal: '' })).toBeNull()
+    expect(editorProgressValueError({ ...draft, progressCurrent: '1.5', progressTotal: '5' })).toBe(PROGRESS_VALUE_ERROR)
+    expect(editorProgressValueError({ ...draft, progressCurrent: '-1', progressTotal: '5' })).toBe(PROGRESS_VALUE_ERROR)
+  })
+
+  it('normalizes the progress fields it emits', () => {
+    const opening = makeTask({ id: 'p', title: '排查任务' })
+    const currentOnly = { ...makeEditorDraft(opening), progressCurrent: '3' }
+    expect(buildTaskEditOperations(opening, currentOnly, opening.criteria, opening.checklist)).toEqual([
+      { type: 'task.update', taskId: 'p', patch: { progressCurrent: 3 } },
+    ])
+    const totalOnly = { ...makeEditorDraft(opening), progressTotal: '5' }
+    expect(buildTaskEditOperations(opening, totalOnly, opening.criteria, opening.checklist)).toEqual([
+      { type: 'task.update', taskId: 'p', patch: { progressCurrent: 0, progressTotal: 5 } },
+    ])
   })
 })

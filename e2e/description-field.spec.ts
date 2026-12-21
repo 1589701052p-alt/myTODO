@@ -228,14 +228,16 @@ test.describe('card description field on real SQLite', () => {
     expect(editorScrollTop).toBeGreaterThan(0)
     await capture(page, 'description-field-c-click-caret.png')
 
-    // (5) Ctrl+Enter saves through the existing task.update command; line breaks stay.
+    // (5) Every keystroke is saved through the existing task.update command; line
+    //     breaks stay, and Ctrl+Enter only closes the editor.
     await expect(editor).toBeFocused()
     await editor.pressSequentially('【插入内容】')
-    const saved = commandResponse(page)
+    await expect.poll(async () => taskById(await snapshot(request), ids.long).description).toContain('【插入内容】')
+    const commandsAfterTyping = commandCount
+    expect(commandsAfterTyping).toBeGreaterThanOrEqual(1)
     await page.keyboard.press('Control+Enter')
-    expect((await saved).ok()).toBe(true)
     await expect(editor).toHaveCount(0)
-    expect(commandCount).toBe(1)
+    expect(commandCount).toBe(commandsAfterTyping)
     const afterSave = await snapshot(request)
     const savedDescription = taskById(afterSave, ids.long).description
     expect(savedDescription).toContain('【插入内容】')
@@ -267,13 +269,14 @@ test.describe('card description field on real SQLite', () => {
     expect(range.start).toBeLessThan(range.end)
     expect(range.end - range.start).toBe(draggedRange.text.length)
 
-    // (7) Escape cancels without issuing a command, keeps the offset and returns focus.
+    // (7) Escape closes the editor without issuing a command (nothing was typed),
+    //     keeps the offset and returns focus.
     await page.keyboard.press('Escape')
     await expect(editorAgain).toHaveCount(0)
     expect(await display.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
     expect(await page.evaluate(() => document.activeElement?.classList.contains('task-card-desc'))).toBe(true)
     await settleCommandWindow(page)
-    expect(commandCount).toBe(1)
+    expect(commandCount).toBe(commandsAfterTyping)
     expect(taskById(await snapshot(request), ids.long).description).toBe(savedDescription)
 
     // (8) The short description is displayed exactly as written, newlines included.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { Operation, TaskPatch } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
@@ -11,23 +11,28 @@ import { localDay } from '../../view-models/execution-row'
 import { orderedSteps } from '../../view-models/next-action'
 import { formatAvailabilityStatus, formatTaskStage, formatTaskTitle } from '../../view-models/task-display'
 import type { WorkspaceAction } from '../../workspace/types'
-import type { WorkspaceSelectionGuard } from '../../workspace/WorkspaceContext'
 import { acquireScrollLock } from '../../workspace/scroll-lock'
 import { useMediaQuery } from '../../workspace/use-media-query'
 import type { CreateRelatedTask } from './types'
 import type { UndoStatus, UndoTarget } from '../../useWorkbench'
+import type { AutoSaveItem, AutoSaveStatus } from '../../auto-save-queue'
 import { CardSections } from './CardSections'
 import { CardMenu } from './CardMenu'
 import { LifecycleActions } from './LifecycleActions'
 import { QuickActions } from './QuickActions'
-import { SectionEditor } from './SectionEditor'
+import { SectionEditor, isSectionEditorSaveKey } from './SectionEditor'
+import { PLANNED_RANGE_HINT, plannedRangeBroken } from './inspector-operations'
 import { useInspectorSubmission } from './useInspectorSubmission'
+import { useFieldAutoSave, usePagePointerDown } from './use-field-auto-save'
 
 export interface TaskInspectorProps {
   task: Task | null
   snapshot: WorkspaceSnapshot
   activeAction: WorkspaceAction | null
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
+  /** Edits of existing fields are queued here on every keystroke; nothing is saved by a button. */
+  autoSave: (item: AutoSaveItem) => void
+  autoSaveStatus: Readonly<Record<string, AutoSaveStatus>>
   submitting?: boolean
   commandError?: string | null
   /** Quiet inline undo strip; absent on BASE-like embeddings and test fixtures. */
@@ -40,15 +45,10 @@ export interface TaskInspectorProps {
   onSelectTask: (taskId: string) => void
   onShowHistory: () => void
   onCreateRelated?: CreateRelatedTask
-  registerSelectionGuard?: (guard: WorkspaceSelectionGuard) => () => void
-  /** Shared one-shot marker so URL-guarded action changes are not confirmed twice. */
-  consumeConfirmedActionChange?: (taskId: string | null, action: WorkspaceAction | null) => boolean
-  markConfirmedActionChange?: (taskId: string | null, action: WorkspaceAction | null) => void
-  clearConfirmedActionChange?: () => void
   onRequestDelete?: (taskId: string) => void
 }
 
-/** The hero fields are editable in place; each draft shares the one-confirm broker. */
+/** The hero fields are editable in place; one draft slot is open at a time. */
 type HeroField = 'title' | 'description' | 'due'
 type HeroDueField = 'hardDue' | 'softDue' | 'plannedEnd' | 'plannedStart' | 'waitingFor'
 interface HeroDraft {
@@ -221,6 +221,15 @@ function heroDueField(task: Task, dueFacts: string): HeroDueField {
   return 'hardDue'
 }
 
+/** The hero's date edit would leave a planned start after the planned end. */
+function heroBreaksPlannedRange(task: Task, draft: HeroDraft): boolean {
+  if (draft.dueField !== 'plannedStart' && draft.dueField !== 'plannedEnd') return false
+  return plannedRangeBroken(
+    draft.dueField === 'plannedStart' ? draft.value : task.plannedStart,
+    draft.dueField === 'plannedEnd' ? draft.value : task.plannedEnd,
+  )
+}
+
 function heroDueValue(task: Task, field: HeroDueField): string {
   return field === 'waitingFor' ? task.waitingFor?.nextFollowUp ?? '' : task[field] ?? ''
 }
@@ -243,6 +252,8 @@ export function TaskInspector({
   snapshot,
   activeAction,
   submitCommand,
+  autoSave,
+  autoSaveStatus,
   submitting = false,
   commandError = null,
   lastUndoable = null,
@@ -254,41 +265,43 @@ export function TaskInspector({
   onSelectTask,
   onShowHistory,
   onCreateRelated,
-  registerSelectionGuard,
-  consumeConfirmedActionChange,
-  markConfirmedActionChange,
-  clearConfirmedActionChange,
   onRequestDelete,
 }: TaskInspectorProps) {
-  // Any dirty draft must survive a rejected URL action change. The hold is applied
-  // during render so deep-linked forms never flash before the confirm resolves.
-  const [, forceRender] = useState(0)
-  const heldActionRef = useRef<{ action: WorkspaceAction | null } | null>(null)
-  const pendingExternalActionRef = useRef<WorkspaceAction | null | undefined>(undefined)
-  const pendingConfirmedDropRef = useRef(false)
-  const [dirty, setDirty] = useState(false)
-  const [lifecycleDirty, setLifecycleDirty] = useState(false)
   // The ⋯ menu is toggled only by its own button; an action opening closes it.
   const [moreOpen, setMoreOpen] = useState(false)
-  const [sectionsDirty, setSectionsDirty] = useState(false)
   const [sectionsExpanded, setSectionsExpanded] = useState(false)
   // Manually toggled through ⋯ only: a closed/inactive status must never auto-open it.
   const [dynamicsOpen, setDynamicsOpen] = useState(false)
   const rawDynamicsId = useId()
   const dynamicsPanelId = `card-dynamics-${rawDynamicsId.replace(/:/g, '')}`
-  const [discardNonce, setDiscardNonce] = useState(0)
   const [heroDraft, setHeroDraft] = useState<HeroDraft | null>(null)
-  const [heroDirty, setHeroDirty] = useState(false)
-  const [heroPending, setHeroPending] = useState(false)
-  // A deferred save must only hand focus/offset back if ITS draft is still open.
-  const heroDraftRef = useRef<HeroDraft | null>(heroDraft)
-  heroDraftRef.current = heroDraft
+  // The open draft, readable from event handlers without waiting for a render.
+  const heroDraftRef = useRef<HeroDraft | null>(null)
+  const setHeroDraftNow = useCallback((draft: HeroDraft | null) => {
+    heroDraftRef.current = draft
+    setHeroDraft(draft)
+  }, [])
+  // Each hero field saves as it is typed; a burst of edits is one undo step.
+  const heroTaskKey = task?.id ?? ''
+  const titleSave = useFieldAutoSave(`${heroTaskKey}:title`, autoSave, autoSaveStatus)
+  const descriptionSave = useFieldAutoSave(`${heroTaskKey}:description`, autoSave, autoSaveStatus)
+  const dueSave = useFieldAutoSave(`${heroTaskKey}:due`, autoSave, autoSaveStatus)
   // A session-global Ctrl+Z target is NOT a strip on every card: capture the
   // target present at THIS card's mount and only offer the strip for a target
   // that changed while this card was mounted (and only for a live task).
   const mountUndoTargetRef = useRef(lastUndoable?.changeSetId ?? null)
-  const stripTarget = task && lastUndoable && lastUndoable.changeSetId !== mountUndoTargetRef.current
+  // A successful undo removes the strip: the older step it reveals stays reachable
+  // by Ctrl+Z and 修改历史, but it is not offered as a fresh strip on this card.
+  const revealedByUndoRef = useRef<string | null>(null)
+  const undoStatusKindRef = useRef<UndoStatus['kind'] | undefined>(undefined)
+  const undoCandidate = task && lastUndoable && lastUndoable.changeSetId !== mountUndoTargetRef.current
     ? lastUndoable
+    : null
+  const justUndid = undoStatus?.kind === 'success' && undoStatusKindRef.current !== 'success'
+  undoStatusKindRef.current = undoStatus?.kind
+  if (justUndid && undoCandidate) revealedByUndoRef.current = undoCandidate.changeSetId
+  const stripTarget = undoCandidate && undoCandidate.changeSetId !== revealedByUndoRef.current
+    ? undoCandidate
     : null
   const stripTargetId = stripTarget?.changeSetId ?? null
   // The strip dismisses itself after ~10s, pausing while it holds focus; the
@@ -343,8 +356,6 @@ export function TaskInspector({
   const dragClickGuardRef = useRef(false)
   const [portalHost] = useState(() => document.createElement('div'))
   const [visualViewportStyle, setVisualViewportStyle] = useState<CSSProperties>({})
-  const formRef = useRef<HTMLFormElement | null>(null)
-  const heroFormRef = useRef<HTMLFormElement | null>(null)
   const heroTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const descDisplayRef = useRef<HTMLDivElement | null>(null)
   const descAddButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -353,7 +364,9 @@ export function TaskInspector({
   const descDisplayFocusRef = useRef<{ taskId: string | null; focused: boolean }>({ taskId: null, focused: false })
   // The editor's live scroll offset and the one-shot return to the read-only display.
   const descScrollTopRef = useRef<number | null>(null)
-  const descReturnRef = useRef(false)
+  // 'focus' hands focus back to the display, 'scroll' only its offset (the user
+  // clicked elsewhere), false does neither.
+  const descReturnRef = useRef<'focus' | 'scroll' | false>(false)
   // The description display is a read-only selection surface, not a button:
   // mousedown either keeps a prior selection or starts a drag selection.
   const descSelectionRef = useRef<{ start: number; end: number } | null>(null)
@@ -364,6 +377,7 @@ export function TaskInspector({
   // A hero drag may synthesize a click; a deliberate single click edits, a drag does not.
   const dragMovedRef = useRef(false)
   const heroPointerTargetRef = useRef<Element | null>(null)
+  const pagePointerDownRef = usePagePointerDown()
 
   const applyCardPosition = useCallback((x: number, y: number): CardPosition => {
     const rect = inspectorRef.current?.getBoundingClientRect()
@@ -410,44 +424,8 @@ export function TaskInspector({
     return () => document.removeEventListener('pointerdown', clearDragClickGuard, true)
   }, [])
 
-  // Synchronous view of the dirty union: a just-saved legacy form can be marked clean
-  // before the guard runs, but no other dirty draft may be dropped without a confirm.
-  const dirtyStateRef = useRef({ dirty, lifecycleDirty, heroDirty, sectionsDirty })
-  dirtyStateRef.current = { dirty, lifecycleDirty, heroDirty, sectionsDirty }
-  const dirtyRef = useRef(false)
-  dirtyRef.current = dirty || lifecycleDirty || heroDirty || sectionsDirty
-  const mountedRef = useRef(false)
-  const identityRef = useRef<{ taskId: string | null; action: WorkspaceAction | null }>({
-    taskId: null, action: null,
-  })
   const previousActionRef = useRef<WorkspaceAction | null>(activeAction)
-  const acceptedActionRef = useRef<WorkspaceAction | null>(activeAction)
-  const previousPropActionRef = useRef<WorkspaceAction | null>(activeAction)
-  const previousProp = previousPropActionRef.current
-  if (previousProp !== activeAction) {
-    previousPropActionRef.current = activeAction
-    const alreadyConfirmed = consumeConfirmedActionChange?.(task?.id ?? null, activeAction) ?? false
-    if (activeAction === acceptedActionRef.current) {
-      heldActionRef.current = null
-      pendingExternalActionRef.current = undefined
-      pendingConfirmedDropRef.current = false
-    } else if (alreadyConfirmed) {
-      // WorkspaceContext already resolved this exact action change through the
-      // selection guard; accept it here without a second prompt.
-      heldActionRef.current = null
-      pendingExternalActionRef.current = undefined
-      pendingConfirmedDropRef.current = true
-      acceptedActionRef.current = activeAction
-    } else {
-      heldActionRef.current = dirtyRef.current
-        ? { action: acceptedActionRef.current }
-        : null
-      pendingExternalActionRef.current = activeAction
-      pendingConfirmedDropRef.current = false
-    }
-  }
-  const currentAction = heldActionRef.current ? heldActionRef.current.action : activeAction
-  identityRef.current = { taskId: task?.id ?? null, action: currentAction }
+  const currentAction = activeAction
   const title = task ? formatTaskTitle(task) : '任务检查器'
   const summary = useMemo(() => task ? summarizeTaskProgress(snapshot, task.id) : null, [snapshot, task])
   const entries = useMemo(() => task
@@ -475,18 +453,9 @@ export function TaskInspector({
     ? [
         { action: 'progress', label: '记录进展' },
         { action: 'evidence', label: '记进展（外部来源）' },
-        { action: 'waiting', label: '设置等待' },
         { action: 'stage' as const, label: '推进阶段' },
       ]
     : []
-
-  const registerForm = useCallback((form: HTMLFormElement | null) => {
-    formRef.current = form
-  }, [])
-
-  const registerHeroForm = useCallback((form: HTMLFormElement | null) => {
-    heroFormRef.current = form
-  }, [])
 
   const reportSectionsExpanded = useCallback((expanded: boolean) => {
     setSectionsExpanded((current) => current === expanded ? current : expanded)
@@ -526,11 +495,6 @@ export function TaskInspector({
       : null)
     retry?.focus({ preventScroll: true })
   }, [retryFocusTick])
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => { mountedRef.current = false }
-  }, [])
 
   // The card is a floating overlay: its portal lives on the body on both desktop and mobile.
   useLayoutEffect(() => {
@@ -584,28 +548,7 @@ export function TaskInspector({
     }
   }, [mobile])
 
-  useEffect(() => registerSelectionGuard?.((next) => {
-    if (!dirtyRef.current) return true
-    if (!window.confirm('当前操作有未保存修改，确定放弃吗？')) return false
-    // Only a prompt that was really shown and accepted may suppress the card's
-    // prop-change confirm for this exact URL transition.
-    markConfirmedActionChange?.(next.selectedTask, next.activeAction)
-    return true
-  }), [registerSelectionGuard, markConfirmedActionChange])
-
-  // Deselection unmounts the card; a marker with no consumer must never leak into
-  // a later dirty toggle-off.
-  useEffect(() => () => clearConfirmedActionChange?.(), [clearConfirmedActionChange])
-
-  // Task switches are guarded upstream by the selection guard; action changes are
-  // accepted explicitly below so an open inline description draft is never dropped silently.
   useEffect(() => {
-    setDirty(false)
-    setLifecycleDirty(false)
-  }, [task?.id])
-
-  useEffect(() => {
-    setSectionsDirty(false)
     setDynamicsOpen(false)
   }, [task?.id])
 
@@ -618,19 +561,25 @@ export function TaskInspector({
   // Switching tasks ends any inline hero edit; action changes go through the
   // guarded transitions below (confirm, then discard, or keep the draft and action).
   useEffect(() => {
-    setHeroDraft(null)
-    setHeroDirty(false)
-    setHeroPending(false)
+    setHeroDraftNow(null)
     descReturnRef.current = false
     descScrollTopRef.current = null
     descDisplayFocusRef.current = { taskId: task?.id ?? null, focused: false }
-  }, [task?.id])
+  }, [task?.id, setHeroDraftNow])
+
+  const heroSaver = (field: HeroField) => field === 'title' ? titleSave
+    : field === 'description' ? descriptionSave : dueSave
 
   const beginHeroEdit = (field: HeroField, options: BeginHeroEditOptions = {}) => {
     if (!task || submitting) return
-    // One shared hero draft slot: switching fields must not silently drop a dirty
-    // draft. The existing one-confirm broker protects it (cancel keeps field + text).
-    if (heroDraft && heroDirty && heroDraft.field !== field && !confirmDiscard()) return
+    // An editor whose change is not saved yet stays open; nothing replaces it.
+    if (heroDraftRef.current && heroSaver(heroDraftRef.current.field).status === 'failed') return
+    // One shared hero draft slot: another field's editor closes (its text is saved).
+    if (heroDraftRef.current && heroDraftRef.current.field !== field) {
+      collapseHeroEdit()
+      // The next editor takes focus; nothing is handed back to the description display.
+      descReturnRef.current = false
+    }
     const dueField = field === 'due' ? heroDueField(task, dueLine(task, new Date())) : null
     const value = field === 'title' ? task.title
       // The draft is exactly the displayed text, so click offsets map 1:1.
@@ -638,11 +587,102 @@ export function TaskInspector({
         : heroDueValue(task, dueField!)
     heroSelectionRestoredRef.current = false
     if (field === 'description') descScrollTopRef.current = options.scrollTop ?? null
-    setHeroDraft({
+    setHeroDraftNow({
       field, value, dueField,
       ...(field === 'description' ? { selection: options.selection, scrollTop: options.scrollTop } : {}),
     })
-    setHeroDirty(true)
+  }
+
+  /**
+   * Every keystroke is saved as it is typed; nothing waits for a save button.
+   * The half-typed text of an IME composition is not an edit yet: it is saved
+   * when the composition ends.
+   */
+  const handleHeroChange = (value: string, composing = false) => {
+    const draft = heroDraftRef.current
+    if (!draft || !task) return
+    heroDraftRef.current = { ...draft, value }
+    setHeroDraft((current) => current && { ...current, value })
+    if (composing) return
+    if (draft.field === 'title') {
+      // An empty title is never saved: the last saved one stays.
+      if (value.trim()) {
+        titleSave.change([{ type: 'task.update', taskId: task.id, patch: { title: value } }], '编辑任务标题')
+      }
+    } else if (draft.field === 'description') {
+      descriptionSave.change([{ type: 'task.update', taskId: task.id, patch: { description: value } }], '编辑任务描述')
+    } else {
+      // The server refuses a planned start after the planned end: the edit is held and says why.
+      if (heroBreaksPlannedRange(task, { ...draft, value })) return
+      dueSave.change([{
+        type: 'task.update', taskId: task.id,
+        patch: heroDuePatch(task, draft.dueField ?? 'hardDue', value || null),
+      }], '编辑任务截止')
+    }
+  }
+
+  /** Esc, Enter, blur or submit: close the editor and end this field's undo step. */
+  const collapseHeroEdit = (handBackFocus = true) => {
+    const draft = heroDraftRef.current
+    if (!draft) return
+    // An edit that has not been saved yet keeps its editor open.
+    if (heroSaver(draft.field).status === 'failed') return
+    setHeroDraftNow(null)
+    if (draft.field === 'description') descReturnRef.current = handBackFocus ? 'focus' : 'scroll'
+    if (!task) return
+    if (draft.field === 'due') {
+      dueSave.commit()
+      return
+    }
+    const trimmed = draft.value.trim()
+    if (draft.field === 'title') {
+      // Surrounding spaces are dropped inside the SAME step the typing made.
+      if (trimmed && trimmed !== draft.value) {
+        titleSave.change([{ type: 'task.update', taskId: task.id, patch: { title: trimmed } }], '编辑任务标题')
+      }
+      titleSave.commit()
+    } else {
+      if (trimmed !== draft.value) {
+        descriptionSave.change([{ type: 'task.update', taskId: task.id, patch: { description: trimmed } }], '编辑任务描述')
+      }
+      descriptionSave.commit()
+    }
+  }
+
+  /**
+   * A press that is still down when the hero editor loses focus must not collapse
+   * it yet: the collapse moves what is under the pointer before its click lands.
+   * The editor waits for the release; a newer editor is never touched by it.
+   */
+  const pendingReleaseRef = useRef<(() => void) | null>(null)
+  const collapseAfterRelease = (draft: HeroDraft) => {
+    pendingReleaseRef.current?.()
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      window.removeEventListener('pointerup', released, true)
+      window.removeEventListener('pointercancel', released, true)
+      window.removeEventListener('blur', released, true)
+      window.clearTimeout(fallback)
+      if (pendingReleaseRef.current === finish) pendingReleaseRef.current = null
+      if (heroDraftRef.current === draft) collapseHeroEdit(false)
+    }
+    const released = () => { window.setTimeout(finish, 0) }
+    const fallback = window.setTimeout(finish, 600)
+    window.addEventListener('pointerup', released, true)
+    window.addEventListener('pointercancel', released, true)
+    window.addEventListener('blur', released, true)
+    pendingReleaseRef.current = finish
+  }
+  useEffect(() => () => { pendingReleaseRef.current?.() }, [])
+
+  /** Leaving the field closes the editor; switching to another window does not. */
+  const handleHeroBlur = (event: ReactFocusEvent<HTMLElement>) => {
+    const draft = heroDraftRef.current
+    if (!draft) return
+    if (pagePointerDownRef.current) { collapseAfterRelease(draft); return }
+    if (event.relatedTarget !== null) collapseHeroEdit(false)
   }
 
   const handleDescriptionMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -715,46 +755,29 @@ export function TaskInspector({
     if (event.nativeEvent.isComposing) return
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault()
-      void saveHero()
+      collapseHeroEdit()
     } else if (event.key === 'Escape' || event.key === 'Esc') {
       event.preventDefault()
       event.stopPropagation()
-      cancelHeroEdit()
+      collapseHeroEdit()
     }
   }
 
-  const cancelHeroEdit = () => {
-    if (heroDraft?.field === 'description') descReturnRef.current = true
-    setHeroDraft(null)
-    setHeroDirty(false)
-    setHeroPending(false)
-  }
-
-  const saveHero = async () => {
-    if (!task || heroDraft === null || heroPending) return
-    const submittedDraft = heroDraft
-    const { field, value, dueField } = submittedDraft
-    const trimmed = value.trim()
-    const patch: TaskPatch = field === 'title' ? { title: trimmed }
-      : field === 'description' ? { description: trimmed }
-        : heroDuePatch(task, dueField ?? 'hardDue', trimmed || null)
-    const reason = field === 'title' ? '编辑任务标题'
-      : field === 'description' ? '编辑任务描述' : '编辑任务截止'
-    if (field === 'title' && !trimmed) return
-    setHeroPending(true)
-    const succeeded = await submitWithFocusRestore([{ type: 'task.update', taskId: task.id, patch }], reason)
-    setHeroPending(false)
-    // The draft can be dropped while the command is in flight (full-editor
-    // discard, task switch); its one-shot focus/offset hand-back is not ours.
-    if (!succeeded || heroDraftRef.current !== submittedDraft) return
-    if (field === 'description') descReturnRef.current = true
-    setHeroDraft(null)
-    setHeroDirty(false)
+  const handleHeroInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      collapseHeroEdit()
+    } else if (event.key === 'Escape' || event.key === 'Esc') {
+      event.preventDefault()
+      event.stopPropagation()
+      collapseHeroEdit()
+    }
   }
 
   const submitHero = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    void saveHero()
+    collapseHeroEdit()
   }
 
   // Auto-grow on open and on every value change; on the first commit of the
@@ -795,7 +818,8 @@ export function TaskInspector({
     const target = display ?? descAddButtonRef.current
     const emptiedWithFocus = !display && descDisplayFocusRef.current.focused
       && descDisplayFocusRef.current.taskId === task?.id
-    if (!descReturnRef.current && !emptiedWithFocus) return
+    const mode = descReturnRef.current
+    if (!mode && !emptiedWithFocus) return
     descReturnRef.current = false
     if (display) {
       if (descScrollTopRef.current !== null) {
@@ -807,7 +831,8 @@ export function TaskInspector({
       descScrollTopRef.current = null
       descDisplayFocusRef.current.focused = false
     }
-    if (!target) return
+    // Focus left by clicking elsewhere: it stays where the user put it.
+    if (mode === 'scroll' || !target) return
     if (!inspectorRef.current?.contains(document.activeElement)) target.focus({ preventScroll: true })
   }, [heroDraft?.field, task?.id, task?.description])
 
@@ -837,68 +862,20 @@ export function TaskInspector({
     return acquireScrollLock()
   }, [mobile])
 
-  const hasDirtyDraft = () => {
-    const pending = dirtyStateRef.current
-    return pending.dirty || pending.lifecycleDirty || pending.heroDirty || pending.sectionsDirty
-  }
-  const dropDrafts = () => {
-    // A confirmed discard of an inline section draft remounts only those forms.
-    if (sectionsDirty) setDiscardNonce((current) => current + 1)
-    setDirty(false)
-    setLifecycleDirty(false)
-    setHeroDraft(null)
-    setHeroPending(false)
-    setHeroDirty(false)
-    setSectionsDirty(false)
-    descReturnRef.current = false
-    descScrollTopRef.current = null
-  }
-
-  const confirmDiscard = () => !hasDirtyDraft()
-    || window.confirm('当前操作有未保存修改，确定放弃吗？')
+  // The full editor keeps unsaved text on screen: it does not close while one of its fields is unsaved.
+  const editorUnsaved = useMemo(() => Object.entries(autoSaveStatus).some(
+    ([key, status]) => status === 'failed' && isSectionEditorSaveKey(task?.id ?? '', key),
+  ), [autoSaveStatus, task?.id])
 
   const changeAction = (action: WorkspaceAction | null) => {
     if (action === currentAction) return
-    if (!confirmDiscard()) return
-    dropDrafts()
-    heldActionRef.current = null
-    pendingExternalActionRef.current = undefined
-    pendingConfirmedDropRef.current = false
-    acceptedActionRef.current = action
+    if (currentAction === 'details' && editorUnsaved) return
     onActionChange(action)
   }
 
-  // Deep links and programmatic URL changes arrive as props, bypassing changeAction.
-  // The URL selection guard may already have confirmed the transition; otherwise every
-  // dirty draft gets the same discard confirm. Cancel keeps the drafts and the action.
-  useEffect(() => {
-    if (pendingConfirmedDropRef.current) {
-      pendingConfirmedDropRef.current = false
-      dropDrafts()
-      return
-    }
-    if (pendingExternalActionRef.current === undefined) return
-    pendingExternalActionRef.current = undefined
-    if (!confirmDiscard()) {
-      const previous = acceptedActionRef.current
-      heldActionRef.current = { action: previous }
-      onActionChange(previous)
-      return
-    }
-    dropDrafts()
-    heldActionRef.current = null
-    acceptedActionRef.current = activeAction
-    forceRender((current) => current + 1)
-  }, [activeAction])
-
   const close = useCallback((reason?: 'click-away') => {
-    if (!hasDirtyDraft() || window.confirm('当前操作有未保存修改，确定放弃吗？')) {
-      dropDrafts()
-      // The confirmed discard is already resolved; do not ask again through the selection guard.
-      dirtyRef.current = false
-      onClose(reason)
-    }
-  }, [dirty, lifecycleDirty, heroDirty, sectionsDirty, onClose])
+    onClose(reason)
+  }, [onClose])
 
   // Click-away closes the desktop card and clears the selection; task controls switch content instead.
   useEffect(() => {
@@ -921,25 +898,6 @@ export function TaskInspector({
     document.addEventListener('click', handleClickAway)
     return () => document.removeEventListener('click', handleClickAway)
   }, [close, mobile, obscured])
-
-  const handleSaved = (taskId: string, action: WorkspaceAction) => {
-    const current = identityRef.current
-    if (!mountedRef.current || current.taskId !== taskId || current.action !== action) return
-    // The form that just saved is clean even though its dirty flag may be stale in
-    // this render; every other dirty draft still needs the shared discard confirm.
-    const savedDirty = dirtyStateRef.current.dirty
-    dirtyStateRef.current.dirty = false
-    if (!confirmDiscard()) {
-      dirtyStateRef.current.dirty = savedDirty
-      return
-    }
-    dropDrafts()
-    heldActionRef.current = null
-    pendingExternalActionRef.current = undefined
-    pendingConfirmedDropRef.current = false
-    acceptedActionRef.current = null
-    onActionChange(null)
-  }
 
   const trapMobileFocus = (event: KeyboardEvent<HTMLElement>) => {
     if (!mobile || event.key !== 'Tab') return
@@ -969,38 +927,6 @@ export function TaskInspector({
     trapMobileFocus(event)
     if (event.defaultPrevented) return
     if (event.nativeEvent.isComposing) return
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's'
-      && (currentAction || heroDraft !== null || sectionsDirty)) {
-      event.preventDefault()
-      const target = event.target instanceof Element ? event.target : null
-      // Only the hidden DYNAMICS panel subtree is excluded: collapsed stack
-      // sections keep their drafts reachable by the explicit save shortcut.
-      const inHiddenDynamics = (element: Element | null): boolean =>
-        Boolean(element?.closest('.task-card-dynamics-panel[hidden]'))
-      const composerForms = Array.from(inspectorRef.current?.querySelectorAll<HTMLFormElement>('form.card-composer') ?? [])
-        .filter((form) => !form.hidden && !inHiddenDynamics(form))
-      const focusedComposer = target?.closest<HTMLFormElement>('form.card-composer') ?? null
-      const reachableFocusedComposer = focusedComposer && !inHiddenDynamics(focusedComposer) ? focusedComposer : null
-      const activeElement = document.activeElement instanceof Element ? document.activeElement : null
-      const activeComposer = composerForms.find((form) => activeElement && form.contains(activeElement)) ?? reachableFocusedComposer
-      const dirtyComposers = composerForms.filter((form) => form.dataset.composerDirty === 'true')
-      const activeDirtyComposer = activeComposer && dirtyComposers.includes(activeComposer) ? activeComposer : null
-      const firstReachableComposer = composerForms[0] ?? null
-      const heroForm = heroFormRef.current
-      const legacyForm = formRef.current
-      const composerFallback = sectionsDirty
-        ? activeDirtyComposer ?? dirtyComposers[0] ?? reachableFocusedComposer ?? firstReachableComposer ?? heroForm ?? legacyForm
-        : reachableFocusedComposer ?? heroForm ?? legacyForm
-      const form = heroForm && target && heroForm.contains(target)
-        ? heroForm
-        : legacyForm && target && legacyForm.contains(target)
-          ? legacyForm
-          : composerFallback
-      if (!form) return
-      if (typeof form.requestSubmit === 'function') form.requestSubmit()
-      else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-      return
-    }
     if (event.key !== 'Escape' && event.key !== 'Esc') return
     event.preventDefault()
     event.stopPropagation()
@@ -1115,42 +1041,48 @@ export function TaskInspector({
     ? { position: 'fixed', left: cardPosition.x, top: cardPosition.y, right: 'auto', bottom: 'auto' }
     : {}
 
-  const heroLabels: Record<HeroField, { input: string; save: string; cancel: string }> = {
-    title: { input: '卡片标题', save: '保存标题', cancel: '取消标题' },
-    description: { input: '任务描述', save: '保存描述', cancel: '取消描述' },
-    due: { input: '截止日期', save: '保存截止', cancel: '取消截止' },
+  const heroLabels: Record<HeroField, string> = {
+    title: '卡片标题',
+    description: '任务描述',
+    due: '截止日期',
   }
   const heroEditor = heroDraft ? (
     <form
       className={`task-card-hero-form inspector-action-form task-card-${heroDraft.field}-form`}
-      ref={registerHeroForm}
       onSubmit={submitHero}
     >
       {heroDraft.field === 'description' ? (
         <textarea
           ref={(element) => { heroTextareaRef.current = element }}
-          aria-label={heroLabels.description.input}
+          aria-label={heroLabels.description}
           autoFocus
-          disabled={heroPending || submitting}
+          disabled={submitting}
           value={heroDraft.value}
           onKeyDown={handleDescriptionEditorKeyDown}
+          onBlur={handleHeroBlur}
           onScroll={(event) => { descScrollTopRef.current = event.currentTarget.scrollTop }}
-          onChange={(event) => setHeroDraft((current) => current && { ...current, value: event.target.value })}
+          onChange={(event) => handleHeroChange(event.target.value, (event.nativeEvent as InputEvent).isComposing === true)}
+          onCompositionEnd={(event) => handleHeroChange(event.currentTarget.value)}
         />
       ) : (
         <input
           type={heroDraft.field === 'due' ? 'date' : 'text'}
-          aria-label={heroLabels[heroDraft.field].input}
+          aria-label={heroLabels[heroDraft.field]}
           autoFocus
-          disabled={heroPending || submitting}
+          disabled={submitting}
           value={heroDraft.value}
-          onChange={(event) => setHeroDraft((current) => current && { ...current, value: event.target.value })}
+          onKeyDown={handleHeroInputKeyDown}
+          onBlur={handleHeroBlur}
+          onChange={(event) => handleHeroChange(event.target.value, (event.nativeEvent as InputEvent).isComposing === true)}
+          onCompositionEnd={(event) => handleHeroChange(event.currentTarget.value)}
         />
       )}
-      <div className="task-card-desc-form-actions">
-        <button type="submit" className="primary-button" disabled={heroPending || submitting}>{heroLabels[heroDraft.field].save}</button>
-        <button type="button" className="secondary-button" disabled={heroPending} onClick={cancelHeroEdit}>{heroLabels[heroDraft.field].cancel}</button>
-      </div>
+      {heroSaver(heroDraft.field).status === 'failed' && (
+        <span className="field-unsaved" role="status">未保存</span>
+      )}
+      {task && heroBreaksPlannedRange(task, heroDraft) && (
+        <p className="field-error" role="alert">{PLANNED_RANGE_HINT}</p>
+      )}
     </form>
   ) : null
 
@@ -1358,9 +1290,7 @@ export function TaskInspector({
                 submitting={submitting}
                 blocked={getAvailability(snapshot, task.id).status === 'blocked'}
                 onCancel={() => changeAction(null)}
-                onSaved={() => handleSaved(task.id, currentAction)}
-                onDirtyChange={setDirty}
-                registerForm={registerForm}
+                onSaved={() => onActionChange(null)}
               />
             )}
             {currentAction === 'details' && (
@@ -1368,11 +1298,9 @@ export function TaskInspector({
                 key={task.id}
                 task={task}
                 submitCommand={submitWithFocusRestore}
-                submitting={submitting}
+                autoSave={autoSave}
+                autoSaveStatus={autoSaveStatus}
                 onCancel={() => changeAction(null)}
-                onSaved={() => handleSaved(task.id, currentAction)}
-                onDirtyChange={setDirty}
-                registerForm={registerForm}
               />
             )}
             <CardSections
@@ -1380,12 +1308,12 @@ export function TaskInspector({
               snapshot={snapshot}
               entries={entries}
               submitCommand={submitWithFocusRestore}
+              autoSave={autoSave}
+              autoSaveStatus={autoSaveStatus}
               submitting={submitting}
               onSelectTask={onSelectTask}
               onCreateRelated={onCreateRelated}
-              onDirtyChange={setSectionsDirty}
               onExpandedChange={reportSectionsExpanded}
-              resetKey={discardNonce}
               dynamicsOpen={dynamicsOpen}
               dynamicsPanelId={dynamicsPanelId}
             />
@@ -1411,7 +1339,6 @@ export function TaskInspector({
                     submitting={submitting}
                     submitCommand={submitWithFocusRestore}
                     onRequestDelete={onRequestDelete}
-                    onDirtyChange={setLifecycleDirty}
                   />
                 )}
               </div>

@@ -69,8 +69,8 @@ function seededStorage(): MemoryStorage {
     savedFilters: [{
       id: 'custom-root', name: '保留的自定义筛选', search: '保留搜索', builtIn: false,
       filter: {
-        goalId: 'root', deadline: 'today', evidenceOlderThanDays: 3, missingNextAction: true,
-        hasMergeRequest: true, waitingOverdue: true, includeCompleted: true,
+        goalId: 'root', deadline: 'today', evidenceOlderThanDays: 3,
+        waitingOverdue: true, includeCompleted: true,
       },
     }],
   }))

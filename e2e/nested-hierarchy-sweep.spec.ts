@@ -1162,7 +1162,7 @@ test.describe('nested hierarchy sweep on real SQLite', () => {
     expect(getAvailability(created, second.id)).toMatchObject({
       status: 'blocked', blockingDependencyIds: [sequence!.id],
     })
-    expect(getAvailability(created, second.id).reasons[0]).toContain('（当前：执行）')
+    expect(getAvailability(created, second.id).reasons[0]).toContain('（当前：进行中）')
 
     await page.goto(`/?selected=${first.id}&inspector=1`)
     const card = page.getByRole('complementary', { name: `任务检查器：${firstTitle}` })

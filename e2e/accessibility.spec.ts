@@ -162,7 +162,7 @@ test('contains the mobile Inspector as a modal and isolates background focus, sh
   await expect(page.locator('.workspace-background')).not.toHaveAttribute('inert')
 })
 
-test('keeps an expanded task-card section and its revealed composer axe-clean', async ({ page }, testInfo) => {
+test('keeps an expanded task-card section and its add row axe-clean', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   const selectedId = responsiveSnapshot.tasks[0].id
@@ -171,9 +171,9 @@ test('keeps an expanded task-card section and its revealed composer axe-clean', 
   await openDynamicsPanel(page)
   await expect(page.locator('.card-section-edit-toggle')).toHaveCount(0)
   await expect(page.getByLabel('记进展', { exact: true })).toBeVisible()
-  await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(0)
-  await page.getByLabel('记进展', { exact: true }).fill('未保存的进展草稿')
-  await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(1)
+  await expect(page.getByLabel('记进展', { exact: true })).toHaveValue('')
+  await page.getByLabel('记进展', { exact: true }).fill('未提交的进展草稿')
+  await expect(page.getByLabel('记进展', { exact: true })).toHaveValue('未提交的进展草稿')
   await axe(page, testInfo, 'expanded-task-card-section')
   const layout = await layoutAndTouch(page, 390)
   await attach(testInfo, 'expanded-task-card-touch', layout)

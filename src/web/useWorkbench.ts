@@ -1,13 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Operation } from '../shared/commands'
+import { STALE_UNDO_MESSAGE } from '../shared/commands'
+import type { Operation, UndoState } from '../shared/commands'
 import type { WorkspaceSnapshot } from '../shared/model'
+import type { CommandResponse } from './api'
 import {
   ApiError,
   RevisionConflictError,
   UNDO_CONFLICT_MESSAGE,
   executeCommand,
   getSnapshot,
+  getUndoState,
 } from './api'
+import {
+  AUTO_SAVE_REJECTED_MESSAGE,
+  createAutoSaveQueue,
+  type AutoSaveItem,
+  type AutoSaveQueue,
+  type AutoSaveResult,
+  type AutoSaveStatus,
+} from './auto-save-queue'
+
+export { STALE_UNDO_MESSAGE }
 
 export const REVISION_CONFLICT_MESSAGE = '数据已被其他窗口更新，请重试'
 
@@ -21,7 +34,7 @@ export interface WorkbenchSubmitOptions {
   redo?: boolean
 }
 
-/** The most recent successful user command of THIS session; never an undo command. */
+/** The step Ctrl+Z would undo right now, as the server's persistent stack has it. */
 export interface UndoTarget {
   changeSetId: string
   label: string
@@ -45,8 +58,14 @@ export interface Workbench {
   lastUndoable: UndoTarget | null
   redoTarget: string | null
   undoStatus: UndoStatus | null
+  /** Per coalesce key: an edit that is waiting or whose save failed. */
+  autoSaveStatus: Readonly<Record<string, AutoSaveStatus>>
+  /** One auto-save has been in flight for more than two seconds. */
+  autoSaveSlow: boolean
   refresh: () => Promise<void>
   submitCommand: (operations: Operation[], reason?: string, options?: WorkbenchSubmitOptions) => Promise<boolean>
+  autoSave: (item: AutoSaveItem) => void
+  flushAutoSave: (options?: { keepalive?: boolean }) => Promise<void>
   undoLast: () => Promise<boolean>
   redoLast: () => Promise<boolean>
   clearUndoStatus: () => void
@@ -54,6 +73,8 @@ export interface Workbench {
 
 export const UNDO_NOTICE = '已撤销 · 重做 (Ctrl+Y)'
 export const REDO_NOTICE = '已重做'
+/** A history-page undo drops the redo stack, so its notice promises no Ctrl+Y. */
+export const HISTORY_UNDO_NOTICE = '已撤销此操作'
 
 const OPERATION_LABELS: Record<string, string> = {
   'task.create': '创建任务',
@@ -91,12 +112,6 @@ export function distinctOperationLabels(operations: Operation[]): string[] {
   return Array.from(new Set(operations.map(operationLabel)))
 }
 
-function undoLabel(operations: Operation[], reason?: string): string {
-  const label = reason?.trim()
-  if (label) return label
-  return OPERATION_LABELS[operations[0]?.type ?? ''] ?? '上一步变更'
-}
-
 function messageFor(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
 }
@@ -107,22 +122,31 @@ export function useWorkbench(): Workbench {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [errorKind, setErrorKind] = useState<WorkbenchErrorKind | null>(null)
-  const [lastUndoable, setLastUndoable] = useState<UndoTarget | null>(null)
-  const [redoTarget, setRedoTarget] = useState<string | null>(null)
+  const [undoState, setUndoState] = useState<UndoState>({ undo: null, redo: null })
   const [undoStatus, setUndoStatus] = useState<UndoStatus | null>(null)
+  const [autoSaveStatus, setAutoSaveStatus] = useState<Record<string, AutoSaveStatus>>({})
+  const [autoSaveSlow, setAutoSaveSlow] = useState(false)
 
   const mountedRef = useRef(false)
-  const lastUndoableRef = useRef<UndoTarget | null>(null)
-  const redoTargetRef = useRef<string | null>(null)
+  const undoStateRef = useRef<UndoState>({ undo: null, redo: null })
+  const undoSequenceRef = useRef(0)
+  const undoKnownRevisionRef = useRef(-1)
+  const slowTimerRef = useRef<number | null>(null)
   const snapshotRef = useRef<WorkspaceSnapshot | null>(null)
   const readSequenceRef = useRef(0)
   const errorKindRef = useRef<WorkbenchErrorKind | null>(null)
   const errorGenerationRef = useRef(0)
   const submittingRef = useRef(false)
+  /** The revision the auto-save request in flight was sent against. */
+  const autoSaveRevisionRef = useRef(-1)
+  /** The field (`taskId:field`) of the last refused auto-save, and the notice text on screen. */
+  const refusedFieldRef = useRef<string | null>(null)
+  const errorMessageRef = useRef<string | null>(null)
 
   const showError = useCallback((kind: WorkbenchErrorKind, message: string) => {
     if (!mountedRef.current) return
     errorKindRef.current = kind
+    errorMessageRef.current = message
     errorGenerationRef.current += 1
     setErrorKind(kind)
     setError(message)
@@ -131,19 +155,29 @@ export function useWorkbench(): Workbench {
   const clearError = useCallback(() => {
     if (!mountedRef.current) return
     errorKindRef.current = null
+    errorMessageRef.current = null
     setErrorKind(null)
     setError(null)
   }, [])
 
-  const acceptTarget = useCallback((target: UndoTarget | null) => {
-    lastUndoableRef.current = target
-    if (mountedRef.current) setLastUndoable(target)
+  const acceptUndoState = useCallback((next: UndoState) => {
+    undoSequenceRef.current += 1
+    undoStateRef.current = next
+    if (mountedRef.current) setUndoState(next)
   }, [])
 
-  const acceptRedoTarget = useCallback((target: string | null) => {
-    redoTargetRef.current = target
-    if (mountedRef.current) setRedoTarget(target)
-  }, [])
+  const refreshUndoState = useCallback(async () => {
+    const sequence = undoSequenceRef.current
+    try {
+      const next = await getUndoState()
+      // A command response that landed meanwhile is newer than this read.
+      if (!mountedRef.current || sequence !== undoSequenceRef.current) return
+      undoKnownRevisionRef.current = snapshotRef.current?.revision ?? -1
+      acceptUndoState(next)
+    } catch {
+      // The stack tops are a convenience; a failed read keeps the last known ones.
+    }
+  }, [acceptUndoState])
 
   const acceptSnapshot = useCallback((next: WorkspaceSnapshot) => {
     if (!mountedRef.current) return
@@ -156,12 +190,17 @@ export function useWorkbench(): Workbench {
   const refreshSnapshot = useCallback(async (preserveCommandError: boolean) => {
     const sequence = ++readSequenceRef.current
     const errorGeneration = errorGenerationRef.current
+    const previousRevision = snapshotRef.current?.revision
     if (!snapshotRef.current) setLoading(true)
 
     try {
       const next = await getSnapshot()
       if (!mountedRef.current || sequence !== readSequenceRef.current) return
       acceptSnapshot(next)
+      // Another window moved the workspace on: its stack tops are now ours too.
+      if (previousRevision !== undefined && next.revision > undoKnownRevisionRef.current) {
+        void refreshUndoState()
+      }
       if (errorGeneration !== errorGenerationRef.current) return
       if (!preserveCommandError || errorKindRef.current !== 'command') clearError()
     } catch (readError) {
@@ -172,25 +211,36 @@ export function useWorkbench(): Workbench {
     } finally {
       if (mountedRef.current && sequence === readSequenceRef.current) setLoading(false)
     }
-  }, [acceptSnapshot, clearError, showError])
+  }, [acceptSnapshot, clearError, refreshUndoState, showError])
 
   const refresh = useCallback(() => refreshSnapshot(false), [refreshSnapshot])
 
   useEffect(() => {
     mountedRef.current = true
     void refreshSnapshot(true)
+    void refreshUndoState()
 
     const refreshInBackground = () => { void refreshSnapshot(true) }
     const interval = window.setInterval(refreshInBackground, 3_000)
     window.addEventListener('focus', refreshInBackground)
+    // Nothing typed may be lost because the tab was switched or the page closed.
+    const flushWhenHidden = () => {
+      if (document.visibilityState === 'hidden') void queueRef.current?.flush()
+    }
+    const flushOnPageHide = () => { void queueRef.current?.flush({ keepalive: true }) }
+    document.addEventListener('visibilitychange', flushWhenHidden)
+    window.addEventListener('pagehide', flushOnPageHide)
 
     return () => {
       mountedRef.current = false
       readSequenceRef.current += 1
       window.clearInterval(interval)
       window.removeEventListener('focus', refreshInBackground)
+      document.removeEventListener('visibilitychange', flushWhenHidden)
+      window.removeEventListener('pagehide', flushOnPageHide)
+      if (slowTimerRef.current !== null) window.clearTimeout(slowTimerRef.current)
     }
-  }, [refreshSnapshot])
+  }, [refreshSnapshot, refreshUndoState])
 
   // Success notices clear themselves after ~10s (same window as the card strip).
   // Error notices stay until acknowledged or the next successful command.
@@ -202,11 +252,135 @@ export function useWorkbench(): Workbench {
     return () => window.clearTimeout(timer)
   }, [undoStatus])
 
+  /** A last-chance batch can overtake the request in flight: never step back to an older revision. */
+  const adoptResponse = useCallback((response: CommandResponse): void => {
+    if (response.snapshot.revision < (snapshotRef.current?.revision ?? -1)) return
+    acceptSnapshot(response.snapshot)
+    undoKnownRevisionRef.current = response.snapshot.revision
+    acceptUndoState(response.result.undoState)
+  }, [acceptSnapshot, acceptUndoState])
+
+  const sendAutoSave = useCallback(async (
+    item: AutoSaveItem,
+    sendOptions: { keepalive: boolean },
+  ): Promise<AutoSaveResult> => {
+    const attempt = async (): Promise<boolean> => {
+      const current = snapshotRef.current
+      if (!current) return false
+      autoSaveRevisionRef.current = current.revision
+      const response = await executeCommand({
+        expectedRevision: current.revision,
+        reason: item.reason,
+        coalesceKey: item.coalesceKey,
+        operations: item.operations,
+      }, { keepalive: sendOptions.keepalive })
+      adoptResponse(response)
+      return true
+    }
+    // A refusal (bad input, a task that is gone) would be refused again: retrying only jams the queue.
+    const refused = (commandError: unknown): AutoSaveResult =>
+      commandError instanceof ApiError && commandError.status >= 400 && commandError.status < 500
+        && commandError.status !== 408 && commandError.status !== 429
+        ? 'rejected'
+        : false
+    try {
+      return await attempt()
+    } catch (commandError) {
+      if (!(commandError instanceof RevisionConflictError)) return refused(commandError)
+      // The 3 s poll or another window moved the revision on: re-read, send once more.
+      await refreshSnapshot(true)
+      try {
+        return await attempt()
+      } catch (retryError) {
+        // A second conflict means another window keeps moving: that is transient, never a refusal.
+        return retryError instanceof RevisionConflictError ? false : refused(retryError)
+      }
+    }
+  }, [adoptResponse, refreshSnapshot])
+
+  /** The page is being torn down: every waiting edit in one request that outlives the page. */
+  const sendAutoSaveBatch = useCallback(async (
+    items: AutoSaveItem[],
+    batchOptions: { keepalive: boolean; inFlight: boolean },
+  ): Promise<boolean> => {
+    const current = snapshotRef.current
+    if (!current) return false
+    const single = items.length === 1
+    try {
+      const response = await executeCommand({
+        // One past the request in flight: a poll may already have shown its revision.
+        expectedRevision: batchOptions.inFlight ? autoSaveRevisionRef.current + 1 : current.revision,
+        reason: single ? items[0].reason : '编辑任务',
+        ...(single ? { coalesceKey: items[0].coalesceKey } : {}),
+        operations: items.flatMap((item) => item.operations),
+      }, { keepalive: batchOptions.keepalive })
+      adoptResponse(response)
+      return true
+    } catch {
+      return false
+    }
+  }, [adoptResponse])
+
+  const handleAutoSaveStatus = useCallback((key: string, status: AutoSaveStatus | 'saved') => {
+    if (status === 'pending') {
+      if (slowTimerRef.current === null) {
+        slowTimerRef.current = window.setTimeout(() => {
+          slowTimerRef.current = null
+          if (mountedRef.current) setAutoSaveSlow(true)
+        }, 2_000)
+      }
+    } else {
+      if (slowTimerRef.current !== null) {
+        window.clearTimeout(slowTimerRef.current)
+        slowTimerRef.current = null
+      }
+      if (mountedRef.current) setAutoSaveSlow(false)
+    }
+    if (!mountedRef.current) return
+    if (status === 'saved' && refusedFieldRef.current !== null && key.startsWith(`${refusedFieldRef.current}:`)) {
+      // The refused field has a saved value again: its notice goes with the mark.
+      refusedFieldRef.current = null
+      if (errorMessageRef.current === AUTO_SAVE_REJECTED_MESSAGE) clearError()
+    }
+    setAutoSaveStatus((current) => {
+      if (status === 'saved') {
+        // The field's latest edit is in: an older step's failure no longer describes it.
+        const prefix = key.slice(0, key.lastIndexOf(':') + 1)
+        const next = Object.fromEntries(Object.entries(current).filter(([other]) =>
+          other !== key && !(other.startsWith(prefix) && current[other] === 'failed')))
+        return Object.keys(next).length === Object.keys(current).length ? current : next
+      }
+      if (current[key] === status) return current
+      return { ...current, [key]: status }
+    })
+  }, [clearError])
+
+  const sendRef = useRef(sendAutoSave)
+  sendRef.current = sendAutoSave
+  const sendBatchRef = useRef(sendAutoSaveBatch)
+  sendBatchRef.current = sendAutoSaveBatch
+  const queueRef = useRef<AutoSaveQueue | null>(null)
+  if (queueRef.current === null) {
+    queueRef.current = createAutoSaveQueue({
+      send: (item, sendOptions) => sendRef.current(item, sendOptions),
+      sendBatch: (items, batchOptions) => sendBatchRef.current(items, batchOptions),
+      onStatus: handleAutoSaveStatus,
+      onError: (item, message) => {
+        // A retrying save is already marked on its field; a refusal is what the user has to know about.
+        if (message !== AUTO_SAVE_REJECTED_MESSAGE) return
+        refusedFieldRef.current = item.coalesceKey.slice(0, item.coalesceKey.lastIndexOf(':'))
+        showError('command', message)
+      },
+    })
+  }
+
   const submitCommand = useCallback(async (
     operations: Operation[],
     reason?: string,
     options: WorkbenchSubmitOptions = {},
   ): Promise<boolean> => {
+    // An explicit command never overtakes an edit that is still waiting to be saved.
+    await queueRef.current?.flush()
     const current = snapshotRef.current
     if (!current) {
       showError('command', '数据尚未加载完成，请稍后重试')
@@ -235,34 +409,14 @@ export function useWorkbench(): Workbench {
         operations,
       })
       acceptSnapshot(response.snapshot)
+      undoKnownRevisionRef.current = response.snapshot.revision
+      acceptUndoState(response.result.undoState)
       await refreshSnapshot(true)
-      // Slot flow: normal command → new undoTarget; ANY undo → only a redoTarget;
-      // redo → the redo's changeset becomes the undoTarget (Z↔Y alternation).
-      // The undo changeset is never adopted by the "normal command" rule.
-      if (isRedo) {
-        acceptTarget({
-          changeSetId: response.result.changeSetId,
-          label: undoLabel(operations, reason),
-          operationCount: 1,
-        })
-        acceptRedoTarget(null)
-      } else if (isUndo) {
-        acceptTarget(null)
-        acceptRedoTarget(response.result.changeSetId)
-      } else {
-        acceptTarget({
-          changeSetId: response.result.changeSetId,
-          label: undoLabel(operations, reason),
-          operationCount: operations.length,
-          operationLabels: distinctOperationLabels(operations),
-        })
-        acceptRedoTarget(null)
-      }
       // Any successful command clears an older notice (including undo errors).
       // Redo and history per-operation undo replace it with their own success line.
       if (mountedRef.current) {
         if (isRedo) setUndoStatus({ kind: 'success', message: REDO_NOTICE })
-        else if (isPerOperationUndo) setUndoStatus({ kind: 'success', message: UNDO_NOTICE })
+        else if (isPerOperationUndo) setUndoStatus({ kind: 'success', message: HISTORY_UNDO_NOTICE })
         else setUndoStatus(null)
       }
       return true
@@ -275,9 +429,13 @@ export function useWorkbench(): Workbench {
         if (!options.suppressError) showError('command', message)
         await refreshSnapshot(true)
       } else if (commandError instanceof ApiError && commandError.status === 409) {
-        message = honestConflict
-          ? messageFor(commandError, UNDO_CONFLICT_MESSAGE)
-          : UNDO_CONFLICT_MESSAGE
+        // A stale stack top is not an undo conflict: it says so and is re-read.
+        const stale = commandError.message === STALE_UNDO_MESSAGE
+        message = stale
+          ? STALE_UNDO_MESSAGE
+          : honestConflict
+            ? messageFor(commandError, UNDO_CONFLICT_MESSAGE)
+            : UNDO_CONFLICT_MESSAGE
         if (!options.suppressError) showError('command', message)
       } else {
         message = messageFor(commandError, '命令提交失败，请稍后重试')
@@ -289,59 +447,83 @@ export function useWorkbench(): Workbench {
       submittingRef.current = false
       if (mountedRef.current) setSubmitting(false)
     }
-  }, [acceptSnapshot, acceptTarget, acceptRedoTarget, clearError, refreshSnapshot, showError])
+  }, [acceptSnapshot, acceptUndoState, clearError, refreshSnapshot, showError])
 
   const undoLast = useCallback(async (): Promise<boolean> => {
-    const target = lastUndoableRef.current
+    // An edit still waiting to be saved is the step the user means: it lands first, then it is picked.
+    await queueRef.current?.flush()
+    const target = undoStateRef.current.undo
     if (!target || submittingRef.current) return false
     try {
-      // SOLE operation, same command shape as 修改历史's per-entry undo.
+      // SOLE operation: the server's undo stack top, and only while it is the top.
       const undone = await submitCommand(
-        [{ type: 'changeset.undo', changeSetId: target.changeSetId }],
+        [{ type: 'changeset.undo', changeSetId: target.changeSetId, fromStack: 'undo' }],
         undefined,
         { throwOnError: true, suppressError: true },
       )
-      // Only the SESSION's last-change undo earns this wording; 修改历史's
-      // per-entry undo adds no status line at all.
       if (undone && mountedRef.current) {
         setUndoStatus({ kind: 'success', message: UNDO_NOTICE })
       }
       return undone
     } catch (undoError) {
-      // Conflicts are never silent: keep the target, show the generic conflict notice.
+      // Conflicts are never silent. A stale stack top is re-read, not retried blind.
       if (mountedRef.current) {
-        setUndoStatus({ kind: 'error', message: `无法撤销：${messageFor(undoError, '请检查当前数据后重试')}` })
+        const stale = undoError instanceof Error && undoError.message === STALE_UNDO_MESSAGE
+        setUndoStatus({
+          kind: 'error',
+          message: stale ? STALE_UNDO_MESSAGE : `无法撤销：${messageFor(undoError, '请检查当前数据后重试')}`,
+        })
+        if (stale) void refreshUndoState()
       }
       return false
     }
-  }, [submitCommand])
+  }, [refreshUndoState, submitCommand])
 
   const redoLast = useCallback(async (): Promise<boolean> => {
-    const target = redoTargetRef.current
+    // A waiting edit can push the redo target down: the stack is read after it lands.
+    await queueRef.current?.flush()
+    const target = undoStateRef.current.redo
     if (!target || submittingRef.current) return false
     try {
-      // SOLE operation: redo is a whole changeset.undo of the last undo's record.
+      // SOLE operation: redo re-applies the original by undoing its undo record.
       return await submitCommand(
-        [{ type: 'changeset.undo', changeSetId: target }],
+        [{ type: 'changeset.undo', changeSetId: target.changeSetId, fromStack: 'redo' }],
         undefined,
         { throwOnError: true, suppressError: true, redo: true },
       )
     } catch (redoError) {
       // Keep the redo target for a retry; surface the server's diagnosis honestly.
       if (mountedRef.current) {
-        setUndoStatus({ kind: 'error', message: `无法重做：${messageFor(redoError, '请检查当前数据后重试')}` })
+        const stale = redoError instanceof Error && redoError.message === STALE_UNDO_MESSAGE
+        setUndoStatus({
+          kind: 'error',
+          message: stale ? STALE_UNDO_MESSAGE : `无法重做：${messageFor(redoError, '请检查当前数据后重试')}`,
+        })
+        if (stale) void refreshUndoState()
       }
       return false
     }
-  }, [submitCommand])
+  }, [refreshUndoState, submitCommand])
 
   const clearUndoStatus = useCallback(() => {
     if (mountedRef.current) setUndoStatus(null)
   }, [])
 
+  const lastUndoable: UndoTarget | null = undoState.undo
+    ? {
+        changeSetId: undoState.undo.changeSetId,
+        label: undoState.undo.reason || '上一步变更',
+        operationCount: undoState.undo.operationCount,
+        operationLabels: undoState.undo.operationTypes.map((type) => operationLabel({ type } as Operation)),
+      }
+    : null
+  const redoTarget = undoState.redo?.changeSetId ?? null
+
   return {
     snapshot, loading, submitting, error, errorKind,
-    lastUndoable, redoTarget, undoStatus, refresh,
+    lastUndoable, redoTarget, undoStatus, autoSaveStatus, autoSaveSlow, refresh,
     submitCommand, undoLast, redoLast, clearUndoStatus,
+    autoSave: (item: AutoSaveItem) => { queueRef.current?.enqueue(item) },
+    flushAutoSave: (options?: { keepalive?: boolean }) => queueRef.current?.flush(options) ?? Promise.resolve(),
   }
 }

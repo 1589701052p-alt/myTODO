@@ -30,6 +30,16 @@ describe('ganttLevels', () => {
     expect(ganttLevels(input)).toEqual([1])
   })
 
+  it('leaves closed tasks out of the levels', () => {
+    const input = snapshot([
+      makeTask({ id: 'a', title: 'A' }),
+      makeTask({ id: 'b', parentId: 'a', title: 'B', lifecycle: 'done' }),
+      makeTask({ id: 'c', parentId: 'a', title: 'C', lifecycle: 'archived' }),
+      makeTask({ id: 'd', parentId: 'a', title: 'D', lifecycle: 'discarded' }),
+    ])
+    expect(ganttLevels(input)).toEqual([1])
+  })
+
   it('never loops on a parent cycle', () => {
     const input = snapshot([
       makeTask({ id: 'x', parentId: 'y', title: 'X' }),
@@ -63,6 +73,16 @@ describe('scopeSnapshotToLevel', () => {
     // The source snapshot is never mutated.
     expect(input.tasks).toHaveLength(3)
     expect(input.dependencies).toHaveLength(2)
+  })
+
+  it('keeps an open child of a closed parent on its own level', () => {
+    const input = snapshot([
+      makeTask({ id: 'a', title: 'A', lifecycle: 'done' }),
+      makeTask({ id: 'b', parentId: 'a', title: 'B' }),
+    ])
+    expect(ganttLevels(input)).toEqual([2])
+    expect(scopeSnapshotToLevel(input, 2).tasks.map((task) => task.id)).toEqual(['b'])
+    expect(scopeSnapshotToLevel(input, 1).tasks).toEqual([])
   })
 
   it('drops tasks outside the visible set', () => {

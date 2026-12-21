@@ -7,9 +7,17 @@ import type { ChangeSet, CommandEnvelope, Operation } from '../src/shared/comman
 import { HUMAN_ACTOR, type Task, type WorkspaceSnapshot } from '../src/shared/model'
 import { CommandService } from '../src/server/command-service'
 import App from '../src/web/App'
-import { ApiError, UNDO_CONFLICT_MESSAGE, executeCommand, getChangeSets, getSnapshot, type CommandResponse } from '../src/web/api'
+import {
+  ApiError,
+  UNDO_CONFLICT_MESSAGE,
+  executeCommand,
+  getChangeSets,
+  getSnapshot,
+  getUndoState,
+  type CommandResponse,
+} from '../src/web/api'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
-import { MemoryStore } from './harness'
+import { FakeUndoStacks, MemoryStore } from './harness'
 import { openCardMenu } from './card-actions'
 import { makeTask } from './factories'
 
@@ -20,12 +28,14 @@ vi.mock('../src/web/api', async (importOriginal) => {
     getSnapshot: vi.fn(),
     getChangeSets: vi.fn(),
     executeCommand: vi.fn(),
+    getUndoState: vi.fn(),
   }
 })
 
 const getSnapshotMock = vi.mocked(getSnapshot)
 const getChangeSetsMock = vi.mocked(getChangeSets)
 const executeCommandMock = vi.mocked(executeCommand)
+const getUndoStateMock = vi.mocked(getUndoState)
 
 type Stage = 'work' | 'acceptance'
 
@@ -60,15 +70,35 @@ const SERVER_DIAGNOSIS = 'Cannot undo changeset change-stage for task task-1: th
 function installServer(options: { undoConflicts?: boolean; description?: string } = {}) {
   let revision = 1
   let stage: Stage = 'work'
+  const stacks = new FakeUndoStacks()
   getSnapshotMock.mockImplementation(async () => makeSnapshot(revision, stage, options.description))
   getChangeSetsMock.mockResolvedValue([historyChangeSet])
+  getUndoStateMock.mockImplementation(async () => stacks.state())
   executeCommandMock.mockImplementation(async (envelope: CommandEnvelope): Promise<CommandResponse> => {
     const operation: Operation | undefined = envelope.operations[0]
     if (operation?.type === 'task.stage.change') {
       revision += 1
       stage = 'acceptance'
       return {
-        result: { revision, changeSetId: 'change-stage', changedTaskIds: ['task-1'] },
+        result: {
+          revision,
+          changeSetId: 'change-stage',
+          changedTaskIds: ['task-1'],
+          undoState: stacks.push('change-stage', envelope.operations, envelope.reason),
+        },
+        snapshot: makeSnapshot(revision, stage, options.description),
+      }
+    }
+    if (operation?.type === 'task.update') {
+      // An auto-saved hero edit: an ordinary step below the card's own stage change.
+      revision += 1
+      return {
+        result: {
+          revision,
+          changeSetId: 'change-older',
+          changedTaskIds: ['task-1'],
+          undoState: stacks.push('change-older', envelope.operations, envelope.reason),
+        },
         snapshot: makeSnapshot(revision, stage, options.description),
       }
     }
@@ -79,7 +109,12 @@ function installServer(options: { undoConflicts?: boolean; description?: string 
       revision += 1
       stage = 'work'
       return {
-        result: { revision, changeSetId: 'change-undo', changedTaskIds: ['task-1'] },
+        result: {
+          revision,
+          changeSetId: 'change-undo',
+          changedTaskIds: ['task-1'],
+          undoState: stacks.apply(operation, 'change-undo', envelope.operations, envelope.reason),
+        },
         snapshot: makeSnapshot(revision, stage, options.description),
       }
     }
@@ -96,6 +131,7 @@ function installRealServer(tasks: Task[] = []) {
   const service = new CommandService(store)
   getSnapshotMock.mockImplementation(async () => store.read())
   getChangeSetsMock.mockImplementation(async () => store.listChangeSets())
+  getUndoStateMock.mockImplementation(async () => service.undoState())
   executeCommandMock.mockImplementation(async (envelope: CommandEnvelope): Promise<CommandResponse> => {
     const result = service.execute(HUMAN_ACTOR, envelope)
     return { result, snapshot: store.read() }
@@ -134,6 +170,7 @@ beforeEach(() => {
   getSnapshotMock.mockReset()
   getChangeSetsMock.mockReset()
   executeCommandMock.mockReset()
+  getUndoStateMock.mockReset()
   // The 执行 → 待验收 advance asks ONE owner-gate confirm; accept it so the
   // card-originated command really commits through the shared submit channel.
   vi.spyOn(window, 'confirm').mockReturnValue(true)
@@ -187,7 +224,7 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     await user.click(stripButton)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
     const envelope = executeCommandMock.mock.calls[1][0]
-    expect(envelope.operations).toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage' }])
+    expect(envelope.operations).toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage', fromStack: 'undo' }])
     expect(envelope.operations).toHaveLength(1)
     expect(await screen.findByText(/已撤销/)).toBeInTheDocument()
   })
@@ -211,7 +248,7 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     ctrlZ(chip)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
     expect(executeCommandMock.mock.calls[1][0].operations)
-      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage' }])
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage', fromStack: 'undo' }])
   })
 
   it.each(editableTargets)('Ctrl+Z inside %s never reaches the app', async (_label, createTarget) => {
@@ -242,7 +279,7 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     ctrlZ(display)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
     expect(executeCommandMock.mock.calls[1][0].operations)
-      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage' }])
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage', fromStack: 'undo' }])
   })
 
   it('clears lastUndoable after a successful undo: a second Ctrl+Z submits nothing', async () => {
@@ -256,6 +293,29 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     ctrlZ(document.body)
     ctrlZ(document.body)
     expect(executeCommandMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('removes the strip after a successful undo even when an older step becomes the undo target', async () => {
+    const user = await renderCard()
+    // One auto-saved edit first, so the stage undo below reveals an older step.
+    await user.click(document.querySelector<HTMLElement>('.task-card-title')!)
+    await user.type(screen.getByLabelText('卡片标题'), '改')
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(1))
+    await advanceStage(user)
+
+    const stripButton = await screen.findByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })
+    await user.click(stripButton)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(3))
+    expect(executeCommandMock.mock.calls[2][0].operations)
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage', fromStack: 'undo' }])
+    expect(await screen.findByText(/已撤销/)).toBeInTheDocument()
+    // The older step is reachable by Ctrl+Z, but it is not offered as a fresh strip.
+    expect(screen.queryByRole('button', { name: /撤销 \(Ctrl\+Z\)/ })).not.toBeInTheDocument()
+
+    ctrlZ(document.body)
+    await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(4))
+    expect(executeCommandMock.mock.calls[3][0].operations)
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-older', fromStack: 'undo' }])
   })
 
   it('surfaces an honest conflict notice and keeps the undo target for a later retry', async () => {
@@ -275,7 +335,7 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     ctrlZ(document.body)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(3))
     expect(executeCommandMock.mock.calls[2][0].operations)
-      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage' }])
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage', fromStack: 'undo' }])
   })
 
   it('auto-dismisses the success notice after ~10s while the card stays open', async () => {
@@ -361,7 +421,7 @@ describe('final fix wave: mount scope, stale notices and focus', () => {
     ctrlZ(document.body)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
     expect(executeCommandMock.mock.calls[1][0].operations)
-      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage' }])
+      .toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage', fromStack: 'undo' }])
   })
 
   it('clears the stale deletion notice when the session undo succeeds', async () => {

@@ -16,12 +16,20 @@ const fullFilter = {
   goalId: 'goal-1',
   deadline: 'this-week' as const,
   evidenceOlderThanDays: 3,
-  missingNextAction: true,
-  hasMergeRequest: true,
   waitingOverdue: true,
   includeCompleted: true,
   templateId: 'simple' as const,
 }
+
+describe('removed filter flags', () => {
+  it('drops the removed filter flags from the URL', () => {
+    const parsed = parseWorkspaceUrl('/?view=workspace&missingNext=1&mr=1')
+    expect(parsed.filter).not.toHaveProperty('missingNextAction')
+    expect(parsed.filter).not.toHaveProperty('hasMergeRequest')
+    expect(serializeWorkspaceUrl({ ...DEFAULT_WORKSPACE_VIEW_STATE, filter: { ...DEFAULT_FILTER_STATE } }))
+      .not.toMatch(/missingNext|mr=/)
+  })
+})
 
 describe('workspace URL state', () => {
   it('round-trips the complete work scene without losing any context', () => {
@@ -113,7 +121,7 @@ describe('workspace URL state', () => {
     expect(memory.views.daily?.window.top).toBe(45)
   })
 
-  it.each(['progress', 'evidence', 'waiting', 'details'] as const)(
+  it.each(['progress', 'evidence', 'details'] as const)(
     'round-trips the %s quick action and opens its inspector',
     (activeAction) => {
       const state: WorkspaceViewState = {

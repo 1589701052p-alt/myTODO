@@ -96,22 +96,6 @@ export function FilterBar({ tasks }: FilterBarProps) {
             <label>
               <input
                 type="checkbox"
-                checked={state.filter.missingNextAction}
-                onChange={(event) => setFilter({ missingNextAction: event.target.checked })}
-              />
-              缺下一行动
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={state.filter.hasMergeRequest}
-                onChange={(event) => setFilter({ hasMergeRequest: event.target.checked })}
-              />
-              包含 MR
-            </label>
-            <label>
-              <input
-                type="checkbox"
                 checked={state.filter.waitingOverdue}
                 onChange={(event) => setFilter({ waitingOverdue: event.target.checked })}
               />

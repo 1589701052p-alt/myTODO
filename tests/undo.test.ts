@@ -23,6 +23,7 @@ describe('changeset undo', () => {
       revision: 2,
       changeSetId: 'change-set-2',
       changedTaskIds: ['ai-task'],
+      undoState: expect.any(Object),
     })
     expect(harness.store.read().tasks).toEqual([])
     expect(harness.store.listChangeSets()[0]).toEqual(original)

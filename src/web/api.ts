@@ -1,4 +1,4 @@
-import type { ChangeSet, CommandEnvelope, CommandResult } from '../shared/commands'
+import type { ChangeSet, CommandEnvelope, CommandResult, UndoState } from '../shared/commands'
 import type { WorkspaceSnapshot } from '../shared/model'
 
 export interface CommandResponse {
@@ -65,8 +65,13 @@ export function getChangeSets(): Promise<ChangeSet[]> {
   return request<ChangeSet[]>('/api/changesets')
 }
 
-export function executeCommand(envelope: CommandEnvelope): Promise<CommandResponse> {
+export function getUndoState(): Promise<UndoState> {
+  return request<UndoState>('/api/undo-state')
+}
+
+export function executeCommand(envelope: CommandEnvelope, init: RequestInit = {}): Promise<CommandResponse> {
   return request<CommandResponse>('/api/commands', {
+    ...init,
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(envelope),

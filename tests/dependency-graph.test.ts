@@ -136,7 +136,7 @@ describe('dependency graph projection', () => {
       },
     ])
     expect(model.nodes.find((node) => node.taskId === 'b')).toMatchObject({
-      title: '准备装备', availability: 'ready', stageLabel: '执行',
+      title: '准备装备', availability: 'ready', stageLabel: '进行中',
     })
     expect(model.nodes.find((node) => node.taskId === 'a')!.x).toBeLessThan(model.nodes.find((node) => node.taskId === 'b')!.x)
     expect(traceDependencyGraph(model, 'b')).toEqual({

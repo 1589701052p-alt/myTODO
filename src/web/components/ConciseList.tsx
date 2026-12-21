@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Operation } from '../../shared/commands'
+import type { AutoSaveItem, AutoSaveStatus } from '../auto-save-queue'
 import type { WorkspaceSnapshot } from '../../shared/model'
 import { VirtualTaskList, type VirtualTaskListHandle } from './VirtualTaskList'
 import {
@@ -53,6 +54,9 @@ export interface ConciseListProps {
   highlightedTaskIds?: ReadonlySet<string>
   /** Existing command pipeline; drag/keyboard reorder submits task.move operations. */
   submitCommand?: (operations: Operation[], reason?: string) => Promise<boolean>
+  /** The rows' inline progress numbers are queued here on every keystroke. */
+  autoSave?: (item: AutoSaveItem) => void
+  autoSaveStatus?: Readonly<Record<string, AutoSaveStatus>>
   /** Tasks hidden in the dependency graph; their rows offer the way back. */
   hiddenInGraphTaskIds?: ReadonlySet<string>
   onUnhideInGraph?: (taskId: string) => void
@@ -70,6 +74,8 @@ export function ConciseList({
   trace,
   highlightedTaskIds,
   submitCommand,
+  autoSave,
+  autoSaveStatus,
   hiddenInGraphTaskIds,
   onUnhideInGraph,
   submitting = false,
@@ -275,6 +281,8 @@ export function ConciseList({
             hiddenInGraphTaskIds={hiddenInGraphTaskIds}
             onUnhideInGraph={onUnhideInGraph}
             submitCommand={submitCommand}
+            autoSave={autoSave}
+            autoSaveStatus={autoSaveStatus}
             submitting={submitting}
           />
         )

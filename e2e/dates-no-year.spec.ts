@@ -110,10 +110,10 @@ test.describe('read-only dates without the year', () => {
     await row(page, 'dated').locator('.concise-title').click()
     await page.locator('.task-card-due').click()
     await expect(page.getByLabel('截止日期')).toHaveValue('2026-11-28')
-    await page.getByLabel('截止日期').fill('2026-12-01')
     const saved = commandResponse(page)
-    await page.getByRole('button', { name: '保存截止' }).click()
+    await page.getByLabel('截止日期').fill('2026-12-01')
     await saved
+    await page.getByLabel('截止日期').press('Enter')
     await expect(row(page, 'dated').locator('.concise-due')).toHaveText('截止：12月1日')
     await shot(page, testInfo, 'dates-no-year.png')
     expect(errors).toEqual([])

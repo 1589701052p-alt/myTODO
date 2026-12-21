@@ -241,6 +241,17 @@ async function openGuardedCreationWorkspace(page: Page) {
     }
     const create = body.operations.find((operation) => operation.type === 'task.create')
     const input = create?.input
+    if (!create) {
+      // An edit of an existing field is saved as it is typed; echo the snapshot back.
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          result: { revision: currentSnapshot.revision, changeSetId: 'e2e-edit', changedTaskIds: ['layout-task-1'], undoState: { undo: null, redo: null } },
+          snapshot: currentSnapshot,
+        }),
+      })
+      return
+    }
     const base = currentSnapshot.tasks.find((task) => task.id === 'layout-task-1')!
     const created = {
       ...base,
@@ -258,7 +269,10 @@ async function openGuardedCreationWorkspace(page: Page) {
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        result: { revision: 43, changeSetId: `e2e-create-${created.id}`, changedTaskIds: [created.id] },
+        result: {
+          revision: 43, changeSetId: `e2e-create-${created.id}`, changedTaskIds: [created.id],
+          undoState: { undo: null, redo: null },
+        },
         snapshot: currentSnapshot,
       }),
     })
@@ -653,19 +667,24 @@ test('keeps a constant 620px desktop width at rest / one / two open sections', a
   expect(pageErrors).toEqual([])
 })
 
-test('uses one discard confirm across the real WorkspaceContext + TaskInspector guard chain', async ({ page }, testInfo) => {
+test('switches to the full editor without asking across the real WorkspaceContext + TaskInspector chain', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
-    Object.assign(window, { confirmCalls: 0, confirmAccept: true })
+    Object.assign(window, { confirmCalls: 0 })
     window.confirm = () => {
-      const state = window as unknown as { confirmCalls: number; confirmAccept: boolean }
+      const state = window as unknown as { confirmCalls: number }
       state.confirmCalls += 1
-      return state.confirmAccept
+      return true
     }
   })
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
+  const commands = await captureCardCommands(page, populatedExecutionSnapshot)
   await expect(page.getByRole('complementary', { name: /任务检查器/ })).toBeVisible()
   await page.locator('.task-card-hero .task-card-title').click()
-  await page.getByLabel('卡片标题').fill('未保存的标题草稿')
+  await page.getByLabel('卡片标题').fill('已自动保存的标题')
+  await expect.poll(() => commands.length).toBe(1)
+  expect(commands[0].operations).toEqual([{
+    type: 'task.update', taskId: 'layout-task-1', patch: { title: '已自动保存的标题' },
+  }])
   // The explicit ⋯ → 打开完整编辑器 is the real action change; cold opens are clean.
   await openCardMenu(page)
   const fullEditor = page.getByRole('button', { name: '打开完整编辑器' })
@@ -676,33 +695,21 @@ test('uses one discard confirm across the real WorkspaceContext + TaskInspector 
       confirmCalls: state.confirmCalls,
       action: new URL(location.href).searchParams.get('action'),
       historyLength: history.length,
-      draft: document.querySelector<HTMLInputElement>('input[aria-label="卡片标题"]')?.value ?? null,
     }
   })
   const before = await readState()
   expect(before.confirmCalls).toBe(0)
   expect(before.action).toBeNull()
 
-  await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = false })
-  await fullEditor.click()
-  const canceled = await readState()
-  await attachMeasurements(testInfo, 'single-confirm-cancel', { before, canceled })
-  expect(canceled.confirmCalls).toBe(1)
-  expect(canceled.action).toBeNull()
-  expect(canceled.historyLength).toBe(before.historyLength)
-  expect(canceled.draft).toBe('未保存的标题草稿')
-
-  await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = true })
   await fullEditor.click()
   await expect.poll(() => page.evaluate(() => new URL(location.href).searchParams.get('action'))).toBe('details')
-  await expect(page.getByLabel('卡片标题')).toHaveCount(0)
-  const accepted = await readState()
-  await attachMeasurements(testInfo, 'single-confirm-accept', { before, accepted })
-  expect(accepted.confirmCalls).toBe(2)
-  expect(accepted.action).toBe('details')
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  const opened = await readState()
+  await attachMeasurements(testInfo, 'action-change-without-confirm', { before, opened })
+  expect(opened.confirmCalls).toBe(0)
+  expect(opened.action).toBe('details')
   // The card's action change is a replaceState transition, not a new history entry.
-  expect(accepted.historyLength).toBe(before.historyLength)
-  expect(accepted.draft).toBeNull()
+  expect(opened.historyLength).toBe(before.historyLength)
 })
 
 test('keeps real card content read-first at constant width with card-level scrolling at the viewport cap', async ({ page }, testInfo) => {
@@ -728,7 +735,7 @@ test('keeps real card content read-first at constant width with card-level scrol
   await expect(addDue).toHaveText('＋ 截止')
   await addDue.click()
   await expect(page.getByLabel('截止日期')).toBeVisible()
-  await page.getByRole('button', { name: '取消截止' }).click()
+  await page.getByLabel('截止日期').press('Escape')
   await expect(addDue).toBeVisible()
 
   // Real default state, never a synthetic fully-collapsed card: one auto-open section at 620px.
@@ -865,7 +872,7 @@ test('edits the hero description inline through the real command path', async ({
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        result: { revision: 43, changeSetId: 'e2e-card-description', changedTaskIds: ['layout-goal'] },
+        result: { revision: 43, changeSetId: 'e2e-card-description', changedTaskIds: ['layout-goal'], undoState: { undo: null, redo: null } },
         snapshot: updated,
       }),
     })
@@ -874,10 +881,10 @@ test('edits the hero description inline through the real command path', async ({
   await page.locator('.task-card-desc').click()
   const editor = page.getByLabel('任务描述', { exact: true })
   await expect(editor).toBeVisible()
-  await editor.fill('真实浏览器内联描述')
   const saved = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
-  await page.getByRole('button', { name: '保存描述' }).click()
+  await editor.fill('真实浏览器内联描述')
   expect((await saved).ok()).toBe(true)
+  await editor.press('Escape')
   await expect(page.locator('.task-card-desc')).toBeVisible()
   await expect(page.locator('.task-card-desc')).toHaveText('真实浏览器内联描述')
   expect(pageErrors).toEqual([])
@@ -927,22 +934,24 @@ test('toggles a graph node off, closes on Escape and click-away, and clears the 
   expect(pageErrors).toEqual([])
 })
 
-test('confirms exactly once before a dirty selection toggle-off discards a fresh draft', async ({ page }) => {
+test('closes without asking when a selection toggle-off drops a saved title', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await page.addInitScript(() => {
-    Object.assign(window, { confirmCalls: 0, confirmAccept: true })
+    Object.assign(window, { confirmCalls: 0 })
     window.confirm = () => {
-      const state = window as unknown as { confirmCalls: number; confirmAccept: boolean }
+      const state = window as unknown as { confirmCalls: number }
       state.confirmCalls += 1
-      return state.confirmAccept
+      return true
     }
   })
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1&action=details')
+  const commands = await captureCardCommands(page, populatedExecutionSnapshot)
   await expect(page.getByLabel('任务标题')).toBeVisible()
-  await page.getByLabel('任务标题').fill('第一次未保存标题')
+  await page.getByLabel('任务标题').fill('第一次已保存标题')
+  await expect.poll(() => commands.length).toBe(1)
 
-  // Accept the close confirm; the clean deselect must not leave a reusable marker.
+  // Closing never asks: the title was saved as it was typed.
   await page.getByRole('button', { name: '关闭任务检查器' }).click()
   await expect(page.locator('.task-card')).toHaveCount(0)
 
@@ -951,7 +960,8 @@ test('confirms exactly once before a dirty selection toggle-off discards a fresh
   await expect(page.locator('.task-card')).toBeVisible()
   await openCardAction(page, '打开完整编辑器')
   await expect(page.getByLabel('任务标题')).toBeVisible()
-  await page.getByLabel('任务标题').fill('第二次未保存标题')
+  await page.getByLabel('任务标题').fill('第二次已保存标题')
+  await expect.poll(() => commands.length).toBe(2)
 
   const readState = () => page.evaluate(() => {
     const state = window as unknown as { confirmCalls: number }
@@ -964,27 +974,17 @@ test('confirms exactly once before a dirty selection toggle-off discards a fresh
     }
   })
   const before = await readState()
-  expect(before.confirmCalls).toBe(1)
+  expect(before.confirmCalls).toBe(0)
   expect(before.selected).toBe('layout-task-1')
   expect(before.action).toBe('details')
+  expect(before.title).toBe('第二次已保存标题')
 
-  // Cancel: one confirm, draft and selection preserved, no stale marker skipped the guard.
-  await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = false })
+  // Toggling the traced node off closes the card at once.
   await node.click()
-  const canceled = await readState()
-  expect(canceled.confirmCalls).toBe(2)
-  expect(canceled.selected).toBe('layout-task-1')
-  expect(canceled.action).toBe('details')
-  expect(canceled.card).toBe(true)
-  expect(canceled.title).toBe('第二次未保存标题')
-
-  // Accept: still exactly one more confirm, then the card closes.
-  await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = true })
-  await node.click()
-  const accepted = await readState()
-  expect(accepted.confirmCalls).toBe(3)
-  expect(accepted.selected).toBeNull()
-  expect(accepted.card).toBe(false)
+  const closed = await readState()
+  expect(closed.confirmCalls).toBe(0)
+  expect(closed.selected).toBeNull()
+  expect(closed.card).toBe(false)
   expect(pageErrors).toEqual([])
 })
 
@@ -995,14 +995,14 @@ test('restores every URL-selected inspector action after reload', async ({ page 
   await expect(page.getByLabel('汇报说明')).toBeVisible()
 
   for (const scenario of [
-    { action: 'evidence', label: '进展来源' },
-    { action: 'waiting', label: '等待对象' },
-    { action: 'details', label: '任务标题' },
+    { action: 'evidence', label: '进展来源', role: 'textbox' as const },
+    { action: 'stage', label: '调整阶段', role: 'combobox' as const },
+    { action: 'details', label: '任务标题', role: 'textbox' as const },
   ]) {
     await page.goto(`/?selected=layout-task-1&inspector=1&action=${scenario.action}`)
-    await expect(page.getByLabel(scenario.label)).toBeVisible()
+    await expect(page.getByRole(scenario.role, { name: scenario.label })).toBeVisible()
     await page.reload()
-    await expect(page.getByLabel(scenario.label)).toBeVisible()
+    await expect(page.getByRole(scenario.role, { name: scenario.label })).toBeVisible()
   }
   expect(pageErrors).toEqual([])
 })
@@ -1014,7 +1014,7 @@ async function captureCardCommands(page: Page, snapshot: typeof populatedExecuti
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        result: { revision: 43, changeSetId: 'e2e-task-card', changedTaskIds: ['layout-task-1'] },
+        result: { revision: 43, changeSetId: 'e2e-task-card', changedTaskIds: ['layout-task-1'], undoState: { undo: null, redo: null } },
         snapshot,
       }),
     })
@@ -1060,23 +1060,45 @@ test('saves and clears an external wait inline through the real command path', a
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
-  const commands = await captureCardCommands(page, populatedExecutionSnapshot)
+  // The route answers like the real server: the response carries the saved wait.
+  const commands: Array<{ operations: Array<{ type: string; taskId?: string; patch?: { waitingFor?: unknown } }> }> = []
+  const current = structuredClone(populatedExecutionSnapshot)
+  await page.route('**/api/commands', async (route) => {
+    const body = route.request().postDataJSON() as {
+      operations: Array<{ type: string; taskId?: string; patch?: { waitingFor?: unknown } }>
+    }
+    commands.push(body)
+    for (const operation of body.operations) {
+      if (operation.type !== 'task.update' || operation.taskId !== 'layout-task-1'
+        || !operation.patch || !('waitingFor' in operation.patch)) continue
+      const waitingFor = operation.patch.waitingFor
+      current.tasks = current.tasks.map((task) => task.id === 'layout-task-1'
+        ? { ...task, waitingFor: waitingFor as typeof task.waitingFor }
+        : task)
+    }
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        result: { revision: 43, changeSetId: 'e2e-task-card', changedTaskIds: ['layout-task-1'], undoState: { undo: null, redo: null } },
+        snapshot: { ...current, revision: 43 },
+      }),
+    })
+  })
 
   await openCardSection(page, 'waiting')
   await expect(page.getByLabel('等待谁（人名）')).toBeVisible()
   await expect(page.locator('.card-section-edit-toggle')).toHaveCount(0)
   await page.getByLabel('等待谁（人名）').fill('王检视')
   await page.getByLabel('跟进日期').fill('2026-12-05')
-  await page.getByRole('button', { name: '保存等待' }).click()
-  await expect.poll(() => commands.length).toBe(1)
-  expect(commands[0].operations).toEqual([{
+  await expect.poll(() => commands.at(-1)?.operations).toEqual([{
     type: 'task.update', taskId: 'layout-task-1',
     patch: { waitingFor: { person: '王检视', since: expect.any(String), nextFollowUp: '2026-12-05', note: '' } },
   }])
 
+  const beforeClear = commands.length
   await page.getByRole('button', { name: '解除等待' }).click()
-  await expect.poll(() => commands.length).toBe(2)
-  expect(commands[1].operations).toEqual([{ type: 'task.update', taskId: 'layout-task-1', patch: { waitingFor: null } }])
+  await expect.poll(() => commands.length).toBe(beforeClear + 1)
+  expect(commands.at(-1)?.operations).toEqual([{ type: 'task.update', taskId: 'layout-task-1', patch: { waitingFor: null } }])
   expect(pageErrors).toEqual([])
 })
 
@@ -1446,7 +1468,7 @@ test('pins single relative time, hidden empty description and an inline empty-wa
   await expect(addDescription).toHaveText('＋ 添加描述')
   await addDescription.click()
   await expect(page.getByLabel('任务描述', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '取消描述' }).click()
+  await page.getByLabel('任务描述', { exact: true }).press('Escape')
   await expect(addDescription).toBeVisible()
   await expect(page.locator('.task-card-section[data-section-id="waiting"] .task-card-section-badge'))
     .toHaveText('＋ 添加')
@@ -1466,48 +1488,34 @@ test('pins single relative time, hidden empty description and an inline empty-wa
   expect(pageErrors).toEqual([])
 })
 
-test('routes guided creation success through the dirty-draft selection guard once', async ({ page }) => {
+test('routes guided creation success without a draft confirm', async ({ page }) => {
   await openGuardedCreationWorkspace(page)
-  await page.getByLabel('任务标题').fill('任务 A 未保存草稿')
+  await page.getByLabel('任务标题').fill('任务 A 已保存标题')
   const readState = () => page.evaluate(() => ({
     confirmCalls: (window as unknown as { confirmCalls: number }).confirmCalls,
-    confirmAccept: (window as unknown as { confirmAccept: boolean }).confirmAccept,
     selected: new URL(location.href).searchParams.get('selected'),
-    action: new URL(location.href).searchParams.get('action'),
-    draft: document.querySelector<HTMLInputElement>('.section-editor input')?.value ?? null,
+    title: document.querySelector<HTMLInputElement>('.section-editor input')?.value ?? null,
     historyLength: history.length,
   }))
   const before = await readState()
   expect(before.confirmCalls).toBe(0)
   expect(before.selected).toBe('layout-task-1')
+  expect(before.title).toBe('任务 A 已保存标题')
 
-  await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = false })
   await openCreateDialogWithoutClickAway(page)
   const dialog = page.getByRole('dialog', { name: '新建任务', exact: true })
   await dialog.getByLabel('要做什么？').fill('创建任务 B')
   await dialog.getByRole('button', { name: '创建并查看' }).click()
   await expect(dialog).toHaveCount(0)
-  await expect.poll(async () => (await readState()).confirmCalls).toBe(1)
-  const canceled = await readState()
-  expect(canceled.selected).toBe('layout-task-1')
-  expect(canceled.action).toBe('details')
-  expect(canceled.draft).toBe('任务 A 未保存草稿')
-  expect(canceled.historyLength).toBe(before.historyLength)
-
-  await page.evaluate(() => { (window as unknown as { confirmAccept: boolean }).confirmAccept = true })
-  await openCreateDialogWithoutClickAway(page)
-  await dialog.getByLabel('要做什么？').fill('创建任务 C')
-  await dialog.getByRole('button', { name: '创建并查看' }).click()
-  await expect(dialog).toHaveCount(0)
-  await expect.poll(async () => (await readState()).confirmCalls).toBe(2)
+  // The saved title is not a draft: creation switches the selection without asking.
   await expect.poll(async () => (await readState()).selected).not.toBe('layout-task-1')
-  const accepted = await readState()
-  expect(accepted.selected).not.toBeNull()
-  expect(accepted.draft).toBeNull()
-  expect(accepted.historyLength).toBe(before.historyLength + 1)
+  const created = await readState()
+  expect(created.confirmCalls).toBe(0)
+  expect(created.selected).not.toBeNull()
+  expect(created.historyLength).toBe(before.historyLength + 1)
 })
 
-test('a confirmed discard empties inline section drafts and leaves the card clean', async ({ page }, testInfo) => {
+test('keeps an inline section draft when the full editor opens and closes the card without asking', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     Object.assign(window, { discardConfirmCalls: 0 })
     window.confirm = () => {
@@ -1520,29 +1528,20 @@ test('a confirmed discard empties inline section drafts and leaves the card clea
   const confirmCalls = () => page.evaluate(() => (window as unknown as { discardConfirmCalls: number }).discardConfirmCalls)
   await openDynamicsPanel(page)
   const note = page.getByLabel('记进展')
-  const waitingDraft = page.locator('.task-card-section[data-section-id="waiting"]')
-  await note.fill('未保存的进展草稿')
-  await expect(note).toHaveValue('未保存的进展草稿')
-  await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(1)
-  await attachMeasurements(testInfo, 'discard-before', { draft: await note.inputValue() })
+  await note.fill('未提交的进展草稿')
+  await expect(note).toHaveValue('未提交的进展草稿')
+  await attachMeasurements(testInfo, 'draft-before', { draft: await note.inputValue() })
 
-  // Switching into the ⋯ full editor is a guarded action: accepting its discard must
-  // remount the inline composers, not merely flip the dirty flag.
+  // Opening the full editor leaves the folded draft alone.
   await openCardAction(page, '打开完整编辑器')
-  await expect.poll(confirmCalls).toBe(1)
   await expect(page.getByLabel('任务标题')).toBeVisible()
-  await expect(page.getByLabel('记进展')).toHaveValue('')
-  await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(0)
-  expect(await waitingDraft.count()).toBe(1)
-  await attachMeasurements(testInfo, 'discard-after', {
-    draft: await page.getByLabel('记进展').inputValue(),
-    dirtyComposers: await page.locator('form.card-composer[data-composer-dirty="true"]').count(),
-  })
+  await expect(page.getByLabel('记进展')).toHaveValue('未提交的进展草稿')
+  expect(await confirmCalls()).toBe(0)
+  await attachMeasurements(testInfo, 'draft-after', { draft: await page.getByLabel('记进展').inputValue() })
 
-  // sectionsDirty is genuinely false: closing the card must not raise a second confirm.
   await page.getByRole('button', { name: '关闭任务检查器' }).click()
   await expect(page.locator('.task-card')).toHaveCount(0)
-  expect(await confirmCalls()).toBe(1)
+  expect(await confirmCalls()).toBe(0)
 })
 
 test.describe('mobile sheet tap-to-edit', () => {
@@ -1571,49 +1570,59 @@ test.describe('mobile sheet tap-to-edit', () => {
 
     await page.locator('.task-card-title').tap()
     await expect(page.getByLabel('卡片标题')).toBeVisible()
-    await page.getByRole('button', { name: '取消标题' }).click()
+    await page.getByLabel('卡片标题').press('Escape')
     await expect(page.locator('.task-card-title')).toBeVisible()
 
     await page.locator('.task-card-desc-add').tap()
     await expect(page.getByLabel('任务描述', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: '取消描述' }).click()
+    await page.getByLabel('任务描述', { exact: true }).press('Escape')
     await expect(page.locator('.task-card-desc-add')).toBeVisible()
 
     await page.locator('.task-card-due-add').tap()
     await expect(page.getByLabel('截止日期')).toBeVisible()
-    await page.getByRole('button', { name: '取消截止' }).click()
+    await page.getByLabel('截止日期').press('Escape')
     await expect(page.locator('.task-card-due-add')).toBeVisible()
     await expect(card).not.toHaveClass(/is-dragging/)
     expect(pageErrors).toEqual([])
   })
 })
 
-test('protects an unsaved hero description draft with one confirm when another hero field opens', async ({ page }) => {
+test('switches hero fields without asking once the description was saved as it was typed', async ({ page }) => {
   await page.addInitScript(() => {
-    Object.assign(window, { heroConfirmCalls: 0, heroConfirmAccept: false })
+    Object.assign(window, { heroConfirmCalls: 0 })
     window.confirm = () => {
-      const state = window as unknown as { heroConfirmCalls: number; heroConfirmAccept: boolean }
+      const state = window as unknown as { heroConfirmCalls: number }
       state.heroConfirmCalls += 1
-      return state.heroConfirmAccept
+      return true
     }
   })
+  const updated = structuredClone(populatedExecutionSnapshot)
+  updated.revision = 43
+  updated.tasks = updated.tasks.map((candidate) => candidate.id === 'layout-goal'
+    ? { ...candidate, description: '已自动保存的描述' }
+    : candidate)
   await openWorkspace(page, 1440, 900, '/?selected=layout-goal&inspector=1')
+  await page.route('**/api/commands', async (route) => {
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        result: { revision: 43, changeSetId: 'e2e-card-description', changedTaskIds: ['layout-goal'], undoState: { undo: null, redo: null } },
+        snapshot: updated,
+      }),
+    })
+  })
   const confirmCalls = () => page.evaluate(() => (window as unknown as { heroConfirmCalls: number }).heroConfirmCalls)
   await page.locator('.task-card-desc-trigger').click()
-  await page.getByLabel('任务描述', { exact: true }).fill('未保存的描述草稿')
+  await page.getByLabel('任务描述', { exact: true }).fill('已自动保存的描述')
 
   // layout-goal has no due date, so ＋ 截止 is the other hero field.
   await page.locator('.task-card-due-add').click()
-  expect(await confirmCalls()).toBe(1)
-  await expect(page.getByLabel('任务描述', { exact: true })).toHaveValue('未保存的描述草稿')
-  await expect(page.getByLabel('截止日期')).toHaveCount(0)
-
-  await page.evaluate(() => { (window as unknown as { heroConfirmAccept: boolean }).heroConfirmAccept = true })
-  await page.locator('.task-card-due-add').click()
-  expect(await confirmCalls()).toBe(2)
   await expect(page.getByLabel('截止日期')).toBeVisible()
-  await expect(page.getByLabel('任务描述', { exact: true })).toHaveCount(0)
   await expect(page.getByLabel('截止日期')).toHaveValue('')
+  expect(await confirmCalls()).toBe(0)
+  // The description editor closed; its text was saved as it was typed.
+  await expect(page.getByLabel('任务描述', { exact: true })).toHaveCount(0)
+  await expect(page.locator('.task-card-desc')).toHaveText('已自动保存的描述')
 })
 
 test('a failed inline add keeps the typed draft and shows the real save-failure banner', async ({ page }) => {
@@ -1628,7 +1637,7 @@ test('a failed inline add keeps the typed draft and shows the real save-failure 
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        result: { revision: 43, changeSetId: 'e2e-retained-draft', changedTaskIds: ['layout-goal'] },
+        result: { revision: 43, changeSetId: 'e2e-retained-draft', changedTaskIds: ['layout-goal'], undoState: { undo: null, redo: null } },
         snapshot: { ...populatedExecutionSnapshot, revision: 43 },
       }),
     })
@@ -1639,7 +1648,6 @@ test('a failed inline add keeps the typed draft and shows the real save-failure 
   await expect(page.locator('.inspector-command-error')).toContainText('草稿和当前数据已保留')
   await expect(page.locator('.inspector-command-error')).toContainText('模拟保存故障，草稿必须保留')
   await expect(input).toHaveValue('失败后保留的步骤')
-  await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(1)
 
   // A saving-disabled input must not strand focus: the retry affordance stays
   // keyboard-reachable so retry needs no extra click.
@@ -1648,7 +1656,6 @@ test('a failed inline add keeps the typed draft and shows the real save-failure 
   await page.keyboard.press('Enter')
   await expect.poll(() => calls).toBe(2)
   await expect(input).toHaveValue('')
-  await expect(page.locator('form.card-composer[data-composer-dirty="true"]')).toHaveCount(0)
 })
 
 test('writes a displayed soft reminder back to softDue only, through the real command path', async ({ page }) => {
@@ -1665,7 +1672,7 @@ test('writes a displayed soft reminder back to softDue only, through the real co
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        result: { revision: 43, changeSetId: 'e2e-soft-due', changedTaskIds: ['layout-task-1'] },
+        result: { revision: 43, changeSetId: 'e2e-soft-due', changedTaskIds: ['layout-task-1'], undoState: { undo: null, redo: null } },
         snapshot: { ...snapshot, revision: 43 },
       }),
     })
@@ -1674,7 +1681,6 @@ test('writes a displayed soft reminder back to softDue only, through the real co
   await page.locator('.task-card-due').click()
   await expect(page.getByLabel('截止日期')).toHaveValue('2026-12-06')
   await page.getByLabel('截止日期').fill('2026-12-20')
-  await page.getByRole('button', { name: '保存截止' }).click()
   await expect.poll(() => commands.length).toBe(1)
   expect(commands[0].operations).toEqual([{
     type: 'task.update', taskId: 'layout-task-1', patch: { softDue: '2026-12-20' },
@@ -1697,7 +1703,7 @@ test('writes a displayed 跟进 date back to waitingFor.nextFollowUp and clears 
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        result: { revision: 43, changeSetId: 'e2e-follow-up', changedTaskIds: ['layout-task-1'] },
+        result: { revision: 43, changeSetId: 'e2e-follow-up', changedTaskIds: ['layout-task-1'], undoState: { undo: null, redo: null } },
         snapshot: { ...snapshot, revision: 43 },
       }),
     })
@@ -1706,15 +1712,14 @@ test('writes a displayed 跟进 date back to waitingFor.nextFollowUp and clears 
   await page.locator('.task-card-due').click()
   await expect(page.getByLabel('截止日期')).toHaveValue('2026-12-06')
   await page.getByLabel('截止日期').fill('2026-12-20')
-  await page.getByRole('button', { name: '保存截止' }).click()
   await expect.poll(() => commands.length).toBe(1)
   expect(commands[0].operations[0].patch).toEqual({
     waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: '2026-12-20', note: '第二轮意见' },
   })
 
+  await page.getByLabel('截止日期').press('Enter')
   await page.locator('.task-card-due').click()
   await page.getByLabel('截止日期').fill('')
-  await page.getByRole('button', { name: '保存截止' }).click()
   await expect.poll(() => commands.length).toBe(2)
   expect(commands[1].operations[0].patch).toEqual({
     waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: null, note: '第二轮意见' },
@@ -1753,7 +1758,7 @@ test('folds 最近动态 behind ⋯ and never auto-opens it for a closed/inactiv
   expect(pageErrors).toEqual([])
 })
 
-test('keeps a folded dynamics draft through collapse, Ctrl+S and one close confirm', async ({ page }) => {
+test('keeps a folded dynamics draft through collapse, an explicit submit and a close without a confirm', async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window, { foldedConfirmCalls: 0 })
     window.confirm = () => {
@@ -1775,7 +1780,8 @@ test('keeps a folded dynamics draft through collapse, Ctrl+S and one close confi
   await openDynamicsPanel(page)
   await expect(note).toHaveValue('折叠后仍保留的草稿')
 
-  await note.press('Control+s')
+  // Adding a record is still an explicit submit: Enter in the note sends it.
+  await note.press('Enter')
   await expect.poll(() => commands.length).toBe(1)
   expect(commands[0].reason).toBe('记进展')
   expect(commands[0].operations).toEqual([{
@@ -1784,23 +1790,13 @@ test('keeps a folded dynamics draft through collapse, Ctrl+S and one close confi
   }])
   await expect(note).toHaveValue('')
 
-  await note.fill('关闭前的未保存草稿')
+  await note.fill('关闭前的未提交草稿')
   await page.getByRole('button', { name: '关闭任务检查器' }).click()
-  await expect.poll(confirmCalls).toBe(1)
   await expect(page.locator('.task-card')).toHaveCount(0)
-  expect(await confirmCalls()).toBe(1)
+  expect(await confirmCalls()).toBe(0)
 })
 
-test('Ctrl+S reaches collapsed stack drafts but not collapsed dynamics drafts', async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.assign(window, { m1ConfirmCalls: 0 })
-    window.confirm = () => {
-      const state = window as unknown as { m1ConfirmCalls: number }
-      state.m1ConfirmCalls += 1
-      return true
-    }
-  })
-  const confirmCalls = () => page.evaluate(() => (window as unknown as { m1ConfirmCalls: number }).m1ConfirmCalls)
+test('Ctrl+S submits neither a collapsed stack draft nor a collapsed dynamics draft', async ({ page }) => {
   await openWorkspace(page, 1440, 900, '/?selected=layout-task-1&inspector=1')
   const commands = await captureCardCommands(page, populatedExecutionSnapshot)
 
@@ -1811,26 +1807,20 @@ test('Ctrl+S reaches collapsed stack drafts but not collapsed dynamics drafts', 
   await acceptanceHead.click()
   await expect(acceptanceHead).toHaveAttribute('aria-expanded', 'false')
   await expect(criterion).toBeHidden()
+  // Ctrl+S only sends what is still waiting in the auto-save queue; adding a record is explicit.
   await page.locator('.task-card').focus()
   await page.keyboard.press('Control+s')
-  await expect.poll(() => commands.length).toBe(1)
-  expect(commands[0].reason).toBe('添加验收条件')
+  expect(commands).toHaveLength(0)
 
   await openDynamicsPanel(page)
   const note = page.getByLabel('记进展')
   await note.fill('折叠动态草稿')
   await closeDynamicsPanel(page)
   await expect(note).toBeHidden()
-  // A keydown targeted at the hidden dynamics input must not save that draft.
   await page.evaluate(() => {
     const hidden = document.querySelector<HTMLElement>('input[aria-label="记进展"]')
     hidden?.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
   })
-  expect(commands).toHaveLength(1)
+  expect(commands).toHaveLength(0)
   await expect(note).toHaveValue('折叠动态草稿')
-
-  await page.getByRole('button', { name: '关闭任务检查器' }).click()
-  await expect.poll(confirmCalls).toBe(1)
-  await expect(page.locator('.task-card')).toHaveCount(0)
-  expect(await confirmCalls()).toBe(1)
 })

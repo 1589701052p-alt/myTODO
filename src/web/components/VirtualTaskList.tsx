@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { defaultRangeExtractor, useWindowVirtualizer, windowScroll } from '@tanstack/react-virtual'
 import type { Operation } from '../../shared/commands'
+import type { AutoSaveItem, AutoSaveStatus } from '../auto-save-queue'
 import type { DependencyGraphTrace } from '../view-models/dependency-graph'
 import { ConciseRow, type ConciseTraceRole } from './ConciseRow'
 import type { ExecutionRowData } from '../view-models/execution-row'
@@ -32,8 +33,11 @@ export interface VirtualTaskListProps {
   /** Tasks hidden in the dependency graph; their rows offer the way back. */
   hiddenInGraphTaskIds?: ReadonlySet<string>
   onUnhideInGraph?: (taskId: string) => void
-  /** Command pipeline for the rows' inline progress editor. */
+  /** Command pipeline for the rows. */
   submitCommand?: (operations: Operation[], reason?: string) => Promise<boolean>
+  /** The rows' inline progress numbers are queued here on every keystroke. */
+  autoSave?: (item: AutoSaveItem) => void
+  autoSaveStatus?: Readonly<Record<string, AutoSaveStatus>>
   submitting?: boolean
 }
 
@@ -66,6 +70,8 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
   hiddenInGraphTaskIds,
   onUnhideInGraph,
   submitCommand,
+  autoSave,
+  autoSaveStatus,
   submitting,
 }, forwardedRef) {
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -158,6 +164,8 @@ export const VirtualTaskList = forwardRef<VirtualTaskListHandle, VirtualTaskList
               hiddenInGraph={hiddenInGraphTaskIds?.has(taskId) ?? false}
               onUnhideInGraph={onUnhideInGraph}
               submitCommand={submitCommand}
+              autoSave={autoSave}
+              autoSaveStatus={autoSaveStatus}
               submitting={submitting}
             />
           </div>

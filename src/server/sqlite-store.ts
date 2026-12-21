@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { ChangeSet, EntityChange } from '../shared/commands'
 import type { Dependency, ProgressEntry, Task, WorkspaceSnapshot } from '../shared/model'
 import { RevisionConflict } from './store'
-import type { Store } from './store'
+import type { CommitOptions, Store } from './store'
 
 export { RevisionConflict } from './store'
 
@@ -24,9 +24,11 @@ function entityTable(entityType: EntityChange['entityType']): string {
 
 export class SQLiteStore implements Store {
   private readonly db: DatabaseSync
+  private readonly changeSetRetention: number
   private closed = false
 
-  constructor(path = 'data/workbench.db') {
+  constructor(path = 'data/workbench.db', options: { changeSetRetention?: number } = {}) {
+    this.changeSetRetention = options.changeSetRetention ?? 1000
     if (path !== ':memory:') {
       mkdirSync(dirname(resolve(path)), { recursive: true })
     }
@@ -64,6 +66,14 @@ export class SQLiteStore implements Store {
         CREATE TABLE IF NOT EXISTS changesets (
           id TEXT PRIMARY KEY,
           json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS undo_stack (
+          position INTEGER PRIMARY KEY,
+          changeset_id TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS redo_stack (
+          position INTEGER PRIMARY KEY,
+          changeset_id TEXT NOT NULL
         );
         INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', 1);
         INSERT OR IGNORE INTO meta (key, value) VALUES ('workspace_revision', 0);
@@ -103,7 +113,15 @@ export class SQLiteStore implements Store {
     return row ? (JSON.parse(row.json) as ChangeSet) : undefined
   }
 
-  commit(expectedRevision: number, changeSet: ChangeSet): void {
+  getStack(kind: 'undo' | 'redo'): string[] {
+    const table = kind === 'undo' ? 'undo_stack' : 'redo_stack'
+    const rows = this.db
+      .prepare(`SELECT changeset_id FROM ${table} ORDER BY position`)
+      .all() as unknown as { changeset_id: string }[]
+    return rows.map((row) => row.changeset_id)
+  }
+
+  commit(expectedRevision: number, changeSet: ChangeSet, options: CommitOptions = {}): void {
     this.db.exec('BEGIN IMMEDIATE')
     try {
       const actualRevision = this.currentRevision()
@@ -125,16 +143,44 @@ export class SQLiteStore implements Store {
         }
       }
 
-      this.db
-        .prepare('INSERT INTO changesets (id, json) VALUES (?, ?)')
-        .run(changeSet.id, JSON.stringify(changeSet))
+      if (options.replaceChangeSetId !== undefined) {
+        const updated = this.db
+          .prepare('UPDATE changesets SET json = ? WHERE id = ?')
+          .run(JSON.stringify(changeSet), options.replaceChangeSetId)
+        if (updated.changes === 0) {
+          throw new Error(`Changeset not found: ${options.replaceChangeSetId}`)
+        }
+      } else {
+        this.db
+          .prepare('INSERT INTO changesets (id, json) VALUES (?, ?)')
+          .run(changeSet.id, JSON.stringify(changeSet))
+      }
       this.db
         .prepare("UPDATE meta SET value = ? WHERE key = 'workspace_revision'")
         .run(changeSet.workspaceRevision)
+      if (options.undoStack !== undefined) this.writeStack('undo_stack', options.undoStack)
+      if (options.redoStack !== undefined) this.writeStack('redo_stack', options.redoStack)
+      this.pruneChangeSets()
       this.db.exec('COMMIT')
     } catch (error) {
       this.db.exec('ROLLBACK')
       throw error
+    }
+  }
+
+  private writeStack(table: 'undo_stack' | 'redo_stack', ids: string[]): void {
+    this.db.prepare(`DELETE FROM ${table}`).run()
+    const insert = this.db.prepare(`INSERT INTO ${table} (position, changeset_id) VALUES (?, ?)`)
+    ids.forEach((id, position) => { insert.run(position, id) })
+  }
+
+  /** History is bounded; stack entries that point at pruned change sets go too. */
+  private pruneChangeSets(): void {
+    this.db
+      .prepare('DELETE FROM changesets WHERE id NOT IN (SELECT id FROM changesets ORDER BY rowid DESC LIMIT ?)')
+      .run(this.changeSetRetention)
+    for (const table of ['undo_stack', 'redo_stack'] as const) {
+      this.db.prepare(`DELETE FROM ${table} WHERE changeset_id NOT IN (SELECT id FROM changesets)`).run()
     }
   }
 

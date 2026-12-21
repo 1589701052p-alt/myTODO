@@ -33,7 +33,7 @@ export const WORKFLOWS: Record<WorkflowId, Workflow> = {
     id: 'simple',
     label: '简单流程',
     stages: [
-      { id: 'work', label: '执行' },
+      { id: 'work', label: '进行中' },
       { id: 'acceptance', label: '待验收', requiresOwnerCompletion: true },
     ],
   },

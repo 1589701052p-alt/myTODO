@@ -192,6 +192,7 @@ describe('protected permanent task deletion', () => {
       revision: 2,
       changeSetId: 'change-set-2',
       changedTaskIds: ['root', 'child', 'grandchild', 'external-origin'],
+      undoState: expect.any(Object),
     })
     const detachedOrigin = {
       ...before.tasks[4],

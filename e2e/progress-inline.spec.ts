@@ -116,13 +116,13 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
     await expect(page.getByText('当前聚焦')).toHaveCount(0)
     await expect(page.getByLabel('WIP 上限')).toHaveCount(0)
 
-    // Enter 3 / 5 in place.
+    // Type 3 / 5 in place: each edit is saved as it is made; Enter only closes the editor.
     await row(page, 'a').locator('.concise-progress').click()
     await page.getByLabel('进度当前值').fill('3')
-    await page.getByLabel('进度总数').fill('5')
     const saved = commandResponse(page)
-    await page.keyboard.press('Enter')
+    await page.getByLabel('进度总数').fill('5')
     await saved
+    await page.keyboard.press('Enter')
     await expect(row(page, 'a').locator('.concise-progress-text')).toHaveText('3/5')
     // The fraction sits inside a bar big enough to read at a glance.
     const barBox = await row(page, 'a').locator('.concise-progress-bar').boundingBox()
@@ -146,13 +146,13 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
     await expect(row(page, 'a').locator('.concise-progress-status')).toHaveText('进行中')
     expect(taskById(await snapshot(request), 'a')).toMatchObject({ progressCurrent: null, progressTotal: null })
 
-    // Enter it again; it survives a reload.
+    // Type it again; it survives a reload.
     await row(page, 'a').locator('.concise-progress').click()
     await page.getByLabel('进度当前值').fill('3')
-    await page.getByLabel('进度总数').fill('5')
     const savedAgain = commandResponse(page)
-    await page.keyboard.press('Enter')
+    await page.getByLabel('进度总数').fill('5')
     await savedAgain
+    await page.keyboard.press('Enter')
     await expect(row(page, 'a').locator('.concise-progress-text')).toHaveText('3/5')
     await page.reload()
     await expect(row(page, 'goal')).toBeVisible()
@@ -167,7 +167,7 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
       .map((target) => `${target.textContent ?? ''} ${target.getAttribute('aria-label') ?? ''}`))
     expect(targetTexts.length).toBeGreaterThan(0)
     for (const text of targetTexts) {
-      expect(text).not.toMatch(/可推进|等待中?|阻塞中?|已结束|进行中/)
+      expect(text).not.toMatch(/可推进|等待中?|阻塞中?|已结束/)
     }
     await expect(node(page, 'd').locator('.dependency-node-meta')).toHaveText('已完成')
     // The graph bar is a pill with the fraction inside it, and the keyboard hint is gone.
@@ -187,36 +187,63 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
     expect(pillColors.fill.fill).not.toBe(pillColors.track.fill)
     expect(pillColors.track.stroke).toBe('none')
     expect(pillColors.fill.stroke).toBe('none')
+    // The pill keeps a visible outline, so a bar at zero is still a bar.
+    const outlineStrokes = await node(page, 'a').locator('.dependency-progress-outline').evaluateAll((els) => els.map((el) => getComputedStyle(el).stroke))
+    expect(outlineStrokes).toEqual(['rgb(138, 147, 160)'])
+    await expect(row(page, 'goal').locator('.concise-progress-bar')).toHaveCSS('outline-color', 'rgb(138, 147, 160)')
+    await expect(row(page, 'goal').locator('.concise-progress-bar')).toHaveCSS('outline-style', 'solid')
     const bandTrack = await page.locator('[data-graph-band="goal"] .dependency-progress-track').boundingBox()
     // The graph is fitted to its canvas, so the band pill measures a hair under its 14 units.
     expect(bandTrack!.height).toBeGreaterThanOrEqual(12)
     await expect(page.locator('.dependency-node-action')).toHaveCount(0)
     await expect(node(page, 'a')).not.toContainText('打开详情编辑器')
 
-    // Escape discards what was typed.
+    // Escape only closes the editor: what was typed was already saved.
     await row(page, 'a').locator('.concise-progress').click()
     await page.getByLabel('进度当前值').fill('4')
+    const escaped = commandResponse(page)
     await page.getByLabel('进度总数').fill('6')
+    await escaped
     await page.keyboard.press('Escape')
     await expect(page.getByLabel('进度当前值')).toHaveCount(0)
-    await expect(row(page, 'a').locator('.concise-progress-text')).toHaveText('3/5')
-    expect(taskById(await snapshot(request), 'a')).toMatchObject({ progressCurrent: 3, progressTotal: 5 })
+    await expect(row(page, 'a').locator('.concise-progress-text')).toHaveText('4/6')
+    expect(taskById(await snapshot(request), 'a')).toMatchObject({ progressCurrent: 4, progressTotal: 6 })
 
-    // An invalid pair is refused in place and nothing is saved.
+    // A current on its own shows no bar and is kept; filling in the total brings it back.
     await row(page, 'a').locator('.concise-progress').click()
     await page.getByLabel('进度当前值').fill('7')
-    await page.getByLabel('进度总数').fill('6')
+    const kept = commandResponse(page)
+    await page.getByLabel('进度总数').fill('')
+    await kept
     await page.keyboard.press('Enter')
-    await expect(row(page, 'a').getByRole('alert')).toContainText('进度需同时填写当前值和总数')
-    await expect(page.getByLabel('进度当前值')).toHaveCount(1)
-    expect(taskById(await snapshot(request), 'a')).toMatchObject({ progressCurrent: 3, progressTotal: 5 })
+    await expect(row(page, 'a').locator('.concise-progress-status')).toHaveText('进行中')
+    expect(taskById(await snapshot(request), 'a')).toMatchObject({ progressCurrent: 7, progressTotal: null })
+
+    await row(page, 'a').locator('.concise-progress').click()
+    await expect(page.getByLabel('进度当前值')).toHaveValue('7')
+    const filled = commandResponse(page)
+    await page.getByLabel('进度总数').fill('6')
+    await filled
+    await page.keyboard.press('Enter')
+    await expect(row(page, 'a').locator('.concise-progress-text')).toHaveText('7/6')
+    expect(taskById(await snapshot(request), 'a')).toMatchObject({ progressCurrent: 7, progressTotal: 6 })
+
+    // A total on its own shows zero.
+    await row(page, 'b').locator('.concise-progress').click()
+    const zeroed = commandResponse(page)
+    await page.getByLabel('进度总数').fill('5')
+    await zeroed
+    await page.keyboard.press('Enter')
+    await expect(row(page, 'b').locator('.concise-progress-text')).toHaveText('0/5')
+    expect(taskById(await snapshot(request), 'b')).toMatchObject({ progressCurrent: 0, progressTotal: 5 })
 
     // Clearing both fields removes the progress.
+    await row(page, 'a').locator('.concise-progress').click()
     await page.getByLabel('进度当前值').fill('')
-    await page.getByLabel('进度总数').fill('')
     const cleared = commandResponse(page)
-    await page.keyboard.press('Enter')
+    await page.getByLabel('进度总数').fill('')
     await cleared
+    await page.keyboard.press('Enter')
     await expect(row(page, 'a').locator('.concise-progress-status')).toHaveText('进行中')
     expect(taskById(await snapshot(request), 'a')).toMatchObject({ progressCurrent: null, progressTotal: null })
 
@@ -227,12 +254,16 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
     const editor = page.getByRole('region', { name: `编辑任务：${TITLES.a}` })
     await expect(editor).toBeVisible()
     await editor.getByLabel('进度当前值').fill('1')
-    await editor.getByLabel('进度总数').fill('4')
     const cardSaved = commandResponse(page)
-    await editor.getByRole('button', { name: '保存修改' }).click()
+    await editor.getByLabel('进度总数').fill('4')
     await cardSaved
     await expect(row(page, 'a').locator('.concise-progress-text')).toHaveText('1/4')
     await shot(page, testInfo, 'progress-2-card-saved.png')
+
+    // Text a number input cannot parse is hinted, not saved as empty.
+    await editor.getByLabel('进度当前值').pressSequentially('e')
+    await expect(editor.getByRole('alert')).toContainText('请输入非负整数')
+    expect(taskById(await snapshot(request), 'a')).toMatchObject({ progressCurrent: 1, progressTotal: 4 })
     expect(errors).toEqual([])
   })
 
@@ -253,10 +284,13 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
     await expect(page.getByLabel('进度当前值')).toHaveCount(0)
     await expect(page.getByRole('complementary', { name: /任务检查器/ })).toBeVisible()
     await expect(row(page, 'a').locator('.concise-progress-status')).toHaveText('进行中')
-    // A second Escape now closes the card.
+    // A second Escape now closes the card. The typed current value was saved; with no total there is no bar.
     await page.keyboard.press('Escape')
     await expect(page.getByRole('complementary', { name: /任务检查器/ })).toHaveCount(0)
-    expect(taskById(await snapshot(request), 'a')).toMatchObject({ progressCurrent: null, progressTotal: null })
+    await expect.poll(async () => {
+      const task = taskById(await snapshot(request), 'a')
+      return `${task.progressCurrent}|${task.progressTotal}`
+    }).toBe('4|null')
 
     // Text a number input cannot parse reads as empty there; Enter must report
     // the pair error instead of treating that as "clear the progress".
@@ -266,10 +300,11 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
     for (const label of ['进度当前值', '进度总数']) {
       await expect.poll(() => page.getByLabel(label).evaluate((input: HTMLInputElement) => input.validity.badInput)).toBe(true)
     }
+    // The hint shows while the unparsable text is there; Enter only closes the editor.
+    await expect(row(page, 'goal').getByRole('alert')).toContainText('请输入非负整数')
     await page.keyboard.press('Enter')
-    await expect(row(page, 'goal').getByRole('alert')).toContainText('进度需同时填写当前值和总数')
-    await expect(page.getByLabel('进度当前值')).toHaveCount(1)
-    await expect(row(page, 'goal').locator('.concise-progress-text')).toHaveCount(0)
+    await expect(page.getByLabel('进度当前值')).toHaveCount(0)
+    await expect(row(page, 'goal').locator('.concise-progress-text')).toHaveText('2/4')
     expect(taskById(await snapshot(request), 'goal')).toMatchObject({ progressCurrent: 2, progressTotal: 4 })
     expect(errors).toEqual([])
   })

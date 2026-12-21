@@ -12,6 +12,7 @@ import {
 } from 'react'
 import { Eye, EyeOff } from 'lucide-react'
 import type { Task } from '../../../shared/model'
+import { progressFraction } from '../../../shared/progress-pair'
 import { taskMenuTree } from '../../view-models/task-options'
 import { TaskMenu } from '../TaskMenu'
 import {
@@ -1168,7 +1169,8 @@ export function DependencyGraph({
                         {group.progress && (
                           <>
                             <rect className="dependency-progress-track" x={pillX} y={pillY} width={BAND_PILL_WIDTH} height={BAND_PILL_HEIGHT} rx={BAND_PILL_HEIGHT / 2} />
-                            <rect className="dependency-progress-fill" x={pillX} y={pillY} width={(BAND_PILL_WIDTH * group.progress.current) / group.progress.total} height={BAND_PILL_HEIGHT} rx={BAND_PILL_HEIGHT / 2} />
+                            <rect className="dependency-progress-fill" x={pillX} y={pillY} width={BAND_PILL_WIDTH * progressFraction(group.progress.current, group.progress.total)} height={BAND_PILL_HEIGHT} rx={BAND_PILL_HEIGHT / 2} />
+                            <rect className="dependency-progress-outline" x={pillX} y={pillY} width={BAND_PILL_WIDTH} height={BAND_PILL_HEIGHT} rx={BAND_PILL_HEIGHT / 2} fill="none" />
                             <text aria-hidden="true" className="dependency-progress-text is-band" x={pillX + BAND_PILL_WIDTH / 2} y={pillY + BAND_PILL_HEIGHT / 2 + 3.5} textAnchor="middle">{progressText(group.progress)}</text>
                           </>
                         )}
@@ -1210,7 +1212,8 @@ export function DependencyGraph({
                       {node.progress && (
                         <>
                           <rect className="dependency-progress-track" x="12" y={NODE_PILL_Y} width={NODE_PILL_WIDTH} height={NODE_PILL_HEIGHT} rx={NODE_PILL_HEIGHT / 2} />
-                          <rect className="dependency-progress-fill" x="12" y={NODE_PILL_Y} width={(NODE_PILL_WIDTH * node.progress.current) / node.progress.total} height={NODE_PILL_HEIGHT} rx={NODE_PILL_HEIGHT / 2} />
+                          <rect className="dependency-progress-fill" x="12" y={NODE_PILL_Y} width={NODE_PILL_WIDTH * progressFraction(node.progress.current, node.progress.total)} height={NODE_PILL_HEIGHT} rx={NODE_PILL_HEIGHT / 2} />
+                          <rect className="dependency-progress-outline" x="12" y={NODE_PILL_Y} width={NODE_PILL_WIDTH} height={NODE_PILL_HEIGHT} rx={NODE_PILL_HEIGHT / 2} fill="none" />
                           <text aria-hidden="true" className="dependency-progress-text" x={12 + NODE_PILL_WIDTH / 2} y={NODE_PILL_Y + NODE_PILL_HEIGHT / 2 + 4} textAnchor="middle">{progressText(node.progress)}</text>
                         </>
                       )}

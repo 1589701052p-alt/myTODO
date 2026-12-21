@@ -61,8 +61,9 @@ test.describe('every task picker is a cascading menu on real SQLite', () => {
     await page.getByRole('menuitem', { name: '子一', exact: true }).hover()
     expect(await menuIds(page, 2)).toEqual(['h-p1a1'])
     await page.getByRole('menuitem', { name: '孙一', exact: true }).click()
-    await expect(add).toContainText('孙一')
-    await card.getByRole('button', { name: '取消', exact: true }).click()
+    // Choosing the task IS the action: the relation is added at once and the form closes.
+    await expect(card.locator('.inspector-relations')).toContainText('孙一')
+    await expect(card.getByRole('button', { name: '＋ 添加关系' })).toBeVisible()
 
     // (3) 卡片：更改上级 → 上级任务
     await card.getByRole('button', { name: '更改上级', exact: true }).click()
@@ -71,16 +72,15 @@ test.describe('every task picker is a cascading menu on real SQLite', () => {
     expect(await menuIds(page)).toEqual(['', 'h-p1', 'h-p2'])
     await page.getByRole('menuitem', { name: '顶级二', exact: true }).hover()
     await expect(page.getByRole('menu')).toHaveCount(1)
-    // The click that dismisses the menu must not also press what is under it:
-    // 取消 would close the form, and the trigger would be gone. Raw mouse
-    // coordinates, like a person: Playwright's own click would wait for the
-    // menu to close by itself and then press the button.
-    const cancelBox = await card.getByRole('button', { name: '取消', exact: true }).boundingBox()
-    await page.mouse.click(cancelBox!.x + cancelBox!.width / 2, cancelBox!.y + cancelBox!.height / 2)
+    // Escape closes the menu only; the form is still open.
+    await page.keyboard.press('Escape')
     await expect(page.getByRole('menu')).toHaveCount(0)
     await expect(parent).toBeVisible()
-    await card.getByRole('button', { name: '取消', exact: true }).click()
+    // A press outside the form dismisses it (there is nothing to save, so nothing is asked).
+    const heroBox = await card.locator('.task-card-hero').boundingBox()
+    await page.mouse.click(heroBox!.x + 8, heroBox!.y + 8)
     await expect(parent).toHaveCount(0)
+    await expect(card.getByRole('button', { name: '更改上级', exact: true })).toBeVisible()
 
     // (4) 新建弹窗：属于某个上级任务
     await page.goto('/')

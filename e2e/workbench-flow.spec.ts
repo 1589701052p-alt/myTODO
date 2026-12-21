@@ -67,10 +67,10 @@ async function createThroughUi(page: Page, input: {
   await page.getByLabel('补充说明（可选）').fill('真实任务、依赖、证据、历史和撤销在刷新后保持一致。')
   await page.getByRole('textbox', { name: '下一行动', exact: true }).fill(input.nextAction)
   await page.getByLabel('计划开始', { exact: true }).fill(input.plannedStart)
-  await page.getByLabel('计划结束', { exact: true }).fill(input.plannedEnd)
   const edited = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
-  await page.getByRole('button', { name: '保存修改', exact: true }).click()
+  await page.getByLabel('计划结束', { exact: true }).fill(input.plannedEnd)
   expect((await edited).ok()).toBe(true)
+  await page.getByRole('button', { name: '关闭编辑器', exact: true }).click()
   await expect(page.locator('.inspector-action-form')).toHaveCount(0)
   await page.getByRole('button', { name: '关闭任务检查器', exact: true }).click()
 }
@@ -98,8 +98,11 @@ async function reportStage(page: Page, taskId: string, stageId: string, summary:
 async function toggleRealCheckbox(page: Page, editorLabel: string): Promise<void> {
   await openCardAction(page, '打开完整编辑器')
   const checkbox = page.getByRole('checkbox', { name: editorLabel, exact: true })
+  const saved = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
   await checkbox.check()
-  await submitActiveForm(page, '保存修改')
+  const response = await saved
+  expect(response.ok(), await response.text()).toBe(true)
+  await page.getByRole('button', { name: '关闭编辑器', exact: true }).click()
 }
 
 async function capture(page: Page, testInfo: TestInfo, name: string, fullPage = true): Promise<void> {
@@ -252,7 +255,9 @@ test.describe('real SQLite browser acceptance', () => {
     }
 
     let current = await snapshot(request)
-    expect(current.revision).toBe(8)
+    // Each created task also auto-saves its four edited detail fields, so the
+    // revision is at least the eight creation steps.
+    expect(current.revision).toBeGreaterThanOrEqual(8)
     const parent = taskByTitle(current, parentTitle)
     const mr1 = taskByTitle(current, mr1Title)
     const mr2 = taskByTitle(current, mr2Title)
@@ -288,13 +293,13 @@ test.describe('real SQLite browser acceptance', () => {
     await reportStage(page, mr1.id, 'implement', '真实阶段推进至实现')
     expect(taskByTitle(await snapshot(request), mr1Title).stageId).toBe('implement')
 
-    await page.goto(`/?selected=${mr2.id}&inspector=1&action=waiting`)
-    await page.getByLabel('等待对象', { exact: true }).fill('王检视')
-    await page.getByLabel('等待开始', { exact: true }).fill('2026-11-19')
-    await page.getByLabel('下次跟进', { exact: true }).fill('2026-11-21')
-    await page.getByLabel('等待说明', { exact: true }).fill('等待第二轮权限意见；2026-11-21 必须跟进')
-    await submitActiveForm(page, '保存等待设置')
-    expect(taskByTitle(await snapshot(request), mr2Title).waitingFor).toEqual({
+    await page.goto(`/?selected=${mr2.id}&inspector=1`)
+    await openCardSection(page, 'waiting')
+    await page.getByLabel('等待谁（人名）').fill('王检视')
+    await page.getByLabel('等待开始').fill('2026-11-19')
+    await page.getByLabel('跟进日期').fill('2026-11-21')
+    await page.getByLabel('等待说明').fill('等待第二轮权限意见；2026-11-21 必须跟进')
+    await expect.poll(async () => taskByTitle(await snapshot(request), mr2Title).waitingFor).toEqual({
       person: '王检视', since: '2026-11-19', nextFollowUp: '2026-11-21', note: '等待第二轮权限意见；2026-11-21 必须跟进',
     })
 
@@ -361,11 +366,10 @@ test.describe('real SQLite browser acceptance', () => {
     await page.getByRole('button', { name: '添加完成条件', exact: true }).click()
     await page.getByLabel('完成条件 1', { exact: true }).fill('接口鉴权与批量查询回归通过')
     await page.getByRole('button', { name: '添加清单项', exact: true }).click()
-    await page.getByRole('textbox', { name: '清单项 1', exact: true }).fill('完成真实浏览器验收并核对 SQLite 历史')
     const editResponse = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
-    await page.getByRole('textbox', { name: '下一行动', exact: true }).focus()
-    await page.keyboard.press('Control+s')
+    await page.getByRole('textbox', { name: '清单项 1', exact: true }).fill('完成真实浏览器验收并核对 SQLite 历史')
     expect((await editResponse).ok()).toBe(true)
+    await page.getByRole('button', { name: '关闭编辑器', exact: true }).click()
     await expect(page.locator('.inspector-action-form')).toHaveCount(0)
 
     await openCardAction(page, '记进展（外部来源）')
@@ -404,7 +408,7 @@ test.describe('real SQLite browser acceptance', () => {
     await page.getByRole('button', { name: '提交进展记录', exact: true }).click()
     await expect(page.getByRole('alert')).toHaveText('进展记录时间无效，请填写有效时间。')
     expect((await snapshot(request)).progressEntries).toHaveLength(progressCountBeforeInvalid)
-    page.once('dialog', (dialog) => dialog.accept())
+    // 取消操作 clears the typed draft; there is nothing to confirm.
     await page.getByRole('button', { name: '取消操作', exact: true }).click()
     await expect(dynamics).toContainText('CI 构建 #901（UTC 严格证据）')
     await expect(dynamics).not.toContainText('CI 无效时间')
@@ -453,8 +457,9 @@ test.describe('real SQLite browser acceptance', () => {
 
     await page.goto(`/?selected=${mr2.id}&inspector=1&action=details`)
     await page.getByRole('button', { name: '添加完成条件', exact: true }).click()
+    const criterionSaved = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
     await page.getByLabel('完成条件 1', { exact: true }).fill('第二轮权限意见已确认')
-    await submitActiveForm(page, '保存修改')
+    expect((await criterionSaved).ok()).toBe(true)
     await reportStage(page, mr2.id, 'acceptance', '权限检视收尾，等待记录保留并由所有者验收')
     // MIGRATED (equal-or-stronger): 待验收 now hands off to mr3 BEFORE the owner
     // completes mr2. Pin the handoff here; completion below must keep it ready.
@@ -645,11 +650,14 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(nextAction).toBeFocused()
     await page.keyboard.press('Control+a')
     await page.keyboard.type('键盘真实 SQLite 保存后的下一行动')
+    // Every keystroke is saved; Ctrl+S only sends what is still waiting.
     await page.keyboard.press('Control+s')
-    await page.keyboard.press('Control+s')
+    await expect.poll(async () => taskByTitle(await snapshot(request), 'MR !911：键盘批量查询').nextAction)
+      .toBe('键盘真实 SQLite 保存后的下一行动')
+    // The whole burst is one undo step, and Escape leaves the editor without asking.
+    expect((await changesets(request)).filter((changeSet) => changeSet.reason === '编辑任务')).toHaveLength(1)
+    await page.keyboard.press('Escape')
     await expect(page.getByRole('button', { name: '卡片更多操作' })).toBeFocused()
-    expect(browserCommands.filter((operations) => operations.some((operation) => operation.type === 'task.update'))).toHaveLength(1)
-    expect(taskByTitle(await snapshot(request), 'MR !911：键盘批量查询').nextAction).toBe('键盘真实 SQLite 保存后的下一行动')
 
     // The action form closed ⋯; reopen it before tabbing to the advanced actions.
     await openCardMenu(page)
@@ -664,7 +672,9 @@ test.describe('real SQLite browser acceptance', () => {
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Tab')
     await page.keyboard.type('键盘提交真实实现进展')
-    await page.keyboard.press('Control+s')
+    // Adding a record is still explicit: Tab to the submit button and press Enter.
+    await tabUntil(page, '.inspector-action-form .primary-button')
+    await page.keyboard.press('Enter')
     await expect(page.getByText('人工汇报已提交，任务数据将按最新快照更新。')).toBeVisible()
     await tabUntil(page, '.inspector-action-form .secondary-button')
     await page.keyboard.press('Enter')
@@ -740,7 +750,9 @@ test.describe('real SQLite browser acceptance', () => {
     await expect(page.getByLabel('汇报说明')).toBeVisible()
     await page.reload()
     await expect(page.getByLabel('汇报说明')).toBeVisible()
-    expect(browserCommands).toHaveLength(2)
+    expect(browserCommands.filter((operations) => operations.some((operation) => operation.type === 'progress.add'))).toHaveLength(1)
+    expect(browserCommands.filter((operations) => operations.some((operation) => operation.type === 'task.update')).length)
+      .toBeGreaterThanOrEqual(1)
     expect(errors.pageErrors).toEqual([])
     expect(errors.consoleErrors).toEqual([])
   })
@@ -779,7 +791,7 @@ test.describe('real SQLite browser acceptance', () => {
     }
   })
 
-  test('rejects a duplicated failing save once, preserves the draft, then removes interception and recovers without duplicate writes', async ({ page, request }, testInfo) => {
+    test('keeps a failing auto-save marked 未保存, then recovers through the queue retry without duplicate writes', async ({ page, request }, testInfo) => {
     const errors = collectErrors(page)
     await command(request, [{
       type: 'task.create',
@@ -787,7 +799,6 @@ test.describe('real SQLite browser acceptance', () => {
     }], '真实保存恢复种子')
     await page.goto('/?selected=save-recovery-task&inspector=1&action=details')
     const nextAction = page.getByRole('textbox', { name: '下一行动', exact: true })
-    await nextAction.fill('失败重试后只写入一次的真实行动')
     let interceptedCommands = 0
     const browserCommandRequests: string[] = []
     page.on('request', (request) => {
@@ -795,27 +806,24 @@ test.describe('real SQLite browser acceptance', () => {
     })
     await page.route('**/api/commands', async (route) => {
       interceptedCommands += 1
-      await new Promise((resolve) => setTimeout(resolve, 150))
       await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: '模拟保存故障，SQLite 未写入' }) })
     })
-    const save = page.getByRole('button', { name: '保存修改', exact: true })
     const failed = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.status() === 503)
-    await save.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+    await nextAction.fill('失败重试后只写入一次的真实行动')
     await failed
-    await expect(page.locator('.inspector-command-error')).toContainText('模拟保存故障，SQLite 未写入')
+    // The failed edit keeps its text and says so; nothing was written.
+    await expect(page.locator('.field-unsaved')).toHaveText('未保存')
     await expect(nextAction).toHaveValue('失败重试后只写入一次的真实行动')
     expect(interceptedCommands).toBe(1)
     expect(browserCommandRequests).toHaveLength(1)
     expect(taskByTitle(await snapshot(request), 'MR !920：保存失败恢复').nextAction).toBe('原始真实行动')
     await capture(page, testInfo, '18-real-save-failure-draft-1440x900.png')
 
+    // The queue retries on its own; once the server answers, the edit lands exactly once.
     await page.unroute('**/api/commands')
-    const recovered = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
-    await save.click()
-    expect((await recovered).ok()).toBe(true)
-    await expect(page.locator('.inspector-action-form')).toHaveCount(0)
-    expect(taskByTitle(await snapshot(request), 'MR !920：保存失败恢复').nextAction).toBe('失败重试后只写入一次的真实行动')
-    expect(browserCommandRequests).toHaveLength(2)
+    await expect.poll(async () => taskByTitle(await snapshot(request), 'MR !920：保存失败恢复').nextAction, { timeout: 15_000 })
+      .toBe('失败重试后只写入一次的真实行动')
+    await expect(page.locator('.field-unsaved')).toHaveCount(0)
     const history = await changesets(request)
     expect(history.filter((changeSet) => changeSet.reason === '编辑任务')).toHaveLength(1)
     await capture(page, testInfo, '19-real-save-recovery-1440x900.png')
@@ -825,7 +833,7 @@ test.describe('real SQLite browser acceptance', () => {
     expect(errors.consoleErrors[0]).toContain('/api/commands')
   })
 
-  test('gives real no-change feedback and protects a dirty cancel without writing either draft', async ({ page, request }, testInfo) => {
+    test('saves a typed title as it is made and closes the full editor without asking', async ({ page, request }, testInfo) => {
     const errors = collectErrors(page)
     await command(request, [{
       type: 'task.create',
@@ -836,25 +844,23 @@ test.describe('real SQLite browser acceptance', () => {
     page.on('request', (request) => {
       if (request.url().endsWith('/api/commands') && request.method() === 'POST') browserCommandCount += 1
     })
-    await page.getByRole('button', { name: '保存修改', exact: true }).click()
-    const notice = page.locator('.inspector-notice')
-    await expect(notice).toHaveText('没有需要保存的修改')
-    expect(browserCommandCount).toBe(0)
-    await notice.scrollIntoViewIfNeeded()
-    await capture(page, testInfo, '20-real-no-change-1440x900.png')
-
-    const title = page.getByLabel('任务标题')
-    await title.fill('尚未保存且必须取消的标题')
-    page.once('dialog', (dialog) => dialog.dismiss())
-    await page.getByRole('button', { name: '取消编辑', exact: true }).click()
-    await expect(title).toHaveValue('尚未保存且必须取消的标题')
-    await expect(page.locator('.inspector-action-form')).toBeVisible()
-    await capture(page, testInfo, '21-real-dirty-cancel-kept-1440x900.png')
-    page.once('dialog', (dialog) => dialog.accept())
-    await page.getByRole('button', { name: '取消编辑', exact: true }).click()
+    // Nothing typed, nothing sent: closing the untouched editor writes nothing.
+    await expect(page.getByLabel('任务标题')).toHaveValue('MR !921：无变更与脏取消')
+    await page.getByRole('button', { name: '关闭编辑器', exact: true }).click()
     await expect(page.locator('.inspector-action-form')).toHaveCount(0)
     expect(browserCommandCount).toBe(0)
-    expect(taskByTitle(await snapshot(request), 'MR !921：无变更与脏取消').title).toBe('MR !921：无变更与脏取消')
+
+    await openCardAction(page, '打开完整编辑器')
+    const title = page.getByLabel('任务标题')
+    const saved = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
+    await title.fill('已自动保存的标题')
+    expect((await saved).ok()).toBe(true)
+    await capture(page, testInfo, '20-real-title-saved-as-typed-1440x900.png')
+    // Closing never asks about a draft: the title was saved as it was typed.
+    await page.getByRole('button', { name: '关闭编辑器', exact: true }).click()
+    await expect(page.locator('.inspector-action-form')).toHaveCount(0)
+    const savedTask = (await snapshot(request)).tasks.find((candidate) => candidate.id === 'dirty-cancel-task')
+    expect(savedTask?.title).toBe('已自动保存的标题')
     expect(errors.pageErrors).toEqual([])
     expect(errors.consoleErrors).toEqual([])
   })

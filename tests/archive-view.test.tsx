@@ -62,7 +62,7 @@ beforeEach(() => {
   executeCommandMock.mockReset()
   getSnapshotMock.mockResolvedValue(archiveSnapshot())
   executeCommandMock.mockResolvedValue({
-    result: { revision: 1, changeSetId: 'cs-1', changedTaskIds: ['archived'] },
+    result: { revision: 1, changeSetId: 'cs-1', changedTaskIds: ['archived'], undoState: { undo: null, redo: null } },
     snapshot: archiveSnapshot(),
   })
   window.localStorage.clear()

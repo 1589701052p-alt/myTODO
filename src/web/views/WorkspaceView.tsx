@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Operation } from '../../shared/commands'
+import type { AutoSaveItem, AutoSaveStatus } from '../auto-save-queue'
 import type { WorkspaceSnapshot } from '../../shared/model'
 import { ConciseList } from '../components/ConciseList'
 import { DependencyGraph, type DependencyGraphTraceMode } from '../components/board/DependencyGraph'
@@ -37,6 +38,9 @@ export interface WorkspaceViewProps {
   onRegisterTaskNavigation?: RegisterTaskNavigation
   getNavigationSequence?: () => number
   submitCommand?: (operations: Operation[], reason?: string) => Promise<boolean>
+  /** The rows' inline progress numbers are queued here on every keystroke. */
+  autoSave?: (item: AutoSaveItem) => void
+  autoSaveStatus?: Readonly<Record<string, AutoSaveStatus>>
   submitting?: boolean
 }
 
@@ -113,6 +117,8 @@ export function WorkspaceView({
   onRegisterTaskNavigation,
   getNavigationSequence,
   submitCommand,
+  autoSave,
+  autoSaveStatus,
   submitting,
 }: WorkspaceViewProps) {
   const { state, selectTask } = useWorkspace()
@@ -279,6 +285,8 @@ export function WorkspaceView({
           hiddenInGraphTaskIds={graphHidden.explicit}
           onUnhideInGraph={graphHidden.unhide}
           submitCommand={submitCommand}
+          autoSave={autoSave}
+          autoSaveStatus={autoSaveStatus}
           submitting={submitting}
         />
       </section>

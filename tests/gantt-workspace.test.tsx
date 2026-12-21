@@ -189,7 +189,7 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     expect(container).not.toHaveTextContent('gantt-predecessor')
   })
 
-  it('uses the real App Inspector for keyboard entry, dependency/conflict selection, dirty guard, and origin focus', async () => {
+  it('uses the real App Inspector for keyboard entry, dependency/conflict selection, and origin focus', async () => {
     // Catches an alternate editor or navigation path that bypasses Task 6 selection semantics.
     const { input } = relationshipFixture()
     getSnapshotMock.mockResolvedValue(input)
@@ -221,15 +221,13 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     await user.click(document.querySelector<HTMLElement>('.task-card-title')!)
     const title = screen.getByLabelText('卡片标题')
     await user.clear(title)
-    await user.type(title, '尚未保存的后续任务')
-    await user.click(screen.getByRole('button', { name: '打开冲突任务：鉴权前置 MR' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'gantt-successor', activeAction: null })
-    expect(title).toHaveValue('尚未保存的后续任务')
+    await user.type(title, '已排队的后续任务')
 
-    confirm.mockReturnValue(true)
+    // The title is queued as it is typed, so nothing is unsaved: switching asks nothing.
     await user.click(screen.getByRole('button', { name: '打开冲突任务：鉴权前置 MR' }))
+    expect(confirm).not.toHaveBeenCalled()
     expect(await screen.findByRole('complementary', { name: '任务检查器：鉴权前置 MR' })).toBeVisible()
+    expect(parseWorkspaceUrl(window.location.href)).toMatchObject({ selectedTask: 'gantt-predecessor', inspector: true })
   })
 
   it('passes the full snapshot through App filtering so a searched step keeps its level', async () => {
@@ -251,22 +249,22 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     expect(within(levels).getByRole('button', { name: '二级' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('never lists a discarded row and hides a done row with the explicit hide flag', async () => {
+  it('never lists a discarded or done row, whatever the hide flag says', async () => {
     const input = snapshot([
       scheduled('gantt-active', '活动排期', '2026-11-18', '2026-11-19'),
       scheduled('gantt-done', '完成排期', '2026-11-18', '2026-11-19', { lifecycle: 'done' }),
       scheduled('gantt-discarded', '废弃排期', '2026-11-18', '2026-11-19', { lifecycle: 'discarded' }),
     ])
     getSnapshotMock.mockResolvedValue(input)
-    // MIGRATED (归档移出工作台): discarded tasks never return to the Gantt view;
-    // the hide flag now only removes done rows.
+    // MIGRATED (已结束的任务不进甘特图): a finished task is never charted, so
+    // the hide flag no longer changes what the Gantt lists.
     window.history.replaceState(null, '', '/?view=gantt')
     const user = userEvent.setup()
     render(<App />)
     await screen.findByText('当前快照版本：9，共 3 项任务')
 
     expect(screen.getByRole('listitem', { name: '甘特任务：活动排期' })).toBeInTheDocument()
-    expect(screen.getByRole('listitem', { name: '甘特任务：完成排期' })).toBeInTheDocument()
+    expect(screen.queryByRole('listitem', { name: '甘特任务：完成排期' })).not.toBeInTheDocument()
     expect(screen.queryByRole('listitem', { name: '甘特任务：废弃排期' })).not.toBeInTheDocument()
 
     await user.click(screen.getByText('更多筛选'))
@@ -274,12 +272,8 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     expect(hide).not.toBeChecked()
     await user.click(hide)
     expect(hide).toBeChecked()
-    expect(screen.queryByRole('listitem', { name: '甘特任务：完成排期' })).not.toBeInTheDocument()
     expect(screen.getByRole('listitem', { name: '甘特任务：活动排期' })).toBeInTheDocument()
-    expect(screen.queryByRole('listitem', { name: '甘特任务：废弃排期' })).not.toBeInTheDocument()
-
-    await user.click(hide)
-    expect(await screen.findByRole('listitem', { name: '甘特任务：完成排期' })).toBeInTheDocument()
+    expect(screen.queryByRole('listitem', { name: '甘特任务：完成排期' })).not.toBeInTheDocument()
     expect(screen.queryByRole('listitem', { name: '甘特任务：废弃排期' })).not.toBeInTheDocument()
   })
 })
@@ -319,6 +313,18 @@ describe('Gantt levels', () => {
     expect(screen.getByRole('button', { name: '一级' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByRole('button', { name: '四级' })).not.toBeInTheDocument()
     expect(container.querySelectorAll('.gantt-timeline-row')).toHaveLength(2)
+  })
+
+  it('leaves a completed task out of the chart', () => {
+    const fixture = levelFixture()
+    const withDone = {
+      ...fixture,
+      tasks: fixture.tasks.map((task) => (task.id === 'other-root' ? { ...task, lifecycle: 'done' as const } : task)),
+    }
+    const { container } = render(<GanttView snapshot={withDone} />)
+
+    expect(rowLabels()).toEqual(['甘特任务：一级任务'])
+    expect(container.querySelectorAll('.gantt-timeline-row')).toHaveLength(1)
   })
 
   it('switches to another level with the toolbar buttons', async () => {

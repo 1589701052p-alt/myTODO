@@ -27,7 +27,7 @@ describe('formatTaskStage runtime-safe workflow lookup', () => {
   })
 
   it('keeps every legal workflow stage label byte-identical', () => {
-    expect(formatTaskStage(makeTask({ templateId: 'simple', stageId: 'work' }))).toBe('执行')
+    expect(formatTaskStage(makeTask({ templateId: 'simple', stageId: 'work' }))).toBe('进行中')
     expect(formatTaskStage(makeTask({ templateId: 'simple', stageId: 'acceptance' }))).toBe('待验收')
     const developmentLabels: Record<string, string> = {
       clarify: '明确目标与拆分',

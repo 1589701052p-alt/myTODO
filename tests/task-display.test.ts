@@ -87,7 +87,7 @@ describe('Chinese task display helpers', () => {
     expect(formatAvailabilityStatus('blocked')).toBe('阻塞')
     expect(formatAvailabilityStatus('inactive')).toBe('已结束')
     expect(formatAvailabilityReasons(input, 'successor')).toEqual([
-      '前置任务 准备接口 尚未完成（当前：执行）',
+      '前置任务 准备接口 尚未完成（当前：进行中）',
       '前置任务 未命名任务 已归档但未完成，请解决此冲突',
       '前置任务 未知任务 缺失，请解决此冲突',
       '等待 Reviewer',
@@ -110,8 +110,8 @@ describe('Chinese task display helpers', () => {
     )
 
     expect(formatAvailabilityReasons(input, 'successor')).toEqual([
-      '前置任务 前置一 尚未完成（当前：执行）',
-      '前置任务 包含 task-1 文本的前置十 尚未完成（当前：执行）',
+      '前置任务 前置一 尚未完成（当前：进行中）',
+      '前置任务 包含 task-1 文本的前置十 尚未完成（当前：进行中）',
     ])
   })
 
@@ -125,7 +125,7 @@ describe('Chinese task display helpers', () => {
     )
 
     expect(formatAvailabilityReasons(input, 'successor')).toEqual([
-      `前置任务 ${title} 尚未完成（当前：执行）`,
+      `前置任务 ${title} 尚未完成（当前：进行中）`,
     ])
   })
 

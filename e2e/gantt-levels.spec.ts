@@ -90,4 +90,22 @@ test.describe('Gantt chart split by level', () => {
     await expect(page.locator('[data-dependency-id]')).toHaveCount(0)
     expect(errors).toEqual([])
   })
+
+  test('[gantt-levels] 已结束的任务不出现在甘特图里', async ({ page, request }) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await seed(request)
+    await apiCommand(request, [
+      { type: 'task.stage.change', taskId: 'r2', stageId: 'acceptance', source: 'human-report', summary: '推进至待验收' },
+      { type: 'task.complete', taskId: 'r2' },
+    ], '完成根任务二')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/?view=gantt')
+
+    const levels = page.getByRole('group', { name: '任务层级' })
+    const list = page.getByRole('list', { name: '甘特任务列表' })
+    await expect(levels.getByRole('button')).toHaveText(['一级', '二级', '三级'])
+    expect(await rowLabels(list)).toEqual([`甘特任务：${TITLES.r1}`])
+    expect(errors).toEqual([])
+  })
 })

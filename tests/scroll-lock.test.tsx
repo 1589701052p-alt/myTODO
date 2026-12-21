@@ -57,7 +57,7 @@ function LockHarness({ dialog, inspector }: { dialog: boolean; inspector: boolea
           onClose={vi.fn()}
           onSelectTask={vi.fn()}
           onShowHistory={vi.fn()}
-        />
+         autoSave={vi.fn()} autoSaveStatus={{}} />
       )}
     </>
   )

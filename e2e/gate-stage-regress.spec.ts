@@ -98,7 +98,7 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     resetE2EDatabase({ WORKBENCH_E2E: '1', WORKBENCH_DB_PATH: e2eDatabasePath })
   })
 
-  test('[gate-regress] two entries → Escape → unchanged → 退回至执行 → downstream blocked → undo → non-adjacent 退回至实现', async ({ page, request }, testInfo) => {
+  test('[gate-regress] two entries → Escape → unchanged → 退回至进行中 → downstream blocked → undo → non-adjacent 退回至实现', async ({ page, request }, testInfo) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -166,32 +166,30 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     await picker.click()
     await expect(page.getByRole('combobox', { name: '调整阶段', exact: true })).toBeVisible()
 
-    // (3) An unchanged selection writes nothing at all.
+    // (3) Choosing the stage the task is already in writes nothing at all.
     let commandPosts = 0
     const countPosts = (request: import('@playwright/test').Request) => {
       if (request.url().endsWith('/api/commands') && request.method() === 'POST') commandPosts += 1
     }
     page.on('request', countPosts)
-    await page.getByRole('button', { name: '确认推进', exact: true }).click()
-    await expect(page.getByText('阶段未变化，无需推进。')).toBeVisible()
+    await page.getByRole('combobox', { name: '调整阶段', exact: true }).selectOption('acceptance')
     await settleCommandWindow(page)
     expect(commandPosts).toBe(0)
+    await expect(page.getByRole('combobox', { name: '调整阶段', exact: true })).toBeVisible()
 
     // (4) Regressing to 执行 records a regression and re-blocks the downstream.
-    await page.getByRole('combobox', { name: '调整阶段', exact: true }).selectOption('work')
-    const regressButton = page.getByRole('button', { name: '确认退回', exact: true })
-    await expect(regressButton).toBeVisible()
+    // Choosing the stage IS the action: the form applies it and closes itself.
     const regressRequest = commandRequest(page)
     const regressSaved = commandResponse(page)
-    await regressButton.click()
+    await page.getByRole('combobox', { name: '调整阶段', exact: true }).selectOption('work')
     await regressSaved
     expect((await regressRequest).operations).toEqual([{
       type: 'task.stage.change', taskId: ids.gate, stageId: 'work',
-      source: 'human-report', summary: '退回至执行',
+      source: 'human-report', summary: '退回至进行中',
     }])
     expect((await regressRequest).reason).toBe('人工退回阶段')
     expect(commandPosts).toBe(1)
-    await expect(page.getByText('任务阶段已退回。')).toBeVisible()
+    await expect(page.getByLabel('调整阶段')).toHaveCount(0)
     await expect.poll(async () => taskById(await snapshot(request), ids.gate).stageId).toBe('work')
     await expect.poll(async () => getAvailability(await snapshot(request), ids.downstream).status).toBe('blocked')
     expect(getAvailability(await snapshot(request), ids.downstream).status).toBe('blocked')
@@ -202,7 +200,7 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     await expect(downstreamRow).toContainText('阻塞中')
     await expect(downstreamNode).toHaveClass(/blocked/)
     await expect(card.locator('.task-card-stage-picker')).toHaveCount(0)
-    await expect(card.locator('.task-card-stage-chip')).toHaveText('阶段：执行 ▾')
+    await expect(card.locator('.task-card-stage-chip')).toHaveText('阶段：进行中 ▾')
     const afterRegressShot = await capture(page, 'gate-regress-b-after-regress.png')
 
     // (5) The undo strip is honest and Ctrl+Z restores the gate handoff.
@@ -226,10 +224,9 @@ test.describe('gate stage picker and honest regression on real SQLite', () => {
     await expect(devCard).toBeVisible()
     await devCard.locator('.task-card-stage-picker').click()
     await expect(page.getByRole('combobox', { name: '调整阶段', exact: true })).toBeVisible()
-    await page.getByRole('combobox', { name: '调整阶段', exact: true }).selectOption('implement')
     const devSaved = commandResponse(page)
     const devRequest = commandRequest(page)
-    await page.getByRole('button', { name: '确认退回', exact: true }).click()
+    await page.getByRole('combobox', { name: '调整阶段', exact: true }).selectOption('implement')
     await devSaved
     expect((await devRequest).operations).toEqual([{
       type: 'task.stage.change', taskId: ids.dev, stageId: 'implement',

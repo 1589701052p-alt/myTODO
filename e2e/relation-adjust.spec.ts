@@ -111,7 +111,7 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     resetE2EDatabase({ WORKBENCH_E2E: '1', WORKBENCH_DB_PATH: e2eDatabasePath })
   })
 
-  test('[relation-add] ＋ 添加关系 → B → A → Ctrl+Z → disabled lineage → mobile 44px', async ({ page, request }, testInfo) => {
+  test('[relation-add] ＋ 添加关系 → 依赖于 → B → Ctrl+Z → 上级被拒 → mobile 44px', async ({ page, request }, testInfo) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -132,21 +132,21 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     await expect(trigger).toBeVisible()
     const beforeShot = await capture(page, 'relation-add-a-relations-before.png')
 
-    // (1) The inline form links an EXISTING task through exactly one dependency.add.
+    // (1) The inline form links an EXISTING task through exactly one dependency.add:
+    //     the type is picked first, then the task — choosing the task IS the action.
     await trigger.click()
     const taskPicker = taskTrigger(card, '选择任务')
     const typePicker = card.getByLabel('关系类型')
     await taskPicker.click()
     expect(await menuIds(page)).not.toContain(ids.a)
-    await expect(typePicker).toBeDisabled()
-    await pickTask(page, taskPicker, ids.b)
+    await page.keyboard.press('Escape')
     await typePicker.selectOption('depends-on')
     await expect(typePicker.locator('option[value="depends-on"]')).toContainText('依赖于')
     const formShot = await capture(page, 'relation-add-b-inline-form.png')
 
     const addRequest = commandRequest(page)
     const addSaved = commandResponse(page)
-    await card.getByRole('button', { name: '确认', exact: true }).click()
+    await pickTask(page, taskPicker, ids.b)
     await addSaved
     expect((await addRequest).reason).toBe('添加任务关系')
     expect((await addRequest).operations).toEqual([{
@@ -171,25 +171,29 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     await expect(card.getByRole('button', { name: `依赖于：${titles.b}` })).toHaveCount(0)
     const undoShot = await capture(page, 'relation-add-d-after-undo.png')
 
-    // (3) Unsafe options are never offered: an ancestor is lineage-blocked,
-    //     a done predecessor is entirely fine.
+    // (3) An unsafe link is refused in place: an ancestor cannot be a dependency,
+    //     while a done predecessor is entirely fine.
     await trigger.click()
+    // The type is chosen explicitly (the untouched default would fall back to the first safe one).
+    await typePicker.selectOption('related')
+    await typePicker.selectOption('depends-on')
     await pickTask(page, taskPicker, ids.p)
-    for (const type of ['depends-on', 'blocks']) {
-      const option = typePicker.locator(`option[value="${type}"]`)
-      await expect(option).toBeDisabled()
-      await expect(option).toContainText('（上级与下级之间不能建依赖）')
-    }
-    await expect(typePicker.locator('option[value="related"]')).toBeEnabled()
-    await expect(typePicker).toHaveValue('related')
-    const lineageShot = await capture(page, 'relation-add-e-lineage-disabled.png')
+    await expect(card.getByRole('alert')).toContainText('「依赖于」对所选任务不可用（上级与下级之间不能建依赖），请改选关系类型。')
+    expect((await snapshot(request)).dependencies).toHaveLength(0)
+    const lineageShot = await capture(page, 'relation-add-e-lineage-refused.png')
 
+    // Choosing another type applies to the chosen task at once; the non-blocking one is fine.
+    const relatedSaved = commandResponse(page)
+    await typePicker.selectOption('related')
+    await relatedSaved
+    await expect.poll(async () => (await snapshot(request)).dependencies.length).toBe(1)
+
+    await trigger.click()
+    await typePicker.selectOption('depends-on')
+    const doneSaved = commandResponse(page)
     await pickTask(page, taskPicker, ids.d)
-    for (const type of ['depends-on', 'blocks', 'related']) {
-      await expect(typePicker.locator(`option[value="${type}"]`)).toBeEnabled()
-    }
-    await card.getByRole('button', { name: '取消', exact: true }).click()
-    await expect(taskTrigger(card, '选择任务')).toHaveCount(0)
+    await doneSaved
+    await expect.poll(async () => (await snapshot(request)).dependencies.length).toBe(2)
 
     // (4) The 390px journey keeps every new control at >=44px without overflow.
     await page.setViewportSize({ width: 390, height: 844 })
@@ -204,8 +208,6 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     for (const control of [
       taskTrigger(mobileCard, '选择任务'),
       mobileCard.getByLabel('关系类型'),
-      mobileCard.getByRole('button', { name: '确认', exact: true }),
-      mobileCard.getByRole('button', { name: '取消', exact: true }),
     ]) {
       expect((await control.boundingBox())?.height ?? 0, 'mobile control height').toBeGreaterThanOrEqual(44)
     }
@@ -255,81 +257,24 @@ test.describe('adding a relation from the relations section on real SQLite', () 
     await card.getByRole('button', { name: '＋ 添加关系' }).click()
     const taskPicker = taskTrigger(card, '选择任务')
     const typePicker = card.getByLabel('关系类型')
+    // The type is chosen explicitly (the untouched default would fall back to the
+    // first safe one): the unsafe one is refused in place, never swapped for another.
+    await typePicker.selectOption('related')
+    await typePicker.selectOption('depends-on')
     await pickTask(page, taskPicker, 'g1-x')
-    const unsafe = typePicker.locator('option[value="depends-on"]')
-    await expect(unsafe).toBeDisabled()
-    await expect(unsafe).toContainText('（会形成循环）')
+    await expect(card.getByRole('alert')).toContainText('「依赖于」对所选任务不可用（会形成循环），请改选关系类型。')
+    expect((await snapshot(request)).dependencies).toHaveLength(1)
     // The genuinely safe direction remains selectable (the rule is not over-conservative).
     await expect(typePicker.locator('option[value="blocks"]')).toBeEnabled()
     await expect(typePicker.locator('option[value="related"]')).toBeEnabled()
-    const shot = await capture(page, 'fixwave-g1-second-relation-disabled.png')
+    const shot = await capture(page, 'fixwave-g1-second-relation-refused.png')
+    // Choosing the safe type applies it to the chosen task at once.
+    const saved = commandResponse(page)
+    await typePicker.selectOption('blocks')
+    await saved
+    expect((await snapshot(request)).dependencies).toHaveLength(2)
     await testInfo.attach('fixwave-g1-evidence', {
       body: JSON.stringify({ dependencies: (await snapshot(request)).dependencies.length, screenshot: shot, pageErrors: errors }, null, 2),
-      contentType: 'application/json',
-    })
-    expect(errors).toEqual([])
-  })
-  test('[fixwave2] a stale relation form asks for a new type instead of submitting one', async ({ page, request }, testInfo) => {
-    const errors: string[] = []
-    const posted: Array<{ reason?: string; operations: Operation[] }> = []
-    page.on('pageerror', (error) => errors.push(error.message))
-    page.on('request', (candidate) => {
-      if (candidate.url().endsWith('/api/commands') && candidate.method() === 'POST') {
-        posted.push(candidate.postDataJSON() as { reason?: string; operations: Operation[] })
-      }
-    })
-    await page.setViewportSize({ width: 1440, height: 900 })
-    await page.goto('/')
-    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
-    const create = (id: string, title: string, parentId: string | null = null) => ({
-      type: 'task.create' as const,
-      input: { id, title, nextAction: `推进${title}`, parentId },
-    })
-    // A › B (leaf), X; no edges at first.
-    await apiCommand(request, [
-      create('stale-a', '陈旧上级 A'), create('stale-x', '陈旧外部 X'),
-      create('stale-b', '陈旧叶子 B', 'stale-a'),
-    ], '准备陈旧关系表单夹具')
-
-    await page.goto('/?selected=stale-b&inspector=1')
-    const card = page.getByRole('complementary', { name: '任务检查器：陈旧叶子 B' })
-    await expect(card).toBeVisible()
-    await openCardSection(page, 'relations')
-    await card.getByRole('button', { name: '＋ 添加关系' }).click()
-    await pickTask(page, taskTrigger(card, '选择任务'), 'stale-x')
-    await card.getByLabel('关系类型').selectOption('depends-on')
-    await expect(card.getByLabel('关系类型')).toHaveValue('depends-on')
-
-    // Another window adds "X 依赖于 A" (A → X): depends-on is now a cycle.
-    await apiCommand(request, [
-      { type: 'dependency.add', predecessorId: 'stale-a', successorId: 'stale-x',
-        kind: 'finish-to-start', role: 'manual', source: 'human-report' },
-    ], '另一窗口添加 A→X')
-    await page.waitForTimeout(3500)
-
-    const alert = card.getByRole('alert')
-    await expect(alert).toContainText('之前选择的「依赖于」已不可用（会形成循环），请重新选择关系类型。')
-    await expect(card.getByRole('button', { name: '确认', exact: true })).toBeDisabled()
-    expect(posted).toEqual([])
-    const shot = await capture(page, 'fixwave2-stale-relation-form.png')
-
-    await card.getByLabel('关系类型').selectOption('blocks')
-    await expect(alert).toHaveCount(0)
-    await expect(card.getByRole('button', { name: '确认', exact: true })).toBeEnabled()
-    const saved = commandResponse(page)
-    await card.getByRole('button', { name: '确认', exact: true }).click()
-    await saved
-    expect(posted).toHaveLength(1)
-    expect(posted[0].reason).toBe('添加任务关系')
-    expect(posted[0].operations).toEqual([{
-      type: 'dependency.add', predecessorId: 'stale-b', successorId: 'stale-x',
-      kind: 'finish-to-start', role: 'manual', source: 'human-report',
-    }])
-    expect((await snapshot(request)).dependencies).toContainEqual(expect.objectContaining({
-      predecessorId: 'stale-b', successorId: 'stale-x', role: 'manual',
-    }))
-    await testInfo.attach('fixwave2-stale-form-evidence', {
-      body: JSON.stringify({ posted, screenshot: shot, pageErrors: errors }, null, 2),
       contentType: 'application/json',
     })
     expect(errors).toEqual([])
@@ -405,11 +350,10 @@ test.describe('adjusting an existing relation from the relations section on real
     await expect(disabledRelated).toContainText('（已有同样的关系）')
     const formShot = await capture(page, 'relation-adjust-b-inline-disabled.png')
 
-    // (2) One changeset (remove + add) flips the direction in place.
-    await picker.selectOption('blocks')
+    // (2) Choosing the type IS the action: one changeset (remove + add) flips the direction in place.
     const flipRequest = commandRequest(page)
     const flipSaved = commandResponse(page)
-    await card.getByRole('button', { name: '确认', exact: true }).click()
+    await picker.selectOption('blocks')
     await flipSaved
     expect((await flipRequest).reason).toBe('调整任务关系')
     expect((await flipRequest).operations).toEqual([
@@ -454,10 +398,9 @@ test.describe('adjusting an existing relation from the relations section on real
     await card.getByRole('button', { name: `调整关系：依赖于${titles.c}` }).click()
     const convertPicker = card.getByLabel('调整关系类型')
     await expect(convertPicker).toHaveValue('depends-on')
-    await convertPicker.selectOption('related')
     const convertRequest = commandRequest(page)
     const convertSaved = commandResponse(page)
-    await card.getByRole('button', { name: '确认', exact: true }).click()
+    await convertPicker.selectOption('related')
     await convertSaved
     expect((await convertRequest).reason).toBe('调整任务关系')
     expect((await convertRequest).operations).toEqual([

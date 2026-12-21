@@ -109,8 +109,6 @@ describe('responsive accessibility and Inspector containment', () => {
     await user.tab({ shift: true })
     expect(last).toHaveFocus()
 
-    fireEvent.keyDown(title, { key: 's', ctrlKey: true })
-    expect(await screen.findByText('没有需要保存的修改')).toBeInTheDocument()
     fireEvent.keyDown(title, { key: 'Escape', isComposing: true })
     expect(dialog).toBeInTheDocument()
     await user.keyboard('{Escape}')
@@ -167,6 +165,11 @@ describe('responsive accessibility and Inspector containment', () => {
     const waiting = inspector.querySelector<HTMLElement>('.task-card-section[data-section-id="waiting"]')!
     expect(within(waiting).getByRole('button', { name: '编辑等待：等待负责人' })).toBeVisible()
     expect(waiting.querySelector('.card-row-when')).toHaveTextContent('1月2日')
+    // The four waiting inputs each carry their own accessible name.
+    expect(within(waiting).getByLabelText('等待谁（人名）')).toBeVisible()
+    expect(within(waiting).getByLabelText('等待开始')).toBeVisible()
+    expect(within(waiting).getByLabelText('跟进日期')).toBeVisible()
+    expect(within(waiting).getByLabelText('等待说明')).toBeVisible()
     expect(getAvailability(snapshot, 'a11y-task-3')).toMatchObject({
       status: 'waiting', reasons: ['等待 等待负责人'],
     })
@@ -178,7 +181,7 @@ describe('responsive accessibility and Inspector containment', () => {
 })
 
 describe('lifecycle and danger zone containment', () => {
-  function renderLifecycleInspector(onRequestDelete = vi.fn(), submitCommand = vi.fn().mockResolvedValue(true)) {
+  function renderLifecycleInspector(onRequestDelete = vi.fn(), submitCommand = vi.fn().mockResolvedValue(true), onClose = vi.fn()) {
     const task: Task = makeTask({ id: 'a11y-lifecycle', title: '生命周期可访问任务', lifecycle: 'active' })
     const snapshot: WorkspaceSnapshot = { revision: 1, tasks: [task], dependencies: [], progressEntries: [] }
     render(
@@ -188,14 +191,14 @@ describe('lifecycle and danger zone containment', () => {
         activeAction={null}
         submitCommand={submitCommand}
         onActionChange={vi.fn()}
-        onClose={vi.fn()}
+        onClose={onClose}
         onSelectTask={vi.fn()}
         onShowHistory={vi.fn()}
         onRequestDelete={onRequestDelete}
-      />,
+       autoSave={vi.fn()} autoSaveStatus={{}} />,
     )
     openCardMenu()
-    return { task, onRequestDelete, submitCommand }
+    return { task, onRequestDelete, submitCommand, onClose }
   }
 
   it('keeps lifecycle and danger controls inside the trapped mobile dialog', async () => {
@@ -245,20 +248,20 @@ describe('lifecycle and danger zone containment', () => {
     expect(submitCommand).not.toHaveBeenCalled()
   })
 
-  it('guards mobile Escape with an unsaved discard reason and keeps the draft', async () => {
+  it('closes the mobile sheet on Escape without asking about a discard reason', async () => {
     media(true)
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const onClose = vi.fn()
     const user = userEvent.setup()
-    renderLifecycleInspector()
+    renderLifecycleInspector(vi.fn(), vi.fn().mockResolvedValue(true), onClose)
 
     await user.click(screen.getByRole('button', { name: '废弃' }))
     const reason = screen.getByLabelText('废弃原因（可选）')
     await user.type(reason, '移动端未保存原因')
     await user.keyboard('{Escape}')
 
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('dialog', { name: /任务检查器/ })).toBeInTheDocument()
-    expect(reason).toHaveValue('移动端未保存原因')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('styles the new lifecycle and danger controls for mobile targets and focus visibility', () => {

@@ -7,29 +7,8 @@ import type { Operation } from '../src/shared/commands'
 import type { Lifecycle, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { LifecycleActions } from '../src/web/components/inspector/LifecycleActions'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
-import type { WorkspaceSelectionGuard } from '../src/web/workspace/WorkspaceContext'
-import { DEADLINE_FILTERS, WORKSPACE_VIEWS, type WorkspaceViewState } from '../src/web/workspace/types'
 import { makeTask } from './factories'
 import { expandCardSection, openCardMenu } from './card-actions'
-
-const guardViewState: WorkspaceViewState = {
-  view: WORKSPACE_VIEWS[0],
-  search: '',
-  filter: {
-    goalId: null,
-    deadline: DEADLINE_FILTERS[0],
-    evidenceOlderThanDays: null,
-    missingNextAction: false,
-    hasMergeRequest: false,
-    waitingOverdue: false,
-    includeCompleted: false,
-    templateId: 'all',
-  },
-  selectedTask: null,
-  inspector: true,
-  activeAction: null,
-  appliedFilterId: null,
-}
 
 function successfulSubmit() {
   return vi.fn<(operations: Operation[], reason?: string) => Promise<boolean>>().mockResolvedValue(true)
@@ -47,24 +26,21 @@ interface LifecycleRenderOptions {
   submitCommand?: ReturnType<typeof successfulSubmit>
   submitting?: boolean
   onRequestDelete?: (taskId: string) => void
-  onDirtyChange?: (dirty: boolean) => void
 }
 
 function renderLifecycle(options: LifecycleRenderOptions = {}) {
   const task = options.task ?? makeTask({ id: 'lifecycle-task', title: '生命周期任务', lifecycle: options.lifecycle ?? 'active' })
   const submitCommand = options.submitCommand ?? successfulSubmit()
   const onRequestDelete = options.onRequestDelete ?? vi.fn()
-  const onDirtyChange = options.onDirtyChange ?? vi.fn()
   const utils = render(
     <LifecycleActions
       task={task}
       submitting={options.submitting ?? false}
       submitCommand={submitCommand}
       onRequestDelete={onRequestDelete}
-      onDirtyChange={onDirtyChange}
     />,
   )
-  return { ...utils, task, submitCommand, onRequestDelete, onDirtyChange }
+  return { ...utils, task, submitCommand, onRequestDelete }
 }
 
 function inspectorFixture(task: Task): WorkspaceSnapshot {
@@ -73,11 +49,10 @@ function inspectorFixture(task: Task): WorkspaceSnapshot {
 
 interface InspectorRenderOptions {
   task?: Task
-  activeAction?: 'progress' | 'evidence' | 'waiting' | 'details' | null
+  activeAction?: 'progress' | 'evidence' | 'stage' | 'details' | null
   submitCommand?: ReturnType<typeof successfulSubmit>
   onRequestDelete?: (taskId: string) => void
   onClose?: () => void
-  registerSelectionGuard?: (guard: WorkspaceSelectionGuard) => () => void
 }
 
 function renderInspectorWithLifecycle(options: InspectorRenderOptions = {}) {
@@ -95,8 +70,7 @@ function renderInspectorWithLifecycle(options: InspectorRenderOptions = {}) {
       onSelectTask={vi.fn()}
       onShowHistory={vi.fn()}
       onRequestDelete={onRequestDelete}
-      registerSelectionGuard={options.registerSelectionGuard}
-    />,
+     autoSave={vi.fn()} autoSaveStatus={{}} />,
   )
   openCardMenu()
   return { ...utils, task, submitCommand, onRequestDelete }
@@ -195,9 +169,8 @@ describe('lifecycle command payloads and feedback', () => {
 
   it('cancels discard without writing any data and clears the draft', async () => {
     const submitCommand = successfulSubmit()
-    const onDirtyChange = vi.fn()
     const user = userEvent.setup()
-    renderLifecycle({ lifecycle: 'active', submitCommand, onDirtyChange })
+    renderLifecycle({ lifecycle: 'active', submitCommand })
 
     await user.click(screen.getByRole('button', { name: '废弃' }))
     await user.type(screen.getByLabelText('废弃原因（可选）'), '尚未确认的原因')
@@ -205,7 +178,6 @@ describe('lifecycle command payloads and feedback', () => {
 
     expect(submitCommand).not.toHaveBeenCalled()
     expect(screen.queryByLabelText('废弃原因（可选）')).not.toBeInTheDocument()
-    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
     await user.click(screen.getByRole('button', { name: '废弃' }))
     expect(screen.getByLabelText('废弃原因（可选）')).toHaveValue('')
   })
@@ -337,26 +309,6 @@ describe('danger entry boundary', () => {
   })
 })
 
-describe('dirty reason reporting', () => {
-  it('reports dirty while a reason is drafted and clean after cancel or success', async () => {
-    const submitCommand = successfulSubmit()
-    const onDirtyChange = vi.fn()
-    const user = userEvent.setup()
-    renderLifecycle({ lifecycle: 'active', submitCommand, onDirtyChange })
-
-    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
-    await user.click(screen.getByRole('button', { name: '废弃' }))
-    await user.type(screen.getByLabelText('废弃原因（可选）'), '草稿')
-    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
-
-    await user.clear(screen.getByLabelText('废弃原因（可选）'))
-    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
-    await user.type(screen.getByLabelText('废弃原因（可选）'), '再次草稿')
-    await user.click(screen.getByRole('button', { name: '确认废弃' }))
-    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
-  })
-})
-
 describe('discard form accessibility', () => {
   it('references the discard form only while it is expanded', async () => {
     const user = userEvent.setup()
@@ -413,7 +365,6 @@ describe('discard form accessibility', () => {
         submitting={true}
         submitCommand={view.submitCommand}
         onRequestDelete={view.onRequestDelete}
-        onDirtyChange={view.onDirtyChange}
       />,
     )
     await user.click(screen.getByRole('button', { name: '取消废弃' }))
@@ -440,7 +391,6 @@ describe('discard form accessibility', () => {
         submitting={false}
         submitCommand={view.submitCommand}
         onRequestDelete={view.onRequestDelete}
-        onDirtyChange={view.onDirtyChange}
       />,
     )
 
@@ -463,7 +413,7 @@ describe('inspector integration', () => {
         onClose={vi.fn()}
         onSelectTask={vi.fn()}
         onShowHistory={vi.fn()}
-      />,
+       autoSave={vi.fn()} autoSaveStatus={{}} />,
     )
 
     expect(screen.queryByRole('heading', { name: '生命周期' })).not.toBeInTheDocument()
@@ -494,7 +444,7 @@ describe('inspector integration', () => {
     expect(screen.getByRole('button', { name: '记录进展' })).toBeVisible()
   })
 
-  it.each(['progress', 'evidence', 'waiting'] as const)('hides the lifecycle area while the %s action is active', (activeAction) => {
+  it.each(['progress', 'evidence', 'stage'] as const)('hides the lifecycle area while the %s action is active', (activeAction) => {
     renderInspectorWithLifecycle({ activeAction })
 
     expect(screen.queryByRole('heading', { name: '生命周期' })).not.toBeInTheDocument()
@@ -513,28 +463,17 @@ describe('inspector integration', () => {
     expect(submitCommand).not.toHaveBeenCalled()
   })
 
-  it('guards close and selection while a discard reason is unsaved', async () => {
+  it('closes without asking while a discard reason is drafted', async () => {
     const onClose = vi.fn()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    let guard!: WorkspaceSelectionGuard
     const user = userEvent.setup()
-    renderInspectorWithLifecycle({
-      onClose,
-      registerSelectionGuard: (registered) => { guard = registered; return () => {} },
-    })
+    renderInspectorWithLifecycle({ onClose })
 
     await user.click(screen.getByRole('button', { name: '废弃' }))
     await user.type(screen.getByLabelText('废弃原因（可选）'), '未保存的废弃原因')
 
     await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(onClose).not.toHaveBeenCalled()
-    expect(guard(guardViewState, guardViewState)).toBe(false)
-    expect(confirm).toHaveBeenCalledTimes(2)
-
-    confirm.mockReturnValue(true)
-    expect(guard(guardViewState, guardViewState)).toBe(true)
-    await user.click(screen.getByRole('button', { name: '关闭任务检查器' }))
+    expect(confirm).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
@@ -575,7 +514,7 @@ describe('inspector integration', () => {
         onSelectTask={vi.fn()}
         onShowHistory={vi.fn()}
         onRequestDelete={view.onRequestDelete}
-      />,
+       autoSave={vi.fn()} autoSaveStatus={{}} />,
     )
 
     expect(screen.queryByLabelText('废弃原因（可选）')).not.toBeInTheDocument()

@@ -1,6 +1,7 @@
 import { CommandService } from '../src/server/command-service'
-import { RevisionConflict, type Store } from '../src/server/store'
-import type { ChangeSet, CommandEnvelope, Operation } from '../src/shared/commands'
+import { RevisionConflict, type CommitOptions, type Store } from '../src/server/store'
+import { STALE_UNDO_MESSAGE } from '../src/shared/commands'
+import type { ChangeSet, CommandEnvelope, Operation, UndoState, UndoStep } from '../src/shared/commands'
 import {
   HUMAN_ACTOR,
   type Actor,
@@ -9,6 +10,7 @@ import {
   type Task,
   type WorkspaceSnapshot,
 } from '../src/shared/model'
+import { ApiError } from '../src/web/api'
 
 export const COMMAND_NOW = '2026-02-01T10:00:00.000Z'
 
@@ -20,8 +22,10 @@ export class MemoryStore implements Store {
   commitCount = 0
   private snapshot: WorkspaceSnapshot
   private changeSets: ChangeSet[] = []
+  private undoStack: string[] = []
+  private redoStack: string[] = []
 
-  constructor(tasks: Task[] = []) {
+  constructor(tasks: Task[] = [], private readonly changeSetRetention = 1000) {
     this.snapshot = { revision: 0, tasks: clone(tasks), dependencies: [], progressEntries: [] }
   }
 
@@ -38,7 +42,11 @@ export class MemoryStore implements Store {
     return changeSet ? clone(changeSet) : undefined
   }
 
-  commit(expectedRevision: number, changeSet: ChangeSet): void {
+  getStack(kind: 'undo' | 'redo'): string[] {
+    return clone(kind === 'undo' ? this.undoStack : this.redoStack)
+  }
+
+  commit(expectedRevision: number, changeSet: ChangeSet, options: CommitOptions = {}): void {
     if (expectedRevision !== this.snapshot.revision) {
       throw new RevisionConflict(expectedRevision, this.snapshot.revision)
     }
@@ -76,8 +84,89 @@ export class MemoryStore implements Store {
     }
     next.revision = changeSet.workspaceRevision
     this.snapshot = next
-    this.changeSets.push(clone(changeSet))
+    if (options.replaceChangeSetId !== undefined) {
+      const index = this.changeSets.findIndex((candidate) => candidate.id === options.replaceChangeSetId)
+      if (index < 0) throw new Error(`Changeset not found: ${options.replaceChangeSetId}`)
+      this.changeSets[index] = clone(changeSet)
+    } else {
+      this.changeSets.push(clone(changeSet))
+    }
+    if (options.undoStack !== undefined) this.undoStack = [...options.undoStack]
+    if (options.redoStack !== undefined) this.redoStack = [...options.redoStack]
+    if (this.changeSets.length > this.changeSetRetention) {
+      const kept = this.changeSets.slice(-this.changeSetRetention)
+      const keptIds = new Set(kept.map((candidate) => candidate.id))
+      this.changeSets = kept
+      this.undoStack = this.undoStack.filter((id) => keptIds.has(id))
+      this.redoStack = this.redoStack.filter((id) => keptIds.has(id))
+    }
     this.commitCount += 1
+  }
+}
+
+function toUndoStep(changeSetId: string, operations: Operation[], reason?: string): UndoStep {
+  return {
+    changeSetId,
+    reason: reason ?? '',
+    operationCount: operations.length,
+    operationTypes: Array.from(new Set(operations.map((operation) => operation.type))),
+  }
+}
+
+/**
+ * A tiny stand-in for the server's persistent undo/redo stacks, for fake
+ * `executeCommand` doubles: an ordinary command becomes the undo top, a stack
+ * undo moves the top across, and a stale stack target is refused like the server's.
+ */
+export class FakeUndoStacks {
+  private undo: string[] = []
+  private redo: string[] = []
+  private readonly records = new Map<string, { step: UndoStep; undoOf?: string }>()
+
+  state(): UndoState {
+    const step = (id: string | undefined): UndoStep | null =>
+      id === undefined ? null : clone(this.records.get(id)?.step ?? null)
+    return { undo: step(this.undo.at(-1)), redo: step(this.redo.at(-1)) }
+  }
+
+  /** An ordinary command: it becomes the undo top and drops the redo stack. */
+  push(changeSetId: string, operations: Operation[], reason?: string): UndoState {
+    this.records.set(changeSetId, { step: toUndoStep(changeSetId, operations, reason) })
+    this.undo = [...this.undo, changeSetId]
+    this.redo = []
+    return this.state()
+  }
+
+  /** A `changeset.undo` that creates the undo record `undoRecordId`. */
+  apply(
+    operation: Extract<Operation, { type: 'changeset.undo' }>,
+    undoRecordId: string,
+    operations: Operation[],
+    reason?: string,
+  ): UndoState {
+    const target = operation.changeSetId
+    if (operation.fromStack !== undefined) {
+      const stack = operation.fromStack === 'undo' ? this.undo : this.redo
+      if (stack.at(-1) !== target) throw new ApiError(STALE_UNDO_MESSAGE, 409)
+    }
+    const original = this.records.get(target)
+    this.records.set(undoRecordId, {
+      step: toUndoStep(undoRecordId, operations, reason),
+      undoOf: target,
+    })
+    if (operation.fromStack === 'undo') {
+      this.undo = this.undo.slice(0, -1)
+      this.redo = [...this.redo, undoRecordId]
+    } else if (operation.fromStack === 'redo') {
+      this.redo = this.redo.slice(0, -1)
+      // Redo re-applies the original change by undoing its undo record.
+      if (original?.undoOf !== undefined) this.undo = [...this.undo, original.undoOf]
+    } else {
+      // A history-page undo of any record: it leaves the stack, redo is dropped.
+      this.undo = this.undo.filter((id) => id !== target)
+      this.redo = []
+    }
+    return this.state()
   }
 }
 

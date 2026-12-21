@@ -175,7 +175,7 @@ test.describe('real-app self verification: folded 最近动态', () => {
     resetE2EDatabase({ WORKBENCH_E2E: '1', WORKBENCH_DB_PATH: e2eDatabasePath })
   })
 
-  test('clean four-section stack, ⋯ panel, real progress add and one dirty close confirm', async ({ page, request }, testInfo) => {
+  test('clean four-section stack, ⋯ panel, real progress add and a close without a confirm', async ({ page, request }, testInfo) => {
     const pageErrors: string[] = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
     await page.addInitScript(() => {
@@ -217,11 +217,11 @@ test.describe('real-app self verification: folded 最近动态', () => {
     await expect(log).toContainText('真实应用记一条进展')
     await expect(note).toHaveValue('')
 
-    await note.fill('键盘保存的真实进展')
-    const keyboardSaved = commandResponse(page)
-    await page.keyboard.press('Control+s')
-    expect((await keyboardSaved).ok()).toBe(true)
-    await expect(log).toContainText('键盘保存的真实进展')
+    await note.fill('按钮提交的真实进展')
+    const buttonSaved = commandResponse(page)
+    await page.getByRole('button', { name: '提交进展' }).click()
+    expect((await buttonSaved).ok()).toBe(true)
+    await expect(log).toContainText('按钮提交的真实进展')
     await expect(note).toHaveValue('')
 
     await note.fill('折叠保留的真实草稿')
@@ -249,9 +249,9 @@ test.describe('real-app self verification: folded 最近动态', () => {
     })
 
     await page.getByRole('button', { name: '关闭任务检查器' }).click()
-    await expect.poll(confirmCalls).toBe(1)
     await expect(page.locator('.task-card')).toHaveCount(0)
-    expect(await confirmCalls()).toBe(1)
+    // Closing never asks about a draft.
+    expect(await confirmCalls()).toBe(0)
     expect(pageErrors).toEqual([])
   })
 })

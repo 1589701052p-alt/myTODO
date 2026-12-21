@@ -3,7 +3,7 @@ import type { WorkflowId } from '../../shared/model'
 export const WORKSPACE_VIEWS = ['workspace', 'gantt', 'daily', 'history', 'archive'] as const
 export type WorkspaceView = (typeof WORKSPACE_VIEWS)[number]
 
-export const WORKSPACE_ACTIONS = ['progress', 'evidence', 'waiting', 'details', 'stage', 'complete'] as const
+export const WORKSPACE_ACTIONS = ['progress', 'evidence', 'details', 'stage', 'complete'] as const
 export type WorkspaceAction = (typeof WORKSPACE_ACTIONS)[number]
 
 export const DEADLINE_FILTERS = ['all', 'overdue', 'today', 'this-week'] as const
@@ -13,8 +13,6 @@ export interface FilterState {
   goalId: string | null
   deadline: DeadlineFilter
   evidenceOlderThanDays: number | null
-  missingNextAction: boolean
-  hasMergeRequest: boolean
   waitingOverdue: boolean
   includeCompleted: boolean
   templateId: 'all' | WorkflowId
@@ -49,8 +47,6 @@ export const DEFAULT_FILTER_STATE: FilterState = Object.freeze({
   goalId: null,
   deadline: 'all',
   evidenceOlderThanDays: null,
-  missingNextAction: false,
-  hasMergeRequest: false,
   waitingOverdue: false,
   // Done tasks stay in the list and graph unless the "hide completed" flag is
   // set; archived and discarded tasks never appear there (see the 归档 view).
@@ -88,8 +84,6 @@ export function normalizeFilterState(value: unknown): FilterState {
     evidenceOlderThanDays: typeof evidenceAge === 'number' && Number.isFinite(evidenceAge) && evidenceAge > 0
       ? evidenceAge
       : null,
-    missingNextAction: input.missingNextAction === true,
-    hasMergeRequest: input.hasMergeRequest === true,
     waitingOverdue: input.waitingOverdue === true,
     // Unknown/missing values converge to the include default; an explicit false is the hide flag.
     includeCompleted: input.includeCompleted !== false,

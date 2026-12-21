@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { PermissionDenied, ValidationError } from '../src/server/command-service'
+import { CommandService, PermissionDenied, ValidationError } from '../src/server/command-service'
+import { UndoStackChanged } from '../src/server/undo'
 import type { Operation, TaskCreateInput, TaskPatch } from '../src/shared/commands'
-import type { Actor, Task } from '../src/shared/model'
-import { PROGRESS_PAIR_ERROR } from '../src/shared/progress-pair'
+import { HUMAN_ACTOR, type Actor, type Task } from '../src/shared/model'
 import { makeTask } from './factories'
 import { COMMAND_NOW, createCommandHarness } from './harness'
 
@@ -16,6 +16,7 @@ describe('CommandService task commands', () => {
       revision: 1,
       changeSetId: 'change-set-1',
       changedTaskIds: ['task-1'],
+      undoState: expect.any(Object),
     })
     expect(harness.store.read().tasks).toEqual([
       {
@@ -462,6 +463,141 @@ describe('CommandService task commands', () => {
   })
 })
 
+describe('command envelope additions', () => {
+  it('accepts a coalesce key and a stack marker', () => {
+    const harness = createCommandHarness([makeTask({ id: 'task-1' })])
+    const result = harness.service.execute(HUMAN_ACTOR, {
+      expectedRevision: 0, reason: '编辑任务', coalesceKey: 'task-1:title:1',
+      operations: [{ type: 'task.update', taskId: 'task-1', patch: { title: '新标题' } }],
+    })
+    expect(result.changeSetId).toBeTruthy()
+    expect(result.undoState).toHaveProperty('undo')
+    expect(result.undoState).toHaveProperty('redo')
+  })
+
+  it('rejects an overlong coalesce key and an unknown stack marker', () => {
+    const harness = createCommandHarness([makeTask({ id: 'task-1' })])
+    expect(() => harness.service.execute(HUMAN_ACTOR, {
+      expectedRevision: 0, coalesceKey: 'x'.repeat(121),
+      operations: [{ type: 'task.update', taskId: 'task-1', patch: { title: '新标题' } }],
+    })).toThrow()
+    expect(() => harness.service.execute(HUMAN_ACTOR, {
+      expectedRevision: 0,
+      operations: [{ type: 'changeset.undo', changeSetId: 'change-set-1', fromStack: 'sideways' as 'undo' }],
+    })).toThrow()
+  })
+})
+
+describe('CommandService persistent undo stack', () => {
+  const update = (title: string): Operation => ({ type: 'task.update', taskId: 'task-1', patch: { title } })
+  const undoOf = (changeSetId: string, fromStack: 'undo' | 'redo'): Operation => (
+    { type: 'changeset.undo', changeSetId, fromStack }
+  )
+  const send = (
+    harness: ReturnType<typeof createCommandHarness>,
+    coalesceKey: string | undefined,
+    operations: Operation[],
+  ) => harness.service.execute(HUMAN_ACTOR, {
+    expectedRevision: harness.store.read().revision,
+    reason: '编辑任务',
+    ...(coalesceKey === undefined ? {} : { coalesceKey }),
+    operations,
+  })
+  const titleOf = (harness: ReturnType<typeof createCommandHarness>): string => (
+    harness.store.read().tasks.find((task) => task.id === 'task-1')!.title
+  )
+  const harnessWith = (title = '原标题') => createCommandHarness([makeTask({ id: 'task-1', title })])
+
+  it('undoes the newest change from a service that starts later', () => {
+    const harness = harnessWith()
+    const first = harness.execute([update('新标题')])
+    const restarted = new CommandService(harness.store)
+    expect(restarted.undoState().undo).toMatchObject({ changeSetId: first.changeSetId, reason: '' })
+    restarted.execute(HUMAN_ACTOR, { expectedRevision: 1, operations: [undoOf(first.changeSetId, 'undo')] })
+    expect(titleOf(harness)).toBe('原标题')
+    expect(restarted.undoState()).toMatchObject({ undo: null, redo: { changeSetId: expect.any(String) } })
+  })
+
+  it('redoes through the redo stack', () => {
+    const harness = harnessWith()
+    const first = harness.execute([update('新标题')])
+    const undone = harness.execute([undoOf(first.changeSetId, 'undo')])
+    expect(titleOf(harness)).toBe('原标题')
+    expect(harness.service.undoState()).toMatchObject({ undo: null, redo: { changeSetId: undone.changeSetId } })
+
+    harness.execute([undoOf(undone.changeSetId, 'redo')])
+    expect(titleOf(harness)).toBe('新标题')
+    expect(harness.service.undoState()).toMatchObject({ undo: { changeSetId: first.changeSetId }, redo: null })
+  })
+
+  it('refuses a stack undo that is no longer on top', () => {
+    const harness = harnessWith()
+    const first = harness.execute([update('一')])
+    const second = harness.execute([update('二')])
+    const commits = harness.store.commitCount
+
+    expect(() => harness.execute([undoOf(first.changeSetId, 'undo')])).toThrow(UndoStackChanged)
+    expect(harness.store.commitCount).toBe(commits)
+    expect(harness.service.undoState()).toMatchObject({ undo: { changeSetId: second.changeSetId }, redo: null })
+    expect(titleOf(harness)).toBe('二')
+  })
+
+  it('drops the redo stack after a new change', () => {
+    const harness = harnessWith()
+    const first = harness.execute([update('一')])
+    harness.execute([undoOf(first.changeSetId, 'undo')])
+    expect(harness.service.undoState().redo).not.toBeNull()
+
+    harness.execute([update('二')])
+    expect(harness.service.undoState()).toMatchObject({ undo: { changeSetId: expect.any(String) }, redo: null })
+  })
+
+  it('merges consecutive edits with the same coalesce key into one step', () => {
+    const harness = harnessWith()
+    send(harness, 'task-1:title:1', [update('a')])
+    const second = send(harness, 'task-1:title:1', [update('ab')])
+    expect(harness.store.listChangeSets()).toHaveLength(1)
+    expect(second.changeSetId).toBe(harness.store.listChangeSets()[0].id)
+
+    harness.execute([undoOf(second.changeSetId, 'undo')])
+    expect(titleOf(harness)).toBe('原标题')
+  })
+
+  it('starts a new step for a different coalesce key', () => {
+    const harness = harnessWith()
+    send(harness, 'task-1:title:1', [update('a')])
+    send(harness, 'task-1:title:2', [update('ab')])
+    expect(harness.store.listChangeSets()).toHaveLength(2)
+  })
+
+  it('does not merge into a step whose task changed since', () => {
+    const harness = harnessWith()
+    send(harness, 'task-1:title:1', [update('a')])
+    const second = send(harness, 'task-1:title:2', [update('b')])
+    // A history-page undo of the top step, without a stack marker.
+    harness.execute([{ type: 'changeset.undo', changeSetId: second.changeSetId }])
+    expect(titleOf(harness)).toBe('a')
+
+    const third = send(harness, 'task-1:title:1', [update('ab')])
+    expect(harness.store.listChangeSets()).toHaveLength(4)
+    expect(harness.service.undoState().undo).toMatchObject({ changeSetId: third.changeSetId })
+  })
+
+  it('removes a history undo from the stack and clears redo', () => {
+    const harness = createCommandHarness([
+      makeTask({ id: 'task-1', title: '原标题' }),
+      makeTask({ id: 'task-2', title: '任务二' }),
+    ])
+    const first = harness.execute([{ type: 'task.update', taskId: 'task-1', patch: { title: '一' } }])
+    const second = harness.execute([{ type: 'task.update', taskId: 'task-2', patch: { title: '二' } }])
+    harness.execute([undoOf(second.changeSetId, 'undo')])
+    expect(harness.service.undoState()).toMatchObject({ undo: { changeSetId: first.changeSetId }, redo: { changeSetId: expect.any(String) } })
+
+    harness.execute([{ type: 'changeset.undo', changeSetId: first.changeSetId }])
+    expect(harness.service.undoState()).toEqual({ undo: null, redo: null })
+  })
+})
+
 describe('CommandService task progress', () => {
   const progress = (taskId: string, patch: TaskPatch): Operation => ({
     type: 'task.update', taskId, patch,
@@ -494,21 +630,29 @@ describe('CommandService task progress', () => {
     expect(stored(harness, 'task-1')).toMatchObject({ progressCurrent: null, progressTotal: null })
   })
 
-  it('rejects a half-filled, out-of-range or zero-total progress pair', () => {
-    const task = makeTask({ id: 'task-1' })
-    const patches: TaskPatch[] = [
-      { progressCurrent: 3, progressTotal: null },
-      { progressCurrent: 6, progressTotal: 5 },
-      { progressCurrent: 0, progressTotal: 0 },
-    ]
-    for (const patch of patches) {
-      const harness = createCommandHarness([task])
+  it('keeps a current without a total and counts an empty current as zero', () => {
+    const harness = createCommandHarness([makeTask({ id: 'task-1' })])
+    harness.execute([progress('task-1', { progressCurrent: 3, progressTotal: null })])
+    expect(stored(harness, 'task-1')).toMatchObject({ progressCurrent: 3, progressTotal: null })
+    // Filling in the total later brings the kept current back.
+    harness.execute([progress('task-1', { progressTotal: 5 })])
+    expect(stored(harness, 'task-1')).toMatchObject({ progressCurrent: 3, progressTotal: 5 })
 
-      expect(() => harness.execute([progress('task-1', patch)])).toThrow(ValidationError)
-      expect(() => harness.execute([progress('task-1', patch)])).toThrow(PROGRESS_PAIR_ERROR)
-      expect(harness.store.read().tasks).toEqual([task])
-      expect(harness.store.commitCount).toBe(0)
-    }
+    const fresh = createCommandHarness([makeTask({ id: 'task-2' })])
+    fresh.execute([progress('task-2', { progressTotal: 5 })])
+    expect(stored(fresh, 'task-2')).toMatchObject({ progressCurrent: 0, progressTotal: 5 })
+  })
+
+  it('keeps a current above the total', () => {
+    const harness = createCommandHarness([makeTask({ id: 'task-1' })])
+    harness.execute([progress('task-1', { progressCurrent: 7, progressTotal: 5 })])
+    expect(stored(harness, 'task-1')).toMatchObject({ progressCurrent: 7, progressTotal: 5 })
+  })
+
+  it('treats a zero total as no progress', () => {
+    const harness = createCommandHarness([makeTask({ id: 'task-1' })])
+    harness.execute([progress('task-1', { progressCurrent: 2, progressTotal: 0 })])
+    expect(stored(harness, 'task-1')).toMatchObject({ progressCurrent: 2, progressTotal: null })
   })
 
   it('rejects a negative or fractional progress value at the envelope', () => {
@@ -536,18 +680,13 @@ describe('CommandService task progress', () => {
     }
   })
 
-  it('rejects a patch that leaves one side empty', () => {
-    const empty = createCommandHarness([makeTask({ id: 'task-1' })])
-    expect(() => empty.execute([progress('task-1', { progressTotal: 5 })])).toThrow(PROGRESS_PAIR_ERROR)
-    expect(empty.store.commitCount).toBe(0)
-
-    const filled = createCommandHarness([
-      makeTask({ id: 'task-1', progressCurrent: 3, progressTotal: 5 }),
-    ])
-    expect(() => filled.execute([progress('task-1', { progressCurrent: null })]))
-      .toThrow(PROGRESS_PAIR_ERROR)
-    expect(stored(filled, 'task-1')).toMatchObject({ progressCurrent: 3, progressTotal: 5 })
-    expect(filled.store.commitCount).toBe(0)
+  it('keeps a current typed on a task stored without progress fields', () => {
+    const legacy = makeTask({ id: 'legacy', title: '旧任务' })
+    delete (legacy as Partial<Task>).progressCurrent
+    delete (legacy as Partial<Task>).progressTotal
+    const harness = createCommandHarness([legacy])
+    harness.execute([progress('legacy', { progressCurrent: 3 })])
+    expect(stored(harness, 'legacy')).toMatchObject({ progressCurrent: 3, progressTotal: null })
   })
 
   it('treats a task stored without progress fields as having no progress', () => {

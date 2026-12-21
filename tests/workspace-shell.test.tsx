@@ -80,7 +80,7 @@ function WorkspaceProbe() {
       <output data-testid="preference-state">{JSON.stringify(workspace.preferences)}</output>
       {workspace.preferenceError && <p role="alert">{workspace.preferenceError}</p>}
       <button type="button" onClick={() => workspace.setView('gantt')}>切换甘特图</button>
-      <button type="button" onClick={() => workspace.applySavedFilter('unmerged-mrs')}>应用未合入 MR</button>
+      <button type="button" onClick={() => workspace.applySavedFilter('due-this-week')}>应用本周截止</button>
     </div>
   )
 }
@@ -191,8 +191,6 @@ describe('WorkspaceProvider', () => {
         goalId: 'goal-1',
         deadline: 'this-week',
         evidenceOlderThanDays: 3,
-        missingNextAction: true,
-        hasMergeRequest: true,
         waitingOverdue: true,
         // MIGRATED (Task 3): ?completed=0 is the explicit hide flag; the full
         // scene round-trip now proves the non-default boolean survives too.
@@ -219,7 +217,7 @@ describe('WorkspaceProvider', () => {
     const user = userEvent.setup()
     render(<WorkspaceProvider storage={new MemoryStorage()}><WorkspaceProbe /></WorkspaceProvider>)
 
-    await user.click(screen.getByRole('button', { name: '应用未合入 MR' }))
+    await user.click(screen.getByRole('button', { name: '应用本周截止' }))
 
     const applied = readProbeState()
     expect(applied).toMatchObject({
@@ -227,9 +225,9 @@ describe('WorkspaceProvider', () => {
       selectedTask: 'task-2',
       inspector: true,
       activeAction: 'details',
-      appliedFilterId: 'unmerged-mrs',
+      appliedFilterId: 'due-this-week',
     })
-    expect(applied.filter.hasMergeRequest).toBe(true)
+    expect(applied.filter.deadline).toBe('this-week')
     expect(parseWorkspaceUrl(window.location.href)).toEqual(applied)
   })
 })
@@ -433,7 +431,8 @@ describe('workspace state feedback', () => {
     const title = screen.getByLabelText('任务标题')
     await user.clear(title)
     await user.type(title, '尚未保存的标题')
-    await user.click(screen.getByRole('button', { name: '保存修改' }))
+    // Adding a record is still an explicit command: its failure is reported.
+    await user.click(screen.getByRole('button', { name: '添加完成条件' }))
 
     expect(await screen.findByText('保存失败')).toBeInTheDocument()
     expect(screen.getByText('服务器拒绝保存')).toBeInTheDocument()

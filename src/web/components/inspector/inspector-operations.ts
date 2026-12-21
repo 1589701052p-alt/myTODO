@@ -1,5 +1,5 @@
 import type { Operation, TaskCreateInput, TaskPatch } from '../../../shared/commands'
-import { progressPairError } from '../../../shared/progress-pair'
+import { PROGRESS_VALUE_ERROR, normalizeProgressPair } from '../../../shared/progress-pair'
 import type { RelationType } from '../../view-models/relation-candidates'
 import type {
   ChecklistItem,
@@ -45,6 +45,16 @@ export const editableTaskKeys = [
 
 export type EditableTaskKey = (typeof editableTaskKeys)[number]
 
+export const PLANNED_RANGE_HINT = '计划开始不能晚于计划结束'
+
+/** The server refuses a planned start that falls after the planned end. */
+export function plannedRangeBroken(
+  start: string | null | undefined,
+  end: string | null | undefined,
+): boolean {
+  return Boolean(start && end && start > end)
+}
+
 export function makeEditorDraft(task: Task | null): EditorDraft {
   return {
     title: task?.title ?? '',
@@ -88,7 +98,7 @@ export function validateWaitingDraft(draft: EditorDraft): string | null {
   return null
 }
 
-function buildEditorFields(draft: EditorDraft): TaskCreateInput {
+export function buildEditorFields(draft: EditorDraft): TaskCreateInput {
   const hasWaiting = hasWaitingInput(draft)
   return {
     title: draft.title,
@@ -102,8 +112,7 @@ function buildEditorFields(draft: EditorDraft): TaskCreateInput {
     softDue: draft.softDue || null,
     estimateMinutes: nullableMinutes(draft.estimateMinutes),
     remainingMinutes: nullableMinutes(draft.remainingMinutes),
-    progressCurrent: nullableMinutes(draft.progressCurrent),
-    progressTotal: nullableMinutes(draft.progressTotal),
+    ...normalizeProgressPair(nullableMinutes(draft.progressCurrent), nullableMinutes(draft.progressTotal)),
     progressMode: draft.progressMode,
     waitingFor: hasWaiting ? {
       person: draft.waitingPerson,
@@ -115,10 +124,12 @@ function buildEditorFields(draft: EditorDraft): TaskCreateInput {
   }
 }
 
-/** The user-entered progress pair must be complete and in range before anything is submitted. */
-export function editorProgressError(draft: EditorDraft): string | null {
-  const fields = buildEditorFields(draft)
-  return progressPairError(fields.progressCurrent, fields.progressTotal)
+const WHOLE_NUMBER_INPUT = /^\d+$/
+
+/** A progress field holds text that is not a non-negative whole number. */
+export function editorProgressValueError(draft: EditorDraft): string | null {
+  const whole = (value: string) => value === '' || WHOLE_NUMBER_INPUT.test(value)
+  return whole(draft.progressCurrent) && whole(draft.progressTotal) ? null : PROGRESS_VALUE_ERROR
 }
 
 export function buildTaskEditOperations(

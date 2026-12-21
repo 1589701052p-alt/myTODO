@@ -1,6 +1,6 @@
 import {
-  useCallback, useEffect, useId, useRef, useState,
-  type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
+  useEffect, useId, useRef, useState,
+  type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from 'react'
 import type { Operation } from '../../../shared/commands'
 import { getAvailability, type Availability } from '../../../shared/availability'
@@ -22,7 +22,8 @@ import {
   localDateTimeInput,
   makeEditorDraft,
 } from './inspector-operations'
-import { ComposerContext, useComposerDirty, type DirtyReporter } from './composer-dirty'
+import type { AutoSaveItem, AutoSaveStatus } from '../../auto-save-queue'
+import { useFieldAutoSave, usePagePointerDown } from './use-field-auto-save'
 import { InspectorRelations } from './InspectorRelations'
 import type { CreateRelatedTask } from './types'
 
@@ -31,16 +32,15 @@ export interface CardSectionsProps {
   snapshot: WorkspaceSnapshot
   entries: ProgressEntry[]
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
+  /** Edits of existing fields are queued here on every change; nothing is saved by a button. */
+  autoSave: (item: AutoSaveItem) => void
+  autoSaveStatus: Readonly<Record<string, AutoSaveStatus>>
   submitting: boolean
   onSelectTask: (taskId: string) => void
   /** Guided creation of related tasks from the always-visible 关系 section. */
   onCreateRelated?: CreateRelatedTask
-  /** Aggregate dirty state of the always-inline forms; the card's close guard owns the confirm. */
-  onDirtyChange?: (dirty: boolean) => void
   /** Reports multi-section growth so a dragged card re-clamps as bodies grow. */
   onExpandedChange?: (expanded: boolean) => void
-  /** Incremented by the card after a confirmed discard so inline drafts are dropped. */
-  resetKey?: number
   /** 最近动态 is folded behind ⋯: manually toggled, collapsed by default, never auto-opened. */
   dynamicsOpen: boolean
   dynamicsPanelId: string
@@ -49,34 +49,14 @@ export interface CardSectionsProps {
 const SECTION_IDS = ['steps', 'waiting', 'acceptance', 'relations'] as const
 type SectionId = (typeof SECTION_IDS)[number]
 
-interface CardComposerProps {
-  id: string
-  dirty: boolean
-  className?: string
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void
-  children: ReactNode
-}
-
-/** A mounted-but-hidden-on-collapse form; Ctrl+S targets the dirty ones by data-composer-dirty. */
-function CardComposer({ id, dirty, className = '', onSubmit, children }: CardComposerProps) {
-  useComposerDirty(id, dirty)
-  return (
-    <form
-      className={`card-composer ${className}`.trim()}
-      noValidate
-      data-composer-dirty={dirty || undefined}
-      onSubmit={onSubmit}
-      onKeyDown={(event) => {
-        // jsdom has no implicit form submission; a single-line input commits on Enter.
-        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-        if (!(event.target instanceof HTMLInputElement)) return
-        event.preventDefault()
-        const form = event.currentTarget
-        if (typeof form.requestSubmit === 'function') form.requestSubmit()
-        else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-      }}
-    >{children}</form>
-  )
+/** jsdom has no implicit form submission; a single-line input commits on Enter. */
+function submitOnEnter(event: ReactKeyboardEvent<HTMLFormElement>) {
+  if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+  if (!(event.target instanceof HTMLInputElement)) return
+  event.preventDefault()
+  const form = event.currentTarget
+  if (typeof form.requestSubmit === 'function') form.requestSubmit()
+  else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
 }
 
 function orderedEntries(entries: ProgressEntry[]): ProgressEntry[] {
@@ -97,59 +77,86 @@ interface InlineTextEditorProps {
   value: string
   label: string
   inputLabel: string
-  onSubmit: (value: string) => Promise<boolean>
+  /** The operations that save this text, or null when it must not be saved (an empty name). */
+  onChange: (value: string) => Operation[] | null
+  reason: string
+  autoSave: (item: AutoSaveItem) => void
+  autoSaveStatus: Readonly<Record<string, AutoSaveStatus>>
   className?: string
 }
 
 /** Visible text is the edit target: clicking it swaps in place to a single inline input. */
-function InlineTextEditor({ id, value, label, inputLabel, onSubmit, className = '' }: InlineTextEditorProps) {
+function InlineTextEditor({
+  id, value, label, inputLabel, onChange, reason, autoSave, autoSaveStatus, className = '',
+}: InlineTextEditorProps) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
-  const [saving, setSaving] = useState(false)
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const saver = useFieldAutoSave(id, autoSave, autoSaveStatus)
+  const pagePointerDown = usePagePointerDown()
   useEffect(() => { if (!editing) setDraft(value) }, [value, editing])
-  const dirty = editing && draft !== value
 
-  const begin = () => { setDraft(value); setEditing(true) }
-  const cancel = () => { setEditing(false); setDraft(value) }
-  const save = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (saving) return
-    const next = draft.trim()
-    if (!next || next === value) { setEditing(false); return }
-    // The error banner promises 「草稿和当前数据已保留」: keep the editor open
-    // with its draft until the command actually succeeds.
-    setSaving(true)
-    try {
-      const saved = await onSubmit(next)
-      if (!saved) return
-      setEditing(false)
-    } finally {
-      setSaving(false)
+  const send = (text: string) => {
+    const operations = onChange(text)
+    if (operations && operations.length > 0) saver.change(operations, reason)
+  }
+
+  /** Enter, Esc or leaving the field: end the step and settle the text. */
+  const collapse = () => {
+    // An edit that has not been saved yet keeps its editor open.
+    if (saver.status === 'failed') return
+    const current = draftRef.current
+    const trimmed = current.trim()
+    if (!trimmed) {
+      // An empty name was never saved: the last saved one comes back.
+      setDraft(value)
+    } else if (trimmed !== current) {
+      // Surrounding spaces are dropped inside the SAME step the typing made.
+      setDraft(trimmed)
+      send(trimmed)
     }
+    saver.commit()
+    setEditing(false)
   }
 
   if (!editing) {
     return (
-      <button type="button" className={`card-inline-text ${className}`.trim()} aria-label={label} onClick={begin}>
-        {value}
-      </button>
+      <button
+        type="button"
+        className={`card-inline-text ${className}`.trim()}
+        aria-label={label}
+        onClick={() => { setDraft(value); setEditing(true) }}
+      >{value}</button>
     )
   }
   return (
-    <CardComposer id={id} dirty={dirty} className="card-inline-form" onSubmit={save}>
+    <>
       <input
+        className={`card-inline-input ${className}`.trim()}
         autoFocus
         aria-label={inputLabel}
-        disabled={saving}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          const text = event.target.value
+          setDraft(text)
+          if (!isComposing(event)) send(text)
+        }}
+        onCompositionEnd={(event) => send(event.currentTarget.value)}
         onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-          if (event.key === 'Escape') { event.preventDefault(); cancel() }
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Enter' || event.key === 'Escape' || event.key === 'Esc') {
+            event.preventDefault()
+            collapse()
+          }
+        }}
+        onBlur={(event) => {
+          // Leaving the field closes the editor; the window losing focus does not.
+          if (event.relatedTarget !== null || pagePointerDown.current) collapse()
         }}
       />
-      <button type="submit" className="visually-hidden" disabled={saving}>{inputLabel}</button>
-      <button type="button" className="card-inline-cancel" disabled={saving} onClick={cancel}>取消</button>
-    </CardComposer>
+      {saver.status === 'failed' && <span className="field-unsaved" role="status">未保存</span>}
+    </>
   )
 }
 
@@ -158,11 +165,13 @@ interface SectionBodyProps {
   snapshot: WorkspaceSnapshot
   status: Availability
   submitCommand: (operations: Operation[], reason?: string) => Promise<boolean>
+  autoSave: (item: AutoSaveItem) => void
+  autoSaveStatus: Readonly<Record<string, AutoSaveStatus>>
   submitting: boolean
   onSelectTask: (taskId: string) => void
 }
 
-function StepsBody({ task, snapshot, status, submitCommand, submitting, onSelectTask }: SectionBodyProps) {
+function StepsBody({ task, snapshot, status, submitCommand, autoSave, autoSaveStatus, submitting, onSelectTask }: SectionBodyProps) {
   const steps = orderedSteps(snapshot, task.id)
   const [name, setName] = useState('')
   const [adding, setAdding] = useState(false)
@@ -255,7 +264,12 @@ function StepsBody({ task, snapshot, status, submitCommand, submitting, onSelect
                   label={`编辑步骤：${formatTaskTitle(step)}`}
                   inputLabel="步骤名称"
                   className="card-step-name"
-                  onSubmit={(next) => submitCommand([{ type: 'task.update', taskId: step.id, patch: { title: next } }], '编辑步骤')}
+                  reason="编辑步骤"
+                  autoSave={autoSave}
+                  autoSaveStatus={autoSaveStatus}
+                  onChange={(text) => text.trim()
+                    ? [{ type: 'task.update', taskId: step.id, patch: { title: text } }]
+                    : null}
                 />
                 <time className="card-row-when" dateTime={step.updatedAt} title={formatShortDateTime(step.updatedAt)}>
                   {relativeTime(step.updatedAt, new Date())}
@@ -268,7 +282,7 @@ function StepsBody({ task, snapshot, status, submitCommand, submitting, onSelect
       {steps.length > 0 && steps.every((step) => step.lifecycle === 'done') && (
         <p className="card-steps-awaiting">所有步骤已完成，待确认完成</p>
       )}
-      <CardComposer id="add-step" dirty={name.trim().length > 0} className="card-add-form" onSubmit={add}>
+      <form className="card-composer card-add-form" noValidate onSubmit={add} onKeyDown={submitOnEnter}>
         <input
           aria-label="添加步骤"
           placeholder="＋ 添加步骤（回车）"
@@ -277,83 +291,120 @@ function StepsBody({ task, snapshot, status, submitCommand, submitting, onSelect
           onChange={(event) => setName(event.target.value)}
         />
         <button type="submit" className="secondary-button" disabled={submitting || adding || !name.trim()}>添加步骤</button>
-      </CardComposer>
+      </form>
     </>
   )
 }
 
-function waitingBaseline(task: Task): { person: string; followUp: string } {
+interface WaitingFields {
+  person: string
+  since: string
+  followUp: string
+  note: string
+}
+
+const WAITING_REASON = '更新等待与跟进'
+
+function waitingFields(task: Task): WaitingFields {
   return {
     person: task.waitingFor?.person ?? '',
+    since: task.waitingFor?.since ?? '',
     followUp: task.waitingFor?.nextFollowUp ?? '',
+    note: task.waitingFor?.note ?? '',
   }
 }
 
-function WaitingBody({ task, snapshot, status, submitCommand, submitting }: SectionBodyProps) {
-  const initial = waitingBaseline(task)
-  const externalIdentity = JSON.stringify(task.waitingFor)
-  const lastExternalIdentityRef = useRef(externalIdentity)
-  const [baseline, setBaseline] = useState(initial)
-  const [person, setPerson] = useState(initial.person)
-  const [followUp, setFollowUp] = useState(initial.followUp)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [pending, setPending] = useState(false)
+/** The half-typed text of an IME composition is not an edit yet. */
+function isComposing(event: ChangeEvent<HTMLElement>): boolean {
+  return (event.nativeEvent as InputEvent).isComposing === true
+}
+
+/** Canonical text of a wait, to tell this section's own saves from someone else's. */
+function waitKey(wait: Task['waitingFor'] | null | undefined): string {
+  return JSON.stringify([wait?.person ?? '', wait?.since ?? '', wait?.nextFollowUp ?? null, wait?.note ?? ''])
+}
+
+function sameFields(left: WaitingFields, right: WaitingFields): boolean {
+  return left.person === right.person && left.since === right.since
+    && left.followUp === right.followUp && left.note === right.note
+}
+
+function WaitingBody({ task, snapshot, status, submitCommand, submitting, autoSave, autoSaveStatus }: SectionBodyProps) {
+  const [fields, setFields] = useState<WaitingFields>(() => waitingFields(task))
+  const fieldsRef = useRef(fields)
+  const [clearing, setClearing] = useState(false)
+  // The waits this section queued (newest last) and the wait the task last showed.
+  const queuedKeysRef = useRef<string[]>([])
+  const shownKeyRef = useRef(waitKey(task.waitingFor))
+  const saver = useFieldAutoSave(`${task.id}:waiting`, autoSave, autoSaveStatus)
   const personRef = useRef<HTMLInputElement | null>(null)
-  const dirty = person !== baseline.person || followUp !== baseline.followUp
   const reasons = formatAvailabilityReasons(snapshot, task.id)
 
-  // A clean form always follows the latest task snapshot; a dirty draft keeps the user's edits.
+  const replace = (next: WaitingFields) => {
+    fieldsRef.current = next
+    setFields(next)
+  }
+
+  const rememberQueued = (key: string) => {
+    const keys = queuedKeysRef.current
+    if (keys[keys.length - 1] !== key) keys.push(key)
+    if (keys.length > 40) keys.shift()
+  }
+
+  // Another task's waiting facts replace this draft.
   useEffect(() => {
-    if (dirty || lastExternalIdentityRef.current === externalIdentity) return
-    lastExternalIdentityRef.current = externalIdentity
-    const next = waitingBaseline(task)
-    setBaseline(next)
-    setPerson(next.person)
-    setFollowUp(next.followUp)
-    setError('')
-    setNotice('')
-  }, [dirty, externalIdentity, task])
+    queuedKeysRef.current = []
+    shownKeyRef.current = waitKey(task.waitingFor)
+    replace(waitingFields(task))
+  }, [task.id])
 
-  const submit = async (operations: Operation[], next: { person: string; followUp: string }) => {
-    setPending(true)
-    const saved = await submitCommand(operations, '更新等待与跟进')
-    setPending(false)
-    if (!saved) return
-    setPerson(next.person)
-    setFollowUp(next.followUp)
-    setBaseline(next)
-    lastExternalIdentityRef.current = externalIdentity
-    setError('')
-    setNotice('')
-  }
+  // Someone else's change to this task's wait (an undo, another window, the
+  // hero's 跟进 editor) replaces the fields. This section's own saves landing do
+  // not, so text still being typed is never rolled back to an older echo.
+  useEffect(() => {
+    const key = waitKey(task.waitingFor)
+    if (key === shownKeyRef.current) return
+    shownKeyRef.current = key
+    if (queuedKeysRef.current.includes(key)) return
+    queuedKeysRef.current = []
+    const next = waitingFields(task)
+    if (!sameFields(next, fieldsRef.current)) replace(next)
+  }, [task.waitingFor])
 
-  const save = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    setError('')
-    setNotice('')
-    if (!person.trim()) {
-      setError('等待对象不能为空，请填写等待对象或解除等待。')
-      return
-    }
+  /** One edit of any waiting field: the whole wait is queued as it is now. */
+  const change = (field: keyof WaitingFields, value: string, composing = false) => {
+    const next = { ...fieldsRef.current, [field]: value }
+    replace(next)
+    if (composing) return
+    // A wait without a person is not a wait yet: nothing is saved until there is one.
+    if (!next.person.trim()) return
     const draft = makeEditorDraft(task)
-    draft.waitingPerson = person
-    draft.waitingSince = task.waitingFor?.since || localDateInput(new Date())
-    draft.waitingNextFollowUp = followUp
-    draft.waitingNote = task.waitingFor?.note ?? ''
+    draft.waitingPerson = next.person
+    draft.waitingSince = next.since || localDateInput(new Date())
+    draft.waitingNextFollowUp = next.followUp
+    draft.waitingNote = next.note
     const operations = buildTaskEditOperations(task, draft, task.criteria, task.checklist, ['waitingFor'])
-    if (operations.length === 0) {
-      setNotice('等待信息没有变化，未提交修改。')
-      return
-    }
-    void submit(operations, { person, followUp })
+    if (operations.length === 0) return
+    rememberQueued(waitKey({
+      person: next.person, since: draft.waitingSince, nextFollowUp: next.followUp || null, note: next.note,
+    }))
+    saver.change(operations, WAITING_REASON)
   }
 
-  const clear = () => {
-    if (pending || submitting) return
-    setError('')
-    setNotice('')
-    void submit([{ type: 'task.update', taskId: task.id, patch: { waitingFor: null } }], { person: '', followUp: '' })
+  const clear = async () => {
+    if (clearing || submitting) return
+    setClearing(true)
+    const before = fieldsRef.current
+    rememberQueued(waitKey(null))
+    try {
+      // Removing the wait is an action, not an edit: it is an explicit command.
+      if (await submitCommand([{ type: 'task.update', taskId: task.id, patch: { waitingFor: null } }], WAITING_REASON)
+        && fieldsRef.current === before) {
+        replace({ person: '', since: '', followUp: '', note: '' })
+      }
+    } finally {
+      setClearing(false)
+    }
   }
 
   const highlight = status === 'waiting' ? 'waiting' : status === 'blocked' ? 'blocked' : null
@@ -384,39 +435,48 @@ function WaitingBody({ task, snapshot, status, submitCommand, submitting }: Sect
           )}
         </div>
       )}
-      <CardComposer id="waiting" dirty={dirty} onSubmit={save}>
+      <div className="card-composer">
         <div className="card-composer-row">
           <input
             ref={personRef}
             aria-label="等待谁（人名）"
-            placeholder="＋ 等待谁 / 前置任务（回车添加）"
-            disabled={pending || submitting}
-            value={person}
-            onChange={(event) => { setPerson(event.target.value); setError(''); setNotice('') }}
+            placeholder="＋ 等待谁 / 前置任务"
+            value={fields.person}
+            onChange={(event) => change('person', event.target.value, isComposing(event))}
+            onCompositionEnd={(event) => change('person', event.currentTarget.value)}
+          />
+          <input
+            type="date"
+            aria-label="等待开始"
+            value={fields.since}
+            onChange={(event) => change('since', event.target.value)}
           />
           <input
             type="date"
             aria-label="跟进日期"
-            placeholder="跟进日期"
-            disabled={pending || submitting}
-            value={followUp}
-            onChange={(event) => { setFollowUp(event.target.value); setError(''); setNotice('') }}
+            value={fields.followUp}
+            onChange={(event) => change('followUp', event.target.value)}
           />
         </div>
-        {error && <p className="field-error" role="alert">{error}</p>}
-        {notice && <p className="inspector-notice" role="status">{notice}</p>}
-        <div className="card-composer-actions">
-          <button type="submit" className="primary-button" disabled={pending || submitting}>保存等待</button>
-          {waiting || person.trim() ? (
-            <button type="button" className="secondary-button" disabled={pending || submitting} onClick={clear}>解除等待</button>
-          ) : null}
-        </div>
-      </CardComposer>
+        <textarea
+          aria-label="等待说明"
+          placeholder="等待说明（可选）"
+          value={fields.note}
+          onChange={(event) => change('note', event.target.value, isComposing(event))}
+          onCompositionEnd={(event) => change('note', event.currentTarget.value)}
+        />
+        {saver.status === 'failed' && <span className="field-unsaved" role="status">未保存</span>}
+        {waiting || fields.person.trim() ? (
+          <div className="card-composer-actions">
+            <button type="button" className="secondary-button" disabled={clearing || submitting} onClick={() => { void clear() }}>解除等待</button>
+          </div>
+        ) : null}
+      </div>
     </>
   )
 }
 
-function AcceptanceBody({ task, submitCommand, submitting }: SectionBodyProps) {
+function AcceptanceBody({ task, submitCommand, autoSave, autoSaveStatus, submitting }: SectionBodyProps) {
   const [name, setName] = useState('')
   const [adding, setAdding] = useState(false)
   const satisfied = task.criteria.filter((criterion) => criterion.satisfied).length
@@ -473,10 +533,15 @@ function AcceptanceBody({ task, submitCommand, submitting }: SectionBodyProps) {
                 label={`编辑验收条件：${criterion.text}`}
                 inputLabel="验收条件名称"
                 className="card-criterion-name"
-                onSubmit={(next) => submitCommand([{
-                  type: 'criterion.upsert', taskId: task.id,
-                  criterion: { id: criterion.id, text: next, required: criterion.required },
-                }], '更新验收条件')}
+                reason="更新验收条件"
+                autoSave={autoSave}
+                autoSaveStatus={autoSaveStatus}
+                onChange={(text) => text.trim()
+                  ? [{
+                      type: 'criterion.upsert', taskId: task.id,
+                      criterion: { id: criterion.id, text, required: criterion.required },
+                    }]
+                  : null}
               />
               {criterion.required && <span className="card-criterion-required">必需</span>}
               <button
@@ -491,7 +556,7 @@ function AcceptanceBody({ task, submitCommand, submitting }: SectionBodyProps) {
           ))}
         </ul>
       )}
-      <CardComposer id="add-criterion" dirty={name.trim().length > 0} className="card-add-form" onSubmit={add}>
+      <form className="card-composer card-add-form" noValidate onSubmit={add} onKeyDown={submitOnEnter}>
         <input
           aria-label="添加验收条件"
           placeholder="＋ 添加验收条件（回车）"
@@ -500,7 +565,7 @@ function AcceptanceBody({ task, submitCommand, submitting }: SectionBodyProps) {
           onChange={(event) => setName(event.target.value)}
         />
         <button type="submit" className="secondary-button" disabled={submitting || adding || !name.trim()}>添加验收条件</button>
-      </CardComposer>
+      </form>
     </>
   )
 }
@@ -515,7 +580,6 @@ function DynamicsBody({ task, entries, submitCommand, submitting }: DynamicsBody
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [exact, setExact] = useState(false)
-  const dirty = note.length > 0 || link.length > 0
   const records = orderedEntries(entries)
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
@@ -575,7 +639,7 @@ function DynamicsBody({ task, entries, submitCommand, submitting }: DynamicsBody
           </ol>
         </>
       ) : <p className="card-empty">当前没有进展记录。</p>}
-      <CardComposer id="progress" dirty={dirty} className="card-add-form" onSubmit={(event) => { void save(event) }}>
+      <form className="card-composer card-add-form" noValidate onSubmit={(event) => { void save(event) }} onKeyDown={submitOnEnter}>
         <input
           aria-label="记进展"
           placeholder="＋ 记一条进展（回车）"
@@ -595,7 +659,7 @@ function DynamicsBody({ task, entries, submitCommand, submitting }: DynamicsBody
         <div className="card-composer-actions">
           <button type="submit" className="primary-button" disabled={pending || submitting}>提交进展</button>
         </div>
-      </CardComposer>
+      </form>
     </>
   )
 }
@@ -605,7 +669,7 @@ interface CardSection {
   name: string
   badge: string | null
   body: ReactNode
-  /** Read-only relation facts are only mounted when expanded (空字段不占位), unless a dirty draft needs to survive a collapse. */
+  /** Read-only relation facts are only mounted when expanded (空字段不占位). */
   lazy?: boolean
 }
 
@@ -614,12 +678,12 @@ export function CardSections({
   snapshot,
   entries,
   submitCommand,
+  autoSave,
+  autoSaveStatus,
   submitting,
   onSelectTask,
   onCreateRelated,
-  onDirtyChange,
   onExpandedChange,
-  resetKey = 0,
   dynamicsOpen,
   dynamicsPanelId,
 }: CardSectionsProps) {
@@ -630,12 +694,10 @@ export function CardSections({
       : 'steps'
   const [openSections, setOpenSections] = useState<ReadonlySet<string>>(() => new Set([autoSection]))
   const manualRef = useRef(false)
-  const [dirtyForms, setDirtyForms] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     manualRef.current = false
     setOpenSections(new Set([autoSection]))
-    setDirtyForms({})
   }, [task.id])
 
   // A task that becomes ready/waiting/blocked/closed re-targets the auto-open section
@@ -645,13 +707,6 @@ export function CardSections({
     setOpenSections(new Set([autoSection]))
   }, [autoSection])
 
-  useEffect(() => { setDirtyForms({}) }, [resetKey])
-
-  const reportDirty = useCallback<DirtyReporter>((id, dirty) => {
-    setDirtyForms((current) => current[id] === dirty ? current : { ...current, [id]: dirty })
-  }, [])
-  const sectionsDirty = Object.values(dirtyForms).some(Boolean)
-  useEffect(() => onDirtyChange?.(sectionsDirty), [sectionsDirty, onDirtyChange])
   // Width is constant; report multi-section growth so the card re-clamps as bodies expand.
   // The folded dynamics panel grows the card just like a second stack section.
   useEffect(() => onExpandedChange?.(openSections.size > 1 || (dynamicsOpen && openSections.size > 0)),
@@ -679,7 +734,7 @@ export function CardSections({
       id: 'steps',
       name: '步骤',
       badge: `${doneSteps}/${steps.length} 完成`,
-      body: <StepsBody task={task} snapshot={snapshot} status={status} submitCommand={submitCommand} submitting={submitting} onSelectTask={onSelectTask} />,
+      body: <StepsBody task={task} snapshot={snapshot} status={status} submitCommand={submitCommand} autoSave={autoSave} autoSaveStatus={autoSaveStatus} submitting={submitting} onSelectTask={onSelectTask} />,
     },
     {
       id: 'waiting',
@@ -687,13 +742,13 @@ export function CardSections({
       badge: waiting
         ? `等待 ${waiting.person}${waiting.nextFollowUp ? ` · 跟进 ${formatShortDate(waiting.nextFollowUp)}` : ''}`
         : reasons.length > 0 ? reasons[0] : '＋ 添加',
-      body: <WaitingBody task={task} snapshot={snapshot} status={status} submitCommand={submitCommand} submitting={submitting} onSelectTask={onSelectTask} />,
+      body: <WaitingBody task={task} snapshot={snapshot} status={status} submitCommand={submitCommand} autoSave={autoSave} autoSaveStatus={autoSaveStatus} submitting={submitting} onSelectTask={onSelectTask} />,
     },
     {
       id: 'acceptance',
       name: '验收',
       badge: `${criteriaSatisfied}/${task.criteria.length} 满足`,
-      body: <AcceptanceBody task={task} snapshot={snapshot} status={status} submitCommand={submitCommand} submitting={submitting} onSelectTask={onSelectTask} />,
+      body: <AcceptanceBody task={task} snapshot={snapshot} status={status} submitCommand={submitCommand} autoSave={autoSave} autoSaveStatus={autoSaveStatus} submitting={submitting} onSelectTask={onSelectTask} />,
     },
     {
       id: 'relations',
@@ -744,8 +799,8 @@ export function CardSections({
   }
 
   return (
-    <ComposerContext.Provider value={reportDirty}>
-      <div className="task-card-sections" key={resetKey}>
+    <>
+      <div className="task-card-sections">
         {sections.map((item) => {
           const isOpen = openSections.has(item.id)
           const bodyId = `${baseId}-${item.id}-body`
@@ -763,33 +818,29 @@ export function CardSections({
                 {item.badge && <span className="task-card-section-badge" title={item.badge}>{item.badge}</span>}
               </button>
               <div id={bodyId} className="task-card-section-body" hidden={!isOpen}>
-                {/* A dirty relation: draft stays mounted (hidden) so collapsing 关系 cannot drop it. */}
-                {item.lazy && !isOpen && !Object.keys(dirtyForms).some(
-                  (id) => id.startsWith('relation:') && dirtyForms[id],
-                ) ? null : item.body}
+                {item.lazy && !isOpen ? null : item.body}
               </div>
             </section>
           )
         })}
       </div>
-      {/* Low-importance dynamics live below the four-section stack, behind ⋯. The body stays
-          mounted while hidden so a collapsed draft survives and joins the same dirty union. */}
+      {/* Low-importance dynamics live below the four-section stack, behind ⋯. */}
       <section
         className="task-card-section task-card-dynamics-panel"
         data-section-id="dynamics"
         id={dynamicsPanelId}
         aria-labelledby={`${baseId}-dynamics-heading`}
         hidden={!dynamicsOpen}
-        key={`dynamics-${resetKey}`}
       >
         <div className="task-card-section-body" id={`${baseId}-dynamics-body`}>
           <h3 className="task-card-dynamics-heading" id={`${baseId}-dynamics-heading`}>最近动态</h3>
           <DynamicsBody
             task={task} snapshot={snapshot} status={status}
-            entries={entries} submitCommand={submitCommand} submitting={submitting} onSelectTask={onSelectTask}
+            entries={entries} submitCommand={submitCommand} autoSave={autoSave} autoSaveStatus={autoSaveStatus}
+            submitting={submitting} onSelectTask={onSelectTask}
           />
         </div>
       </section>
-    </ComposerContext.Provider>
+    </>
   )
 }

@@ -5,7 +5,7 @@ import { expect, test, type APIRequestContext, type Locator, type Page, type Res
 import type { ChangeSet, Operation } from '../src/shared/commands'
 import type { WorkspaceSnapshot } from '../src/shared/model'
 import { buildSequenceReorderOperations } from '../src/web/components/create/create-operations'
-import { e2eDatabasePath, openCardAction } from './fixtures'
+import { e2eDatabasePath } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 /**
@@ -83,7 +83,7 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     resetE2EDatabase({ WORKBENCH_E2E: '1', WORKBENCH_DB_PATH: e2eDatabasePath })
   })
 
-  test('[per-op-redo] history expands a 3-operation batch, undoes ONE operation and redoes it', async ({ page, request }, testInfo) => {
+  test('[per-op-redo] history expands a 3-operation batch, undoes ONE operation and leaves nothing to redo', async ({ page, request }, testInfo) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -118,7 +118,8 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     await expect.poll(() => taskIds(request)).toEqual(['op-a', 'op-b'])
     const undoSet = (await changeSets(request)).find((set) => set.undoOperationIndex === 2)!
     expect(undoSet.undoOf).toBe(batch.id)
-    await expect(page.getByText('已撤销 · 重做 (Ctrl+Y)')).toBeVisible()
+    // A history-page undo drops the redo stack: the notice promises no Ctrl+Y.
+    await expect(page.locator('.undo-feedback')).toContainText('已撤销此操作')
     await expect(operationButtons).toHaveCount(2)
     await expect(entry).toContainText('已撤销此操作')
     // F2: after a successful per-op undo the entry shows a quiet note instead
@@ -132,66 +133,26 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     const noteShot = await capture(page, 'f2-quiet-partial-undo-note.png')
     const noteClipShot = await captureLocator(entry, 'f2-entry-note-clip.png')
 
-    // Ctrl+Y redoes it by undoing the record the undo just created.
+    // A history-page undo is not a stack pop: it drops the redo stack, so Ctrl+Y
+    // has nothing to redo and submits nothing.
     await focusHeading(page)
-    const redoRequest = commandRequest(page)
-    const redoResponse = commandResponse(page)
+    let redoCommands = 0
+    const countRedo = (request: import('@playwright/test').Request) => {
+      if (request.url().endsWith('/api/commands') && request.method() === 'POST') redoCommands += 1
+    }
+    page.on('request', countRedo)
     await page.keyboard.press('Control+y')
-    expect((await redoRequest).operations)
-      .toEqual([{ type: 'changeset.undo', changeSetId: undoSet.id }])
-    const redoBody = await (await redoResponse).json() as { result: { changeSetId: string } }
-    await expect.poll(() => taskIds(request)).toEqual(['op-a', 'op-b', 'op-c'])
-    await expect(page.getByText('已重做')).toBeVisible()
-    // (d) after Ctrl+Y
-    const redoneShot = await capture(page, 'd-after-ctrl-y-redo.png')
-
-    // FIX I1: the redo makes the original operation LIVE again. No false
-    // 已撤销 state and all per-operation buttons are available once more.
-    await expect(entry.locator('.history-undone-badge')).toHaveCount(0)
-    await expect(entry).not.toContainText('已撤销此操作')
-    await expect(operationButtons).toHaveCount(3)
-
-    // Z↔Y alternation: Ctrl+Z undoes the redo, Ctrl+Y redoes that undo.
-    await focusHeading(page)
-    const secondUndoRequest = commandRequest(page)
-    const secondUndoResponse = commandResponse(page)
-    await page.keyboard.press('Control+z')
-    expect((await secondUndoRequest).operations)
-      .toEqual([{ type: 'changeset.undo', changeSetId: redoBody.result.changeSetId }])
-    const secondUndoBody = await (await secondUndoResponse).json() as { result: { changeSetId: string } }
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 250)))
+    }))
+    page.off('request', countRedo)
+    expect(redoCommands).toBe(0)
     await expect.poll(() => taskIds(request)).toEqual(['op-a', 'op-b'])
-    // FIX round 2: odd chain C1,R1,C2 → the compensated operation is retired
-    // again, no stale badge, exactly 2 undoable rows and 1 retired row.
-    await expect(entry.locator('.history-undone-badge')).toHaveCount(0)
     await expect(entry.locator('.history-operation-undone')).toHaveCount(1)
-    await expect(entry).toContainText('已撤销此操作')
     await expect(operationButtons).toHaveCount(2)
-    await focusHeading(page)
-    const secondRedoRequest = commandRequest(page)
-    await page.keyboard.press('Control+y')
-    expect((await secondRedoRequest).operations)
-      .toEqual([{ type: 'changeset.undo', changeSetId: secondUndoBody.result.changeSetId }])
-    await expect.poll(() => taskIds(request)).toEqual(['op-a', 'op-b', 'op-c'])
-    // A longer Z↔Y chain must not accumulate stale compensation state either.
-    await expect(entry.locator('.history-undone-badge')).toHaveCount(0)
-    await expect(entry).not.toContainText('已撤销此操作')
-    await expect(operationButtons).toHaveCount(3)
-    await expect(entry.locator('.history-partial-undo-note')).toHaveCount(0)
-    await expect(entry.getByRole('button', { name: '撤销此变更' })).toHaveCount(1)
-
-    // FINAL WAVE (3): per-op undo → Ctrl+Y → the SAME row's 撤销此操作 now works,
-    // because the preflight compares entity CONTENT, not just the revision.
-    const reUndoRequest = commandRequest(page)
-    const reUndoResponse = commandResponse(page)
-    await operationButtons.nth(2).click()
-    expect((await reUndoRequest).operations)
-      .toEqual([{ type: 'changeset.undo', changeSetId: batch.id, operationIndex: 2 }])
-    expect((await reUndoResponse).status()).toBe(200)
-    await expect.poll(() => taskIds(request)).toEqual(['op-a', 'op-b'])
-    const reUndoShot = await capture(page, 'f3-reundo-after-redo.png')
 
     await testInfo.attach('per-op-redo-shots', {
-      body: [expandedShot, undoneShot, noteShot, noteClipShot, redoneShot, reUndoShot].join('\n'),
+      body: [expandedShot, undoneShot, noteShot, noteClipShot].join('\n'),
       contentType: 'text/plain',
     })
     expect(errors).toEqual([])
@@ -210,16 +171,16 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     await page.goto('/?selected=strip-task&inspector=1')
     const card = page.getByRole('complementary', { name: '任务检查器：撤销条批量' })
     await expect(card).toBeVisible()
-    await openCardAction(page, '打开完整编辑器')
-    await page.getByLabel('任务标题').fill('撤销条批量（已编辑）')
-    await page.getByRole('button', { name: '添加完成条件' }).click()
-    await page.getByLabel('完成条件 1').fill('完成条件甲')
-    const saved = commandResponse(page)
-    await page.getByRole('button', { name: '保存修改' }).click()
-    expect((await saved).ok()).toBe(true)
+    // Card edits are saved one field at a time now, so the two-operation batch
+    // the counted suffix needs is seeded through the API while the card is open.
+    await apiCommand(request, [
+      { type: 'task.update', taskId: 'strip-task', patch: { title: '撤销条批量（已编辑）' } },
+      { type: 'criterion.upsert', taskId: 'strip-task', criterion: { id: 'strip-criterion', text: '完成条件甲', required: true } },
+    ], '编辑任务')
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     const editSet = (await changeSets(request))
       .sort((left, right) => right.workspaceRevision - left.workspaceRevision)[0]
-    expect(editSet.operations.length).toBeGreaterThan(1)
+    expect(editSet.operations.length).toBe(2)
 
     const strip = card.locator('.task-card-undo-strip')
     await expect(strip).toBeVisible()
@@ -254,7 +215,7 @@ test.describe('per-operation undo and Ctrl+Y redo on the real workbench', () => 
     const undoResponse = commandResponse(page)
     await strip.getByRole('button', { name: /撤销 \(Ctrl\+Z\)/ }).click()
     expect((await undoRequest).operations)
-      .toEqual([{ type: 'changeset.undo', changeSetId: editSet.id }])
+      .toEqual([{ type: 'changeset.undo', changeSetId: editSet.id, fromStack: 'undo' }])
     expect((await undoResponse).ok()).toBe(true)
     await expect(card.locator('.task-card-undo-notice'))
       .toContainText('已撤销 · 重做 (Ctrl+Y)')

@@ -705,7 +705,7 @@ describe('dependency graph progress and status words', () => {
     }
   }
 
-  it('shows no status words on nodes or bands', () => {
+  it('shows no status words on ready nodes or bands', () => {
     renderWorkspace({ snapshot: progressSnapshot() })
     const targets = Array.from(document.querySelectorAll('[data-graph-target]'))
     expect(targets.length).toBeGreaterThan(0)
@@ -714,6 +714,26 @@ describe('dependency graph progress and status words', () => {
       expect(target.getAttribute('aria-label') ?? '').not.toMatch(statusWords)
     }
     expect(document.querySelectorAll('.dependency-graph-band-meta')).toHaveLength(0)
+  })
+
+  it('writes 阻塞中 / 等待中 on the node of a blocked or waiting task', () => {
+    const blockedSnapshot: WorkspaceSnapshot = {
+      revision: 0,
+      tasks: [
+        makeTask({ id: 'open', title: '前置任务', order: 0 }),
+        makeTask({ id: 'blocked', title: '被阻塞的任务', order: 1 }),
+        makeTask({ id: 'waiting', title: '等待中的任务', order: 2, waitingFor: { person: '王检视', since: '2026-12-01', nextFollowUp: null, note: '' } }),
+      ],
+      dependencies: [{ id: 'open-blocked', predecessorId: 'open', successorId: 'blocked', kind: 'finish-to-start', source: 'human-report', revision: 0 }],
+      progressEntries: [],
+    }
+    renderWorkspace({ snapshot: blockedSnapshot })
+
+    const meta = (id: string) => document.querySelector(`[data-graph-node="${id}"] .dependency-node-meta`)?.textContent
+    expect(meta('blocked')).toBe('阻塞中')
+    expect(meta('waiting')).toBe('等待中')
+    expect(meta('open')).toBe('进行中')
+    expect(document.querySelector('[data-graph-node="blocked"]')?.getAttribute('aria-label')).toContain('阻塞中')
   })
 
   it('draws a progress bar with current/total on a node that has progress', () => {

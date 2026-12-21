@@ -175,14 +175,17 @@ for (const scenario of [
   })
 }
 
-test('shows 进行中 as the execution status of every task row', async ({ page }) => {
+test('shows the execution status of every task row', async ({ page }) => {
   await openGantt(page)
   const statuses = await page.locator('.gantt-task-status').allTextContents()
   expect(statuses.length).toBeGreaterThan(0)
   for (const status of statuses) {
-    expect(status).toContain('进行中')
-    expect(status).not.toMatch(/可推进|等待中|阻塞|已结束/)
+    // The list's word for the task's own status, never the card's.
+    expect(status).toMatch(/进行中|等待中|阻塞中/)
+    expect(status).not.toMatch(/可推进|已结束/)
   }
+  // MIGRATED (2026-12-21): a blocked or waiting row says so; the cross-check with the list is in blocked-waiting-labels.spec.ts.
+  expect(statuses.some((status) => status.includes('阻塞中'))).toBe(true)
 })
 
 test('keeps headers fixed and rows synchronized while scrolling and reuses Inspector navigation and origin focus', async ({ page }, testInfo) => {

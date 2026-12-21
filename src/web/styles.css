@@ -3916,7 +3916,8 @@ details.gantt-critical-summary {
 
 /* 可见即可改：空字段给出紧凑的真实入口（按钮），绝不渲染伪造占位文案。 */
 .task-card-desc-add,
-.task-card-due-add {
+.task-card-due-add,
+.task-card-progress-slot.is-empty {
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
@@ -3936,8 +3937,10 @@ details.gantt-critical-summary {
 
 .task-card-desc-add:hover,
 .task-card-due-add:hover,
+.task-card-progress-slot.is-empty:hover,
 .task-card-desc-add:focus-visible,
-.task-card-due-add:focus-visible {
+.task-card-due-add:focus-visible,
+.task-card-progress-slot.is-empty:focus-visible {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--surface);
@@ -3999,6 +4002,12 @@ details.gantt-critical-summary {
   color: var(--text-2);
   font-size: 13px;
 }
+
+/* 卡片进度行：标题区下面单独一行；没填过时是虚线的添加入口。 */
+.task-card-progress { display: flex; align-items: center; gap: 10px; padding: 10px 20px; background: var(--bg); border-bottom: 1px solid var(--border); color: var(--text-2); font-size: 13px; }
+.task-card-progress-label { font-weight: 600; color: var(--text); }
+.task-card-progress .concise-progress { flex: 1 1 auto; }
+.task-card-progress .concise-progress-bar { flex: 1 1 auto; width: auto; }
 
 .task-card-stage-chip,
 .task-card-stage-picker {

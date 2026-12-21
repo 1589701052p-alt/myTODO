@@ -8,6 +8,7 @@ import {
   formatTaskStage,
   formatTaskTitle,
 } from '../view-models/task-display'
+import { STATUS_WORDS } from '../view-models/execution-row'
 import { GANTT_HEADER_HEIGHT, GANTT_ROW_HEIGHT } from '../view-models/gantt-layout'
 
 export interface GanttTaskEntry {
@@ -54,10 +55,13 @@ export function GanttTaskList({
               ? `${formatShortDate(task.plannedStart)} → ${formatShortDate(task.plannedEnd)}（${scheduled.durationDays} 天）`
               : `未排期：${reasons.join('；')}`
             const stageText = formatTaskStage(task)
+            const statusWord = STATUS_WORDS[availability.status]
+            // The simple flow's stage is the generic 进行中: the status takes its place when it says something else.
+            const statusParts = statusWord === stageText ? [stageText]
+              : stageText === '进行中' ? [statusWord]
+                : [stageText, statusWord]
             const statusText = [
-              stageText,
-              // Every charted task is unfinished, so this word equals the stage of a simple-flow task: say it once.
-              stageText === '进行中' ? null : '进行中',
+              ...statusParts,
               scheduled?.critical ? '关键路径' : null,
               conflictCount > 0 ? `${conflictCount} 项排期冲突` : null,
             ].filter(Boolean).join(' · ')

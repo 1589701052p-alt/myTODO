@@ -1106,6 +1106,140 @@ describe('planned range and non-retryable edits', () => {
   })
 })
 
+describe('task card progress row', () => {
+  /** richFixture's task with progress / lifecycle overrides, in a snapshot that carries it. */
+  function taskWith(overrides: Partial<Task> = {}) {
+    const fixture = richFixture()
+    const task = { ...fixture.task, ...overrides }
+    return {
+      task,
+      snapshot: { ...fixture.snapshot, tasks: fixture.snapshot.tasks.map((candidate) => candidate.id === task.id ? task : candidate) },
+    }
+  }
+
+  function inspectorFor(task: Task, snapshot: WorkspaceSnapshot, autoSave = vi.fn<(item: AutoSaveItem) => void>()) {
+    return (
+      <TaskInspector
+        task={task} snapshot={snapshot} activeAction={null}
+        submitCommand={vi.fn()} onActionChange={vi.fn()} onClose={vi.fn()} onSelectTask={vi.fn()} onShowHistory={vi.fn()}
+        autoSave={autoSave} autoSaveStatus={{}}
+      />
+    )
+  }
+
+  it('offers ＋ 添加进度 and saves the pair as it is typed', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ openMenu: false, autoSave })
+
+    await user.click(screen.getByRole('button', { name: '添加进度' }))
+    await user.type(screen.getByLabelText('进度当前值'), '3')
+    await user.type(screen.getByLabelText('进度总数'), '5')
+
+    expect(autoSave.mock.calls[0][0].coalesceKey).toMatch(new RegExp(`^${task!.id}:progress:\\d+$`))
+    expect(autoSave.mock.calls.at(-1)![0]).toMatchObject({
+      reason: '更新进度',
+      operations: [{ type: 'task.update', taskId: task!.id, patch: { progressCurrent: 3, progressTotal: 5 } }],
+    })
+    expect(screen.queryByRole('button', { name: '保存进度' })).toBeNull()
+  })
+
+  it('shows the bar with the fraction and reopens the editor with the saved values', async () => {
+    const user = userEvent.setup()
+    renderInspector(taskWith({ progressCurrent: 3, progressTotal: 5 }))
+
+    const slot = screen.getByRole('button', { name: '进度 3/5' })
+    expect(slot.querySelector('.concise-progress-text')).toHaveTextContent('3/5')
+    expect(slot.querySelector('.concise-progress-fill')).toHaveStyle({ width: '60%' })
+
+    await user.click(slot)
+    expect(screen.getByLabelText('进度当前值')).toHaveValue(3)
+    expect(screen.getByLabelText('进度总数')).toHaveValue(5)
+  })
+
+  it('removes the progress when both numbers are cleared', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const { task } = renderInspector({ ...taskWith({ progressCurrent: 3, progressTotal: 5 }), autoSave })
+
+    await user.click(screen.getByRole('button', { name: '进度 3/5' }))
+    await user.clear(screen.getByLabelText('进度当前值'))
+    await user.clear(screen.getByLabelText('进度总数'))
+
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      { type: 'task.update', taskId: task!.id, patch: { progressCurrent: null, progressTotal: null } },
+    ])
+  })
+
+  it('hints without saving when a pasted value cannot be parsed', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    renderInspector({ autoSave })
+
+    await user.click(screen.getByRole('button', { name: '添加进度' }))
+    const current = screen.getByLabelText('进度当前值')
+    // A number input reports an empty value for text it cannot parse (a pasted "3/5").
+    Object.defineProperty(current, 'validity', { configurable: true, value: { badInput: true } })
+    await user.type(current, '3')
+
+    expect(screen.getByRole('alert')).toHaveTextContent('请输入非负整数')
+    expect(autoSave).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('进度当前值')).toBeInTheDocument()
+  })
+
+  it('keeps the editor open with 未保存 while its save failed', async () => {
+    const user = userEvent.setup()
+    renderInspector({ autoSaveStatus: { 'task-inspected:progress:0': 'failed' } })
+
+    await user.click(screen.getByRole('button', { name: '添加进度' }))
+    expect(screen.getByRole('status')).toHaveTextContent('未保存')
+    await user.keyboard('{Escape}')
+    expect(screen.getByLabelText('进度当前值')).toBeInTheDocument()
+  })
+
+  it('shows no row while the full editor is open, or on a closed task without progress', () => {
+    const withBar = renderInspector(taskWith({ lifecycle: 'done', progressCurrent: 5, progressTotal: 5 }))
+    expect(screen.getByRole('button', { name: '进度 5/5' })).toBeInTheDocument()
+    withBar.unmount()
+
+    const closed = renderInspector(taskWith({ lifecycle: 'done' }))
+    expect(screen.queryByRole('button', { name: '添加进度' })).toBeNull()
+    closed.unmount()
+
+    renderInspector({ action: 'details' })
+    expect(screen.queryByRole('button', { name: '添加进度' })).toBeNull()
+  })
+
+  it('starts a fresh editor when the card switches to another task', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    const view = renderInspector({ autoSave })
+    await user.click(screen.getByRole('button', { name: '添加进度' }))
+    await user.type(screen.getByLabelText('进度当前值'), '3')
+
+    const other = makeTask({ id: 'other-task', title: '另一个任务' })
+    view.rerender(inspectorFor(other, { revision: 1, tasks: [other], dependencies: [], progressEntries: [] }, autoSave))
+
+    expect(screen.queryByLabelText('进度当前值')).toBeNull()
+    expect(screen.getByRole('button', { name: '添加进度' })).toBeInTheDocument()
+  })
+
+  it('keeps the text being typed when the saved value changes underneath', async () => {
+    const user = userEvent.setup()
+    const fixture = richFixture()
+    const view = renderInspector({ task: fixture.task, snapshot: fixture.snapshot })
+    await user.click(screen.getByRole('button', { name: '添加进度' }))
+    await user.type(screen.getByLabelText('进度当前值'), '3')
+
+    const changed = { ...fixture.task, progressCurrent: 1, progressTotal: 2 }
+    view.rerender(inspectorFor(changed, { ...fixture.snapshot, tasks: fixture.snapshot.tasks.map((candidate) => candidate.id === changed.id ? changed : candidate) }))
+
+    expect(screen.getByLabelText('进度当前值')).toHaveValue(3)
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('button', { name: '进度 1/2' })).toBeInTheDocument()
+  })
+})
+
 describe('command error notice', () => {
   it('offers a retry hint for a failed command but not for a refused auto-save', () => {
     const refusal = renderInspector({ commandError: '服务器未接受这次修改' })
@@ -2776,8 +2910,11 @@ describe('section editing, keyboard, and concurrency', () => {
     await user.type(nextAction, '只提交一次')
     // Every keystroke is queued at once, under the one key of this typing burst.
     expect(autoSave.mock.calls.length).toBeGreaterThan(0)
+    const keys = autoSave.mock.calls.map(([item]) => item.coalesceKey)
+    expect(keys[0]).toMatch(/:nextAction:\d+$/)
+    // One key for the whole typing burst.
+    expect(new Set(keys).size).toBe(1)
     for (const [item] of autoSave.mock.calls) {
-      expect(item.coalesceKey).toMatch(/:nextAction:0$/)
       expect(item.operations).toHaveLength(1)
     }
   })

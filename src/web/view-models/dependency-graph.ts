@@ -1,6 +1,7 @@
 import { getAvailability, type Availability } from '../../shared/availability'
 import type { Dependency, Task, WorkspaceSnapshot } from '../../shared/model'
 import { hasProgress } from '../../shared/progress-pair'
+import { STATUS_WORDS } from './execution-row'
 import { formatTaskStage, formatTaskTitle } from './task-display'
 
 export interface DependencyGraphBlocker {
@@ -552,8 +553,13 @@ function taskFacts(snapshot: WorkspaceSnapshot, task: Task): TaskFacts {
   })
   return {
     title: formatTaskTitle(task),
-    // A completed task reads as done, not as the stage it was completed at.
-    stageLabel: task.lifecycle === 'done' ? '已完成' : formatTaskStage(task),
+    // The node's second line: a completed task reads as done, a waiting or blocked
+    // one as 等待中 / 阻塞中 (the simple flow's stage 进行中 would contradict it),
+    // and a task that can move on as its stage.
+    stageLabel: task.lifecycle === 'done' ? '已完成'
+      : availability.status === 'waiting' || availability.status === 'blocked'
+        ? STATUS_WORDS[availability.status]
+        : formatTaskStage(task),
     availability: availability.status,
     completed: task.lifecycle === 'done',
     blockers,

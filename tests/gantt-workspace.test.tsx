@@ -75,6 +75,31 @@ describe('integrated Gantt task rows and truthful schedule states', () => {
     expect(development).toContain('实现 · 进行中')
   })
 
+  it('names a blocked or waiting row by its status instead of a stage that says 进行中', () => {
+    const input = snapshot([
+      scheduled('gantt-open', '前置任务', '2026-11-18', '2026-11-19'),
+      scheduled('gantt-blocked', '被阻塞的任务', '2026-11-20', '2026-11-21'),
+      scheduled('gantt-waiting', '等待中的任务', '2026-11-20', '2026-11-21', { waitingFor: { person: '王检视', since: '2026-11-18', nextFollowUp: null, note: '' } }),
+      scheduled('gantt-dev-blocked', '开发中被阻塞的任务', '2026-11-20', '2026-11-21', { templateId: 'development', stageId: 'implement' }),
+    ], [
+      dependency('open-blocked', 'gantt-open', 'gantt-blocked'),
+      dependency('open-dev-blocked', 'gantt-open', 'gantt-dev-blocked'),
+    ])
+    render(<GanttView snapshot={input} />)
+
+    const statusOf = (title: string) => screen.getByRole('listitem', { name: `甘特任务：${title}` }).querySelector('.gantt-task-status')!.textContent!
+    const blocked = statusOf('被阻塞的任务')
+    expect(blocked).toContain('阻塞中')
+    expect(blocked).not.toContain('进行中')
+    const waiting = statusOf('等待中的任务')
+    expect(waiting).toContain('等待中')
+    expect(waiting).not.toContain('进行中')
+    expect(statusOf('开发中被阻塞的任务')).toContain('实现 · 阻塞中')
+    const open = statusOf('前置任务')
+    expect(open.startsWith('进行中')).toBe(true)
+    expect(open).not.toContain('阻塞')
+  })
+
   it('renders one integrated row per task without legacy duplicate cards or invented unscheduled bars', () => {
     // Catches reintroducing the static card list and fabricating bars for invalid/missing dates.
     const input = snapshot([

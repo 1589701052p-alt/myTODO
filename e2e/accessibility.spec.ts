@@ -73,8 +73,10 @@ async function layoutAndTouch(page: Page, width: number) {
       // Zoomable SVG graph controls (bands, leaf nodes + ⋮ grips) are reached
       // through the 44px relation-list/toolbar controls; grips also support
       // keyboard nudge. Exclude both from fixed-layout target measurement.
+      // The card's progress entry is a desktop control and is not part of the
+      // 44px group (用户 2026-12-18：新功能不做 390px 旅程 / 44px 组).
       .filter((element) => element.getClientRects().length > 0
-        && !element.matches('[data-graph-target], [data-graph-grip]')
+        && !element.matches('[data-graph-target], [data-graph-grip], .task-card-progress-slot')
         && !element.closest('[inert], [hidden], details:not([open])'))
       .map((element) => {
         const labeled = element.matches('input[type="checkbox"], input[type="radio"]') ? element.closest('label') ?? element : element

@@ -158,7 +158,7 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
     await expect(row(page, 'goal')).toBeVisible()
     await expect(row(page, 'a').locator('.concise-progress-text')).toHaveText('3/5')
 
-    // The graph draws the bar (node and parent band) and no status words; a
+    // The graph draws the bar (node and parent band) and none of the card's status words; a
     // completed task is labelled 已完成, not with the stage it was completed at.
     await expect(node(page, 'a').locator('.dependency-progress-fill')).toBeVisible()
     await expect(node(page, 'a').locator('.dependency-progress-text')).toHaveText('3/5')
@@ -167,8 +167,12 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
       .map((target) => `${target.textContent ?? ''} ${target.getAttribute('aria-label') ?? ''}`))
     expect(targetTexts.length).toBeGreaterThan(0)
     for (const text of targetTexts) {
-      expect(text).not.toMatch(/可推进|等待中?|阻塞中?|已结束/)
+      expect(text).not.toMatch(/可推进|已结束/)
     }
+    // MIGRATED (2026-12-21): a blocked or waiting node carries the list's word; a ready one shows its stage.
+    await expect(node(page, 'a').locator('.dependency-node-meta')).toHaveText('进行中')
+    await expect(node(page, 'b').locator('.dependency-node-meta')).toHaveText('阻塞中')
+    await expect(node(page, 'c').locator('.dependency-node-meta')).toHaveText('等待中')
     await expect(node(page, 'd').locator('.dependency-node-meta')).toHaveText('已完成')
     // The graph bar is a pill with the fraction inside it, and the keyboard hint is gone.
     const nodeTrack = await node(page, 'a').locator('.dependency-progress-track').boundingBox()
@@ -264,6 +268,50 @@ test.describe('user-entered progress on list rows and graph nodes', () => {
     await editor.getByLabel('进度当前值').pressSequentially('e')
     await expect(editor.getByRole('alert')).toContainText('请输入非负整数')
     expect(taskById(await snapshot(request), 'a')).toMatchObject({ progressCurrent: 1, progressTotal: 4 })
+    expect(errors).toEqual([])
+  })
+
+  test('[card-progress] 卡片里添加进度 → 进度条 → 关卡片后仍在 → 修改 → Ctrl+Z', async ({ page, request }) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await seed(request)
+    await openWorkspace(page)
+    const card = page.locator('.task-card')
+    const openCard = async () => {
+      await row(page, 'a').locator('.concise-title').click()
+      await expect(card).toBeVisible()
+    }
+
+    await openCard()
+    await card.getByRole('button', { name: '添加进度' }).click()
+    await card.getByLabel('进度当前值').fill('3')
+    const saved = commandResponse(page)
+    await card.getByLabel('进度总数').fill('5')
+    await saved
+    await card.getByLabel('进度总数').press('Enter')
+    await expect(card.getByRole('button', { name: '进度 3/5' })).toBeVisible()
+    await page.screenshot({ path: resolve(mockupDir, 'progress-3-card-bar.png') })
+    await page.getByRole('button', { name: '关闭任务检查器' }).click()
+    await expect(card).toHaveCount(0)
+    await expect.poll(async () => {
+      const task = taskById(await snapshot(request), 'a')
+      return `${task.progressCurrent}|${task.progressTotal}`
+    }).toBe('3|5')
+
+    await openCard()
+    await card.getByRole('button', { name: '进度 3/5' }).click()
+    const changed = commandResponse(page)
+    await card.getByLabel('进度当前值').fill('4')
+    await changed
+    await card.getByLabel('进度当前值').press('Enter')
+    await expect(card.getByRole('button', { name: '进度 4/5' })).toBeVisible()
+
+    // Focus is on the slot (a button), so Ctrl+Z is the workbench's undo.
+    await card.getByRole('button', { name: '进度 4/5' }).focus()
+    const undone = commandResponse(page)
+    await page.keyboard.press('Control+z')
+    await undone
+    await expect(card.getByRole('button', { name: '进度 3/5' })).toBeVisible()
     expect(errors).toEqual([])
   })
 

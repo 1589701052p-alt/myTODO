@@ -2,6 +2,13 @@ import { useCallback, useEffect, useRef } from 'react'
 import type { Operation } from '../../../shared/commands'
 import type { AutoSaveItem, AutoSaveStatus } from '../../auto-save-queue'
 
+/**
+ * Step numbers are unique per mounted editor and per page load. The server merges
+ * same-key steps for five minutes, so a number a later editor reused (after a
+ * remount or a reload) would fold a new burst into an older undo step.
+ */
+let nextSession = Math.floor(Math.random() * 0x1_0000_0000)
+
 export interface FieldAutoSave {
   /** One edit: queued at once under the current step's key. */
   change: (operations: Operation[], reason: string, options?: { retryable?: boolean }) => void
@@ -20,7 +27,9 @@ export function useFieldAutoSave(
   autoSaveStatus: Readonly<Record<string, AutoSaveStatus>>,
   idleMs = 3000,
 ): FieldAutoSave {
-  const sessionRef = useRef(0)
+  // A ref, not state: the next change must see a rotation made in the same tick.
+  const sessionRef = useRef(-1)
+  if (sessionRef.current < 0) sessionRef.current = nextSession++
   const timerRef = useRef<number | null>(null)
   // The callbacks stay stable while the props they read stay fresh.
   const latest = useRef({ autoSave, coalesceKey, idleMs })
@@ -35,7 +44,7 @@ export function useFieldAutoSave(
     clearTimer()
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null
-      sessionRef.current += 1
+      sessionRef.current = nextSession++
     }, latest.current.idleMs)
     latest.current.autoSave({
       coalesceKey: `${latest.current.coalesceKey}:${sessionRef.current}`,
@@ -47,7 +56,7 @@ export function useFieldAutoSave(
 
   const commit = useCallback(() => {
     clearTimer()
-    sessionRef.current += 1
+    sessionRef.current = nextSession++
   }, [clearTimer])
 
   useEffect(() => clearTimer, [clearTimer])

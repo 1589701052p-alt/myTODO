@@ -144,6 +144,23 @@ describe('dependency graph projection', () => {
     })
   })
 
+  it('names a waiting or blocked task by its status, not by a stage that says 进行中', () => {
+    const open = makeTask({ id: 'open', title: '前置任务' })
+    const blocked = makeTask({ id: 'blocked', title: '被阻塞的任务' })
+    const waiting = makeTask({ id: 'waiting', title: '等待中的任务', waitingFor: { person: '王检视', since: '2026-12-01', nextFollowUp: null, note: '' } })
+    const devBlocked = makeTask({ id: 'dev-blocked', title: '开发中被阻塞的任务', templateId: 'development', stageId: 'implement' })
+    const model = buildDependencyGraph(snapshot([open, blocked, waiting, devBlocked], [
+      dependency('open-blocked', 'open', 'blocked'),
+      dependency('open-dev-blocked', 'open', 'dev-blocked'),
+    ]))
+
+    expect(nodeOf(model, 'blocked')).toMatchObject({ availability: 'blocked', stageLabel: '阻塞中' })
+    expect(nodeOf(model, 'waiting')).toMatchObject({ availability: 'waiting', stageLabel: '等待中' })
+    expect(nodeOf(model, 'dev-blocked')).toMatchObject({ availability: 'blocked', stageLabel: '阻塞中' })
+    // A task that can move on still shows its stage.
+    expect(nodeOf(model, 'open')).toMatchObject({ availability: 'ready', stageLabel: '进行中' })
+  })
+
   it('groups real parents and children without inventing hierarchy dependencies', () => {
     const before = makeTask({ id: 'before', title: '确认假期' })
     const parent = makeTask({ id: 'parent', title: '准备旅行' })

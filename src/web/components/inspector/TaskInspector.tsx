@@ -7,6 +7,7 @@ import { formatShortDate } from '../../../shared/date-display'
 import { getStageRank, getWorkflow, type WorkflowStage } from '../../../shared/workflows'
 import { confirmBlockedException } from '../../confirm-blocked-action'
 import { summarizeTaskProgress } from '../../../shared/progress-summary'
+import { hasProgress } from '../../../shared/progress-pair'
 import { localDay } from '../../view-models/execution-row'
 import { orderedSteps } from '../../view-models/next-action'
 import { formatAvailabilityStatus, formatTaskStage, formatTaskTitle } from '../../view-models/task-display'
@@ -25,6 +26,7 @@ import { SectionEditor, isSectionEditorSaveKey } from './SectionEditor'
 import { PLANNED_RANGE_HINT, plannedRangeBroken } from './inspector-operations'
 import { useInspectorSubmission } from './useInspectorSubmission'
 import { useFieldAutoSave, usePagePointerDown } from './use-field-auto-save'
+import { InlineProgress } from '../InlineProgress'
 
 export interface TaskInspectorProps {
   task: Task | null
@@ -1284,6 +1286,23 @@ export function TaskInspector({
             />
           )}
           <div className="inspector-content">
+            {!currentAction && (hasProgress(task.progressTotal) || !closedLifecycle) && (
+              <div className="task-card-progress">
+                <span className="task-card-progress-label">进度</span>
+                <InlineProgress
+                  key={task.id}
+                  taskId={task.id}
+                  progressCurrent={task.progressCurrent}
+                  progressTotal={task.progressTotal}
+                  emptyContent="＋ 添加进度"
+                  label={hasProgress(task.progressTotal) ? `进度 ${task.progressCurrent ?? 0}/${task.progressTotal}` : '添加进度'}
+                  className="concise-progress task-card-progress-slot"
+                  editable
+                  autoSave={autoSave}
+                  autoSaveStatus={autoSaveStatus}
+                />
+              </div>
+            )}
             {currentAction && currentAction !== 'details' && (
               <QuickActions
                 key={`${task.id}-${currentAction}`}

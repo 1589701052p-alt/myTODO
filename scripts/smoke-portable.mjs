@@ -593,10 +593,11 @@ async function main() {
       await editorButton.evaluate((element) => element.click())
       const titleField = page.getByLabel('任务标题')
       await expect(titleField).toBeVisible()
-      await titleField.fill(editedTitle)
+      // MIGRATED: there is no save button any more; the edit is saved as it is made.
       const edited = page.waitForResponse((response) => response.url().endsWith('/api/commands') && response.request().method() === 'POST')
-      await page.getByRole('button', { name: '保存修改', exact: true }).click()
+      await titleField.fill(editedTitle)
       assert((await edited).ok(), 'Title edit did not succeed')
+      await page.getByRole('button', { name: '关闭编辑器', exact: true }).click()
       await expect(page.locator('.inspector-action-form')).toHaveCount(0)
       await waitUntil('edited title in /api/snapshot', async () => {
         const response = await fetch(`${url}/api/snapshot`, { signal: AbortSignal.timeout(2000) })

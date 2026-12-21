@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Operation } from '../src/shared/commands'
 import type { ProgressEntry, Task, WorkspaceSnapshot } from '../src/shared/model'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
+import { localDateInput } from '../src/web/components/inspector/inspector-operations'
 import type { AutoSaveItem, AutoSaveStatus } from '../src/web/auto-save-queue'
 import { makeTask } from './factories'
 
@@ -951,6 +952,22 @@ describe('four visible-is-editable sections and a folded dynamics panel', () => 
     expect(submitCommand).toHaveBeenLastCalledWith([{
       type: 'task.update', taskId: 'wait-task', patch: { waitingFor: null },
     }], '更新等待与跟进')
+  })
+
+  it('shows today when 等待开始 is cleared: a wait always has a start date', async () => {
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    const user = userEvent.setup()
+    renderCard({ fixture: waitingCard(), autoSave })
+    expand('waiting')
+
+    await user.clear(screen.getByLabelText('等待开始'))
+
+    const today = localDateInput(new Date())
+    expect(screen.getByLabelText('等待开始')).toHaveValue(today)
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([{
+      type: 'task.update', taskId: 'wait-task',
+      patch: { waitingFor: { person: '王检视', since: today, nextFollowUp: '2026-12-06', note: '' } },
+    }])
   })
 
   it('adds an acceptance criterion from the inline add row', async () => {

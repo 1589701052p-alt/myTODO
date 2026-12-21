@@ -78,6 +78,8 @@ The left navigation's third tab, **每日完成情况** (shortcut `3`, `?view=da
 
 **Undo and redo.** Inside a text input, Ctrl+Z / Ctrl+Y are the browser's own text undo / redo. Outside inputs they undo / redo the last saved change of the workbench (the task card shows a quiet **撤销 (Ctrl+Z)** strip after a change). The undo and redo stacks are stored in `data/workbench.db`, so they still work after a refresh or a restart. Continuous typing in one field is merged into a single undo step; a new step starts when the field is left or idle for 3 seconds. **修改历史** can also undo an earlier entry.
 
+**Upgrading from an earlier release.** The undo and redo stacks start empty in this release, so Ctrl+Z cannot undo changes made before the upgrade (修改历史 still lists them). Undoing a single entry in 修改历史 drops the redo stack, so there is nothing for Ctrl+Y afterwards.
+
 **Still explicit.** Adding a record (a progress note, a human report, a new task, a step, an acceptance criterion) and action commands (stage, relations, discard, permanent deletion, undo) are submitted on purpose. Typed text in the three record forms (记录进展, 记进展（外部来源）, 确认完成) is kept per task while the page stays open: closing the card and reopening it shows the text again, and only a successful submit or **取消操作** clears it.
 
 ## Database location and backup

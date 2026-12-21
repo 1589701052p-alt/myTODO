@@ -374,13 +374,17 @@ function WaitingBody({ task, snapshot, status, submitCommand, submitting, autoSa
   /** One edit of any waiting field: the whole wait is queued as it is now. */
   const change = (field: keyof WaitingFields, value: string, composing = false) => {
     const next = { ...fieldsRef.current, [field]: value }
-    replace(next)
-    if (composing) return
     // A wait without a person is not a wait yet: nothing is saved until there is one.
-    if (!next.person.trim()) return
+    if (composing || !next.person.trim()) {
+      replace(next)
+      return
+    }
+    // A wait always has a start date: clearing it starts the wait again today, and the field says so.
+    const since = next.since || localDateInput(new Date())
+    replace(next.since ? next : { ...next, since })
     const draft = makeEditorDraft(task)
     draft.waitingPerson = next.person
-    draft.waitingSince = next.since || localDateInput(new Date())
+    draft.waitingSince = since
     draft.waitingNextFollowUp = next.followUp
     draft.waitingNote = next.note
     const operations = buildTaskEditOperations(task, draft, task.criteria, task.checklist, ['waitingFor'])

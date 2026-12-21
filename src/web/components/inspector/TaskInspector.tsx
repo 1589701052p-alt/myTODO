@@ -16,6 +16,7 @@ import { useMediaQuery } from '../../workspace/use-media-query'
 import type { CreateRelatedTask } from './types'
 import type { UndoStatus, UndoTarget } from '../../useWorkbench'
 import type { AutoSaveItem, AutoSaveStatus } from '../../auto-save-queue'
+import { AUTO_SAVE_REJECTED_MESSAGE } from '../../auto-save-queue'
 import { CardSections } from './CardSections'
 import { CardMenu } from './CardMenu'
 import { LifecycleActions } from './LifecycleActions'
@@ -1255,7 +1256,9 @@ export function TaskInspector({
       )}
       {commandError && (
         <div className="inspector-command-error" role="alert">
-          <strong>保存失败</strong><p>{commandError}</p><p>草稿和当前数据已保留，请根据提示重试。</p>
+          <strong>保存失败</strong><p>{commandError}</p>
+          {/* A refused auto-save has no hint to retry from: the field it left unsaved carries the 未保存 mark. */}
+          {commandError !== AUTO_SAVE_REJECTED_MESSAGE && <p>草稿和当前数据已保留，请根据提示重试。</p>}
         </div>
       )}
       {!task || !summary ? (

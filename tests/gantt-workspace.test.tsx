@@ -61,6 +61,20 @@ describe('integrated Gantt task rows and truthful schedule states', () => {
     render(<GanttView snapshot={snapshot([makeTask({ id: 'g', title: '甘特任务' })])} />)
     expect(screen.getByText(/仅使用明确的 YYYY-MM-DD/)).toHaveClass('visually-hidden')
   })
+  it('names the stage once when the stage and the execution status read the same', () => {
+    const input = snapshot([
+      scheduled('simple-active', '简单流程任务', '2026-11-18', '2026-11-19'),
+      scheduled('dev-active', '开发流程任务', '2026-11-18', '2026-11-19', { templateId: 'development', stageId: 'implement' }),
+    ])
+    render(<GanttView snapshot={input} />)
+
+    const simple = screen.getByRole('listitem', { name: '甘特任务：简单流程任务' }).querySelector('.gantt-task-status')!.textContent!
+    expect(simple.startsWith('进行中')).toBe(true)
+    expect(simple).not.toContain('进行中 · 进行中')
+    const development = screen.getByRole('listitem', { name: '甘特任务：开发流程任务' }).querySelector('.gantt-task-status')!.textContent!
+    expect(development).toContain('实现 · 进行中')
+  })
+
   it('renders one integrated row per task without legacy duplicate cards or invented unscheduled bars', () => {
     // Catches reintroducing the static card list and fabricating bars for invalid/missing dates.
     const input = snapshot([
@@ -249,7 +263,7 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     expect(within(levels).getByRole('button', { name: '二级' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('never lists a discarded or done row, whatever the hide flag says', async () => {
+  it('never lists a discarded or done row and offers no 隐藏已完成 switch', async () => {
     const input = snapshot([
       scheduled('gantt-active', '活动排期', '2026-11-18', '2026-11-19'),
       scheduled('gantt-done', '完成排期', '2026-11-18', '2026-11-19', { lifecycle: 'done' }),
@@ -257,7 +271,7 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     ])
     getSnapshotMock.mockResolvedValue(input)
     // MIGRATED (已结束的任务不进甘特图): a finished task is never charted, so
-    // the hide flag no longer changes what the Gantt lists.
+    // the switch that would hide it is not offered here.
     window.history.replaceState(null, '', '/?view=gantt')
     const user = userEvent.setup()
     render(<App />)
@@ -268,13 +282,20 @@ describe('Gantt keyboard, dependency, conflict, and full-domain navigation', () 
     expect(screen.queryByRole('listitem', { name: '甘特任务：废弃排期' })).not.toBeInTheDocument()
 
     await user.click(screen.getByText('更多筛选'))
-    const hide = screen.getByRole('checkbox', { name: '隐藏已完成' })
-    expect(hide).not.toBeChecked()
-    await user.click(hide)
-    expect(hide).toBeChecked()
-    expect(screen.getByRole('listitem', { name: '甘特任务：活动排期' })).toBeInTheDocument()
-    expect(screen.queryByRole('listitem', { name: '甘特任务：完成排期' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('listitem', { name: '甘特任务：废弃排期' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: '隐藏已完成' })).not.toBeInTheDocument()
+    // The filters that do change this view stay.
+    expect(screen.getByRole('checkbox', { name: '等待超期' })).toBeInTheDocument()
+  })
+
+  it('still offers 隐藏已完成 in the task list view', async () => {
+    getSnapshotMock.mockResolvedValue(snapshot([scheduled('list-active', '活动排期', '2026-11-18', '2026-11-19')]))
+    window.history.replaceState(null, '', '/')
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('当前快照版本：9，共 1 项任务')
+
+    await user.click(screen.getByText('更多筛选'))
+    expect(screen.getByRole('checkbox', { name: '隐藏已完成' })).toBeInTheDocument()
   })
 })
 

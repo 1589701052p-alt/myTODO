@@ -101,14 +101,17 @@ export function FilterBar({ tasks }: FilterBarProps) {
               />
               等待超期
             </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={!state.filter.includeCompleted}
-                onChange={(event) => setFilter({ includeCompleted: !event.target.checked })}
-              />
-              隐藏已完成
-            </label>
+            {/* The Gantt never charts a finished task, so the switch would do nothing there. */}
+            {state.view !== 'gantt' && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!state.filter.includeCompleted}
+                  onChange={(event) => setFilter({ includeCompleted: !event.target.checked })}
+                />
+                隐藏已完成
+              </label>
+            )}
           </div>
         </div>
       </details>

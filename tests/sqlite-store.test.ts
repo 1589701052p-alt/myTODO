@@ -1,12 +1,20 @@
-import { mkdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { SQLiteStore, RevisionConflict } from '../src/server/sqlite-store'
 import type { ChangeSet, EntityChange } from '../src/shared/commands'
 import { HUMAN_ACTOR } from '../src/shared/model'
 import type { Dependency, ProgressEntry } from '../src/shared/model'
 import { makeTask } from './factories'
+
+/** Temporary databases live in the system temp directory: `data/` holds the user's own database. */
+const tempDirectory = mkdtempSync(join(tmpdir(), 'workbench-sqlite-'))
+function tempDatabase(name: string): string {
+  return join(tempDirectory, `${name}-${process.pid}.db`)
+}
+afterAll(() => rmSync(tempDirectory, { recursive: true, force: true }))
 
 function makeChangeSet(
   id: string,
@@ -64,10 +72,14 @@ function initialEntities(): EntityChange[] {
 }
 
 describe('SQLiteStore', () => {
+  it('puts temporary databases in the system temp directory, never in data/', () => {
+    const path = tempDatabase('pin')
+    expect(path.startsWith(tmpdir())).toBe(true)
+    expect(path).not.toContain(`${sep}data${sep}`)
+  })
+
   it('rejects an unsupported schema_version before initializing or migrating the database', () => {
-    const dataDirectory = join(process.cwd(), 'data')
-    mkdirSync(dataDirectory, { recursive: true })
-    const path = join(dataDirectory, `sqlite-schema-${process.pid}.db`)
+    const path = tempDatabase('sqlite-schema')
     const database = new DatabaseSync(path)
     database.exec(`
       CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
@@ -86,9 +98,7 @@ describe('SQLiteStore', () => {
   })
 
   it('keeps both stacks across a reopen', () => {
-    const dataDirectory = join(process.cwd(), 'data')
-    mkdirSync(dataDirectory, { recursive: true })
-    const path = join(dataDirectory, `sqlite-stacks-${process.pid}.db`)
+    const path = tempDatabase('sqlite-stacks')
     const store = new SQLiteStore(path)
     store.commit(0, makeChangeSet('changeset-1', 1, initialEntities()), { undoStack: ['changeset-1'], redoStack: [] })
     store.close()

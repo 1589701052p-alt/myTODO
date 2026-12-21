@@ -53,9 +53,11 @@ export function GanttTaskList({
             const dateText = scheduled
               ? `${formatShortDate(task.plannedStart)} → ${formatShortDate(task.plannedEnd)}（${scheduled.durationDays} 天）`
               : `未排期：${reasons.join('；')}`
+            const stageText = formatTaskStage(task)
             const statusText = [
-              formatTaskStage(task),
-              '进行中',
+              stageText,
+              // Every charted task is unfinished, so this word equals the stage of a simple-flow task: say it once.
+              stageText === '进行中' ? null : '进行中',
               scheduled?.critical ? '关键路径' : null,
               conflictCount > 0 ? `${conflictCount} 项排期冲突` : null,
             ].filter(Boolean).join(' · ')

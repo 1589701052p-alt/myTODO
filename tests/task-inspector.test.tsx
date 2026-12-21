@@ -1106,6 +1106,19 @@ describe('planned range and non-retryable edits', () => {
   })
 })
 
+describe('command error notice', () => {
+  it('offers a retry hint for a failed command but not for a refused auto-save', () => {
+    const refusal = renderInspector({ commandError: '服务器未接受这次修改' })
+    const notice = document.querySelector('.inspector-command-error')!
+    expect(notice).toHaveTextContent('服务器未接受这次修改')
+    expect(notice).not.toHaveTextContent('请根据提示重试')
+    refusal.unmount()
+
+    renderInspector({ commandError: '命令提交失败，请稍后重试' })
+    expect(document.querySelector('.inspector-command-error')).toHaveTextContent('请根据提示重试')
+  })
+})
+
 describe('unsaved auto-save keeps its editor open', () => {
   it('keeps the full editor open while a field is unsaved', async () => {
     const onActionChange = vi.fn()

@@ -692,9 +692,12 @@ describe('撤销条: 含 N 条操作', () => {
 
   it('keeps the quiet 含 N 条操作 suffix at WCAG AA contrast (no opacity dimming)', () => {
     const css = readFileSync('src/web/styles.css', 'utf8')
-    const block = css.match(/\.task-card-undo-count\s*\{([^}]*)\}/)?.[1]
+    // The strip's own rule (a grouped selector that merely hides the suffix must not match).
+    const block = css.match(/^\.task-card-undo-count\s*\{([^}]*)\}/m)?.[1]
     expect(block).toBeDefined()
     expect(block).not.toMatch(/opacity\s*:/)
+    const strip = css.match(/^\.task-card-undo-strip\s*\{([^}]*)\}/m)?.[1]
+    expect(strip).toMatch(/background:\s*var\(--surface\)/)
     const token = (name: string): string => {
       const match = css.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6});`))
       if (!match) throw new Error(`Missing token --${name}`)
@@ -703,7 +706,7 @@ describe('撤销条: 含 N 条操作', () => {
     const color = block!.match(/color:\s*(#[0-9a-fA-F]{6}|var\(--([a-z0-9-]+)\))/)
     expect(color).not.toBeNull()
     const foreground = color![1].startsWith('#') ? color![1] : token(color![2])
-    expect(contrastRatio(foreground, token('bg'))).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(foreground, token('surface'))).toBeGreaterThanOrEqual(4.5)
   })
 })
 

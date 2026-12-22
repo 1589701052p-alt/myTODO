@@ -27,6 +27,7 @@ import {
   type WorkspaceContextValue,
 } from '../src/web/workspace/WorkspaceContext'
 import { parseWorkspaceUrl } from '../src/web/workspace/url-state'
+import { blurTextBoxOnOutsidePress } from '../src/web/workspace/blur-text-box-on-outside-press'
 import { makeTask } from './factories'
 import { pickTask } from './task-menu-actions'
 
@@ -4486,5 +4487,86 @@ describe('task card progress fields', () => {
 
     expect(within(editor).getByRole('alert')).toHaveTextContent('请输入非负整数')
     expect(autoSave).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('editors exit on a press outside a text box', () => {
+  // The App installs this rule once; a standalone card gets it here.
+  let stopBlurRule: (() => void) | null = null
+
+  beforeEach(() => { stopBlurRule = blurTextBoxOnOutsidePress() })
+  afterEach(() => { stopBlurRule?.(); stopBlurRule = null })
+
+  it('closes the title editor once a press on the card header is released', async () => {
+    const user = userEvent.setup()
+    renderInspector({ openMenu: false })
+    await user.click(document.querySelector<HTMLElement>('.task-card-title')!)
+    expect(screen.getByLabelText('卡片标题')).toBeInTheDocument()
+    const header = document.querySelector<HTMLElement>('.task-card-hero-top')!
+
+    // The header's drag handler cancels the browser's own focus move, so no blur arrives by itself.
+    fireEvent.pointerDown(header)
+    expect(screen.getByLabelText('卡片标题')).toBeInTheDocument()
+
+    fireEvent.pointerUp(header)
+    await waitFor(() => expect(screen.queryByLabelText('卡片标题')).not.toBeInTheDocument())
+    expect(document.querySelector('.task-card-title')).toHaveTextContent('完成受保护接口联调')
+  })
+
+  it('closes the card progress editor at once when the header is pressed', async () => {
+    const user = userEvent.setup()
+    const { autoSave, task } = renderInspector({ openMenu: false })
+    await user.click(screen.getByRole('button', { name: '添加进度' }))
+    await user.type(screen.getByLabelText('进度当前值'), '3')
+
+    fireEvent.pointerDown(document.querySelector<HTMLElement>('.task-card-status-pill')!)
+
+    expect(screen.queryByLabelText('进度当前值')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '添加进度' })).toBeInTheDocument()
+    expect(autoSave).toHaveBeenCalledWith(expect.objectContaining({
+      operations: [{ type: 'task.update', taskId: task!.id, patch: { progressCurrent: 3, progressTotal: null } }],
+    }))
+  })
+
+  it('closes the step name editor when the header is pressed', async () => {
+    const user = userEvent.setup()
+    const autoSave = vi.fn<(item: AutoSaveItem) => void>()
+    renderInspector({ openMenu: false, autoSave })
+    fireEvent.click(document.querySelector<HTMLElement>('.task-card-section[data-section-id="steps"] .task-card-section-head')!)
+    await user.click(screen.getByRole('button', { name: '编辑步骤：补齐联调记录' }))
+    await user.type(screen.getByLabelText('步骤名称'), '改')
+
+    fireEvent.pointerDown(document.querySelector<HTMLElement>('.task-card-hero-top')!)
+
+    expect(screen.queryByLabelText('步骤名称')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '编辑步骤：补齐联调记录' })).toBeInTheDocument()
+    expect(autoSave.mock.calls.at(-1)![0].operations).toEqual([
+      { type: 'task.update', taskId: 'child', patch: { title: '补齐联调记录改' } },
+    ])
+  })
+
+  it('keeps the progress editor open while the press lands inside it', async () => {
+    const user = userEvent.setup()
+    renderInspector({ openMenu: false })
+    await user.click(screen.getByRole('button', { name: '添加进度' }))
+
+    fireEvent.pointerDown(screen.getByLabelText('进度总数'))
+    fireEvent.pointerDown(document.querySelector<HTMLElement>('.concise-progress-editor > span[aria-hidden="true"]')!)
+
+    expect(screen.getByLabelText('进度当前值')).toBeInTheDocument()
+    expect(screen.getByLabelText('进度总数')).toBeInTheDocument()
+  })
+
+  it('keeps an unsaved progress editor open when the header is pressed', async () => {
+    const user = userEvent.setup()
+    const { id } = richFixture().task
+    renderInspector({ openMenu: false, autoSaveStatus: { [`${id}:progress:failed`]: 'failed' } })
+    await user.click(screen.getByRole('button', { name: '添加进度' }))
+
+    fireEvent.pointerDown(document.querySelector<HTMLElement>('.task-card-status-pill')!)
+
+    expect(screen.getByLabelText('进度当前值')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('未保存')
   })
 })

@@ -1231,31 +1231,34 @@ export function TaskInspector({
           </div>
         )}
       </header>
-      {stripTargetId && (stripVisible || undoStatus?.kind === 'error') && (
-        <div
-          ref={stripRef}
-          className="task-card-undo-strip"
-          aria-live="polite"
-          onFocus={clearStripTimer}
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) scheduleStripDismiss()
-          }}
-        >
-          <span className="task-card-undo-label">{stripTarget?.label} ·</span>
-          <button type="button" className="task-card-undo-button" onClick={() => onUndo?.()}>
-            撤销 (Ctrl+Z)
-          </button>
-          {stripTarget?.operationCount !== undefined && stripTarget.operationCount > 1 && (
-            <span className="task-card-undo-count">{stripSuffix(stripTarget)}</span>
-          )}
-        </div>
-      )}
-      {undoStatus && (
-        <div
-          className={`task-card-undo-notice${undoStatus.kind === 'error' ? ' is-error' : ''}`}
-          role={undoStatus.kind === 'error' ? 'alert' : 'status'}
-        >{undoStatus.message}</div>
-      )}
+      {/* Floats over the header's empty top row: an undo notice never sits between the card's parts. */}
+      <div className={`task-card-undo-float${undoStatus ? ' has-notice' : ''}`}>
+        {stripTargetId && (stripVisible || undoStatus?.kind === 'error') && (
+          <div
+            ref={stripRef}
+            className="task-card-undo-strip"
+            aria-live="polite"
+            onFocus={clearStripTimer}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) scheduleStripDismiss()
+            }}
+          >
+            <span className="task-card-undo-label">{stripTarget?.label} ·</span>
+            <button type="button" className="task-card-undo-button" onClick={() => onUndo?.()}>
+              撤销 (Ctrl+Z)
+            </button>
+            {stripTarget?.operationCount !== undefined && stripTarget.operationCount > 1 && (
+              <span className="task-card-undo-count">{stripSuffix(stripTarget)}</span>
+            )}
+          </div>
+        )}
+        {undoStatus && (
+          <div
+            className={`task-card-undo-notice${undoStatus.kind === 'error' ? ' is-error' : ''}`}
+            role={undoStatus.kind === 'error' ? 'alert' : 'status'}
+          >{undoStatus.message}</div>
+        )}
+      </div>
       {commandError && (
         <div className="inspector-command-error" role="alert">
           <strong>保存失败</strong><p>{commandError}</p>

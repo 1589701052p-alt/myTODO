@@ -217,9 +217,11 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     expect(strip).toHaveAttribute('aria-live', 'polite')
     expect(strip).toHaveTextContent('撤销')
     expect(strip).toHaveTextContent('Ctrl+Z')
-    // hero 下方、sections 之上
+    // 悬浮：撤销条在卡片的浮层里；浮层接在头部之后（撤销条原来的位置），夹在中间的已经不是撤销条本身
     const card = screen.getByRole('complementary', { name: '任务检查器：撤销目标' })
-    expect(card.querySelector('.task-card-hero')!.nextElementSibling).toBe(strip)
+    expect(strip!.closest('.task-card-undo-float')).not.toBeNull()
+    expect(card.querySelector('.task-card-hero')!.nextElementSibling).toHaveClass('task-card-undo-float')
+    expect(card.querySelector('.task-card-hero')!.nextElementSibling).not.toBe(strip)
 
     await user.click(stripButton)
     await waitFor(() => expect(executeCommandMock).toHaveBeenCalledTimes(2))
@@ -227,6 +229,35 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     expect(envelope.operations).toEqual([{ type: 'changeset.undo', changeSetId: 'change-stage', fromStack: 'undo' }])
     expect(envelope.operations).toHaveLength(1)
     expect(await screen.findByText(/已撤销/)).toBeInTheDocument()
+  })
+
+  it('keeps the strip and the result notice in one floating layer', async () => {
+    const user = await renderCard()
+    await advanceStage(user)
+    const card = screen.getByRole('complementary', { name: '任务检查器：撤销目标' })
+    const float = card.querySelector('.task-card-undo-float')
+    expect(float).not.toBeNull()
+    expect(float!.querySelector('.task-card-undo-strip')).not.toBeNull()
+    // 浮层接在头部之后，但不在文档流里占位置。
+    expect(card.querySelector('.task-card-hero')!.nextElementSibling).toBe(float)
+    expect(float).not.toHaveClass('has-notice')
+
+    ctrlZ(document.body)
+    const notice = await screen.findByText(/已撤销/)
+    expect(notice.closest('.task-card-undo-float')).toBe(float)
+  })
+
+  it('marks the floating layer while an undo failure notice shares it with the strip', async () => {
+    installServer({ undoConflicts: true })
+    const user = await renderCard()
+    await advanceStage(user)
+    ctrlZ(document.body)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/无法撤销/)
+    const card = screen.getByRole('complementary', { name: '任务检查器：撤销目标' })
+    const float = card.querySelector('.task-card-undo-float')
+    expect(float).toHaveClass('has-notice')
+    expect(float!.querySelector('.task-card-undo-strip')).not.toBeNull()
+    expect(float!.querySelector('.task-card-undo-notice')).not.toBeNull()
   })
 
   it('Ctrl+Z outside editable controls undoes, but inside input/textarea never reaches the app', async () => {
@@ -377,6 +408,8 @@ describe('inline undo strip and Ctrl+Z on the card', () => {
     expect(feedback).not.toBeNull()
     expect(feedback).toHaveAttribute('role', 'alert')
     expect(feedback).toHaveClass('is-error')
+    // 悬浮：工作区的撤销提示是窗口级浮层，不占列表的位置。
+    expect(feedback).toHaveClass('undo-toast')
   })
 })
 

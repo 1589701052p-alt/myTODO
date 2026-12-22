@@ -413,6 +413,8 @@ describe('change history', () => {
     // never as a generic 保存失败 command banner; the diagnosis stays verbatim.
     expect(screen.getByRole('alert')).toHaveTextContent('无法撤销')
     expect(screen.getByRole('alert').closest('.history-panel')).not.toBeNull()
+    // 悬浮：撤销失败提示是窗口级浮层，不占历史列表的位置。
+    expect(screen.getByRole('alert')).toHaveClass('undo-toast')
     expect(screen.queryByText('保存失败')).not.toBeInTheDocument()
     expect(screen.getByText('原因：修正任务标题')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '撤销此变更' })).toBeInTheDocument()

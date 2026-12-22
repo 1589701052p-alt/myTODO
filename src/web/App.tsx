@@ -39,6 +39,7 @@ import {
 } from './workspace/keyboard'
 import { afterVirtualMount, type LogicalTaskNavigation } from './workspace/task-navigation'
 import { useMediaQuery } from './workspace/use-media-query'
+import { blurTextBoxOnOutsidePress } from './workspace/blur-text-box-on-outside-press'
 import {
   captureViewScroll,
   loadScrollMemory,
@@ -114,6 +115,8 @@ function WorkspaceApp() {
     removeDeletedTasksFromWorkspace,
   } = useWorkspace()
   const online = useOnlineStatus()
+  // A press outside any text box leaves the focused text box, before any drag handler runs.
+  useEffect(() => blurTextBoxOnOutsidePress(), [])
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
   const [createRequest, setCreateRequest] = useState<CreateRequest | null>(null)
   const [pendingCreated, setPendingCreated] = useState<GuidedCreateResult | null>(null)
@@ -994,7 +997,7 @@ function WorkspaceApp() {
                   </div>
                 )}
                 {workbench.undoStatus && !inspectorOpen && (
-                  <div className={`undo-feedback${workbench.undoStatus.kind === 'error' ? ' is-error' : ''}`} role={workbench.undoStatus.kind === 'error' ? 'alert' : 'status'}>
+                  <div className={`undo-feedback undo-toast${workbench.undoStatus.kind === 'error' ? ' is-error' : ''}`} role={workbench.undoStatus.kind === 'error' ? 'alert' : 'status'}>
                     <p>{workbench.undoStatus.message}</p>
                     <button type="button" className="secondary-button" aria-label="关闭撤销提示" onClick={workbench.clearUndoStatus}>关闭</button>
                   </div>

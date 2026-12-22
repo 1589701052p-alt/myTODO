@@ -308,7 +308,7 @@ export function HistoryPanel({ submitCommand, submitting = false, workspaceRevis
         </div>
       )}
       {undoError && (
-        <div className="error-banner history-undo-error" role="alert">
+        <div className="error-banner history-undo-error undo-toast" role="alert">
           <span>{undoError}</span>
           <button type="button" onClick={() => setUndoError(null)}>关闭</button>
         </div>

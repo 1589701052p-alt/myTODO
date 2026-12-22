@@ -2208,6 +2208,26 @@ details.gantt-critical-summary {
   border-color: #f1c1ba;
 }
 
+/* Window-level undo notices (workspace, 修改历史): fixed at the bottom centre,
+   out of the flow, so the list under them never moves. Only their buttons
+   take clicks. */
+.undo-toast {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: 24px;
+  z-index: 120;
+  width: fit-content;
+  max-width: 560px;
+  margin: 0 auto;
+  box-shadow: 0 8px 22px rgb(23 32 51 / 18%);
+  pointer-events: none;
+}
+
+.undo-toast button {
+  pointer-events: auto;
+}
+
 @media (max-width: 640px) {
   .delete-task-backdrop {
     place-items: start center;
@@ -3732,6 +3752,7 @@ details.gantt-critical-summary {
 }
 
 .task-inspector {
+  position: relative;
   pointer-events: auto;
   display: flex;
   flex: 0 0 auto;
@@ -4765,19 +4786,53 @@ details.gantt-critical-summary {
   font-size: 12px;
 }
 
-/* Quiet one-line undo affordance: hero 下方、sections 之上, inside the
-   existing grow-height/reclamp mechanism. Never a primary button. */
+/* Undo notices float over the header's empty top row, out of the flow: showing
+   or hiding one moves nothing, and with the card scrolled they scroll away with
+   the header instead of sitting over the content. Only the buttons take
+   clicks; a press anywhere else goes through. */
+.task-card-undo-float {
+  position: absolute;
+  top: 24px;
+  right: 76px;
+  z-index: 3;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  /* Never over the status pill on the left or the ✕ on the right. */
+  max-width: calc(100% - 76px - 150px);
+  pointer-events: none;
+}
+
+/* A result notice shares that one row with the strip, which shrinks to its button. */
+.task-card-undo-float.has-notice .task-card-undo-strip {
+  padding: 3px;
+}
+
+.task-card-undo-float.has-notice .task-card-undo-label,
+.task-card-undo-float.has-notice .task-card-undo-count {
+  display: none;
+}
+
+/* Quiet one-line undo affordance, floating in the header's empty top row.
+   Never a primary button. */
 .task-card-undo-strip {
   display: flex;
   flex: none;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 4px 16px;
+  max-width: 100%;
+  padding: 3px 5px 3px 12px;
   font-size: 12px;
   color: var(--text-2);
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  box-shadow: 0 8px 22px rgb(23 32 51 / 18%);
+  pointer-events: none;
 }
 
 .task-card-undo-label {
@@ -4790,6 +4845,7 @@ details.gantt-critical-summary {
 .task-card-undo-button {
   flex: none;
   padding: 4px 8px;
+  pointer-events: auto;
   font-size: 12px;
   color: var(--accent);
   background: transparent;
@@ -4805,8 +4861,9 @@ details.gantt-critical-summary {
 }
 
 .task-card-undo-count {
-  /* --text-2 is 4.55:1 on --bg: quiet but WCAG AA at the strip's 12px size.
-     The listed labels can be long: ellipsis instead of pushing the 620px card. */
+  /* --text-2 on --surface: quiet but WCAG AA at the strip's 12px size (pinned in
+     tests/per-operation-redo-client-pins.test.tsx). The listed labels can be long:
+     ellipsis instead of pushing the 620px card. */
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -4816,17 +4873,29 @@ details.gantt-critical-summary {
 }
 
 .task-card-undo-notice {
-  flex: none;
-  padding: 6px 16px;
+  /* Left of the strip's button, at most two lines: it never reaches the title. */
+  order: -1;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-height: 44px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  padding: 5px 10px;
   font-size: 12px;
   color: var(--text-2);
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 22px rgb(23 32 51 / 18%);
+  pointer-events: none;
 }
 
 .task-card-undo-notice.is-error {
   color: var(--alert-text);
   background: var(--alert-surface);
+  border-color: #f1c1ba;
 }
 
 .inspector-action-form {

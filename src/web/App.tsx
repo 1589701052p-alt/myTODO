@@ -125,6 +125,18 @@ function WorkspaceApp() {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deletionNotice, setDeletionNotice] = useState<string | null>(null)
   const [graphReveal, setGraphReveal] = useState<{ taskId: string; nonce: number } | null>(null)
+  /**
+   * Every reveal request gets its own number for the whole session. A request
+   * is cleared once the graph has revealed it, so counting from the current
+   * request would hand the next one a number the graph has already handled:
+   * that task would never be revealed, and the request left pending keeps
+   * un-hiding it every time the user hides it.
+   */
+  const graphRevealNonce = useRef(0)
+  const requestGraphReveal = useCallback((taskId: string) => {
+    graphRevealNonce.current += 1
+    setGraphReveal({ taskId, nonce: graphRevealNonce.current })
+  }, [])
   const creationFocusTaskId = useRef<string | null>(null)
   /** True while the create dialog was opened by the template picker. */
   const creationFromPicker = useRef(false)
@@ -609,7 +621,7 @@ function WorkspaceApp() {
     creationRevealTaskId.current = visible ? root.id : null
     if (visible) {
       saveDependencyGraphScene({ mode: 'dependencies' })
-      setGraphReveal((current) => ({ taskId: root.id, nonce: (current?.nonce ?? 0) + 1 }))
+      requestGraphReveal(root.id)
       // 创建并查看 must actually open the CLEAN card, not just set a selection:
       // a selection-only success made the next selected-node click toggle OFF.
       // This is the same guarded selection path as a graph-node/row open, so a
@@ -622,7 +634,7 @@ function WorkspaceApp() {
         activeAction: null,
       }), { guardSelection: true })
     }
-  }, [pendingCreated, workbench.snapshot, state, updateState])
+  }, [pendingCreated, requestGraphReveal, workbench.snapshot, state, updateState])
 
   const openTask = useCallback((taskId: string) => {
     setCreationNotice(null)
@@ -1013,7 +1025,7 @@ function WorkspaceApp() {
                           <button type="button" className="secondary-button" onClick={() => {
                             const result = creationNotice.result
                             saveDependencyGraphScene({ mode: 'dependencies' })
-                            setGraphReveal((current) => ({ taskId: result.rootTaskId, nonce: (current?.nonce ?? 0) + 1 }))
+                            requestGraphReveal(result.rootTaskId)
                             // Manual task.order no longer pulls a newly created
                             // root to the top. Remediation must still reveal and
                             // scroll to the real row when the filter is cleared.
@@ -1041,7 +1053,7 @@ function WorkspaceApp() {
                           <button type="button" className="secondary-button" onClick={() => {
                             saveDependencyGraphScene({ mode: 'dependencies' })
                             const rootTaskId = creationNotice.result.rootTaskId
-                            setGraphReveal((current) => ({ taskId: rootTaskId, nonce: (current?.nonce ?? 0) + 1 }))
+                            requestGraphReveal(rootTaskId)
                             updateState((current) => ({
                               ...current,
                               view: 'workspace',

@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext, type Page, type TestInfo } from '@playwright/test'
 import type { Operation } from '../src/shared/commands'
 import type { WorkspaceSnapshot } from '../src/shared/model'
-import { e2eDatabasePath } from './fixtures'
+import { chooseCreateTemplate, e2eDatabasePath } from './fixtures'
 import { resetE2EDatabase } from './reset-database'
 
 // 依赖图隐藏已完成节点在真实应用 + 真实 SQLite 一次性库上的自验。
@@ -218,6 +218,70 @@ test.describe('dependency graph hides completed nodes', () => {
     await expect(node(page, 'box')).toBeVisible()
     await expect(node(page, 'box-done')).toBeVisible()
     await expect(rowUnhide(page, TITLES.box)).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
+  test('[graph-hide] a task created later in the same session can be hidden once it is completed', async ({ page, request }) => {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByText('当前快照版本：0，共 0 项任务')).toBeVisible()
+
+    /** Creates a parent (optionally with one step) through the real dialog; returns the ids. */
+    const create = async (title: string, stepTitle?: string) => {
+      await page.getByRole('button', { name: /^新建任务$/ }).click()
+      await chooseCreateTemplate(page, '简单流程')
+      const dialog = page.locator('.guided-create-dialog')
+      await dialog.getByLabel('要做什么？').fill(title)
+      if (stepTitle) {
+        await dialog.getByRole('button', { name: '拆解这个任务' }).click()
+        await dialog.getByLabel('第 1 步内容').fill(stepTitle)
+      }
+      const created = page.waitForResponse((response) =>
+        response.url().endsWith('/api/commands')
+        && response.request().method() === 'POST'
+        && response.ok())
+      await dialog.getByRole('button', { name: '创建并查看' }).click()
+      await created
+      await expect(page.getByRole('complementary', { name: `任务检查器：${title}` })).toBeVisible()
+      const now = await snapshot(request)
+      const root = now.tasks.find((task) => task.title === title)
+      if (!root) throw new Error(`Missing created task: ${title}`)
+      const children = now.tasks.filter((task) => task.parentId === root.id).map((task) => task.id)
+      await page.getByRole('button', { name: '关闭任务检查器' }).click()
+      return { root: root.id, children }
+    }
+
+    await create('第一次创建')
+    const second = await create('第二次创建', '第二次的步骤')
+
+    // The second task and its step are completed.
+    for (const id of [...second.children, second.root]) {
+      await apiCommand(request, [
+        { type: 'task.stage.change', taskId: id, stageId: 'acceptance', source: 'human-report', summary: '推进至待验收' },
+        { type: 'task.complete', taskId: id },
+      ], '完成第二次创建的任务')
+    }
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(row(page, second.root).locator('.concise-lifecycle-pill')).toHaveText('已完成')
+    await expect(hideButton(page, second.root)).toBeVisible()
+
+    // Its own 隐 button hides it, and keeps it hidden (settled, not just for a frame).
+    await hideButton(page, second.root).click()
+    await page.waitForTimeout(700)
+    await expect(node(page, second.root)).toHaveCount(0)
+    await expect(rowUnhide(page, '第二次创建')).toBeVisible()
+
+    // The master switch stays on and hides it too.
+    await masterSwitch(page).click()
+    await page.waitForTimeout(700)
+    await expect(masterSwitch(page)).toHaveAttribute('aria-checked', 'true')
+    await expect(node(page, second.root)).toHaveCount(0)
+    await expect(node(page, second.children[0])).toHaveCount(0)
+
+    // The second creation was revealed in the graph just like the first.
+    await expect(page.locator('svg.dependency-graph-canvas')).toHaveAttribute('data-revealed-task', second.root)
     expect(errors).toEqual([])
   })
 })

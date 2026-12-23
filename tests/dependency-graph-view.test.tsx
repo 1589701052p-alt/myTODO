@@ -214,6 +214,49 @@ describe('workspace dependency graph', () => {
     expect(document.querySelector('.concise-row[data-task-id="b"]')).toHaveClass('is-selected')
   })
 
+  it('paints a related edge above every shape and below every text', () => {
+    renderWorkspace()
+
+    const related = document.querySelector<SVGElement>('[data-edge-id="b-related"]')!
+    expect(related).toHaveAttribute('stroke-dasharray', '6 4')
+    // Drawn once, in the top layer: no second copy underneath.
+    expect(document.querySelectorAll('[data-edge-id="b-related"]')).toHaveLength(1)
+    const relatedLayer = document.querySelector('.dependency-graph-related-layer')
+    expect(relatedLayer).not.toBeNull()
+    expect(relatedLayer).toContainElement(related)
+    expect(relatedLayer).toHaveAttribute('pointer-events', 'none')
+
+    const follows = (earlier: Element, later: Element) =>
+      Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+    // No shape is painted after it: boxes, nodes, progress pills and grip chips all come first.
+    const shapes = document.querySelectorAll(
+      '.dependency-graph-group-layer rect, .dependency-graph-target-layer rect, .dependency-graph-grips rect',
+    )
+    expect(shapes.length).toBeGreaterThan(0)
+    for (const shape of shapes) expect(follows(shape, related)).toBe(true)
+    // A solid dependency stays underneath the nodes, as before.
+    expect(follows(document.querySelector('[data-edge-id="a-b"]')!, document.querySelector('[data-graph-node="b"]')!)).toBe(true)
+
+    // Every text is painted again above it, so text alone may cover the line.
+    const textLayer = document.querySelector('.dependency-graph-text-layer')
+    expect(textLayer).not.toBeNull()
+    expect(textLayer).toHaveAttribute('pointer-events', 'none')
+    const uses = [...textLayer!.querySelectorAll('use')]
+    const texts = [...document.querySelectorAll('svg.dependency-graph-canvas text')]
+    expect(uses).toHaveLength(texts.length)
+    expect(uses.map((use) => use.getAttribute('href'))).toEqual(texts.map((text) => `#${text.id}`))
+    for (const use of uses) {
+      expect(follows(related, use)).toBe(true)
+      const original = document.getElementById(use.getAttribute('href')!.slice(1))
+      expect(original?.tagName.toLowerCase()).toBe('text')
+      // A node's texts sit in the node's translated group; the copy repeats that offset.
+      const translate = original!.parentElement?.getAttribute('transform')?.match(/translate\(([-\d.]+) ([-\d.]+)\)/)
+      expect(Number(use.getAttribute('x') ?? 0)).toBe(translate ? Number(translate[1]) : 0)
+      expect(Number(use.getAttribute('y') ?? 0)).toBe(translate ? Number(translate[2]) : 0)
+    }
+  })
+
   it('draws the related-only root dashed below the parent cluster in one column', () => {
     const goal = makeTask({ id: 'goal', title: '验收示例目标', order: 0 })
     const first = makeTask({ id: 'step-1', parentId: 'goal', title: '第一步：准备', order: 1 })

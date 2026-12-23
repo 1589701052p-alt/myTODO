@@ -357,14 +357,20 @@ describe('L4 draggable boxes with persisted whole-subtree offsets (RED on 9c2aa6
 
   // Fix-wave pin (RED on 4962173): a dedicated transparent hit rect must be the
   // last-painted, zoom-stable pointer target, and grips must come after nodes.
-  it('puts the grip layer last with a pointer-events:all hit rect and subtle visual', () => {
+  // MIGRATED (2026-12-23): the related lines and the text copies paint after the
+  // grips, so "last" is asserted as "nothing painted later takes pointer events".
+  it('puts the grip layer above the nodes with a pointer-events:all hit rect and subtle visual', () => {
     renderGraph(tidySnapshot())
     const grips = document.querySelector('g.dependency-graph-grips')!
     expect(grips).toBeTruthy()
     const transformed = document.querySelector('.dependency-graph-canvas > g[transform]')!
     const layers = [...transformed.children]
-    expect(layers.indexOf(grips)).toBe(layers.length - 1)
-    expect(layers.findIndex((layer) => layer.querySelector('[data-graph-target]'))).toBeLessThan(layers.indexOf(grips))
+    const gripsIndex = layers.indexOf(grips)
+    expect(gripsIndex).toBeGreaterThanOrEqual(0)
+    expect(layers.findIndex((layer) => layer.querySelector('[data-graph-target]'))).toBeLessThan(gripsIndex)
+    for (const layer of layers.slice(gripsIndex + 1)) {
+      expect(layer.getAttribute('pointer-events'), 'painted after the grips').toBe('none')
+    }
     for (const handle of document.querySelectorAll('[data-graph-grip]')) {
       const hit = handle.querySelector('rect.dependency-graph-grip-hit')!
       const visual = handle.querySelector('rect.dependency-graph-grip-visual')!

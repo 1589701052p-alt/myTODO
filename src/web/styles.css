@@ -2939,6 +2939,17 @@ details.gantt-critical-summary {
   opacity: 0.18;
 }
 
+/* The top two layers: related lines above every shape, the texts again above them.
+   Neither takes clicks; a dimmed task's text copy dims like the original. */
+.dependency-graph-related-layer,
+.dependency-graph-text-layer {
+  pointer-events: none;
+}
+
+.dependency-graph-text-layer .is-dimmed {
+  opacity: 0.18;
+}
+
 .dependency-arrow-head {
   fill: #52637e;
 }
@@ -3060,7 +3071,8 @@ details.gantt-critical-summary {
   stroke-width: 2;
 }
 
-.dependency-graph-grip > text {
+.dependency-graph-grip > text,
+.dependency-graph-grip-text {
   fill: #52637e;
   font-weight: 700;
   pointer-events: none;
@@ -3091,7 +3103,8 @@ details.gantt-critical-summary {
   stroke-width: 2;
 }
 
-.dependency-graph-hide > text {
+.dependency-graph-hide > text,
+.dependency-graph-hide-text {
   fill: #52637e;
   font-weight: 700;
   pointer-events: none;

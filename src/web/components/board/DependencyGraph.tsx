@@ -925,6 +925,33 @@ export function DependencyGraph({
   }, [layout.groups, layout.nodes])
 
   /**
+   * Every text of the canvas, painted again above the related lines so that
+   * text alone may cover them. A copy is a <use> of the original: nothing is
+   * duplicated in the DOM, and a dimmed task's copy dims with it.
+   */
+  const textCopies: Array<{ id: string; x: number; y: number; dimmed: boolean }> = []
+  const addTextCopy = (taskId: string, name: string, x: number, y: number) => {
+    textCopies.push({ id: `${markerId}-${name}-${taskId}`, x, y, dimmed: isDimmed(taskId) })
+  }
+  for (const taskId of layout.taskIds) {
+    const group = groupById.get(taskId)
+    if (group) {
+      addTextCopy(taskId, 'band-title', 0, 0)
+      if (group.progress) addTextCopy(taskId, 'band-progress', 0, 0)
+      continue
+    }
+    const node = nodeById.get(taskId)
+    if (!node) continue
+    addTextCopy(taskId, 'node-title', node.x, node.y)
+    addTextCopy(taskId, 'node-meta', node.x, node.y)
+    if (node.progress) addTextCopy(taskId, 'node-progress', node.x, node.y)
+  }
+  for (const target of gripTargets) {
+    addTextCopy(target.taskId, 'grip', 0, 0)
+    if (hidden && target.completed) addTextCopy(target.taskId, 'hide', 0, 0)
+  }
+
+  /**
    * Minimap paint order is containment order, NOT alphabetical ID order: UUID
    * descendants often sort before their ancestor. Ancestor boxes paint first
    * and are translucent; edges then paint above them; leaves and the selected
@@ -1102,7 +1129,7 @@ export function DependencyGraph({
                   </g>
                 ))}
               </g>
-              {layout.edges.map((edge) => {
+              {layout.edges.filter((edge) => edge.kind !== 'related').map((edge) => {
                 const path = edgePath(edge)
                 const suggested = edge.source === 'ai-suggested'
                 const traced = !(suggested && edge.kind === 'finish-to-start')
@@ -1158,6 +1185,7 @@ export function DependencyGraph({
                         <rect className="dependency-graph-band-box" x={group.x} y={group.y} width={group.width} height={group.height} rx={radius} />
                         <rect className="dependency-graph-band-fill" x={group.x} y={group.y} width={group.width} height={group.bandHeight} rx={radius} />
                         <text
+                          id={`${markerId}-band-title-${group.taskId}`}
                           aria-hidden="true"
                           className="dependency-graph-band-title"
                           x={textX}
@@ -1171,7 +1199,7 @@ export function DependencyGraph({
                             <rect className="dependency-progress-track" x={pillX} y={pillY} width={BAND_PILL_WIDTH} height={BAND_PILL_HEIGHT} rx={BAND_PILL_HEIGHT / 2} />
                             <rect className="dependency-progress-fill" x={pillX} y={pillY} width={BAND_PILL_WIDTH * progressFraction(group.progress.current, group.progress.total)} height={BAND_PILL_HEIGHT} rx={BAND_PILL_HEIGHT / 2} />
                             <rect className="dependency-progress-outline" x={pillX} y={pillY} width={BAND_PILL_WIDTH} height={BAND_PILL_HEIGHT} rx={BAND_PILL_HEIGHT / 2} fill="none" />
-                            <text aria-hidden="true" className="dependency-progress-text is-band" x={pillX + BAND_PILL_WIDTH / 2} y={pillY + BAND_PILL_HEIGHT / 2 + 3.5} textAnchor="middle">{progressText(group.progress)}</text>
+                            <text id={`${markerId}-band-progress-${group.taskId}`} aria-hidden="true" className="dependency-progress-text is-band" x={pillX + BAND_PILL_WIDTH / 2} y={pillY + BAND_PILL_HEIGHT / 2 + 3.5} textAnchor="middle">{progressText(group.progress)}</text>
                           </>
                         )}
                       </g>
@@ -1207,14 +1235,14 @@ export function DependencyGraph({
                     >
                       <title>{node.title}；{node.stageLabel}{node.progress ? `；进度 ${progressText(node.progress)}` : ''}</title>
                       <rect width={node.width} height={node.height} rx={8} />
-                      <text aria-hidden="true" className="dependency-node-title" x="12" y="25">{shortTitle(node.title)}</text>
-                      <text aria-hidden="true" className="dependency-node-meta" x="12" y="49">{node.stageLabel}</text>
+                      <text id={`${markerId}-node-title-${taskId}`} aria-hidden="true" className="dependency-node-title" x="12" y="25">{shortTitle(node.title)}</text>
+                      <text id={`${markerId}-node-meta-${taskId}`} aria-hidden="true" className="dependency-node-meta" x="12" y="49">{node.stageLabel}</text>
                       {node.progress && (
                         <>
                           <rect className="dependency-progress-track" x="12" y={NODE_PILL_Y} width={NODE_PILL_WIDTH} height={NODE_PILL_HEIGHT} rx={NODE_PILL_HEIGHT / 2} />
                           <rect className="dependency-progress-fill" x="12" y={NODE_PILL_Y} width={NODE_PILL_WIDTH * progressFraction(node.progress.current, node.progress.total)} height={NODE_PILL_HEIGHT} rx={NODE_PILL_HEIGHT / 2} />
                           <rect className="dependency-progress-outline" x="12" y={NODE_PILL_Y} width={NODE_PILL_WIDTH} height={NODE_PILL_HEIGHT} rx={NODE_PILL_HEIGHT / 2} fill="none" />
-                          <text aria-hidden="true" className="dependency-progress-text" x={12 + NODE_PILL_WIDTH / 2} y={NODE_PILL_Y + NODE_PILL_HEIGHT / 2 + 4} textAnchor="middle">{progressText(node.progress)}</text>
+                          <text id={`${markerId}-node-progress-${taskId}`} aria-hidden="true" className="dependency-progress-text" x={12 + NODE_PILL_WIDTH / 2} y={NODE_PILL_Y + NODE_PILL_HEIGHT / 2 + 4} textAnchor="middle">{progressText(node.progress)}</text>
                         </>
                       )}
                     </g>
@@ -1255,6 +1283,8 @@ export function DependencyGraph({
                       {/* Subtle visible chip never steals pointer events. */}
                       <rect className="dependency-graph-grip-visual" x={vx} y={vy} width={visualWorld} height={visualWorld} rx={3 / gripScale} />
                       <text
+                        id={`${markerId}-grip-${taskId}`}
+                        className="dependency-graph-grip-text"
                         x={gx + hitWorld / 2}
                         y={gy + hitWorld / 2 + gripFont * 0.35}
                         textAnchor="middle"
@@ -1281,6 +1311,8 @@ export function DependencyGraph({
                         <rect className="dependency-graph-hide-hit" x={hx} y={gy} width={hitWorld} height={hitWorld} rx={3 / gripScale} />
                         <rect className="dependency-graph-hide-visual" x={hx + (hitWorld - visualWorld) / 2} y={vy} width={visualWorld} height={visualWorld} rx={3 / gripScale} />
                         <text
+                          id={`${markerId}-hide-${taskId}`}
+                          className="dependency-graph-hide-text"
                           x={hx + hitWorld / 2}
                           y={gy + hitWorld / 2 + gripFont * 0.35}
                           textAnchor="middle"
@@ -1292,6 +1324,31 @@ export function DependencyGraph({
                     </Fragment>
                   )
                 })}
+              </g>
+              {/* Related links are dashed: nothing but text may cover them. They paint
+                  above every box, node, pill and grip chip; the texts then paint again on top. */}
+              <g className="dependency-graph-related-layer" pointer-events="none">
+                {layout.edges.filter((edge) => edge.kind === 'related').map((edge) => {
+                  const path = edgePath(edge)
+                  const suggested = edge.source === 'ai-suggested'
+                  const traced = !(suggested && edge.kind === 'finish-to-start')
+                    && highlighted.has(edge.fromTaskId) && highlighted.has(edge.toTaskId)
+                  const completed = targetById.get(edge.fromTaskId)?.completed === true
+                  return (
+                    <path
+                      key={edge.id}
+                      data-edge-id={edge.id}
+                      className={`dependency-graph-edge ${edge.kind}${suggested ? ' ai-suggested' : ''}${completed ? ' is-completed' : ''}${effectiveSelected && traced ? ' is-traced' : ''}${effectiveSelected && !traced ? ' is-dimmed' : ''}`}
+                      d={path}
+                      strokeDasharray="6 4"
+                    />
+                  )
+                })}
+              </g>
+              <g className="dependency-graph-text-layer" pointer-events="none" aria-hidden="true">
+                {textCopies.map((copy) => (
+                  <use key={copy.id} href={`#${copy.id}`} x={copy.x} y={copy.y} className={copy.dimmed ? 'is-dimmed' : undefined} />
+                ))}
               </g>
             </g>
           </svg>

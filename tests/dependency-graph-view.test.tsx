@@ -10,6 +10,7 @@ import { saveDependencyGraphScene } from '../src/web/components/board/dependency
 import { buildDependencyGraph } from '../src/web/view-models/dependency-graph'
 import { WorkspaceView } from '../src/web/views/WorkspaceView'
 import { WorkspaceProvider } from '../src/web/workspace/WorkspaceContext'
+import { RelationPickProvider, useRelationPick } from '../src/web/workspace/relation-pick'
 import { makeTask } from './factories'
 import { menuItems, pickTask, taskTrigger } from './task-menu-actions'
 
@@ -255,6 +256,331 @@ describe('workspace dependency graph', () => {
       expect(Number(use.getAttribute('x') ?? 0)).toBe(translate ? Number(translate[1]) : 0)
       expect(Number(use.getAttribute('y') ?? 0)).toBe(translate ? Number(translate[2]) : 0)
     }
+  })
+
+  // Geometry helpers for the relation-pick band tests.
+  const centre = (rect: Rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })
+  const between = (value: number, low: number, high: number) => value >= low - 0.01 && value <= high + 0.01
+  const onBorder = (point: { x: number; y: number }, rect: Rect) =>
+    ((Math.abs(point.x - rect.x) < 0.01 || Math.abs(point.x - rect.x - rect.width) < 0.01) && between(point.y, rect.y, rect.y + rect.height))
+    || ((Math.abs(point.y - rect.y) < 0.01 || Math.abs(point.y - rect.y - rect.height) < 0.01) && between(point.x, rect.x, rect.x + rect.width))
+  /** b lies on the line a–c, within a hundredth of a pixel. */
+  const straight = (a: { x: number; y: number }, b: { x: number; y: number }, c: { x: number; y: number }) => {
+    const cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    const length = Math.max(Math.hypot(b.x - a.x, b.y - a.y), Math.hypot(c.x - a.x, c.y - a.y), 1)
+    return Math.abs(cross) / length < 0.01
+  }
+  const ends = (line: Element) => ({
+    start: { x: Number(line.getAttribute('x1')), y: Number(line.getAttribute('y1')) },
+    end: { x: Number(line.getAttribute('x2')), y: Number(line.getAttribute('y2')) },
+  })
+  const toModel = (canvas: Element, clientX: number, clientY: number) => ({
+    x: (clientX - Number(canvas.getAttribute('data-pan-x'))) / Number(canvas.getAttribute('data-scale')),
+    y: (clientY - Number(canvas.getAttribute('data-pan-y'))) / Number(canvas.getAttribute('data-scale')),
+  })
+  const toClient = (canvas: Element, point: { x: number; y: number }) => ({
+    clientX: point.x * Number(canvas.getAttribute('data-scale')) + Number(canvas.getAttribute('data-pan-x')),
+    clientY: point.y * Number(canvas.getAttribute('data-scale')) + Number(canvas.getAttribute('data-pan-y')),
+  })
+
+  it('picks a task instead of selecting it while a relation pick is open', () => {
+    const onSelectTask = vi.fn()
+    function Harness() {
+      const { start, picked } = useRelationPick()
+      return (
+        <>
+          <button type="button" onClick={() => start('b')}>开始选取</button>
+          <button type="button" onClick={() => start('ghost')}>选取不在图里的任务</button>
+          <output data-testid="picked">{picked?.otherId ?? ''}</output>
+          <WorkspaceProvider>
+            <WorkspaceView snapshot={fixture()} onSelectTask={onSelectTask} />
+          </WorkspaceProvider>
+        </>
+      )
+    }
+    render(<RelationPickProvider snapshot={fixture()}><Harness /></RelationPickProvider>)
+
+    const graph = document.querySelector('.dependency-graph')!
+    const source = document.querySelector('[data-graph-node="b"]')!
+    const target = document.querySelector('[data-graph-node="d"]')!
+    const viewport = document.querySelector('.dependency-graph-viewport')!
+    const picked = () => screen.getByTestId('picked').textContent
+
+    fireEvent.click(screen.getByRole('button', { name: '开始选取' }))
+    expect(graph).toHaveClass('is-picking')
+    expect(source).toHaveClass('is-pick-source')
+    expect(target).not.toHaveClass('is-pick-ineligible')
+    // c already depends on b: it cannot be linked again.
+    expect(document.querySelector('[data-graph-node="c"]')).toHaveClass('is-pick-ineligible')
+
+    // Keyboard: Enter on a focused task picks it; nothing is selected.
+    fireEvent.keyDown(target, { key: 'Enter' })
+    expect(onSelectTask).not.toHaveBeenCalled()
+    expect(picked()).toBe('d')
+
+    // The source itself and an already related task never pick.
+    fireEvent.click(source)
+    fireEvent.click(document.querySelector('[data-graph-node="c"]')!)
+    expect(picked()).toBe('d')
+    expect(onSelectTask).not.toHaveBeenCalled()
+
+    // A dashed band follows the pointer from the source.
+    fireEvent.pointerMove(viewport, { clientX: 500, clientY: 400 })
+    const band = document.querySelector('svg .dependency-graph-pick-band')
+    expect(band).not.toBeNull()
+    const sourceRect = domRect(source)
+    const canvas = document.querySelector('svg.dependency-graph-canvas')!
+    const scale = Number(canvas.getAttribute('data-scale'))
+    const panX = Number(canvas.getAttribute('data-pan-x'))
+    const panY = Number(canvas.getAttribute('data-pan-y'))
+    expect(Number(band!.getAttribute('x1'))).toBeGreaterThanOrEqual(sourceRect.x)
+    expect(Number(band!.getAttribute('x1'))).toBeLessThanOrEqual(sourceRect.x + sourceRect.width)
+    expect(Number(band!.getAttribute('y1'))).toBeGreaterThanOrEqual(sourceRect.y)
+    expect(Number(band!.getAttribute('y1'))).toBeLessThanOrEqual(sourceRect.y + sourceRect.height)
+    expect(Number(band!.getAttribute('x2'))).toBeCloseTo((500 - panX) / scale, 5)
+    expect(Number(band!.getAttribute('y2'))).toBeCloseTo((400 - panY) / scale, 5)
+
+    // A source that is not drawn has no band; a click still picks.
+    fireEvent.click(screen.getByRole('button', { name: '选取不在图里的任务' }))
+    fireEvent.pointerMove(viewport, { clientX: 10, clientY: 10 })
+    expect(document.querySelector('svg .dependency-graph-pick-band')).toBeNull()
+    fireEvent.click(document.querySelector('[data-graph-node="a"]')!)
+    expect(picked()).toBe('a')
+  })
+
+  it('shows every task while picking and draws the band from border to border', () => {
+    function Harness() {
+      const { start, stop } = useRelationPick()
+      return (
+        <>
+          <button type="button" onClick={() => start('b')}>开始选取</button>
+          <button type="button" onClick={() => stop('b')}>结束选取</button>
+          <WorkspaceProvider>
+            <WorkspaceView snapshot={fixture()} selectedTaskId="a" />
+          </WorkspaceProvider>
+        </>
+      )
+    }
+    render(<RelationPickProvider snapshot={fixture()}><Harness /></RelationPickProvider>)
+
+    const node = (id: string) => document.querySelector(`[data-graph-node="${id}"]`)!
+    const textCopy = (id: string) => document.querySelector(`.dependency-graph-text-layer use[href$="-node-title-${id}"]`)!
+    const band = () => document.querySelector('svg .dependency-graph-pick-band')
+    const viewport = document.querySelector('.dependency-graph-viewport')!
+    const canvas = document.querySelector('svg.dependency-graph-canvas')!
+
+    // A selected task dims what it has no relation to.
+    expect(node('related')).toHaveClass('is-dimmed')
+    expect(textCopy('related')).toHaveClass('is-dimmed')
+    expect(document.querySelector('[data-edge-id="b-related"]')).toHaveClass('is-dimmed')
+
+    // While a pick is open every task that can be linked is shown in full.
+    fireEvent.click(screen.getByRole('button', { name: '开始选取' }))
+    expect(node('b')).toHaveClass('is-pick-source')
+    expect(node('related')).not.toHaveClass('is-dimmed')
+    expect(textCopy('related')).not.toHaveClass('is-dimmed')
+    expect(document.querySelector('[data-edge-id="b-related"]')).not.toHaveClass('is-dimmed')
+    // An already related task is out of reach, its text included.
+    expect(node('c')).toHaveClass('is-pick-ineligible')
+    expect(textCopy('c')).toHaveClass('is-pick-ineligible')
+    expect(textCopy('c')).not.toHaveClass('is-dimmed')
+
+    // The band leaves the source from its border and ends at the pointer.
+    const source = domRect(node('b'))
+    const target = domRect(node('d'))
+    fireEvent.pointerMove(viewport, { clientX: 500, clientY: 400 })
+    const free = ends(band()!)
+    const pointer = toModel(canvas, 500, 400)
+    expect(free.end.x).toBeCloseTo(pointer.x, 5)
+    expect(free.end.y).toBeCloseTo(pointer.y, 5)
+    expect(onBorder(free.start, source)).toBe(true)
+    expect(straight(centre(source), free.start, free.end)).toBe(true)
+
+    // Over a task that can be linked it ends on that task's border, marked with a dot.
+    fireEvent.pointerOver(node('d'))
+    const snapped = ends(band()!)
+    expect(onBorder(snapped.end, target)).toBe(true)
+    expect(straight(centre(source), snapped.end, centre(target))).toBe(true)
+    expect(onBorder(snapped.start, source)).toBe(true)
+    const dot = document.querySelector('svg .dependency-graph-pick-dot')!
+    expect(dot).not.toBeNull()
+    expect(Number(dot.getAttribute('cx'))).toBeCloseTo(snapped.end.x, 5)
+    expect(Number(dot.getAttribute('cy'))).toBeCloseTo(snapped.end.y, 5)
+
+    // Inside the source there is nothing to point at.
+    fireEvent.pointerOut(node('d'))
+    fireEvent.pointerMove(viewport, toClient(canvas, centre(source)))
+    expect(band()).toBeNull()
+
+    // Closing the form brings the selection's dimming back.
+    fireEvent.click(screen.getByRole('button', { name: '结束选取' }))
+    expect(node('related')).toHaveClass('is-dimmed')
+    expect(band()).toBeNull()
+  })
+
+  it('forgets the pointer when a pick ends and when it leaves the canvas', () => {
+    function Harness() {
+      const { start, stop } = useRelationPick()
+      return (
+        <>
+          <button type="button" onClick={() => start('b')}>开始选取</button>
+          <button type="button" onClick={() => stop('b')}>结束选取</button>
+          <WorkspaceProvider>
+            <WorkspaceView snapshot={fixture()} />
+          </WorkspaceProvider>
+        </>
+      )
+    }
+    render(<RelationPickProvider snapshot={fixture()}><Harness /></RelationPickProvider>)
+
+    const viewport = document.querySelector('.dependency-graph-viewport')!
+    const band = () => document.querySelector('svg .dependency-graph-pick-band')
+
+    fireEvent.click(screen.getByRole('button', { name: '开始选取' }))
+    expect(band()).toBeNull()
+    fireEvent.pointerMove(viewport, { clientX: 500, clientY: 400 })
+    expect(band()).not.toBeNull()
+
+    // The pick ends and another one opens: nothing is drawn until the pointer moves again.
+    fireEvent.click(screen.getByRole('button', { name: '结束选取' }))
+    expect(band()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '开始选取' }))
+    expect(band()).toBeNull()
+
+    // The pointer leaves the canvas: the band goes with it.
+    fireEvent.pointerMove(viewport, { clientX: 520, clientY: 410 })
+    expect(band()).not.toBeNull()
+    fireEvent.pointerOut(viewport)
+    expect(band()).toBeNull()
+  })
+
+  it('treats a double-click that picks as one pick: no second pick, no selection, no reset', () => {
+    const onSelectTask = vi.fn()
+    function Harness() {
+      const { start, stop, picked } = useRelationPick()
+      return (
+        <>
+          <button type="button" onClick={() => start('b')}>开始选取</button>
+          <button type="button" onClick={() => stop('b')}>结束选取</button>
+          <output data-testid="picked">{picked ? `${picked.otherId}:${picked.nonce}` : ''}</output>
+          <WorkspaceProvider>
+            <WorkspaceView snapshot={fixture()} onSelectTask={onSelectTask} />
+          </WorkspaceProvider>
+        </>
+      )
+    }
+    render(<RelationPickProvider snapshot={fixture()}><Harness /></RelationPickProvider>)
+
+    const node = (id: string) => document.querySelector(`[data-graph-node="${id}"]`)!
+    const picked = () => screen.getByTestId('picked').textContent
+    // d was moved to the right from the keyboard.
+    const autoX = domRect(node('d')).x
+    fireEvent.keyDown(document.querySelector('[data-graph-grip="d"]')!, { key: 'ArrowRight', shiftKey: true })
+    const draggedX = domRect(node('d')).x
+    expect(draggedX).toBeGreaterThan(autoX)
+
+    // The form is still open (the link is refused): the second click must not pick again…
+    fireEvent.click(screen.getByRole('button', { name: '开始选取' }))
+    fireEvent.click(node('d'))
+    expect(picked()).toBe('d:1')
+    fireEvent.click(node('d'), { detail: 2 })
+    expect(picked()).toBe('d:1')
+    // …and the double-click must not put the task back where it was.
+    fireEvent.doubleClick(node('d'))
+    expect(domRect(node('d')).x).toBe(draggedX)
+
+    // The same gesture when the first click already closed the form: the second
+    // click must not select the task either.
+    fireEvent.click(screen.getByRole('button', { name: '开始选取' }))
+    fireEvent.click(node('d'))
+    fireEvent.click(screen.getByRole('button', { name: '结束选取' }))
+    fireEvent.click(node('d'), { detail: 2 })
+    fireEvent.doubleClick(node('d'))
+    expect(onSelectTask).not.toHaveBeenCalled()
+    expect(domRect(node('d')).x).toBe(draggedX)
+
+    // A double-click on a task that was not picked still resets its position, picking or not.
+    const sourceAutoX = domRect(node('b')).x
+    fireEvent.keyDown(document.querySelector('[data-graph-grip="b"]')!, { key: 'ArrowRight', shiftKey: true })
+    expect(domRect(node('b')).x).toBeGreaterThan(sourceAutoX)
+    fireEvent.click(screen.getByRole('button', { name: '开始选取' }))
+    fireEvent.doubleClick(node('b'))
+    expect(domRect(node('b')).x).toBe(sourceAutoX)
+    expect(onSelectTask).not.toHaveBeenCalled()
+  })
+
+  it('draws the band between title strips when parent tasks are picked', () => {
+    const parents: WorkspaceSnapshot = {
+      revision: 0,
+      tasks: [
+        makeTask({ id: 'goal', title: '目标', order: 0 }),
+        makeTask({ id: 'step-1', parentId: 'goal', title: '第一步', order: 1 }),
+        makeTask({ id: 'other', title: '另一个目标', order: 2 }),
+        makeTask({ id: 'other-step', parentId: 'other', title: '它的步骤', order: 3 }),
+      ],
+      dependencies: [],
+      progressEntries: [],
+    }
+    function Harness() {
+      const { start, picked } = useRelationPick()
+      return (
+        <>
+          <button type="button" onClick={() => start('goal')}>开始选取</button>
+          <output data-testid="picked">{picked?.otherId ?? ''}</output>
+          <WorkspaceProvider>
+            <WorkspaceView snapshot={parents} />
+          </WorkspaceProvider>
+        </>
+      )
+    }
+    render(<RelationPickProvider snapshot={parents}><Harness /></RelationPickProvider>)
+
+    const bandOf = (id: string) => document.querySelector(`[data-graph-band="${id}"]`)!
+    const strip = (id: string): Rect => {
+      const fill = bandOf(id).querySelector('.dependency-graph-band-fill')!
+      return {
+        x: Number(fill.getAttribute('x')), y: Number(fill.getAttribute('y')),
+        width: Number(fill.getAttribute('width')), height: Number(fill.getAttribute('height')),
+      }
+    }
+    const copy = (name: string) => document.querySelector(`.dependency-graph-text-layer use[href$="-${name}"]`)!
+    const band = () => document.querySelector('svg .dependency-graph-pick-band')
+    const viewport = document.querySelector('.dependency-graph-viewport')!
+    const canvas = document.querySelector('svg.dependency-graph-canvas')!
+
+    // The other parent was moved to the right from the keyboard.
+    const autoX = strip('other').x
+    fireEvent.keyDown(document.querySelector('[data-graph-grip="other"]')!, { key: 'ArrowRight', shiftKey: true })
+    const draggedX = strip('other').x
+    expect(draggedX).toBeGreaterThan(autoX)
+
+    fireEvent.click(screen.getByRole('button', { name: '开始选取' }))
+    const source = strip('goal')
+    const target = strip('other')
+    // The source is never shown as out of reach, in its text copies either.
+    expect(bandOf('goal')).toHaveClass('is-pick-source')
+    expect(bandOf('goal')).not.toHaveClass('is-pick-ineligible')
+    expect(copy('band-title-goal')).not.toHaveClass('is-pick-ineligible')
+    expect(copy('grip-goal')).not.toHaveClass('is-pick-ineligible')
+
+    // The band leaves the title strip, not the middle of the whole box.
+    fireEvent.pointerMove(viewport, toClient(canvas, { x: source.x + source.width + 60, y: source.y + source.height + 60 }))
+    const free = ends(band()!)
+    expect(onBorder(free.start, source)).toBe(true)
+    expect(straight(centre(source), free.start, free.end)).toBe(true)
+
+    // Over another parent it ends on that parent's title strip.
+    fireEvent.pointerOver(bandOf('other'))
+    const snapped = ends(band()!)
+    expect(onBorder(snapped.end, target)).toBe(true)
+    expect(straight(centre(source), snapped.end, centre(target))).toBe(true)
+    expect(onBorder(snapped.start, source)).toBe(true)
+
+    // A double-click links the parent without resetting its position.
+    fireEvent.click(bandOf('other'))
+    fireEvent.doubleClick(bandOf('other'))
+    expect(screen.getByTestId('picked').textContent).toBe('other')
+    expect(strip('other').x).toBe(draggedX)
   })
 
   it('draws the related-only root dashed below the parent cluster in one column', () => {

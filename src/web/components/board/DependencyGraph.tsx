@@ -15,6 +15,7 @@ import type { Task } from '../../../shared/model'
 import { progressFraction } from '../../../shared/progress-pair'
 import { taskMenuTree } from '../../view-models/task-options'
 import { TaskMenu } from '../TaskMenu'
+import { useRelationPick } from '../../workspace/relation-pick'
 import {
   traceDependencyGraph,
   type DependencyGraphEdge,
@@ -251,6 +252,22 @@ export function crossingFallbackPath(from: DependencyGraphRect, to: DependencyGr
   // Degenerate full containment: still keep the controls outside both rects.
   const corridorX = Math.max(rectRight(from), rectRight(to)) + corridorGap
   return `M ${rectRight(from)} ${fromY} C ${corridorX} ${fromY}, ${corridorX} ${toY}, ${rectRight(to)} ${toY}`
+}
+
+/**
+ * Where the line from a rect's centre toward `to` crosses the rect's border;
+ * `to` itself when it lies inside the rect.
+ */
+function rectBorderToward(rect: DependencyGraphRect, to: Point): Point {
+  const cx = rect.x + rect.width / 2
+  const cy = rect.y + rect.height / 2
+  const dx = to.x - cx
+  const dy = to.y - cy
+  const across = dx === 0 ? Infinity : rect.width / 2 / Math.abs(dx)
+  const down = dy === 0 ? Infinity : rect.height / 2 / Math.abs(dy)
+  const t = Math.min(across, down)
+  if (t >= 1) return to
+  return { x: cx + dx * t, y: cy + dy * t }
 }
 
 /** The closest point on a rect's perimeter to an arbitrary target point. */
@@ -876,11 +893,15 @@ export function DependencyGraph({
       if (group.taskIds.includes(revealedTaskId)) for (const id of group.taskIds) revealedHighlight.add(id)
     }
   }
+  // Relation picking: while a task's add-relation form is open, a click on a task links it.
+  const { pickingTaskId, ineligibleIds, pick } = useRelationPick()
+  const picking = pickingTaskId !== null
   const highlighted = new Set<string>([
     ...(effectiveSelected ? [effectiveSelected] : []), ...trace.upstream, ...trace.downstream, ...trace.related,
     ...revealedHighlight,
   ])
-  const isDimmed = (taskId: string) => Boolean(effectiveSelected) && !highlighted.has(taskId)
+  // A pick offers every task as a target, so the selection's dimming steps aside.
+  const isDimmed = (taskId: string) => !picking && Boolean(effectiveSelected) && !highlighted.has(taskId)
   const stateClass = (taskId: string) => `${effectiveSelected === taskId ? ' is-selected' : ''}`
     + `${trace.upstream.has(taskId) ? ' is-upstream' : ''}`
     + `${trace.downstream.has(taskId) ? ' is-downstream' : ''}`
@@ -929,9 +950,12 @@ export function DependencyGraph({
    * text alone may cover them. A copy is a <use> of the original: nothing is
    * duplicated in the DOM, and a dimmed task's copy dims with it.
    */
-  const textCopies: Array<{ id: string; x: number; y: number; dimmed: boolean }> = []
+  const textCopies: Array<{ id: string; x: number; y: number; dimmed: boolean; ineligible: boolean }> = []
   const addTextCopy = (taskId: string, name: string, x: number, y: number) => {
-    textCopies.push({ id: `${markerId}-${name}-${taskId}`, x, y, dimmed: isDimmed(taskId) })
+    textCopies.push({
+      id: `${markerId}-${name}-${taskId}`, x, y, dimmed: isDimmed(taskId),
+      ineligible: pickingTaskId !== taskId && ineligibleIds.has(taskId),
+    })
   }
   for (const taskId of layout.taskIds) {
     const group = groupById.get(taskId)
@@ -1016,8 +1040,65 @@ export function DependencyGraph({
   const insetWorld = Math.min(gripInsetScreen / gripScale, gripMaxInsetWorld)
   const gripFont = hitWorld * 0.58
 
+  // The band runs from the source's border to the pointer, or to the border of the
+  // task under it. A parent task's band stands for its title strip.
+  const [pickPointer, setPickPointer] = useState<Point | null>(null)
+  // A new pick starts without a band: the pointer's last place on the canvas means nothing.
+  useEffect(() => { setPickPointer(null) }, [pickingTaskId])
+  const pickRect = (taskId: string): DependencyGraphRect | undefined => {
+    const group = groupById.get(taskId)
+    return group
+      ? { x: group.x, y: group.y, width: group.width, height: group.bandHeight }
+      : targetRectById.get(taskId)
+  }
+  const pickSource = pickingTaskId ? pickRect(pickingTaskId) : undefined
+  // A double-click that starts as a pick is one pick: its second click must not
+  // pick again, select the task, or reset the position the user gave it.
+  const justPicked = useRef<string | null>(null)
+  const pickNode = (taskId: string) => {
+    if (!pickingTaskId || taskId === pickingTaskId || ineligibleIds.has(taskId)) return
+    justPicked.current = taskId
+    pick(pickingTaskId, taskId)
+  }
+  /** A click on a task: a pick while the form is open, otherwise the usual selection. */
+  const clickTask = (taskId: string, detail: number) => {
+    const secondOfPick = detail > 1 && justPicked.current === taskId
+    if (detail <= 1) justPicked.current = null
+    if (secondOfPick) return
+    if (picking) pickNode(taskId)
+    else select(taskId)
+  }
+  const doubleClickTask = (taskId: string) => {
+    if (justPicked.current === taskId) {
+      justPicked.current = null
+      return
+    }
+    // Every other double-click resets the position, picking or not, as it always has.
+    resetOffset(taskId)
+  }
+  const pickClass = (taskId: string) => pickingTaskId === taskId ? ' is-pick-source'
+    : ineligibleIds.has(taskId) ? ' is-pick-ineligible' : ''
+  const trackPickPointer = (event: PointerEvent<HTMLDivElement>) => {
+    if (!picking) return
+    const bounds = viewportRef.current?.getBoundingClientRect()
+    if (!bounds) return
+    setPickPointer({ x: (event.clientX - bounds.left - pan.x) / scale, y: (event.clientY - bounds.top - pan.y) / scale })
+  }
+  const pickBand = (() => {
+    if (!picking || !pickPointer || !pickSource) return null
+    const sourceCentre = { x: pickSource.x + pickSource.width / 2, y: pickSource.y + pickSource.height / 2 }
+    const under = hoveredTaskId && hoveredTaskId !== pickingTaskId && !ineligibleIds.has(hoveredTaskId)
+      ? pickRect(hoveredTaskId)
+      : undefined
+    const end = under ? rectBorderToward(under, sourceCentre) : pickPointer
+    const start = rectBorderToward(pickSource, end)
+    // The pointer is inside the source: there is nothing to point at.
+    if (start.x === end.x && start.y === end.y) return null
+    return { start, end, snapped: Boolean(under) }
+  })()
+
   return (
-    <section ref={sectionRef} className={`dependency-graph${size === 'normal' ? '' : ` is-${size}`}`} aria-label="任务依赖总览">
+    <section ref={sectionRef} className={`dependency-graph${size === 'normal' ? '' : ` is-${size}`}${picking ? ' is-picking' : ''}`} aria-label="任务依赖总览">
       <div className="dependency-graph-toolbar" role="group" aria-label="依赖图工具">
         <div className="dependency-graph-zoom">
           <button type="button" className="secondary-button" onClick={() => zoom(1 / 1.2)} disabled={scale <= minimumScale}>缩小</button>
@@ -1092,7 +1173,8 @@ export function DependencyGraph({
           tabIndex={0}
           onKeyDown={handleCanvasKeyboard}
           onPointerDown={beginPan}
-          onPointerMove={movePan}
+          onPointerMove={(event) => { movePan(event); trackPickPointer(event) }}
+          onPointerLeave={() => setPickPointer(null)}
           onPointerUp={endPan}
           onPointerCancel={endPan}
         >
@@ -1139,7 +1221,7 @@ export function DependencyGraph({
                   <path
                     key={edge.id}
                     data-edge-id={edge.id}
-                    className={`dependency-graph-edge ${edge.kind}${suggested ? ' ai-suggested' : ''}${completed ? ' is-completed' : ''}${effectiveSelected && traced ? ' is-traced' : ''}${effectiveSelected && !traced ? ' is-dimmed' : ''}`}
+                    className={`dependency-graph-edge ${edge.kind}${suggested ? ' ai-suggested' : ''}${completed ? ' is-completed' : ''}${effectiveSelected && traced ? ' is-traced' : ''}${!picking && effectiveSelected && !traced ? ' is-dimmed' : ''}`}
                     d={path}
                     markerEnd={edge.kind === 'finish-to-start' ? `url(#${markerId})` : undefined}
                     strokeDasharray={edge.kind === 'related' ? '6 4' : suggested ? '2 4' : undefined}
@@ -1166,7 +1248,7 @@ export function DependencyGraph({
                     return (
                       <g
                         key={taskId}
-                        className={`dependency-graph-target dependency-graph-band ${group.availability}${stateClass(taskId)}`}
+                        className={`dependency-graph-target dependency-graph-band ${group.availability}${stateClass(taskId)}${pickClass(taskId)}`}
                         data-graph-target={taskId}
                         data-graph-target-order={index}
                         data-graph-target-kind="band"
@@ -1175,9 +1257,17 @@ export function DependencyGraph({
                         tabIndex={0}
                         aria-label={`${semanticName} ${fittedTitle.text}`}
                         aria-pressed={effectiveSelected === taskId}
-                        onClick={() => select(taskId)}
-                        onDoubleClick={(event) => { event.stopPropagation(); resetOffset(taskId) }}
-                        onKeyDown={handleBandKeyDown(taskId)}
+                        onClick={(event) => clickTask(taskId, event.detail)}
+                        onDoubleClick={(event) => { event.stopPropagation(); doubleClickTask(taskId) }}
+                        onKeyDown={(event) => {
+                          if (picking && (event.key === 'Enter' || event.key === ' ')) {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            pickNode(taskId)
+                            return
+                          }
+                          handleBandKeyDown(taskId)(event)
+                        }}
                         {...hoverHandlers(taskId)}
                       >
                         <title>{group.title}</title>
@@ -1210,7 +1300,7 @@ export function DependencyGraph({
                   return (
                     <g
                       key={taskId}
-                      className={`dependency-graph-target dependency-graph-node ${node.availability}${stateClass(taskId)}`}
+                      className={`dependency-graph-target dependency-graph-node ${node.availability}${stateClass(taskId)}${pickClass(taskId)}`}
                       transform={`translate(${node.x} ${node.y})`}
                       data-graph-target={taskId}
                       data-graph-target-order={index}
@@ -1220,15 +1310,17 @@ export function DependencyGraph({
                       tabIndex={0}
                       aria-label={`图节点：${shortTitle(node.title)} ${node.stageLabel}${node.progress ? ` 进度 ${progressText(node.progress)}` : ''}`}
                       aria-pressed={effectiveSelected === taskId}
-                      onClick={() => select(taskId)}
-                      onDoubleClick={(event) => { event.stopPropagation(); resetOffset(taskId) }}
+                      onClick={(event) => clickTask(taskId, event.detail)}
+                      onDoubleClick={(event) => { event.stopPropagation(); doubleClickTask(taskId) }}
                       onKeyDown={(event) => {
                         // Enter is not a shortcut here: a click (or Space) already
                         // opens the card, and the full editor is one control away in it.
-                        if (event.key === ' ') {
+                        // While picking, Enter picks as well.
+                        if (event.key === ' ' || (picking && event.key === 'Enter')) {
                           event.preventDefault()
                           event.stopPropagation()
-                          select(taskId)
+                          if (picking) pickNode(taskId)
+                          else select(taskId)
                         }
                       }}
                       {...hoverHandlers(taskId)}
@@ -1338,7 +1430,7 @@ export function DependencyGraph({
                     <path
                       key={edge.id}
                       data-edge-id={edge.id}
-                      className={`dependency-graph-edge ${edge.kind}${suggested ? ' ai-suggested' : ''}${completed ? ' is-completed' : ''}${effectiveSelected && traced ? ' is-traced' : ''}${effectiveSelected && !traced ? ' is-dimmed' : ''}`}
+                      className={`dependency-graph-edge ${edge.kind}${suggested ? ' ai-suggested' : ''}${completed ? ' is-completed' : ''}${effectiveSelected && traced ? ' is-traced' : ''}${!picking && effectiveSelected && !traced ? ' is-dimmed' : ''}`}
                       d={path}
                       strokeDasharray="6 4"
                     />
@@ -1347,9 +1439,29 @@ export function DependencyGraph({
               </g>
               <g className="dependency-graph-text-layer" pointer-events="none" aria-hidden="true">
                 {textCopies.map((copy) => (
-                  <use key={copy.id} href={`#${copy.id}`} x={copy.x} y={copy.y} className={copy.dimmed ? 'is-dimmed' : undefined} />
+                  <use
+                    key={copy.id}
+                    href={`#${copy.id}`}
+                    x={copy.x}
+                    y={copy.y}
+                    className={copy.dimmed ? 'is-dimmed' : copy.ineligible ? 'is-pick-ineligible' : undefined}
+                  />
                 ))}
               </g>
+              {pickBand && (
+                <g className="dependency-graph-pick-layer" pointer-events="none">
+                  <line
+                    className="dependency-graph-pick-band"
+                    x1={pickBand.start.x}
+                    y1={pickBand.start.y}
+                    x2={pickBand.end.x}
+                    y2={pickBand.end.y}
+                  />
+                  {pickBand.snapped && (
+                    <circle className="dependency-graph-pick-dot" cx={pickBand.end.x} cy={pickBand.end.y} r={4} />
+                  )}
+                </g>
+              )}
             </g>
           </svg>
           <button

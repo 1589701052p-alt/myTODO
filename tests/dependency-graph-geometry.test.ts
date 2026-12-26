@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Dependency, WorkspaceSnapshot } from '../src/shared/model'
-import { buildDependencyGraph, type DependencyGraphEdge, type DependencyGraphModel, type DependencyGraphRect } from '../src/web/view-models/dependency-graph'
+import { buildDependencyGraph, graphGroupInsets, type DependencyGraphEdge, type DependencyGraphModel, type DependencyGraphRect } from '../src/web/view-models/dependency-graph'
 import {
   closestPerimeterPoint,
   crossingFallbackPath,
@@ -214,9 +214,11 @@ describe('L4 offset persistence and rigid subtree composition', () => {
       y: at(shifted, id).y - at(auto, id).y,
     })
     // MIGRATED O2 PIN: child-a has its own -3px nudge, so the parent band rises
-    // 3px to keep its box wrapped around the whole subtree (20 → 17). A rigid
-    // goal-only offset still moves the parent box by exactly its own offset.
-    expect(delta('goal')).toEqual({ x: 10, y: 17 })
+    // 3px to keep its box wrapped around the whole subtree (20 → 17).
+    // MIGRATED 2026-12-26 (the box hugs its children): child-a also carries +5px,
+    // and it is the left-most child, so the box's left edge follows it (10 → 15).
+    // A rigid goal-only offset still moves the parent box by exactly its own offset.
+    expect(delta('goal')).toEqual({ x: 15, y: 17 })
     expect(delta('child-a')).toEqual({ x: 15, y: 17 })
     expect(delta('grand-a')).toEqual({ x: 15, y: 17 })
     expect(delta('child-b')).toEqual({ x: 10, y: 20 })
@@ -282,7 +284,10 @@ describe('M1 one-axis touching must use the crossing fallback', () => {
     const shifted = applyGraphOffsets(auto, { child: { x: 0, y: goalBox.y + goalBox.height - childBox.y } })
     const edge = shifted.edges.find((candidate) => candidate.id === 'goal-child')!
     const { fromRect, toRect } = edge
-    expect(fromRect.height, 'parent box grew to wrap the displaced child').toBeGreaterThan(goalBox.height)
+    // MIGRATED 2026-12-26 (the box hugs its children): the displaced child is now
+    // the lowest one, so the box's bottom edge sits on it instead of on the old
+    // automatic bottom (the box may be shorter than the automatic one).
+    expect(fromRect.y + fromRect.height).toBeCloseTo(toRect.y + toRect.height + graphGroupInsets(goalBox.kind).bottomInset, 5)
     expect(toRect.y).toBeGreaterThanOrEqual(fromRect.y + (edge.fromBandRect?.height ?? 0))
     expect(toRect.y + toRect.height).toBeLessThanOrEqual(fromRect.y + fromRect.height)
     expect(toRect.x).toBeGreaterThanOrEqual(fromRect.x)
@@ -462,5 +467,75 @@ describe('O2 displacement settle and parent re-frame', () => {
     const edge = moved.edges.find((candidate) => candidate.id === 'goal-child')!
     expect(edge.fromRect).toEqual(rect(goalBox.x, goalBox.y, goalBox.width, goalBox.height))
     expect(edge.fromBandRect).toEqual(rect(goalBox.x, goalBox.y, goalBox.width, goalBox.bandHeight))
+  })
+})
+
+
+/** goal → child-a (own box with grand-a) and child-b (leaf): two rows under the goal. */
+function twoRowSnapshot(): WorkspaceSnapshot {
+  return {
+    revision: 1,
+    tasks: [
+      makeTask({ id: 'goal', title: '目标', order: 0 }),
+      makeTask({ id: 'child-a', parentId: 'goal', title: '子 A', order: 1 }),
+      makeTask({ id: 'grand-a', parentId: 'child-a', title: '孙 A', order: 2 }),
+      makeTask({ id: 'child-b', parentId: 'goal', title: '子 B', order: 3 }),
+    ],
+    dependencies: [],
+    progressEntries: [],
+  }
+}
+
+describe('parent box follows its children', () => {
+  it('shrinks the parent box when its second-row child is dragged up beside the first row', () => {
+    const auto = buildDependencyGraph(twoRowSnapshot())
+    const childA = auto.groups.find((group) => group.taskId === 'child-a')!
+    const childB = auto.nodes.find((node) => node.taskId === 'child-b')!
+    const autoGoal = auto.groups.find((group) => group.taskId === 'goal')!
+    const inset = graphGroupInsets(autoGoal.kind)
+    const shifted = applyGraphOffsets(auto, { 'child-b': { x: 260, y: childA.y - childB.y } })
+    const goal = shifted.groups.find((group) => group.taskId === 'goal')!
+    const movedB = shifted.nodes.find((node) => node.taskId === 'child-b')!
+
+    // The box closes up to one row: its bottom edge sits on the lowest child.
+    expect(goal.y + goal.height).toBeCloseTo(childA.y + childA.height + inset.bottomInset, 5)
+    expect(goal.height).toBeLessThan(autoGoal.height)
+    // It still wraps every child, and its right edge follows child-b.
+    expect(goal.x).toBeCloseTo(childA.x - inset.insetX, 5)
+    expect(goal.x + goal.width).toBeCloseTo(movedB.x + movedB.width + inset.insetX, 5)
+    expect(goal.y).toBeCloseTo(childA.y - autoGoal.bandHeight - inset.depthGap, 5)
+  })
+
+  it('restores the automatic box exactly when the child is dragged back', () => {
+    const auto = buildDependencyGraph(twoRowSnapshot())
+    const back = applyGraphOffsets(auto, { 'child-b': { x: 0, y: 0 } })
+    const goal = back.groups.find((group) => group.taskId === 'goal')!
+    const autoGoal = auto.groups.find((group) => group.taskId === 'goal')!
+    expect({ x: goal.x, y: goal.y, width: goal.width, height: goal.height })
+      .toEqual({ x: autoGoal.x, y: autoGoal.y, width: autoGoal.width, height: autoGoal.height })
+  })
+
+  it('moves every edge of a single-child box with its child', () => {
+    const snapshot: WorkspaceSnapshot = {
+      revision: 1,
+      tasks: [
+        makeTask({ id: 'goal', title: '目标', order: 0 }),
+        makeTask({ id: 'only', parentId: 'goal', title: '唯一子任务', order: 1 }),
+      ],
+      dependencies: [],
+      progressEntries: [],
+    }
+    const auto = buildDependencyGraph(snapshot)
+    const autoGoal = auto.groups.find((group) => group.taskId === 'goal')!
+    const inset = graphGroupInsets(autoGoal.kind)
+    const shifted = applyGraphOffsets(auto, { only: { x: 40, y: -60 } })
+    const goal = shifted.groups.find((group) => group.taskId === 'goal')!
+    const only = shifted.nodes.find((node) => node.taskId === 'only')!
+
+    expect(goal.x).toBeCloseTo(only.x - inset.insetX, 5)
+    expect(goal.x + goal.width).toBeCloseTo(only.x + only.width + inset.insetX, 5)
+    expect(goal.y).toBeCloseTo(only.y - autoGoal.bandHeight - inset.depthGap, 5)
+    expect(goal.y + goal.height).toBeCloseTo(only.y + only.height + inset.bottomInset, 5)
+    expect(goal.y).toBeCloseTo(autoGoal.y - 60, 5)
   })
 })

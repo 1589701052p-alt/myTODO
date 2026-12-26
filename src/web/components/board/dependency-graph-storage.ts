@@ -205,9 +205,10 @@ function directChildrenByGroup(
 }
 
 /**
- * O2 rigid-wrap pass: after offsets shift the shapes, every parent box is grown
- * (deepest first) so it still wraps its children and its band stays above the
- * children area. Edge anchors and band rects are rebuilt from those fresh boxes.
+ * Wrap pass: after offsets shift the shapes, every parent box is re-framed
+ * (deepest first) so that each of its edges sits on its children: it grows when
+ * a child leaves and closes up when a child comes back, and its band stays above
+ * the children area. Edge anchors and band rects are rebuilt from those boxes.
  */
 function reframeGroups(
   model: DependencyGraphModel,
@@ -220,12 +221,11 @@ function reframeGroups(
   for (const group of [...groups].sort((left, right) => right.depth - left.depth || compareIds(left.taskId, right.taskId))) {
     const childRects = (children.get(group.taskId) ?? []).map((id) => rects.get(id)).filter((rect): rect is DependencyGraphRect => Boolean(rect))
     if (childRects.length === 0) continue
-    const current = rects.get(group.taskId)!
     const { insetX, bottomInset, depthGap } = graphGroupInsets(group.kind)
-    const x = Math.min(current.x, Math.min(...childRects.map((rect) => rect.x)) - insetX)
-    const y = Math.min(current.y, Math.min(...childRects.map((rect) => rect.y)) - group.bandHeight - depthGap)
-    const right = Math.max(current.x + current.width, Math.max(...childRects.map((rect) => rect.x + rect.width)) + insetX)
-    const bottom = Math.max(current.y + current.height, Math.max(...childRects.map((rect) => rect.y + rect.height)) + bottomInset)
+    const x = Math.min(...childRects.map((rect) => rect.x)) - insetX
+    const y = Math.min(...childRects.map((rect) => rect.y)) - group.bandHeight - depthGap
+    const right = Math.max(...childRects.map((rect) => rect.x + rect.width)) + insetX
+    const bottom = Math.max(...childRects.map((rect) => rect.y + rect.height)) + bottomInset
     const rect = { x, y, width: right - x, height: bottom - y }
     rects.set(group.taskId, rect)
     const index = groups.findIndex((candidate) => candidate.taskId === group.taskId)

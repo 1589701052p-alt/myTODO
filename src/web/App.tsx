@@ -40,6 +40,7 @@ import {
 import { afterVirtualMount, type LogicalTaskNavigation } from './workspace/task-navigation'
 import { useMediaQuery } from './workspace/use-media-query'
 import { blurTextBoxOnOutsidePress } from './workspace/blur-text-box-on-outside-press'
+import { RelationPickProvider } from './workspace/relation-pick'
 import {
   captureViewScroll,
   loadScrollMemory,
@@ -967,6 +968,7 @@ function WorkspaceApp() {
   }
 
   return (
+    <RelationPickProvider snapshot={workbench.snapshot}>
     <div className={`app-shell${inspectorOpen ? ' inspector-open' : ''}`}>
       <div className="workspace-background" inert={createRequest !== null || templatePickerOpen || mobileInspectorOpen || deleteDialogOpen ? true : undefined}>
         <AppHeader onRefresh={retry} />
@@ -1178,6 +1180,7 @@ function WorkspaceApp() {
         />
       )}
     </div>
+    </RelationPickProvider>
   )
 }
 

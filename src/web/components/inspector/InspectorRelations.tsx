@@ -5,6 +5,7 @@ import { isClosedLifecycle, type Dependency, type Task, type WorkspaceSnapshot }
 import { formatTaskReference, formatTaskTitle } from '../../view-models/task-display'
 import { taskMenuTree } from '../../view-models/task-options'
 import { TaskMenu } from '../TaskMenu'
+import { useRelationPick } from '../../workspace/relation-pick'
 import {
   PARENT_CONFLICT_MESSAGE,
   conflictingReparentIds,
@@ -54,6 +55,8 @@ function useDismissOnOutsidePress(
   open: boolean,
   formRef: RefObject<HTMLElement | null>,
   dismiss: () => void,
+  /** Presses on these elements belong to the form, not outside it. */
+  exempt?: string,
 ): void {
   const dismissRef = useRef(dismiss)
   dismissRef.current = dismiss
@@ -64,12 +67,16 @@ function useDismissOnOutsidePress(
       if (!(target instanceof Element)) return
       // The task menu's list is portalled to the body: it belongs to the control.
       if (formRef.current?.contains(target) || target.closest('.task-menu-layer')) return
+      if (exempt && target.closest(exempt)) return
       dismissRef.current()
     }
     document.addEventListener('pointerdown', onPointerDown, true)
     return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [open, formRef])
+  }, [open, formRef, exempt])
 }
+
+/** While the add-relation form is open, the graph's tasks pick and its grips and 隐 chips keep working. */
+const GRAPH_PICK_PRESSES = '[data-graph-target], [data-graph-grip], [data-graph-hide]'
 
 interface ParentChangeControlProps {
   snapshot: WorkspaceSnapshot
@@ -219,6 +226,9 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
   const selectRef = useRef<HTMLButtonElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const restoreFocus = useRef(false)
+  // While this form is open the graph picks tasks for it.
+  const { start, stop, picked } = useRelationPick()
+  const handledPick = useRef(0)
   const disabled = submitting || saving
   // A selected task can disappear while the form is open (delete / undo); never
   // display, report or submit that stale id.
@@ -246,7 +256,7 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
     restoreFocus.current = handBackFocus
     setOpen(false)
   }
-  useDismissOnOutsidePress(open, formRef, () => { close(false) })
+  useDismissOnOutsidePress(open, formRef, () => { close(false) }, GRAPH_PICK_PRESSES)
 
   /**
    * Choosing a task IS the action: it is linked at once. Without a picked type
@@ -277,6 +287,21 @@ function RelationAddControl({ snapshot, task, submitting, onAddRelation }: Relat
       setSaving(false)
     }
   }
+
+  useEffect(() => {
+    if (!open) return
+    start(task.id)
+    return () => stop(task.id)
+  }, [open, start, stop, task.id])
+
+  // A task picked in the graph is linked exactly like one chosen in the menu;
+  // the same pick is never applied twice. A pick made while a link is being
+  // saved waits: it is applied if the form is still open when saving ends.
+  useEffect(() => {
+    if (!open || disabled || !picked || picked.taskId !== task.id || handledPick.current === picked.nonce) return
+    handledPick.current = picked.nonce
+    void apply(picked.otherId, typeTouched ? type : null)
+  }, [open, disabled, picked, task.id, type, typeTouched])
 
   if (!open) {
     return (

@@ -2950,6 +2950,44 @@ details.gantt-critical-summary {
   opacity: 0.18;
 }
 
+/* Relation picking: while a task's add-relation form is open, a click on a task links it. */
+.dependency-graph.is-picking .dependency-graph-target {
+  cursor: pointer;
+}
+
+.dependency-graph.is-picking .dependency-graph-target.is-pick-source > rect:not([class]),
+.dependency-graph.is-picking .dependency-graph-target.is-pick-source > .dependency-graph-band-fill {
+  stroke: #24599a;
+  stroke-width: 2.5;
+}
+
+.dependency-graph.is-picking .dependency-graph-target.is-pick-ineligible,
+.dependency-graph.is-picking .dependency-graph-text-layer .is-pick-ineligible {
+  opacity: 0.35;
+}
+
+.dependency-graph.is-picking .dependency-graph-target.is-pick-ineligible {
+  cursor: not-allowed;
+}
+
+.dependency-graph.is-picking .dependency-graph-target:not(.is-pick-ineligible):not(.is-pick-source):hover > rect:not([class]),
+.dependency-graph.is-picking .dependency-graph-target:not(.is-pick-ineligible):not(.is-pick-source):hover > .dependency-graph-band-fill {
+  stroke: #24599a;
+  stroke-width: 2;
+}
+
+.dependency-graph-pick-band {
+  stroke: #24599a;
+  stroke-width: 2;
+  stroke-dasharray: 7 5;
+  pointer-events: none;
+}
+
+.dependency-graph-pick-dot {
+  fill: #24599a;
+  pointer-events: none;
+}
+
 .dependency-arrow-head {
   fill: #52637e;
 }

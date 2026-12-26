@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { Operation } from '../src/shared/commands'
 import type { Dependency, Task, WorkspaceSnapshot } from '../src/shared/model'
@@ -9,6 +10,7 @@ import { buildRelationAdjustOperations } from '../src/web/components/inspector/i
 import { CardSections } from '../src/web/components/inspector/CardSections'
 import { InspectorRelations } from '../src/web/components/inspector/InspectorRelations'
 import { TaskInspector } from '../src/web/components/inspector/TaskInspector'
+import { RelationPickProvider, useRelationPick } from '../src/web/workspace/relation-pick'
 import { makeTask } from './factories'
 import { expandCardSection } from './card-actions'
 import { clearTask, menuItems, pickTask, queryTaskTrigger, revealTask, taskTrigger, taskValue } from './task-menu-actions'
@@ -1294,5 +1296,234 @@ describe('one adjust form and the missing-edge guard', () => {
       { type: 'dependency.add', predecessorId: 'a', successorId: 'before',
         kind: 'finish-to-start', role: 'manual', source: 'human-report' },
     ])
+  })
+})
+
+
+describe('graph picking for the add-relation form', () => {
+  const current = makeTask({ id: 'current', title: '准备装备' })
+  const other = makeTask({ id: 'other', title: '确认日期' })
+  const other2 = makeTask({ id: 'other2', title: '采购食物' })
+  const linked = makeTask({ id: 'linked', title: '露营清单' })
+  const snap = snapshot([current, other, other2, linked], [dependency('current-linked', 'current', 'linked', 'related')])
+
+  function PickingProbe() {
+    const { pickingTaskId } = useRelationPick()
+    return <output data-testid="picking">{pickingTaskId ?? ''}</output>
+  }
+
+  function PickButton({ otherId, label }: { otherId: string; label: string }) {
+    const { pick } = useRelationPick()
+    // data-graph-target: a press on it is a pick, not a press outside the form.
+    return <button type="button" data-graph-target="probe" onClick={() => pick('current', otherId)}>{label}</button>
+  }
+
+  function renderPicking(onAddRelation: AddRelation) {
+    return render(
+      <RelationPickProvider snapshot={snap}>
+        <InspectorRelations snapshot={snap} task={current} onSelectTask={vi.fn()} onAddRelation={onAddRelation} />
+        <PickingProbe />
+        <PickButton otherId="other" label="选 other" />
+        <PickButton otherId="other2" label="选 other2" />
+        <PickButton otherId="linked" label="选 linked" />
+        <PickButton otherId="current" label="选 current" />
+      </RelationPickProvider>,
+    )
+  }
+
+  const picking = () => screen.getByTestId('picking').textContent
+
+  it('starts picking while the form is open and stops when it closes', async () => {
+    const user = userEvent.setup()
+    renderPicking(vi.fn<AddRelation>().mockResolvedValue(true))
+    expect(picking()).toBe('')
+
+    await user.click(addTrigger())
+    expect(picking()).toBe('current')
+
+    // A press outside the form closes it.
+    fireEvent.pointerDown(screen.getByRole('heading', { name: '任务关系与外部引用' }))
+    expect(queryTaskTrigger('选择任务')).not.toBeInTheDocument()
+    expect(picking()).toBe('')
+  })
+
+  it('keeps the form open when a graph task is pressed', async () => {
+    const user = userEvent.setup()
+    renderPicking(vi.fn<AddRelation>().mockResolvedValue(true))
+    await user.click(addTrigger())
+    const graphTask = document.createElement('div')
+    graphTask.setAttribute('data-graph-target', 'other')
+    document.body.appendChild(graphTask)
+
+    fireEvent.pointerDown(graphTask)
+
+    expect(taskTrigger('选择任务')).toBeInTheDocument()
+    expect(picking()).toBe('current')
+    graphTask.remove()
+  })
+
+  it('links a picked task with the first safe type, or with the picked type', async () => {
+    const onAddRelation = vi.fn<AddRelation>().mockResolvedValue(true)
+    const user = userEvent.setup()
+    renderPicking(onAddRelation)
+
+    await user.click(addTrigger())
+    await user.click(screen.getByRole('button', { name: '选 other' }))
+    await waitFor(() => expect(onAddRelation).toHaveBeenCalledWith('other', 'depends-on'))
+    // A saved link closes the form, exactly as a menu choice does.
+    expect(queryTaskTrigger('选择任务')).not.toBeInTheDocument()
+    expect(picking()).toBe('')
+
+    await user.click(addTrigger())
+    await user.selectOptions(typeSelect(), 'related')
+    await user.click(screen.getByRole('button', { name: '选 other2' }))
+    await waitFor(() => expect(onAddRelation).toHaveBeenCalledWith('other2', 'related'))
+    expect(onAddRelation).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores a pick of an already related task or of the task itself', async () => {
+    const onAddRelation = vi.fn<AddRelation>().mockResolvedValue(true)
+    const user = userEvent.setup()
+    renderPicking(onAddRelation)
+    await user.click(addTrigger())
+
+    await user.click(screen.getByRole('button', { name: '选 linked' }))
+    await user.click(screen.getByRole('button', { name: '选 current' }))
+
+    expect(onAddRelation).not.toHaveBeenCalled()
+    expect(taskTrigger('选择任务')).toBeInTheDocument()
+  })
+
+  it('does not re-apply a pick that was already handled when the form is reopened', async () => {
+    const onAddRelation = vi.fn<AddRelation>().mockResolvedValue(false)
+    const user = userEvent.setup()
+    renderPicking(onAddRelation)
+
+    await user.click(addTrigger())
+    await user.click(screen.getByRole('button', { name: '选 other' }))
+    await waitFor(() => expect(onAddRelation).toHaveBeenCalledTimes(1))
+    // A refused link keeps the form open; closing and reopening it must not retry the same pick.
+    expect(taskTrigger('选择任务')).toBeInTheDocument()
+    fireEvent.pointerDown(screen.getByRole('heading', { name: '任务关系与外部引用' }))
+    await user.click(addTrigger())
+
+    expect(onAddRelation).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the form open when a grip or a hide chip in the graph is pressed', async () => {
+    const user = userEvent.setup()
+    renderPicking(vi.fn<AddRelation>().mockResolvedValue(true))
+    await user.click(addTrigger())
+
+    for (const attribute of ['data-graph-grip', 'data-graph-hide']) {
+      const control = document.createElement('div')
+      control.setAttribute(attribute, 'other')
+      document.body.appendChild(control)
+      fireEvent.pointerDown(control)
+      expect(taskTrigger('选择任务')).toBeInTheDocument()
+      expect(picking()).toBe('current')
+      control.remove()
+    }
+  })
+
+  it('never links a pick made before this form was opened, even in a new card', async () => {
+    const onAddRelation = vi.fn<AddRelation>().mockResolvedValue(true)
+    const user = userEvent.setup()
+    function Reopenable() {
+      const [card, setCard] = useState(0)
+      return (
+        <>
+          <button type="button" onClick={() => setCard((n) => n + 1)}>重开卡片</button>
+          <InspectorRelations
+            key={card}
+            snapshot={snap}
+            task={current}
+            onSelectTask={vi.fn()}
+            onAddRelation={onAddRelation}
+          />
+        </>
+      )
+    }
+    render(
+      <RelationPickProvider snapshot={snap}>
+        <Reopenable />
+        <PickingProbe />
+        <PickButton otherId="other" label="选 other" />
+      </RelationPickProvider>,
+    )
+
+    await user.click(addTrigger())
+    await user.click(screen.getByRole('button', { name: '选 other' }))
+    await waitFor(() => expect(onAddRelation).toHaveBeenCalledTimes(1))
+
+    // The card is closed and opened again; nothing was clicked in the graph since.
+    await user.click(screen.getByRole('button', { name: '重开卡片' }))
+    expect(picking()).toBe('')
+    await user.click(addTrigger())
+
+    expect(onAddRelation).toHaveBeenCalledTimes(1)
+    expect(taskTrigger('选择任务')).toBeInTheDocument()
+  })
+
+  it('links the latest pick once the link being saved is refused', async () => {
+    let settle: (saved: boolean) => void = () => {}
+    const onAddRelation = vi.fn<AddRelation>().mockImplementation(
+      () => new Promise<boolean>((resolve) => { settle = resolve }),
+    )
+    const user = userEvent.setup()
+    renderPicking(onAddRelation)
+
+    await user.click(addTrigger())
+    await user.click(screen.getByRole('button', { name: '选 other' }))
+    await waitFor(() => expect(onAddRelation).toHaveBeenCalledTimes(1))
+    // A second pick while the first is still saving is not thrown away.
+    await user.click(screen.getByRole('button', { name: '选 other2' }))
+    await act(async () => { settle(false) })
+
+    await waitFor(() => expect(onAddRelation).toHaveBeenCalledTimes(2))
+    expect(onAddRelation).toHaveBeenLastCalledWith('other2', 'depends-on')
+    expect(taskTrigger('选择任务')).toBeInTheDocument()
+  })
+
+  it('drops a pick made while a link is being saved when that link succeeds', async () => {
+    let settle: (saved: boolean) => void = () => {}
+    const onAddRelation = vi.fn<AddRelation>().mockImplementation(
+      () => new Promise<boolean>((resolve) => { settle = resolve }),
+    )
+    const user = userEvent.setup()
+    renderPicking(onAddRelation)
+
+    await user.click(addTrigger())
+    await user.click(screen.getByRole('button', { name: '选 other' }))
+    await waitFor(() => expect(onAddRelation).toHaveBeenCalledTimes(1))
+    await user.click(screen.getByRole('button', { name: '选 other2' }))
+    await act(async () => { settle(true) })
+
+    await waitFor(() => expect(queryTaskTrigger('选择任务')).not.toBeInTheDocument())
+    expect(onAddRelation).toHaveBeenCalledTimes(1)
+  })
+
+  it('still dismisses the other inline forms when a graph task is pressed', async () => {
+    const user = userEvent.setup()
+    const graphTask = document.createElement('div')
+    graphTask.setAttribute('data-graph-target', 'x')
+    document.body.appendChild(graphTask)
+    try {
+      const { onChangeParent } = renderRelations()
+      await openParentForm(user)
+      fireEvent.pointerDown(graphTask)
+      expect(queryTaskTrigger('上级任务')).not.toBeInTheDocument()
+      expect(onChangeParent).not.toHaveBeenCalled()
+      cleanup()
+
+      const view = renderAdjustSections()
+      expandCardSection('关系')
+      await openAdjust(user, UP_ADJUST)
+      fireEvent.pointerDown(graphTask)
+      expect(screen.queryByLabelText('调整关系类型')).not.toBeInTheDocument()
+      expect(view.submitCommand).not.toHaveBeenCalled()
+    } finally {
+      graphTask.remove()
+    }
   })
 })

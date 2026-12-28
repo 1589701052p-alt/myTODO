@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Dependency, WorkspaceSnapshot } from '../src/shared/model'
-import { buildDependencyGraph, graphGroupInsets, type DependencyGraphEdge, type DependencyGraphModel, type DependencyGraphRect } from '../src/web/view-models/dependency-graph'
+import { buildDependencyGraph, graphGroupInsets, graphStackGap, type DependencyGraphEdge, type DependencyGraphGroup, type DependencyGraphModel, type DependencyGraphNode, type DependencyGraphRect } from '../src/web/view-models/dependency-graph'
 import {
   closestPerimeterPoint,
   crossingFallbackPath,
@@ -10,10 +10,13 @@ import {
 } from '../src/web/components/board/DependencyGraph'
 import {
   GRAPH_POSITION_STORAGE_KEY,
+  GRAPH_SYSTEM_STORAGE_KEY,
   applyGraphOffsets,
   displaceGraphOffsets,
   loadGraphPositions,
+  loadGraphSystemOffsets,
   saveGraphPositions,
+  saveGraphSystemOffsets,
   withoutGraphPushes,
 } from '../src/web/components/board/dependency-graph-storage'
 import { makeTask } from './factories'
@@ -423,7 +426,12 @@ function foreignOverlaps(model: DependencyGraphModel, draggedIds: string[]): str
 }
 
 describe('O2 displacement settle and parent re-frame', () => {
-  it('pushes a non-descendant cluster by exactly the minimal penetration and settles at zero overlap', () => {
+  // MIGRATED 2026-12-28: a pushed cluster no longer rests one pixel under the
+  // dragged one; it keeps the fixed cluster gap (auto rows keep the fixed gap
+  // to the row above). The settle's minimal push is still what separates boxes
+  // when no fixed gap fits, pinned in 'keeps the pushed arrangement when the
+  // row above and an anchor leave no room'.
+  it('keeps a pushed cluster at the fixed gap under the dragged one and settles at zero overlap', () => {
     const model = displacementModel()
     const base = { alpha: { x: 0, y: 48 } }
     const dragged = applyGraphOffsets(model, base)
@@ -435,9 +443,12 @@ describe('O2 displacement settle and parent re-frame', () => {
 
     const settled = displaceGraphOffsets(model, base, ['alpha'])
     expect(settled.offsets.alpha).toEqual(base.alpha)
-    expect(settled.pushed.beta).toEqual({ x: 0, y: penetration + 1 })
-    expect(settled.offsets.beta).toEqual({ x: 0, y: penetration + 1 })
-    expect(foreignOverlaps(applyGraphOffsets(model, settled.offsets), ['alpha', 'a1', 'a2'])).toEqual([])
+    const layout = applyGraphOffsets(model, settled.offsets)
+    const alpha = layout.groups.find((group) => group.taskId === 'alpha')!
+    const beta = layout.groups.find((group) => group.taskId === 'beta')!
+    expect(beta.y - (alpha.y + alpha.height)).toBeCloseTo(graphStackGap('root'), 6)
+    expect(settled.pushed.beta).toEqual(settled.offsets.beta)
+    expect(foreignOverlaps(layout, ['alpha', 'a1', 'a2'])).toEqual([])
   })
 
   it('is idempotent on reload and strips stale pushes before the next interaction', () => {
@@ -537,5 +548,299 @@ describe('parent box follows its children', () => {
     expect(goal.y).toBeCloseTo(only.y - autoGoal.bandHeight - inset.depthGap, 5)
     expect(goal.y + goal.height).toBeCloseTo(only.y + only.height + inset.bottomInset, 5)
     expect(goal.y).toBeCloseTo(autoGoal.y - 60, 5)
+  })
+})
+
+/** goal → child-a (box with grand-a), child-b, child-c: three rows; below → below-step: a second cluster. */
+function threeRowSnapshot(): WorkspaceSnapshot {
+  return {
+    revision: 1,
+    tasks: [
+      makeTask({ id: 'goal', title: '目标', order: 0 }),
+      makeTask({ id: 'child-a', parentId: 'goal', title: '子 A', order: 1 }),
+      makeTask({ id: 'grand-a', parentId: 'child-a', title: '孙 A', order: 2 }),
+      makeTask({ id: 'child-b', parentId: 'goal', title: '子 B', order: 3 }),
+      makeTask({ id: 'child-c', parentId: 'goal', title: '子 C', order: 4 }),
+      makeTask({ id: 'below', title: '下面的父任务', order: 5 }),
+      makeTask({ id: 'below-step', parentId: 'below', title: '下面的步骤', order: 6 }),
+    ],
+    dependencies: [],
+    progressEntries: [],
+  }
+}
+
+/** goal → left (box with left-step) → right in one row; below → below-step. */
+function oneRowSnapshot(): WorkspaceSnapshot {
+  return {
+    revision: 1,
+    tasks: [
+      makeTask({ id: 'goal', title: '目标', order: 0 }),
+      makeTask({ id: 'left', parentId: 'goal', title: '左', order: 1 }),
+      makeTask({ id: 'left-step', parentId: 'left', title: '左的步骤', order: 2 }),
+      makeTask({ id: 'right', parentId: 'goal', title: '右', order: 3 }),
+      makeTask({ id: 'below', title: '下面的父任务', order: 4 }),
+      makeTask({ id: 'below-step', parentId: 'below', title: '下面的步骤', order: 5 }),
+    ],
+    dependencies: [{ id: 'left-right', predecessorId: 'left', successorId: 'right', kind: 'finish-to-start', source: 'human-report', revision: 0 }],
+    progressEntries: [],
+  }
+}
+
+function groupOf(model: DependencyGraphModel, taskId: string): DependencyGraphGroup {
+  const group = model.groups.find((candidate) => candidate.taskId === taskId)
+  if (!group) throw new Error(`Missing group: ${taskId}`)
+  return group
+}
+
+function nodeOf(model: DependencyGraphModel, taskId: string): DependencyGraphNode {
+  const node = model.nodes.find((candidate) => candidate.taskId === taskId)
+  if (!node) throw new Error(`Missing node: ${taskId}`)
+  return node
+}
+
+describe('auto boxes keep the fixed gap to the box above (B)', () => {
+  it('closes the freed row: later rows and the cluster below move up to the fixed gaps', () => {
+    const auto = buildDependencyGraph(threeRowSnapshot())
+    const childA = groupOf(auto, 'child-a')
+    const childB = nodeOf(auto, 'child-b')
+    const base = { 'child-b': { x: 260, y: childA.y - childB.y } }   // beside child-a
+    const settled = displaceGraphOffsets(auto, base, ['child-b'])
+    const layout = applyGraphOffsets(auto, settled.offsets)
+    const goal = groupOf(layout, 'goal')
+    const movedB = nodeOf(layout, 'child-b')
+    const childC = nodeOf(layout, 'child-c')
+    const rowBottom = Math.max(childA.y + childA.height, movedB.y + movedB.height)
+    expect(childC.y).toBeCloseTo(rowBottom + graphStackGap('nested'), 6)
+    expect(goal.y + goal.height).toBeCloseTo(childC.y + childC.height + graphGroupInsets(goal.kind).bottomInset, 6)
+    expect(groupOf(layout, 'below').y).toBeCloseTo(goal.y + goal.height + graphStackGap('root'), 6)
+    expect(settled.offsets['child-b']).toEqual(base['child-b'])
+    expect(settled.pushed['child-c'].y).toBeLessThan(0)
+    expect(settled.pushed.below.y).toBeLessThan(0)
+  })
+
+  it('moves the cluster below down to keep the gap when a box grows', () => {
+    const auto = buildDependencyGraph(oneRowSnapshot())
+    const settled = displaceGraphOffsets(auto, { right: { x: 0, y: 120 } }, ['right'])
+    const layout = applyGraphOffsets(auto, settled.offsets)
+    const goal = groupOf(layout, 'goal')
+    expect(goal.height).toBeGreaterThan(groupOf(auto, 'goal').height)
+    expect(groupOf(layout, 'below').y).toBeCloseTo(goal.y + goal.height + graphStackGap('root'), 6)
+  })
+
+  it('leaves an anchored box where the user put it', () => {
+    const auto = buildDependencyGraph(threeRowSnapshot())
+    const childA = groupOf(auto, 'child-a')
+    const base = { 'child-b': { x: 260, y: childA.y - nodeOf(auto, 'child-b').y }, 'child-c': { x: 0, y: 40 } }
+    // As the component does: every task with a user offset is an anchor.
+    const settled = displaceGraphOffsets(auto, base, Object.keys(base))
+    const layout = applyGraphOffsets(auto, settled.offsets)
+    const goal = groupOf(layout, 'goal')
+    expect(nodeOf(layout, 'child-c').y).toBeCloseTo(nodeOf(auto, 'child-c').y + 40, 6)
+    expect(groupOf(layout, 'below').y).toBeCloseTo(goal.y + goal.height + graphStackGap('root'), 6)
+  })
+
+  it('follows an anchor dragged down: the auto rows below it keep the gap', () => {
+    const auto = buildDependencyGraph(threeRowSnapshot())
+    const settled = displaceGraphOffsets(auto, { 'child-a': { x: 0, y: 60 } }, ['child-a'])
+    const layout = applyGraphOffsets(auto, settled.offsets)
+    const childA = groupOf(layout, 'child-a')
+    const childB = nodeOf(layout, 'child-b')
+    const childC = nodeOf(layout, 'child-c')
+    expect(childB.y).toBeCloseTo(childA.y + childA.height + graphStackGap('nested'), 6)
+    expect(childC.y).toBeCloseTo(childB.y + childB.height + graphStackGap('nested'), 6)
+  })
+
+  it('leaves an auto box on one side of an anchor dragged past it', () => {
+    const auto = buildDependencyGraph(threeRowSnapshot())
+    const childA = groupOf(auto, 'child-a')
+    const childC = nodeOf(auto, 'child-c')
+    const belowC = childC.y + childC.height + graphStackGap('nested')
+    const base = { 'child-b': { x: 0, y: belowC - nodeOf(auto, 'child-b').y } }   // under child-c
+    const settled = displaceGraphOffsets(auto, base, ['child-b'])
+    const layout = applyGraphOffsets(auto, settled.offsets)
+    expect(nodeOf(layout, 'child-b').y).toBeCloseTo(belowC, 6)
+    expect(nodeOf(layout, 'child-c').y).toBeCloseTo(childA.y + childA.height + graphStackGap('nested'), 6)
+    expect(foreignOverlaps(layout, ['child-b'])).toEqual([])
+  })
+
+  it('keeps the pushed arrangement when the row above and an anchor leave no room', () => {
+    const auto = buildDependencyGraph(threeRowSnapshot())
+    // child-c, an anchor, moves up to y=302: 82px under the first row, too little for 76 + two gaps of 24.
+    const base = { 'child-c': { x: 0, y: -42 } }
+    const settled = displaceGraphOffsets(auto, base, ['child-c'])
+    const layout = applyGraphOffsets(auto, settled.offsets)
+    const childA = groupOf(layout, 'child-a')
+    const childB = nodeOf(layout, 'child-b')
+    const childC = nodeOf(layout, 'child-c')
+    // The auto row between them stays where the settle pushed it: clear of both, closer than the fixed gap.
+    expect(childB.y).toBeGreaterThanOrEqual(childA.y + childA.height)
+    expect(childB.y + childB.height).toBeLessThanOrEqual(childC.y)
+    expect(childB.y - (childA.y + childA.height)).toBeLessThan(graphStackGap('nested'))
+    expect(childC.y - (childB.y + childB.height)).toBeLessThan(graphStackGap('nested'))
+    expect(foreignOverlaps(layout, ['child-c'])).toEqual([])
+    const again = displaceGraphOffsets(auto, settled.offsets, Object.keys(settled.offsets))
+    expect(again.pushed).toEqual({})
+    expect(again.offsets).toEqual(settled.offsets)
+  })
+
+  it('ignores offsets of tasks that no longer exist', () => {
+    const auto = buildDependencyGraph(threeRowSnapshot())
+    const childA = groupOf(auto, 'child-a')
+    const base = { 'child-b': { x: 260, y: childA.y - nodeOf(auto, 'child-b').y } }
+    const withStale = { ...base, 'deleted-task': { x: 10, y: 10 } }
+    const settled = displaceGraphOffsets(auto, withStale, ['child-b', 'deleted-task'])
+    const without = displaceGraphOffsets(auto, base, ['child-b'])
+    expect(applyGraphOffsets(auto, settled.offsets)).toEqual(applyGraphOffsets(auto, without.offsets))
+  })
+
+  it('is idempotent and strips the stacking before the next interaction', () => {
+    const auto = buildDependencyGraph(threeRowSnapshot())
+    const childA = groupOf(auto, 'child-a')
+    const base = { 'child-b': { x: 260, y: childA.y - nodeOf(auto, 'child-b').y } }
+    const settled = displaceGraphOffsets(auto, base, ['child-b'])
+    const reloaded = displaceGraphOffsets(auto, settled.offsets, Object.keys(settled.offsets))
+    expect(reloaded.pushed).toEqual({})
+    expect(reloaded.offsets).toEqual(settled.offsets)
+    expect(withoutGraphPushes(settled.offsets, settled.pushed)).toEqual(base)
+    expect(displaceGraphOffsets(auto, withoutGraphPushes(settled.offsets, settled.pushed), ['child-b'])).toEqual(settled)
+  })
+})
+
+describe('system offsets are kept apart from user offsets', () => {
+  it('round-trips system offsets under their own key and survives corrupt storage', () => {
+    const storage = memoryStorage()
+    expect(loadGraphSystemOffsets(storage)).toEqual({})
+    const system = { below: { x: 0, y: -100 }, 'child-c': { x: 0, y: -100 } }
+    saveGraphSystemOffsets(system, storage)
+    expect(storage.getItem(GRAPH_SYSTEM_STORAGE_KEY)).toBe(JSON.stringify(system))
+    expect(loadGraphSystemOffsets(storage)).toEqual(system)
+    // The user offsets stay under their own key.
+    expect(storage.getItem(GRAPH_POSITION_STORAGE_KEY)).toBeNull()
+    saveGraphSystemOffsets({}, storage)
+    expect(storage.getItem(GRAPH_SYSTEM_STORAGE_KEY)).toBeNull()
+
+    storage.setItem(GRAPH_SYSTEM_STORAGE_KEY, '{broken')
+    expect(loadGraphSystemOffsets(storage)).toEqual({})
+    storage.setItem(GRAPH_SYSTEM_STORAGE_KEY, JSON.stringify({ a: { x: 'NaN', y: 1 }, b: { x: 4, y: 5 }, c: null }))
+    expect(loadGraphSystemOffsets(storage)).toEqual({ b: { x: 4, y: 5 } })
+    storage.setItem(GRAPH_SYSTEM_STORAGE_KEY, '[]')
+    expect(loadGraphSystemOffsets(storage)).toEqual({})
+  })
+})
+
+/** top (box with top-step) and three root leaves under it: one column. */
+function columnSnapshot(): WorkspaceSnapshot {
+  return {
+    revision: 1,
+    tasks: [
+      makeTask({ id: 'top', title: '上面的父任务', order: 0 }),
+      makeTask({ id: 'top-step', parentId: 'top', title: '上面的步骤', order: 1 }),
+      makeTask({ id: 'l1', title: '叶 1', order: 2 }),
+      makeTask({ id: 'l2', title: '叶 2', order: 3 }),
+      makeTask({ id: 'l3', title: '叶 3', order: 4 }),
+    ],
+    dependencies: [],
+    progressEntries: [],
+  }
+}
+
+/** goal → short (leaf) → tall (box with tall-step) in one row, under (leaf) in the next; other → other-step. */
+function mixedRowSnapshot(): WorkspaceSnapshot {
+  return {
+    revision: 1,
+    tasks: [
+      makeTask({ id: 'goal', title: '目标', order: 0 }),
+      makeTask({ id: 'short', parentId: 'goal', title: '矮的', order: 1 }),
+      makeTask({ id: 'tall', parentId: 'goal', title: '高的', order: 2 }),
+      makeTask({ id: 'tall-step', parentId: 'tall', title: '高的步骤', order: 3 }),
+      makeTask({ id: 'under', parentId: 'goal', title: '第二行', order: 4 }),
+      makeTask({ id: 'other', title: '另一个父任务', order: 5 }),
+      makeTask({ id: 'other-step', parentId: 'other', title: '另一个步骤', order: 6 }),
+    ],
+    dependencies: [{ id: 'short-tall', predecessorId: 'short', successorId: 'tall', kind: 'finish-to-start', source: 'human-report', revision: 0 }],
+    progressEntries: [],
+  }
+}
+
+describe('stacking keeps rows apart (B)', () => {
+  it('gives every row of a column the fixed gap when the box above dips into it', () => {
+    const auto = buildDependencyGraph(columnSnapshot())
+    const top = groupOf(auto, 'top')
+    const first = nodeOf(auto, 'l1')
+    // The dragged box dips 10px into the first leaf: the rows below move down as a whole to make room.
+    const base = { top: { x: 0, y: first.y + 10 - (top.y + top.height) } }
+    const settled = displaceGraphOffsets(auto, base, ['top'])
+    const layout = applyGraphOffsets(auto, settled.offsets)
+    const dragged = groupOf(layout, 'top')
+    const rows = ['l1', 'l2', 'l3'].map((id) => nodeOf(layout, id))
+    expect(rows[0].y).toBeCloseTo(dragged.y + dragged.height + graphStackGap('root'), 6)
+    expect(rows[1].y).toBeCloseTo(rows[0].y + rows[0].height + graphStackGap('root'), 6)
+    expect(rows[2].y).toBeCloseTo(rows[1].y + rows[1].height + graphStackGap('root'), 6)
+    expect(foreignOverlaps(layout, ['top', 'top-step'])).toEqual([])
+  })
+
+  it('leaves a scope nothing was moved in at its automatic spacing', () => {
+    const auto = buildDependencyGraph(mixedRowSnapshot())
+    // The row below a mixed-height row sits under the short unit only.
+    expect(nodeOf(auto, 'under').x).toBe(nodeOf(auto, 'short').x)
+    const base = { 'other-step': { x: 0, y: 16 } }
+    const layout = applyGraphOffsets(auto, displaceGraphOffsets(auto, base, ['other-step']).offsets)
+    // Stacking changed nothing anywhere: the layout is the plain overlay of the nudge.
+    expect(layout).toEqual(applyGraphOffsets(auto, base))
+    expect(nodeOf(layout, 'under').y).toBe(nodeOf(auto, 'under').y)
+  })
+})
+
+/** A (box with a1), Q (root leaf), B (box with b1 → b2 in one row and b3 below): one column. */
+function squeezeSnapshot(): WorkspaceSnapshot {
+  return {
+    revision: 1,
+    tasks: [
+      makeTask({ id: 'A', title: 'A', order: 0 }),
+      makeTask({ id: 'a1', parentId: 'A', title: 'a1', order: 1 }),
+      makeTask({ id: 'Q', title: 'Q', order: 2 }),
+      makeTask({ id: 'B', title: 'B', order: 3 }),
+      makeTask({ id: 'b1', parentId: 'B', title: 'b1', order: 4 }),
+      makeTask({ id: 'b2', parentId: 'B', title: 'b2', order: 5 }),
+      makeTask({ id: 'b3', parentId: 'B', title: 'b3', order: 6 }),
+    ],
+    dependencies: [{ id: 'b1-b2', predecessorId: 'b1', successorId: 'b2', kind: 'finish-to-start', source: 'human-report', revision: 0 }],
+    progressEntries: [],
+  }
+}
+
+describe('rows are kept apart even where the settle leaves an overlap (B)', () => {
+  /** Every pair of top-level units is disjoint. */
+  function topLevelCollisions(model: DependencyGraphModel): string[] {
+    const units = [...model.groups.filter((group) => group.kind === 'root'), ...model.nodes.filter((node) => node.taskId === 'Q')]
+    const collisions: string[] = []
+    for (let i = 0; i < units.length; i += 1) {
+      for (let j = i + 1; j < units.length; j += 1) {
+        if (modelIntersects(units[i], units[j])) collisions.push(`${units[i].taskId} ↔ ${units[j].taskId}`)
+      }
+    }
+    return collisions
+  }
+
+  it('separates a column the grown box above has swallowed', () => {
+    const auto = buildDependencyGraph(squeezeSnapshot())
+    // a1 is dragged down so far that A's box grows over the whole of Q.
+    const settled = displaceGraphOffsets(auto, { a1: { x: 0, y: 150 } }, ['a1'])
+    const layout = applyGraphOffsets(auto, settled.offsets)
+    const a = groupOf(layout, 'A')
+    const q = nodeOf(layout, 'Q')
+    const b = groupOf(layout, 'B')
+    expect(topLevelCollisions(layout)).toEqual([])
+    expect(q.y).toBeCloseTo(a.y + a.height + graphStackGap('root'), 6)
+    expect(b.y).toBeCloseTo(q.y + q.height + graphStackGap('root'), 6)
+  })
+
+  it('keeps an auto cluster out of a box that only holds a pinned task', () => {
+    const auto = buildDependencyGraph(squeezeSnapshot())
+    // b2 was reset with a double-click (pinned); A's box then grows into the gap above B.
+    const settled = displaceGraphOffsets(auto, { a1: { x: 0, y: 100 } }, ['a1'], ['b2'])
+    const layout = applyGraphOffsets(auto, settled.offsets)
+    expect(topLevelCollisions(layout)).toEqual([])
+    expect(settled.offsets.B, 'the box holding the pinned task did not move').toBeUndefined()
   })
 })

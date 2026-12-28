@@ -1,5 +1,6 @@
 import {
   graphGroupInsets,
+  graphStackGap,
   type DependencyGraphEdge,
   type DependencyGraphGroup,
   type DependencyGraphModel,
@@ -117,6 +118,38 @@ export function saveGraphPositions(offsets: GraphOffsets, storage?: Storage | nu
   try {
     if (Object.keys(offsets).length === 0) target.removeItem(GRAPH_POSITION_STORAGE_KEY)
     else target.setItem(GRAPH_POSITION_STORAGE_KEY, JSON.stringify(offsets))
+  } catch { /* localStorage persistence is optional. */ }
+}
+
+/**
+ * System-owned displacement (settle pushes and stacking). It shares the flat
+ * offsets map but has its own ledger, so every interaction can strip it and
+ * recompute from the user offsets alone, after a reload as well.
+ */
+export const GRAPH_SYSTEM_STORAGE_KEY = 'local-workbench.graph.system'
+
+/** Load the system ledger; absent/corrupt storage degrades to "nothing system-owned". */
+export function loadGraphSystemOffsets(storage?: Storage | null): GraphOffsets {
+  const target = positionStorageOrNull(storage)
+  if (!target) return {}
+  try {
+    const parsed = JSON.parse(target.getItem(GRAPH_SYSTEM_STORAGE_KEY) ?? 'null') as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const system: GraphOffsets = {}
+    for (const [taskId, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const offset = finiteOffset(value)
+      if (offset) system[taskId] = offset
+    }
+    return system
+  } catch { return {} }
+}
+
+export function saveGraphSystemOffsets(system: GraphOffsets, storage?: Storage | null): void {
+  const target = positionStorageOrNull(storage)
+  if (!target) return
+  try {
+    if (Object.keys(system).length === 0) target.removeItem(GRAPH_SYSTEM_STORAGE_KEY)
+    else target.setItem(GRAPH_SYSTEM_STORAGE_KEY, JSON.stringify(system))
   } catch { /* localStorage persistence is optional. */ }
 }
 
@@ -281,19 +314,43 @@ export function applyGraphOffsets(model: DependencyGraphModel, offsets: GraphOff
   }
 }
 
-/** Minimal axis-aligned displacement: clear the smaller penetration, away from the obstacle. */
-function minimalDisplacement(rect: DependencyGraphRect, obstacle: DependencyGraphRect): GraphOffset {
+/**
+ * Minimal axis-aligned displacement: clear the smaller penetration, away from
+ * the obstacle. With `avoid`, a move that would land the rect inside one of
+ * those rects, or off the canvas, is passed over for the nearest free side.
+ */
+function minimalDisplacement(
+  rect: DependencyGraphRect,
+  obstacle: DependencyGraphRect,
+  avoid: DependencyGraphRect[] = [],
+): GraphOffset {
   const overlapX = Math.min(rect.x + rect.width, obstacle.x + obstacle.width) - Math.max(rect.x, obstacle.x)
   const overlapY = Math.min(rect.y + rect.height, obstacle.y + obstacle.height) - Math.max(rect.y, obstacle.y)
   if (overlapX <= 0 || overlapY <= 0) return { x: 0, y: 0 }
   const rectCenter = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
   const obstacleCenter = { x: obstacle.x + obstacle.width / 2, y: obstacle.y + obstacle.height / 2 }
+  let preferred: GraphOffset
   if (overlapX <= overlapY) {
     const direction = rectCenter.x >= obstacleCenter.x ? 1 : -1
-    return { x: direction * (overlapX + SEPARATION_EPSILON), y: 0 }
+    preferred = { x: direction * (overlapX + SEPARATION_EPSILON), y: 0 }
+  } else {
+    const direction = rectCenter.y >= obstacleCenter.y ? 1 : -1
+    preferred = { x: 0, y: direction * (overlapY + SEPARATION_EPSILON) }
   }
-  const direction = rectCenter.y >= obstacleCenter.y ? 1 : -1
-  return { x: 0, y: direction * (overlapY + SEPARATION_EPSILON) }
+  if (avoid.length === 0) return preferred
+  const lands = (move: GraphOffset): boolean => {
+    const moved = { x: rect.x + move.x, y: rect.y + move.y, width: rect.width, height: rect.height }
+    return moved.x >= 0 && moved.y >= 0 && avoid.every((other) => !intersects(moved, other))
+  }
+  if (lands(preferred)) return preferred
+  const distance = (move: GraphOffset) => Math.abs(move.x) + Math.abs(move.y)
+  const sides: GraphOffset[] = [
+    { x: obstacle.x - SEPARATION_EPSILON - (rect.x + rect.width), y: 0 },
+    { x: obstacle.x + obstacle.width + SEPARATION_EPSILON - rect.x, y: 0 },
+    { x: 0, y: obstacle.y - SEPARATION_EPSILON - (rect.y + rect.height) },
+    { x: 0, y: obstacle.y + obstacle.height + SEPARATION_EPSILON - rect.y },
+  ].sort((left, right) => distance(left) - distance(right))
+  return sides.find(lands) ?? preferred
 }
 
 function addDelta(offsets: GraphOffsets, taskId: string, delta: GraphOffset): void {
@@ -315,6 +372,116 @@ export function withoutGraphPushes(offsets: GraphOffsets, pushed: GraphOffsets):
 }
 
 export interface GraphDisplacement { offsets: GraphOffsets; pushed: GraphOffsets }
+
+/**
+ * Every row of boxes the user has not placed keeps the fixed gap to the row
+ * above it. Scopes run innermost first (each parent box's direct children, then
+ * the top-level clusters), so a box is measured after everything inside it has
+ * settled. Rows are the automatic layout's: units whose vertical ranges overlap
+ * share one row. A row that holds an anchor (a task with a user offset, a pinned
+ * task, or a box that holds one) stays where it is; every other row sits one
+ * fixed gap under the row above it. Scopes nothing has moved in are skipped.
+ * The returned `pushed` deltas are system-owned, like the settle's pushes.
+ */
+export function stackGraphOffsets(
+  model: DependencyGraphModel,
+  offsets: GraphOffsets,
+  anchorIds: ReadonlySet<string>,
+): GraphDisplacement {
+  const next = { ...offsets }
+  const pushed: GraphOffsets = {}
+  const groupById = new Map(model.groups.map((group) => [group.taskId, group]))
+  const anchored = new Set(anchorIds)
+  for (const group of model.groups) {
+    if (group.taskIds.some((member) => anchored.has(member))) anchored.add(group.taskId)
+  }
+  const membersOf = (id: string): string[] => groupById.get(id)?.taskIds ?? [id]
+  const children = directChildrenByGroup(model.nodes, model.groups)
+  const grouped = new Set(model.groups.flatMap((group) => group.taskIds))
+  // What has moved: a scope is untouched when nothing in it, above it or inside it has an offset.
+  const moved = new Set(Object.keys(next).filter((id) => next[id].x !== 0 || next[id].y !== 0))
+  const holders = new Map<string, Set<string>>()
+  for (const group of model.groups) {
+    for (const member of group.taskIds) holders.set(member, (holders.get(member) ?? new Set()).add(group.taskId))
+  }
+  const touches = (groupId: string): boolean => {
+    const family = [groupId, ...(groupById.get(groupId)?.taskIds ?? []), ...(holders.get(groupId) ?? [])]
+    return family.some((id) => moved.has(id))
+  }
+  const scopes: Array<{ units: string[]; gap: number; touched: boolean }> = [
+    ...[...model.groups]
+      .sort((left, right) => right.depth - left.depth || compareIds(left.taskId, right.taskId))
+      .map((group) => ({ units: children.get(group.taskId) ?? [], gap: graphStackGap('nested'), touched: touches(group.taskId) })),
+    {
+      units: [
+        ...model.groups.filter((group) => group.kind === 'root').map((group) => group.taskId),
+        ...model.nodes.filter((node) => !grouped.has(node.taskId)).map((node) => node.taskId),
+      ],
+      gap: graphStackGap('root'),
+      touched: moved.size > 0,
+    },
+  ]
+  for (const scope of scopes) {
+    if (!scope.touched || scope.units.length < 2) continue
+    const rects = targetRects(applyGraphOffsets(model, next))
+    const present = scope.units
+      .filter((id) => rects.has(id))
+      .sort((left, right) => rects.get(left)!.y - rects.get(right)!.y || compareIds(left, right))
+    // Rows, as in the automatic layout: units side by side at overlapping heights
+    // share one row; units that overlap sideways are stacked, whatever heights the
+    // settle left them at (it can leave a residual overlap in a squeezed column).
+    const rowOf = new Map(present.map((id) => [id, id]))
+    const rootOf = (id: string): string => {
+      let root = id
+      while (rowOf.get(root) !== root) root = rowOf.get(root)!
+      return root
+    }
+    for (let left = 0; left < present.length; left += 1) {
+      for (let right = left + 1; right < present.length; right += 1) {
+        const a = rects.get(present[left])!
+        const b = rects.get(present[right])!
+        const sideBySide = (a.x >= b.x + b.width || b.x >= a.x + a.width)
+          && a.y < b.y + b.height && b.y < a.y + a.height
+        if (sideBySide) rowOf.set(rootOf(present[left]), rootOf(present[right]))
+      }
+    }
+    const rowsByRoot = new Map<string, { ids: string[]; top: number; bottom: number }>()
+    for (const id of present) {
+      const rect = rects.get(id)!
+      const row = rowsByRoot.get(rootOf(id))
+      if (row) {
+        row.ids.push(id)
+        row.top = Math.min(row.top, rect.y)
+        row.bottom = Math.max(row.bottom, rect.y + rect.height)
+      } else {
+        rowsByRoot.set(rootOf(id), { ids: [id], top: rect.y, bottom: rect.y + rect.height })
+      }
+    }
+    const rows = [...rowsByRoot.values()]
+      .sort((left, right) => left.top - right.top || compareIds(left.ids[0], right.ids[0]))
+    let previousBottom: number | null = null
+    for (const row of rows) {
+      if (previousBottom !== null && !row.ids.some((id) => anchored.has(id))) {
+        const dy = previousBottom + scope.gap - row.top
+        if (Math.abs(dy) >= 1e-6) {
+          for (const id of row.ids) {
+            addDelta(next, id, { x: 0, y: dy })
+            addDelta(pushed, id, { x: 0, y: dy })
+            // The unit's own box and everything in it move rigidly with its offset.
+            for (const member of membersOf(id)) {
+              const movedRect = rects.get(member)
+              if (movedRect) rects.set(member, { ...movedRect, y: movedRect.y + dy })
+            }
+          }
+          row.top += dy
+          row.bottom += dy
+        }
+      }
+      previousBottom = row.bottom
+    }
+  }
+  return { offsets: next, pushed }
+}
 
 interface ProtectedRect {
   rect: DependencyGraphRect
@@ -383,6 +550,7 @@ export function displaceGraphOffsets(
   }
   const candidates = [...candidateIds].sort(compareIds)
   const pinnedList = [...pinned].sort(compareIds)
+  const settle = () => {
   for (let iteration = 0; iteration < MAX_DISPLACEMENT_ITERATIONS; iteration += 1) {
     const layout = applyGraphOffsets(model, offsets)
     const rects = targetRects(layout)
@@ -399,23 +567,21 @@ export function displaceGraphOffsets(
     const candidateRects = candidates
       .map((id) => ({ id, rect: rects.get(id) }))
       .filter((entry): entry is { id: string; rect: DependencyGraphRect } => Boolean(entry.rect))
-    const pinnedRects = pinnedList
-      .map((id) => ({ id, rect: rects.get(id) }))
-      .filter((entry): entry is { id: string; rect: DependencyGraphRect } => Boolean(entry.rect))
-    // Pass 2 must clear the WHOLE pinned family, not just the pinned leaf: a
-    // foreign subtree nudged past the leaf could still rest inside its ancestor
-    // box. Pass 3 keeps the leaf-sized rect so siblings stay pushable candidates.
+    // The pinned family: the pinned task and every box that holds it. Pass 2 and
+    // a foreign candidate in pass 3 must clear the WHOLE family, not just the
+    // pinned leaf: otherwise a subtree could rest inside the pinned ancestor box.
     const pinnedObstacles = pinnedList
       .map((id) => {
         const own = rects.get(id)
         if (!own) return null
-        const ancestorRects = model.groups
+        const holders = model.groups
           .filter((group) => pinnedAncestorGroupIds.has(group.taskId) && group.taskIds.includes(id))
+        const ancestorRects = holders
           .map((group) => rects.get(group.taskId))
           .filter((shape): shape is DependencyGraphRect => Boolean(shape))
-        return { id, rect: boundingRect([own, ...ancestorRects]) ?? own }
+        return { id, own, rect: boundingRect([own, ...ancestorRects]) ?? own, holders: new Set(holders.map((group) => group.taskId)) }
       })
-      .filter((entry): entry is { id: string; rect: DependencyGraphRect } => Boolean(entry))
+      .filter((entry): entry is { id: string; own: DependencyGraphRect; rect: DependencyGraphRect; holders: Set<string> } => Boolean(entry))
     let moved: PushMove | null = null
     for (const protectedRect of protectedRects) {
       for (const candidate of candidateRects) {
@@ -432,10 +598,16 @@ export function displaceGraphOffsets(
       for (const pinnedRect of pinnedObstacles) {
         for (const protectedRect of protectedRects) {
           if (!protectedRect.ownerId || protectedRect.members.has(pinnedRect.id)) continue
-          if (!intersects(pinnedRect.rect, protectedRect.rect)) continue
+          // An active task inside the pinned task's own box only has to clear
+          // the pinned task itself: that box legitimately holds both of them.
+          // (Clearing the whole box sent a nudged sibling flying out of it.)
+          const inside = model.groups.some((group) => pinnedRect.holders.has(group.taskId)
+            && group.taskIds.includes(protectedRect.ownerId!))
+          const obstacle = inside ? pinnedRect.own : pinnedRect.rect
+          if (!intersects(obstacle, protectedRect.rect)) continue
           moved = {
             id: protectedRect.ownerId,
-            delta: minimalDisplacement(protectedRect.rect, pinnedRect.rect),
+            delta: minimalDisplacement(protectedRect.rect, obstacle),
             user: true,
           }
           break
@@ -443,11 +615,19 @@ export function displaceGraphOffsets(
         if (moved) break
       }
     }
-    if (!moved) {
-      for (const pinnedRect of pinnedRects) {
+    if (!moved && pinnedObstacles.length > 0) {
+      const protectedShapes = protectedRects.map((entry) => entry.rect)
+      for (const pinnedRect of pinnedObstacles) {
         for (const candidate of candidateRects) {
-          if (!intersects(pinnedRect.rect, candidate.rect)) continue
-          moved = { id: candidate.id, delta: minimalDisplacement(candidate.rect, pinnedRect.rect) }
+          // A candidate inside the pinned task's own box only has to clear a
+          // pinned leaf, so siblings stay pushable; a pinned box's own members
+          // stay inside it. A foreign candidate clears the whole family box.
+          const inside = model.groups.some((group) => pinnedRect.holders.has(group.taskId)
+            && group.taskIds.includes(candidate.id))
+          if (inside && groupById.has(pinnedRect.id)) continue
+          const obstacle = inside ? pinnedRect.own : pinnedRect.rect
+          if (!intersects(obstacle, candidate.rect)) continue
+          moved = { id: candidate.id, delta: minimalDisplacement(candidate.rect, obstacle, protectedShapes) }
           break
         }
         if (moved) break
@@ -468,5 +648,26 @@ export function displaceGraphOffsets(
     addDelta(offsets, moved.id, moved.delta)
     if (!moved.user) addDelta(pushed, moved.id, moved.delta)
   }
+  }
+  // Every task with a user offset is an anchor, whatever the caller's active list.
+  const anchors = new Set([
+    ...Object.keys(base).filter((id) => base[id].x !== 0 || base[id].y !== 0),
+    ...pinned,
+  ])
+  const stack = () => {
+    const stacked = stackGraphOffsets(model, offsets, anchors)
+    for (const [taskId, delta] of Object.entries(stacked.pushed)) {
+      addDelta(offsets, taskId, delta)
+      addDelta(pushed, taskId, delta)
+    }
+  }
+  // Rows make room first, so a box that grew moves the whole row below it down
+  // instead of having it pushed out sideways. The settle then separates what
+  // still overlaps, stacking gives the pushed rows their gaps back, and a last
+  // settle makes sure that left no overlap.
+  stack()
+  settle()
+  stack()
+  settle()
   return { offsets, pushed }
 }

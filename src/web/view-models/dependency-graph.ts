@@ -149,6 +149,15 @@ export function graphGroupInsets(kind: DependencyGraphGroup['kind']): { insetX: 
 }
 
 /**
+ * Fixed vertical gap between stacked rows: 'root' is the gap between top-level
+ * clusters, 'nested' the gap between the rows inside one parent box. Shared with
+ * the offset overlay, where auto boxes keep this gap to the box above them.
+ */
+export function graphStackGap(kind: DependencyGraphGroup['kind']): number {
+  return kind === 'root' ? CLUSTER_GAP : ROW_GAP
+}
+
+/**
  * A top-down tidy tree per cluster: children keep canonical (order,id) order,
  * every subtree owns a contiguous horizontal span, parents are centered over
  * their children, and each depth row clears the previous row's band/leaf by

@@ -440,18 +440,129 @@ describe('L4 draggable boxes with persisted whole-subtree offsets (RED on 9c2aa6
     renderGraph(tidySnapshot())
     const autoX = nodeBox('step-1').x
     const autoPeer = nodeBox('step-2').x
+    const autoPeerY = nodeBox('step-2').y
+    const autoGoalY = groupBox('goal').y
     fireEvent.keyDown(grip('step-1'), { key: 'ArrowRight', shiftKey: true })
+    // step-1's nudge pushed step-2 to the right; the second nudge starts from
+    // there (MIGRATED 2026-12-28: a nudged box adopts what the system moved,
+    // instead of jumping back to its automatic place first).
+    const pushedPeer = nodeBox('step-2').x - autoPeer
+    expect(pushedPeer).toBeGreaterThan(0)
     fireEvent.keyDown(grip('step-2'), { key: 'ArrowRight', shiftKey: true })
     expect(nodeBox('step-1').x).toBe(autoX + 48)
-    expect(nodeBox('step-2').x).toBe(autoPeer + 48)
+    expect(nodeBox('step-2').x).toBe(autoPeer + pushedPeer + 48)
 
     fireEvent.doubleClick(document.querySelector('[data-graph-band="step-1"]')!)
     expect(nodeBox('step-1').x).toBe(autoX)
-    expect(nodeBox('step-2').x).toBe(autoPeer + 48)
+    expect(nodeBox('step-2').x).toBe(autoPeer + pushedPeer + 48)
+    // Resetting one child leaves its sibling where it is, inside the same box.
+    expect(nodeBox('step-2').y).toBe(autoPeerY)
+    expect(groupBox('goal').y).toBe(autoGoalY)
 
     fireEvent.click(screen.getByRole('button', { name: '重置布局' }))
     expect(nodeBox('step-1').x).toBe(autoX)
     expect(nodeBox('step-2').x).toBe(autoPeer)
     expect(window.localStorage.getItem('local-workbench.graph.pos')).toBeNull()
+  })
+})
+
+/** goal → child-a (own box with grand-a) and child-b: two rows; below → below-step. */
+function closeUpSnapshot(): WorkspaceSnapshot {
+  return {
+    revision: 1,
+    tasks: [
+      makeTask({ id: 'goal', title: '目标', order: 0 }),
+      makeTask({ id: 'child-a', parentId: 'goal', title: '子 A', order: 1 }),
+      makeTask({ id: 'grand-a', parentId: 'child-a', title: '孙 A', order: 2 }),
+      makeTask({ id: 'child-b', parentId: 'goal', title: '子 B', order: 3 }),
+      makeTask({ id: 'below', title: '下面的父任务', order: 4 }),
+      makeTask({ id: 'below-step', parentId: 'below', title: '下面的步骤', order: 5 }),
+    ],
+    dependencies: [],
+    progressEntries: [],
+  }
+}
+
+describe('system offsets survive a reload (B)', () => {
+  const gripOf = (id: string) => document.querySelector(`[data-graph-grip="${id}"]`)!
+  /** child-b leaves the second row: up beside child-a and out of its column. */
+  const moveChildBUp = () => {
+    for (let i = 0; i < 3; i += 1) fireEvent.keyDown(gripOf('child-b'), { key: 'ArrowUp', shiftKey: true })
+    for (let i = 0; i < 5; i += 1) fireEvent.keyDown(gripOf('child-b'), { key: 'ArrowRight', shiftKey: true })
+  }
+  const moveChildBBack = () => {
+    for (let i = 0; i < 3; i += 1) fireEvent.keyDown(gripOf('child-b'), { key: 'ArrowDown', shiftKey: true })
+    for (let i = 0; i < 5; i += 1) fireEvent.keyDown(gripOf('child-b'), { key: 'ArrowLeft', shiftKey: true })
+  }
+
+  it('recomputes the close-up after a reload instead of freezing the auto boxes', () => {
+    const first = renderGraph(closeUpSnapshot())
+    const autoBelow = groupBox('below').y
+    moveChildBUp()
+    const closedUp = groupBox('below').y
+    expect(closedUp).toBeLessThan(autoBelow)
+    first.unmount()
+
+    renderGraph(closeUpSnapshot())
+    expect(groupBox('below').y).toBe(closedUp)
+    // child-b goes back: the auto box below follows it again.
+    moveChildBBack()
+    expect(groupBox('below').y).toBe(autoBelow)
+  })
+
+  it("keeps a grabbed box as the user's own after a reload", () => {
+    const first = renderGraph(closeUpSnapshot())
+    const autoBelow = groupBox('below').y
+    moveChildBUp()
+    const closedUp = groupBox('below').y
+    expect(closedUp).toBeLessThan(autoBelow)
+    const handle = gripOf('below')
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 7, clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(handle, { pointerId: 7, clientX: 100, clientY: 120 })
+    fireEvent.pointerUp(handle, { pointerId: 7, clientX: 100, clientY: 120 })
+    const grabbed = groupBox('below').y
+    expect(grabbed).toBeCloseTo(closedUp + 20, 1)
+    first.unmount()
+
+    renderGraph(closeUpSnapshot())
+    // child-b goes back: the box the user grabbed stays where they put it.
+    moveChildBBack()
+    expect(groupBox('below').y).toBeCloseTo(grabbed, 1)
+  })
+
+  it('moves a system-moved box by the nudge alone when it is nudged from the keyboard', () => {
+    renderGraph(closeUpSnapshot())
+    moveChildBUp()
+    const closedUp = groupBox('below').y
+    fireEvent.keyDown(gripOf('below'), { key: 'ArrowDown', shiftKey: true })
+    expect(groupBox('below').y).toBeCloseTo(closedUp + 48, 1)
+  })
+
+  it('moves a leaf inside a system-moved box by the drag alone', () => {
+    renderGraph(closeUpSnapshot())
+    moveChildBUp()
+    const boxTop = groupBox('below').y
+    const leafY = nodeBox('below-step').y
+    const handle = gripOf('below-step')
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 7, clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(handle, { pointerId: 7, clientX: 100, clientY: 120 })
+    fireEvent.pointerUp(handle, { pointerId: 7, clientX: 100, clientY: 120 })
+    expect(nodeBox('below-step').y).toBeCloseTo(leafY + 20, 1)
+    // The box hugs its only child, so its top follows the leaf by the same 20px.
+    expect(groupBox('below').y).toBeCloseTo(boxTop + 20, 1)
+  })
+
+  it('does not freeze a system-moved box for a press without a move', () => {
+    const first = renderGraph(closeUpSnapshot())
+    const autoBelow = groupBox('below').y
+    moveChildBUp()
+    const handle = gripOf('below')
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 9, clientX: 50, clientY: 50 })
+    fireEvent.pointerUp(handle, { button: 0, pointerId: 9, clientX: 50, clientY: 50 })
+    first.unmount()
+
+    renderGraph(closeUpSnapshot())
+    moveChildBBack()
+    expect(groupBox('below').y).toBe(autoBelow)
   })
 })

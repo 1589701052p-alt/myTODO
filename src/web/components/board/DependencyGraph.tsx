@@ -30,7 +30,9 @@ import {
   saveDependencyGraphScene,
   applyGraphOffsets,
   loadGraphPositions,
+  loadGraphSystemOffsets,
   saveGraphPositions,
+  saveGraphSystemOffsets,
   displaceGraphOffsets,
   withoutGraphPushes,
   type GraphOffset,
@@ -421,7 +423,10 @@ export function DependencyGraph({
   const [offsets, setOffsets] = useState<GraphOffsets>(initialOffsets)
   /** Synchronous mirror for pointer/keyboard handlers; updated only by commitOffsets. */
   const offsetsRef = useRef<GraphOffsets>(initialOffsets)
-  const pushedRef = useRef<GraphOffsets>({})
+  // System-owned displacement (pushes and stacking) has its own ledger, so the
+  // next interaction strips and recomputes it after a reload as well.
+  const [initialSystem] = useState<GraphOffsets>(() => loadGraphSystemOffsets())
+  const pushedRef = useRef<GraphOffsets>(initialSystem)
   const [scale, setScale] = useState(initialScene?.scale ?? 1)
   const scaleRef = useRef(scale)
   scaleRef.current = scale
@@ -673,11 +678,40 @@ export function DependencyGraph({
     saveGraphPositions(offsets)
   }, [offsets])
 
+  const lastSavedSystem = useRef<string | null>(null)
+  const persistSystem = (system: GraphOffsets) => {
+    const json = JSON.stringify(system)
+    if (json === lastSavedSystem.current) return
+    lastSavedSystem.current = json
+    saveGraphSystemOffsets(system)
+  }
   const commitOffsets = useCallback((next: GraphOffsets, pushed: GraphOffsets) => {
     offsetsRef.current = next
     pushedRef.current = pushed
+    persistSystem(pushed)
     setOffsets(next)
   }, [])
+  /**
+   * The user is placing this task: the system deltas on it, on the boxes that
+   * hold it and on what it holds become user-owned. The next move is then a
+   * step from where things are, not a jump back to the automatic layout.
+   */
+  const adoptSystemOffsets = useCallback((taskId: string) => {
+    const family = [
+      taskId,
+      ...model.groups.filter((group) => group.taskIds.includes(taskId)).map((group) => group.taskId),
+      ...(model.groups.find((group) => group.taskId === taskId)?.taskIds ?? []),
+    ]
+    let nextPushed: GraphOffsets | null = null
+    for (const id of family) {
+      if (!pushedRef.current[id]) continue
+      nextPushed ??= { ...pushedRef.current }
+      delete nextPushed[id]
+    }
+    if (!nextPushed) return
+    pushedRef.current = nextPushed
+    persistSystem(nextPushed)
+  }, [model])
   /** Every interaction recomputes pushes from the user offsets, then persists both. */
   const changeOffset = useCallback((mutate: (base: GraphOffsets) => GraphOffsets, pinnedIds: string[] = []) => {
     const base = mutate(withoutGraphPushes(offsetsRef.current, pushedRef.current))
@@ -695,6 +729,7 @@ export function DependencyGraph({
   const resetOffset = useCallback((taskId: string) => setOffset(taskId, null), [setOffset])
   const resetLayout = () => commitOffsets({}, {})
   const nudge = (taskId: string, dx: number, dy: number) => {
+    adoptSystemOffsets(taskId)
     changeOffset((base) => {
       const current = base[taskId] ?? { x: 0, y: 0 }
       return { ...base, [taskId]: { x: current.x + dx, y: current.y + dy } }
@@ -757,16 +792,9 @@ export function DependencyGraph({
     // Pointer capture is optional: jsdom and locked-down browsers degrade to
     // plain pointermove/up on the grip without breaking the drag.
     try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* optional */ }
-    // Grabbing a pushed task ADOPTS its current full offset as user-owned: the
-    // first pointermove must be a smooth 1px/scale step, not a teleport back to
-    // AUTO. Clear only that task's push contribution so subsequent settles do
-    // not strip it again (other pushes are still recomputed from scratch).
+    // The drag starts from the task's current full offset: the first
+    // pointermove must be a smooth 1px/scale step, not a teleport back to AUTO.
     const adopted = offsetsRef.current[taskId] ?? { x: 0, y: 0 }
-    if (pushedRef.current[taskId]) {
-      const nextPushed = { ...pushedRef.current }
-      delete nextPushed[taskId]
-      pushedRef.current = nextPushed
-    }
     dragging.current = {
       taskId,
       pointerId: event.pointerId,
@@ -779,6 +807,8 @@ export function DependencyGraph({
     if (!active || active.pointerId !== event.pointerId) return
     event.preventDefault()
     const scaleNow = scaleRef.current || 1
+    // A press alone changes nothing; the first real move adopts what the system moved.
+    adoptSystemOffsets(active.taskId)
     setOffset(active.taskId, {
       x: active.origin.x + (event.clientX - active.start.x) / scaleNow,
       y: active.origin.y + (event.clientY - active.start.y) / scaleNow,

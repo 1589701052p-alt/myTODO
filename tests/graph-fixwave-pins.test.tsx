@@ -107,15 +107,15 @@ function foreignCollisions(model: DependencyGraphModel, draggedIds: string[]): s
   return collisions
 }
 
-/** Put ANY leaf fully INSIDE the foreign parent box. */
-function insideBoxOffsetFor(model: DependencyGraphModel, id: string): { x: number; y: number } {
+/** Put ANY leaf fully INSIDE the foreign parent box, `top` px under its top edge. */
+function insideBoxOffsetFor(model: DependencyGraphModel, id: string, top = 60): { x: number; y: number } {
   const box = model.groups.find((group) => group.taskId === 'box')!
   const node = model.nodes.find((candidate) => candidate.taskId === id)!
-  return { x: box.x + 14 - node.x, y: box.y + 60 - node.y }
+  return { x: box.x + 14 - node.x, y: box.y + top - node.y }
 }
 
-function insideBoxOffset(model: DependencyGraphModel): { x: number; y: number } {
-  return insideBoxOffsetFor(model, 'leaf')
+function insideBoxOffset(model: DependencyGraphModel, top = 60): { x: number; y: number } {
+  return insideBoxOffsetFor(model, 'leaf', top)
 }
 
 /** Put a leaf fully INSIDE the parent box P (used by the pinned-child fixture). */
@@ -185,9 +185,13 @@ describe('F1 containment-direction overlaps must be pushed (RED on 576c46d)', ()
     expect(foreignCollisions(settled, ['active'])).toEqual([])
   })
 
+  // MIGRATED 2026-12-28 (B): the inner candidate now leaves BELOW the box (lower
+  // half). When it leaves above, the stacking pass then gives the box the fixed
+  // gap under it (auto rows keep the fixed gap to the row above), so the outer
+  // box is no longer the one left in place.
   it('pass 4: a candidate box containing another candidate separates them', () => {
     const model = buildDependencyGraph(boxClusterSnapshot())
-    const base = { leaf: insideBoxOffset(model), active: tinyActiveOffset }
+    const base = { leaf: insideBoxOffset(model, 130), active: tinyActiveOffset }
     const result = displaceGraphOffsets(model, base, ['active'])
     const settled = applyGraphOffsets(model, result.offsets)
     const box = settled.groups.find((group) => group.taskId === 'box')!

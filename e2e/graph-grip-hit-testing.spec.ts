@@ -111,9 +111,11 @@ test.describe('graph grip hit-testing (RED on 4962173)', () => {
       expect(dragged[id].x - auto[id].x, `${id} subtree moved`).toBeCloseTo(stored!.goal.x, 0)
       expect(dragged[id].y - auto[id].y, `${id} subtree moved`).toBeCloseTo(stored!.goal.y, 0)
     }
-    // A related-only peer root is a separate cluster and must NOT move.
+    // MIGRATED 2026-12-28 (B): a related-only peer root is a separate cluster,
+    // not part of the dragged subtree; as an auto box it keeps the fixed cluster
+    // gap under the dragged box, so it follows it down by the same amount.
     expect(dragged.related.x - auto.related.x).toBeCloseTo(0, 0)
-    expect(dragged.related.y - auto.related.y).toBeCloseTo(0, 0)
+    expect(dragged.related.y - auto.related.y).toBeCloseTo(stored!.goal.y, 0)
 
     await page.reload()
     await expect(page.getByRole('region', { name: '依赖图画布' })).toBeVisible()
@@ -121,7 +123,8 @@ test.describe('graph grip hit-testing (RED on 4962173)', () => {
     for (const id of subtree) {
       expect(reloaded[id].x - auto[id].x, `${id} offset persists`).toBeCloseTo(stored!.goal.x, 0)
     }
-    expect(reloaded.related.x - auto.related.x, 'peer offset stays 0').toBeCloseTo(0, 0)
+    expect(reloaded.related.x - auto.related.x, 'peer x stays 0').toBeCloseTo(0, 0)
+    expect(reloaded.related.y - auto.related.y, 'peer keeps following after the reload').toBeCloseTo(stored!.goal.y, 0)
 
     // MIGRATED O1 PIN: root clusters now stack vertically, so the fitted scale
     // can be < 1 and a wide goal box's grip can leave the clipped viewport after

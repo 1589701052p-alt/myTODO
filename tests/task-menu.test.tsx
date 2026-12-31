@@ -207,6 +207,15 @@ describe('分级任务菜单', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
+  it('shows the trigger text as the button title only when asked', () => {
+    const { rerender } = setup({ placeholder: '选择任务…' })
+    expect(taskTrigger('选择任务')).not.toHaveAttribute('title')
+
+    // A long selected name is cut off in the box; the title still carries all of it.
+    rerender(<TaskMenu label="选择任务" value="a1" selectedLabel="A1 子任务" placeholder="选择任务…" options={tree} onSelect={vi.fn()} showTriggerTitle />)
+    expect(taskTrigger('选择任务')).toHaveAttribute('title', 'A1 子任务')
+  })
+
   it('禁用的触发器打不开', async () => {
     const user = userEvent.setup()
     setup({ disabled: true })

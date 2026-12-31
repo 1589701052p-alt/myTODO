@@ -25,6 +25,7 @@ export interface DependencyGraphNode {
   completed: boolean
   blockers: DependencyGraphBlocker[]
   progress: DependencyGraphProgress | null
+  criteria: DependencyGraphCriteria | null
 }
 
 export interface DependencyGraphRect {
@@ -37,6 +38,12 @@ export interface DependencyGraphRect {
 /** User-entered progress; the graph draws a bar only when a task has one. */
 export interface DependencyGraphProgress {
   current: number
+  total: number
+}
+
+/** Acceptance criteria: how many of a task's criteria are satisfied. */
+export interface DependencyGraphCriteria {
+  satisfied: number
   total: number
 }
 
@@ -71,6 +78,7 @@ export interface DependencyGraphGroup {
   completed: boolean
   blockers: DependencyGraphBlocker[]
   progress: DependencyGraphProgress | null
+  criteria: DependencyGraphCriteria | null
 }
 
 export interface DependencyGraphModel {
@@ -98,6 +106,7 @@ interface TaskFacts {
   completed: boolean
   blockers: DependencyGraphBlocker[]
   progress: DependencyGraphProgress | null
+  criteria: DependencyGraphCriteria | null
 }
 
 const NODE_WIDTH = 220
@@ -577,6 +586,10 @@ function taskFacts(snapshot: WorkspaceSnapshot, task: Task): TaskFacts {
     progress: hasProgress(task.progressTotal)
       ? { current: task.progressCurrent ?? 0, total: task.progressTotal }
       : null,
+    // A label exists only while the task has criteria.
+    criteria: task.criteria.length > 0
+      ? { satisfied: task.criteria.filter((criterion) => criterion.satisfied).length, total: task.criteria.length }
+      : null,
   }
 }
 
@@ -617,6 +630,7 @@ function graphGroups(
         completed: facts.completed,
         blockers: facts.blockers,
         progress: facts.progress,
+        criteria: facts.criteria,
         clusterIndex,
       })
     }
@@ -688,6 +702,7 @@ export function buildDependencyGraph(
         completed: facts.completed,
         blockers: facts.blockers,
         progress: facts.progress,
+        criteria: facts.criteria,
       }
     })
     .sort((left, right) => compareIds(left.taskId, right.taskId))

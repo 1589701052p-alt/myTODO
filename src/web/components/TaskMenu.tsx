@@ -27,6 +27,8 @@ export interface TaskMenuProps {
   disabled?: boolean
   describedBy?: string
   className?: string
+  /** Show the trigger text as a tooltip: for a box that cuts a long name off. */
+  showTriggerTitle?: boolean
 }
 
 const MARGIN = 8
@@ -57,6 +59,7 @@ export const TaskMenu = forwardRef<HTMLButtonElement, TaskMenuProps>(function Ta
   disabled = false,
   describedBy,
   className,
+  showTriggerTitle = false,
 }, ref) {
   const menuId = useId()
   const [open, setOpen] = useState(false)
@@ -310,6 +313,8 @@ export const TaskMenu = forwardRef<HTMLButtonElement, TaskMenuProps>(function Ta
         className={`task-menu-trigger${className ? ` ${className}` : ''}`}
         // Label in Name: the name carries the label and the text on show.
         aria-label={`${label}：${triggerText}`}
+        // The box may cut a long name off; the title still shows all of it.
+        title={showTriggerTitle ? triggerText : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}

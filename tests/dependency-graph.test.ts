@@ -713,3 +713,18 @@ describe('user-entered progress facts', () => {
     expect(model.nodes.find((node) => node.taskId === 'legacy')?.progress).toBeNull()
   })
 })
+
+describe('acceptance criteria in the graph model', () => {
+  const criterion = (id: string, satisfied: boolean) => ({ id, text: id, required: true, satisfied })
+
+  it('carries satisfied/total for tasks with criteria and null for tasks without', () => {
+    const model = buildDependencyGraph(snapshot([
+      makeTask({ id: 'goal', title: '目标', order: 0, criteria: [criterion('g1', true), criterion('g2', false), criterion('g3', true)] }),
+      makeTask({ id: 'child', parentId: 'goal', title: '子任务', order: 1, criteria: [criterion('c1', true)] }),
+      makeTask({ id: 'plain', title: '没有验收条件', order: 2 }),
+    ]))
+    expect(nodeOf(model, 'goal').criteria).toEqual({ satisfied: 2, total: 3 })
+    expect(nodeOf(model, 'child').criteria).toEqual({ satisfied: 1, total: 1 })
+    expect(nodeOf(model, 'plain').criteria).toBeNull()
+  })
+})

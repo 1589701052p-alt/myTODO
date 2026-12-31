@@ -2592,6 +2592,12 @@ details.gantt-critical-summary {
   border-radius: 6px;
 }
 
+/* 追溯任务选择框固定宽度：任务名再长也不撑开工具栏（长名字截断，悬停看全名）。
+   窄屏的整行布局在下面的 @media 里覆盖这条。 */
+.dependency-graph-toolbar .task-menu-trigger {
+  width: 120px;
+}
+
 .dependency-graph-zoom output {
   min-width: 48px;
   color: #33425e;
@@ -3075,6 +3081,28 @@ details.gantt-critical-summary {
 }
 
 .dependency-progress-text.is-band {
+  font-size: 10px;
+}
+
+/* Acceptance label: a small outlined pill on a node's second line / a band's right side.
+   The node's own rect rules (availability, trace, selection) must not paint over the pill. */
+.dependency-graph-criteria-pill,
+.dependency-graph-target.dependency-graph-node > rect.dependency-graph-criteria-pill {
+  fill: #ffffff;
+  stroke: #8a93a0;
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.dependency-graph-criteria-text {
+  fill: #33425e;
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+  user-select: none;
+}
+
+.dependency-graph-criteria-text.is-band {
   font-size: 10px;
 }
 

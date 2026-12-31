@@ -1201,3 +1201,140 @@ describe('dependency graph progress and status words', () => {
     }
   })
 })
+
+describe('acceptance label in the graph', () => {
+  const criteria = (total: number, satisfied: number) =>
+    Array.from({ length: total }, (_, index) => ({ id: `c${index}`, text: `条件 ${index}`, required: true, satisfied: index < satisfied }))
+
+  /** Copies of the canvas texts in the layer above the lines, as [href, x, y]. */
+  const textCopies = () => [...document.querySelectorAll('.dependency-graph-text-layer use')]
+    .map((use) => [use.getAttribute('href'), Number(use.getAttribute('x') ?? 0), Number(use.getAttribute('y') ?? 0)])
+  /** The originals: a node's texts carry the node's offset, a band's sit at the origin. */
+  const textOriginals = () => [...document.querySelectorAll('svg.dependency-graph-canvas text')].map((text) => {
+    const translate = text.parentElement?.getAttribute('transform')?.match(/translate\(([-\d.]+) ([-\d.]+)\)/)
+    return [`#${text.id}`, translate ? Number(translate[1]) : 0, translate ? Number(translate[2]) : 0]
+  })
+
+  it('labels a leaf on the right of its second line and a parent left of its progress pill', () => {
+    const snapshot: WorkspaceSnapshot = {
+      revision: 0,
+      tasks: [
+        makeTask({ id: 'goal', title: '发布个人任务工作台', order: 0, progressCurrent: 3, progressTotal: 5, criteria: criteria(5, 2) }),
+        makeTask({ id: 'child', parentId: 'goal', title: '写发布说明', order: 1, criteria: criteria(3, 1) }),
+        makeTask({ id: 'plain', title: '订蛋糕', order: 2 }),
+      ],
+      dependencies: [],
+      progressEntries: [],
+    }
+    renderWorkspace({ snapshot })
+
+    const nodeText = document.querySelector('[data-graph-node="child"] .dependency-graph-criteria-text')!
+    expect(nodeText.textContent).toBe('验收 1/3')
+    const nodePill = document.querySelector('[data-graph-node="child"] .dependency-graph-criteria-pill')!
+    // Right edge 12px inside the node; on the second line, above the progress pill row.
+    expect(Number(nodePill.getAttribute('x')) + Number(nodePill.getAttribute('width'))).toBe(220 - 12)
+    expect(Number(nodePill.getAttribute('y'))).toBeGreaterThanOrEqual(30)
+    expect(Number(nodePill.getAttribute('y')) + Number(nodePill.getAttribute('height'))).toBeLessThanOrEqual(54)
+
+    expect(document.querySelector('[data-graph-band="goal"] .dependency-graph-criteria-text')!.textContent).toBe('验收 2/5')
+    expect(document.querySelector('[data-graph-band="goal"]')).toHaveAttribute('aria-label', expect.stringContaining('验收 2/5'))
+    expect(document.querySelector('[data-graph-node="plain"] .dependency-graph-criteria-text')).toBeNull()
+
+    // Hover reads the count as the accessible name does.
+    expect(document.querySelector('[data-graph-node="child"] > title')!.textContent).toContain('验收 1/3')
+    expect(document.querySelector('[data-graph-band="goal"] > title')!.textContent).toContain('验收 2/5')
+
+    // Every text is painted again above the related lines, copy for copy and offset for offset.
+    expect(textCopies()).toEqual(textOriginals())
+  })
+
+  it('keeps the label clear of the longest stage label and of a long band title', () => {
+    const snapshot: WorkspaceSnapshot = {
+      revision: 0,
+      tasks: [
+        makeTask({ id: 'goal', title: '一个特别特别长的父任务标题用来把标题带挤满', order: 0, progressCurrent: 1, progressTotal: 2, criteria: criteria(12, 10) }),
+        makeTask({ id: 'review', parentId: 'goal', title: '自查中的任务', order: 1, templateId: 'development', stageId: 'self-review', criteria: criteria(12, 10) }),
+      ],
+      dependencies: [],
+      progressEntries: [],
+    }
+    renderWorkspace({ snapshot })
+
+    // 「自查与 AI 代码复查」is the longest stage label there is: 7 wide characters and 4 narrow ones at 11px.
+    const pill = document.querySelector('[data-graph-node="review"] .dependency-graph-criteria-pill')!
+    expect(document.querySelector('[data-graph-node="review"] .dependency-node-meta')!.textContent).toBe('自查与 AI 代码复查')
+    expect(Number(pill.getAttribute('x'))).toBeGreaterThanOrEqual(12 + 7 * 11 + 4 * 11 * 0.58 + 8)
+    expect(Number(pill.getAttribute('x')) + Number(pill.getAttribute('width'))).toBe(220 - 12)
+
+    // The band title is fitted to what is left of the criteria pill.
+    const band = document.querySelector('[data-graph-band="goal"]')!
+    const bandPill = band.querySelector('.dependency-graph-criteria-pill')!
+    const title = band.querySelector('.dependency-graph-band-title')!
+    expect(Number(title.getAttribute('data-graph-band-title-max-width')))
+      .toBeLessThanOrEqual(Number(bandPill.getAttribute('x')) - 8 - Number(title.getAttribute('data-graph-band-title-x')))
+  })
+
+  it('follows criteria that are added and removed, and drops the label with the last one', () => {
+    const snapshotOf = (childCriteria: ReturnType<typeof criteria>): WorkspaceSnapshot => ({
+      revision: 0,
+      tasks: [
+        makeTask({ id: 'goal', title: '发布个人任务工作台', order: 0, criteria: criteria(5, 2) }),
+        makeTask({ id: 'child', parentId: 'goal', title: '写发布说明', order: 1, criteria: childCriteria }),
+      ],
+      dependencies: [],
+      progressEntries: [],
+    })
+    const view = (snapshot: WorkspaceSnapshot) => (
+      <WorkspaceProvider>
+        <WorkspaceView snapshot={snapshot} />
+      </WorkspaceProvider>
+    )
+    const { rerender } = render(view(snapshotOf(criteria(3, 1))))
+    const node = () => document.querySelector('[data-graph-node="child"]')!
+    const label = () => node().querySelector('.dependency-graph-criteria-text')?.textContent ?? null
+    expect(label()).toBe('验收 1/3')
+
+    rerender(view(snapshotOf(criteria(4, 1))))
+    expect(label()).toBe('验收 1/4')
+    rerender(view(snapshotOf(criteria(2, 1))))
+    expect(label()).toBe('验收 1/2')
+    expect(textCopies()).toEqual(textOriginals())
+
+    rerender(view(snapshotOf([])))
+    expect(label()).toBeNull()
+    expect(node().querySelector('.dependency-graph-criteria-pill')).toBeNull()
+    expect(node()).toHaveAttribute('aria-label', expect.not.stringContaining('验收'))
+    expect(textCopies()).toEqual(textOriginals())
+  })
+
+  it('drops the band label rather than squeeze the title or leave the box', () => {
+    const snapshot: WorkspaceSnapshot = {
+      revision: 0,
+      tasks: [
+        makeTask({ id: 'goal', title: '发布个人任务工作台', order: 0, progressCurrent: 3, progressTotal: 5, criteria: criteria(5, 2) }),
+        makeTask({ id: 'child', parentId: 'goal', title: '写发布说明', order: 1 }),
+      ],
+      dependencies: [],
+      progressEntries: [],
+    }
+    renderWorkspace({ snapshot })
+    const band = () => document.querySelector('[data-graph-band="goal"]')!
+    const bandTitle = () => band().querySelector('.dependency-graph-band-title')!.textContent!
+
+    // One child makes the narrowest band there is: at 100% the label fits beside a two-character title.
+    fireEvent.click(screen.getByRole('button', { name: '重置视图' }))
+    expect(band().querySelector('.dependency-graph-criteria-text')!.textContent).toBe('验收 2/5')
+    expect(bandTitle()).toMatch(/^.{2,}…$/)
+
+    // Zoomed all the way out the grip alone fills the band: the label goes, the count stays in the tooltip and the name.
+    const zoomOut = screen.getByRole('button', { name: '缩小' })
+    for (let index = 0; index < 40 && !zoomOut.hasAttribute('disabled'); index += 1) fireEvent.click(zoomOut)
+    expect(zoomOut).toBeDisabled()
+    expect(band().querySelector('.dependency-graph-criteria-pill')).toBeNull()
+    // The copy in the layer above the lines goes with it.
+    expect(textCopies()).toEqual(textOriginals())
+    expect(bandTitle()).toMatch(/^.{2,}…$/)
+    expect(band().querySelector('title')!.textContent).toContain('验收 2/5')
+    expect(band()).toHaveAttribute('aria-label', expect.stringContaining('验收 2/5'))
+  })
+})

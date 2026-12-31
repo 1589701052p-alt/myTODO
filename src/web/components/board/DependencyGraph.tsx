@@ -23,6 +23,7 @@ import {
   type DependencyGraphModel,
   type DependencyGraphNode,
   type DependencyGraphProgress,
+  type DependencyGraphCriteria,
   type DependencyGraphRect,
 } from '../../view-models/dependency-graph'
 import {
@@ -124,6 +125,10 @@ function progressText(progress: DependencyGraphProgress): string {
   return `${progress.current}/${progress.total}`
 }
 
+function criteriaText(criteria: DependencyGraphCriteria): string {
+  return `验收 ${criteria.satisfied}/${criteria.total}`
+}
+
 function compareIds(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
 }
@@ -151,6 +156,14 @@ function fitBandTitle(title: string, maxWidth: number): { text: string; width: n
     width += characterWidth
   }
   return { text: `${fitted}${ellipsis}`, width: width + ellipsisWidth }
+}
+
+/** The least a fitted band title keeps: two wide characters and the ellipsis. */
+const BAND_TITLE_MIN_WIDTH = measureBandText('任务', 12) + measureBandText('…', 12)
+
+/** Left edge of a band's title. */
+function bandTextX(group: DependencyGraphGroup): number {
+  return group.x + (group.kind === 'root' ? 12 : 10)
 }
 
 interface MinimapMarker {
@@ -975,6 +988,37 @@ export function DependencyGraph({
     ]
   }, [layout.groups, layout.nodes])
 
+  // Inverse-scale the grip geometry: the hit target is ~24 SCREEN px at any zoom
+  // (capped in world units so extreme zoom-out cannot blanket the canvas).
+  const gripScale = Math.max(minimumScale, scale)
+  const hitWorld = Math.min(gripHitScreen / gripScale, gripMaxWorld)
+  const visualWorld = Math.min(gripVisualScreen / gripScale, hitWorld)
+  const insetWorld = Math.min(gripInsetScreen / gripScale, gripMaxInsetWorld)
+  const gripFont = hitWorld * 0.58
+
+  /** Left edge of a band's status area: the progress pill, or the grip when there is none. */
+  const bandPillX = (group: DependencyGraphGroup) => {
+    // A completed box carries the 隐 chip left of the grip: keep the bar clear of it.
+    const reservedRight = hitWorld + insetWorld + 6
+      + (hidden && group.completed ? hitWorld + 4 / gripScale : 0)
+    const metaX = group.x + group.width - reservedRight
+    return group.progress ? metaX - BAND_PILL_WIDTH : metaX
+  }
+  /**
+   * A band's acceptance label, left of the progress pill. A band too narrow for both
+   * (one child, low zoom) keeps its title and drops the label; the count then stays
+   * in the tooltip and the accessible name.
+   */
+  const bandCriteria = (group: DependencyGraphGroup) => {
+    if (!group.criteria) return null
+    const pillX = bandPillX(group)
+    const label = criteriaText(group.criteria)
+    const width = measureBandText(label, 10, 600) + 12
+    const shown = width + 8 + BAND_TITLE_MIN_WIDTH <= pillX - 8 - bandTextX(group)
+    // x is only ever read when shown: a hidden label would start left of the title.
+    return { label, width, shown, x: pillX - 8 - width }
+  }
+
   /**
    * Every text of the canvas, painted again above the related lines so that
    * text alone may cover them. A copy is a <use> of the original: nothing is
@@ -991,6 +1035,7 @@ export function DependencyGraph({
     const group = groupById.get(taskId)
     if (group) {
       addTextCopy(taskId, 'band-title', 0, 0)
+      if (bandCriteria(group)?.shown) addTextCopy(taskId, 'band-criteria', 0, 0)
       if (group.progress) addTextCopy(taskId, 'band-progress', 0, 0)
       continue
     }
@@ -998,6 +1043,7 @@ export function DependencyGraph({
     if (!node) continue
     addTextCopy(taskId, 'node-title', node.x, node.y)
     addTextCopy(taskId, 'node-meta', node.x, node.y)
+    if (node.criteria) addTextCopy(taskId, 'node-criteria', node.x, node.y)
     if (node.progress) addTextCopy(taskId, 'node-progress', node.x, node.y)
   }
   for (const target of gripTargets) {
@@ -1061,14 +1107,6 @@ export function DependencyGraph({
       />
     )
   }
-
-  // Inverse-scale the grip geometry: the hit target is ~24 SCREEN px at any zoom
-  // (capped in world units so extreme zoom-out cannot blanket the canvas).
-  const gripScale = Math.max(minimumScale, scale)
-  const hitWorld = Math.min(gripHitScreen / gripScale, gripMaxWorld)
-  const visualWorld = Math.min(gripVisualScreen / gripScale, hitWorld)
-  const insetWorld = Math.min(gripInsetScreen / gripScale, gripMaxInsetWorld)
-  const gripFont = hitWorld * 0.58
 
   // The band runs from the source's border to the pointer, or to the border of the
   // task under it. A parent task's band stands for its title strip.
@@ -1156,6 +1194,7 @@ export function DependencyGraph({
             clearLabel="未选择"
             selectedLabel={effectiveSelected ? targetById.get(effectiveSelected)?.title : undefined}
             options={traceMenuOptions}
+            showTriggerTitle
             onSelect={(taskId) => { if (taskId) select(taskId) }}
           />
         </label>
@@ -1264,17 +1303,16 @@ export function DependencyGraph({
                   const group = groupById.get(taskId)
                   if (group) {
                     const radius = group.kind === 'root' ? 12 : 10
-                    const textX = group.x + (group.kind === 'root' ? 12 : 10)
+                    const textX = bandTextX(group)
                     const textY = group.y + (group.kind === 'root' ? 18 : 16)
-                    // A completed box carries the 隐 chip left of the grip: keep the bar clear of it.
-                    const reservedRight = hitWorld + insetWorld + 6
-                      + (hidden && group.completed ? hitWorld + 4 / gripScale : 0)
-                    const metaX = group.x + group.width - reservedRight
-                    const pillX = group.progress ? metaX - BAND_PILL_WIDTH : metaX
+                    const pillX = bandPillX(group)
                     const pillY = group.y + (group.bandHeight - BAND_PILL_HEIGHT) / 2
-                    const titleMaxWidth = Math.max(0, pillX - 8 - textX)
+                    // The acceptance label sits left of the progress pill (or of the grip).
+                    const criteria = bandCriteria(group)
+                    const criteriaLabel = criteria?.label ?? null
+                    const titleMaxWidth = Math.max(0, (criteria?.shown ? criteria.x : pillX) - 8 - textX)
                     const fittedTitle = fitBandTitle(group.title, titleMaxWidth)
-                    const semanticName = `图节点：${group.title} ${group.stageLabel}${group.progress ? ` 进度 ${progressText(group.progress)}` : ''}`
+                    const semanticName = `图节点：${group.title} ${group.stageLabel}${group.progress ? ` 进度 ${progressText(group.progress)}` : ''}${criteriaLabel ? ` ${criteriaLabel}` : ''}`
                     return (
                       <g
                         key={taskId}
@@ -1300,7 +1338,7 @@ export function DependencyGraph({
                         }}
                         {...hoverHandlers(taskId)}
                       >
-                        <title>{group.title}</title>
+                        <title>{group.title}{criteriaLabel ? `；${criteriaLabel}` : ''}</title>
                         {/* Full-box geometry proxy: first rect for DOM geometry, never a node. */}
                         <rect className="dependency-graph-band-box" x={group.x} y={group.y} width={group.width} height={group.height} rx={radius} />
                         <rect className="dependency-graph-band-fill" x={group.x} y={group.y} width={group.width} height={group.bandHeight} rx={radius} />
@@ -1314,6 +1352,12 @@ export function DependencyGraph({
                           data-graph-band-title-width={fittedTitle.width}
                           data-graph-band-title-max-width={titleMaxWidth}
                         >{fittedTitle.text}</text>
+                        {criteria?.shown && criteria && (
+                          <>
+                            <rect className="dependency-graph-criteria-pill" x={criteria.x} y={pillY} width={criteria.width} height={BAND_PILL_HEIGHT} rx={BAND_PILL_HEIGHT / 2} />
+                            <text id={`${markerId}-band-criteria-${group.taskId}`} aria-hidden="true" className="dependency-graph-criteria-text is-band" x={criteria.x + criteria.width / 2} y={pillY + BAND_PILL_HEIGHT / 2 + 3.5} textAnchor="middle">{criteria.label}</text>
+                          </>
+                        )}
                         {group.progress && (
                           <>
                             <rect className="dependency-progress-track" x={pillX} y={pillY} width={BAND_PILL_WIDTH} height={BAND_PILL_HEIGHT} rx={BAND_PILL_HEIGHT / 2} />
@@ -1327,6 +1371,10 @@ export function DependencyGraph({
                   }
                   const node = nodeById.get(taskId)
                   if (!node) return null
+                  // The acceptance label sits at the right end of the second line.
+                  const criteriaLabel = node.criteria ? criteriaText(node.criteria) : null
+                  const criteriaWidth = criteriaLabel ? measureBandText(criteriaLabel, 11, 600) + 14 : 0
+                  const criteriaX = node.width - 12 - criteriaWidth
                   return (
                     <g
                       key={taskId}
@@ -1338,7 +1386,7 @@ export function DependencyGraph({
                       data-graph-node={taskId}
                       role="button"
                       tabIndex={0}
-                      aria-label={`图节点：${shortTitle(node.title)} ${node.stageLabel}${node.progress ? ` 进度 ${progressText(node.progress)}` : ''}`}
+                      aria-label={`图节点：${shortTitle(node.title)} ${node.stageLabel}${node.progress ? ` 进度 ${progressText(node.progress)}` : ''}${criteriaLabel ? ` ${criteriaLabel}` : ''}`}
                       aria-pressed={effectiveSelected === taskId}
                       onClick={(event) => clickTask(taskId, event.detail)}
                       onDoubleClick={(event) => { event.stopPropagation(); doubleClickTask(taskId) }}
@@ -1355,10 +1403,16 @@ export function DependencyGraph({
                       }}
                       {...hoverHandlers(taskId)}
                     >
-                      <title>{node.title}；{node.stageLabel}{node.progress ? `；进度 ${progressText(node.progress)}` : ''}</title>
+                      <title>{node.title}；{node.stageLabel}{node.progress ? `；进度 ${progressText(node.progress)}` : ''}{criteriaLabel ? `；${criteriaLabel}` : ''}</title>
                       <rect width={node.width} height={node.height} rx={8} />
                       <text id={`${markerId}-node-title-${taskId}`} aria-hidden="true" className="dependency-node-title" x="12" y="25">{shortTitle(node.title)}</text>
                       <text id={`${markerId}-node-meta-${taskId}`} aria-hidden="true" className="dependency-node-meta" x="12" y="49">{node.stageLabel}</text>
+                      {criteriaLabel && (
+                        <>
+                          <rect className="dependency-graph-criteria-pill" x={criteriaX} y={37} width={criteriaWidth} height={16} rx={8} />
+                          <text id={`${markerId}-node-criteria-${taskId}`} aria-hidden="true" className="dependency-graph-criteria-text" x={criteriaX + criteriaWidth / 2} y={37 + 8 + 4} textAnchor="middle">{criteriaLabel}</text>
+                        </>
+                      )}
                       {node.progress && (
                         <>
                           <rect className="dependency-progress-track" x="12" y={NODE_PILL_Y} width={NODE_PILL_WIDTH} height={NODE_PILL_HEIGHT} rx={NODE_PILL_HEIGHT / 2} />
